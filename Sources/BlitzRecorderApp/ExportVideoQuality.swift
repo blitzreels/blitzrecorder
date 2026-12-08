@@ -87,6 +87,14 @@ struct ExportEncodingProfile: Equatable {
 
     static let minimumTargetBitrate = 300_000
 
+    /// Busy frames may spend up to 1.5× the average, kept within the 25 Mbps Meta accepts while the average fits.
+    static func peakBitrate(average: Int) -> Int {
+        let headroom = average * 3 / 2
+        return average > uploadPeakBitrate ? headroom : min(headroom, uploadPeakBitrate)
+    }
+
+    private static let uploadPeakBitrate = 25_000_000
+
     var detail: String {
         let megabits = Double(bitrate) / 1_000_000
         return codec == .proRes422
@@ -147,7 +155,7 @@ enum ExportVideoQuality: String, CaseIterable {
         case .web:
             return "Plays anywhere and uploads fast"
         case .standard, .high, .maximum:
-            return "Sharpest file for YouTube or editing later"
+            return "Sharpest upload for TikTok, Reels and YouTube"
         case .proRes:
             return "For editing apps like Final Cut · very large"
         }
@@ -176,7 +184,7 @@ enum ExportVideoQuality: String, CaseIterable {
         encodingProfile(baseBitrate: baseBitrate, framesPerSecond: 30, audioBitrate: 192_000).bitrate
     }
 
-    /// `baseBitrate` is the 1080p social reference (8 Mbps up to 30 fps), so Small ≈ 2.5, Web ≈ 5 and High ≈ 10 Mbps.
+    /// `baseBitrate` is the 1080p social reference (8 Mbps up to 30 fps), so Small ≈ 2.5, Web ≈ 5 and High ≈ 16 Mbps.
     func encodingProfile(
         baseBitrate: Int,
         framesPerSecond: Int,
@@ -210,13 +218,13 @@ enum ExportVideoQuality: String, CaseIterable {
             )
         case .standard, .high, .maximum:
             return ExportEncodingProfile(
-                codec: .hevc,
-                bitrate: scaledBitrate(baseBitrate, multiplier: 1.25),
+                codec: .h264,
+                bitrate: uploadBitrate(.init(baseBitrate: baseBitrate, width: width, height: height)),
                 quality: nil,
                 usesAverageBitRate: true,
                 maxKeyFrameInterval: fps * 2,
                 audioBitrate: audioBitrate,
-                prefersFullRangeRGB: true,
+                prefersFullRangeRGB: false,
                 preferredFormat: nil
             )
         case .proRes:
@@ -232,6 +240,23 @@ enum ExportVideoQuality: String, CaseIterable {
             )
         }
     }
+
+    private struct UploadBitrateRequest {
+        let baseBitrate: Int
+        let width: Int
+        let height: Int
+    }
+
+    /// TikTok and Instagram re-encode every upload, so High hands them the richest file they accept:
+    /// twice the social reference (16 Mbps at 1080p30), at most 20 Mbps up to 1440p, where Meta caps uploads at 25.
+    private func uploadBitrate(_ request: UploadBitrateRequest) -> Int {
+        let doubled = scaledBitrate(request.baseBitrate, multiplier: 2)
+        let isSocialSize = request.width * request.height <= Self.largestSocialPixelCount
+        return isSocialSize ? min(doubled, Self.socialAverageBitrateCeiling) : doubled
+    }
+
+    private static let largestSocialPixelCount = 1_440 * 2_560
+    private static let socialAverageBitrateCeiling = 20_000_000
 
     private func scaledBitrate(_ baseBitrate: Int, multiplier: Double) -> Int {
         min(

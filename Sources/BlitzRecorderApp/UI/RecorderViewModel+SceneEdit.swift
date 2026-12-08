@@ -92,8 +92,25 @@ extension RecorderViewModel {
         syncSettingsAfterSceneChange()
     }
 
+    /// Resets the selected scene and offers Undo for a few seconds, so a reset is never a silent loss.
     func resetSceneLayout() {
+        let undo = coordinator.sceneResetUndo()
         coordinator.resetSceneLayout()
+        syncSettingsAfterSceneChange()
+        guard let sceneID = selectedSceneID, undo != coordinator.sceneResetUndo() else { return }
+        let reset = RecentSceneReset(sceneID: sceneID, sceneName: selectedSceneName, undo: undo)
+        recentSceneReset = reset
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.recentSceneReset == reset { self?.recentSceneReset = nil }
+        }
+    }
+
+    func undoSceneReset() {
+        guard let reset = recentSceneReset else { return }
+        recentSceneReset = nil
+        if selectedSceneID != reset.sceneID { selectScene(reset.sceneID) }
+        coordinator.restoreScene(reset.undo)
         syncSettingsAfterSceneChange()
     }
 
@@ -392,4 +409,11 @@ extension RecorderViewModel {
         }
     }
 
+}
+
+struct RecentSceneReset: Equatable {
+    let id = UUID()
+    let sceneID: UUID
+    let sceneName: String
+    let undo: SceneResetUndo
 }

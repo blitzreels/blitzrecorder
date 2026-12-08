@@ -45,7 +45,8 @@ let package = Package(
         .macOS("15.0")
     ],
     products: [
-        .executable(name: "BlitzRecorder", targets: ["BlitzRecorderApp"])
+        .executable(name: "BlitzRecorder", targets: ["BlitzRecorderApp"]),
+        .executable(name: "BlitzRecorderCameraExtension", targets: ["BlitzRecorderCameraExtension"])
     ],
     dependencies: packageDependencies,
     targets: [
@@ -76,6 +77,16 @@ let package = Package(
                 .linkedFramework("StoreKit"),
                 .linkedFramework("Vision"),
                 .linkedFramework("VideoToolbox")
+            ]
+        ),
+        .executableTarget(
+            name: "BlitzRecorderCameraExtension",
+            linkerSettings: [
+                .linkedFramework("Accelerate"),
+                .linkedFramework("CoreMedia"),
+                .linkedFramework("CoreMediaIO"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("CoreVideo")
             ]
         ),
         .testTarget(

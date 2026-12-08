@@ -140,11 +140,16 @@ extension RecorderViewModel {
             showProjects()
             return
         }
+        showInLibrary(projectID: entry.id)
+    }
+
+    /// Opens Recordings with this recording selected, clearing any folder, search or filter that could hide it.
+    func showInLibrary(projectID: UUID) {
         projectLibraryNavigation.section = .recordings
         projectLibraryNavigation.folderScope = nil
         projectLibraryNavigation.searchText = ""
         projectLibraryNavigation.filters = ProjectLibraryFilters()
-        projectLibraryNavigation.selectedProjectIDs = [entry.id]
+        projectLibraryNavigation.selectedProjectIDs = [projectID]
         showProjects()
     }
 
@@ -519,11 +524,24 @@ extension RecorderViewModel {
     }
 
     func openEditorForExport() {
-        if hasSeparateEditorWindow, let project = currentEditorHistoryEntry {
-            onOpenEditorWindow?(.init(project: project, presentsExport: true))
+        if let project = currentEditorHistoryEntry {
+            exportProject(project)
             return
         }
         openEditor()
+        presentExportIfEditing()
+    }
+
+    func exportProject(_ project: RecordingProjectHistory.Entry) {
+        if hasSeparateEditorWindow || (coordinator.state != .idle && onOpenEditorWindow != nil) {
+            onOpenEditorWindow?(.init(project: project, presentsExport: true))
+            return
+        }
+        openProject(project)
+        presentExportIfEditing()
+    }
+
+    private func presentExportIfEditing() {
         guard studioMode == .edit else { return }
         exports.isEditorExportPresented = true
     }

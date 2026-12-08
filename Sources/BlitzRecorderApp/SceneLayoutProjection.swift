@@ -3,6 +3,15 @@ import CoreGraphics
 enum SceneCanvasOrigin {
     case lowerLeft
     case upperLeft
+
+    /// Saved crop positions are y-up (positive y moves the crop up), like the studio and the recording compositor.
+    /// A top-left canvas flips y, both when reading a saved position and when saving one.
+    func cropPosition(_ position: CGPoint) -> CGPoint {
+        switch self {
+        case .lowerLeft: position
+        case .upperLeft: CGPoint(x: position.x, y: -position.y)
+        }
+    }
 }
 
 enum SceneLayoutProjection {

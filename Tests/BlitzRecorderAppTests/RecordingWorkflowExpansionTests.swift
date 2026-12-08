@@ -28,10 +28,10 @@ final class RecordingWorkflowExpansionTests: XCTestCase {
     func testCoverHidesOnlySelectedSourceRegion() {
         let image = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: CGRect(x: 0, y: 0, width: 100, height: 100))
         let mask = PrivacyMask(id: UUID(), source: .screen, frame: CGRect(x: 0.1, y: 0.1, width: 0.3, height: 0.3), start: 0, end: 5, style: .cover)
-        let covered = PrivacyMaskRenderer.render(.init(image: image, masks: [mask], source: .screen, time: 2))
+        let covered = PrivacyMaskRenderer.render(.init(image: image, masks: [mask], source: .screen, time: 2, bake: { $0 }))
         XCTAssertLessThan(pixel(.init(image: covered, point: .init(x: 20, y: 80))), 0.01)
         XCTAssertGreaterThan(pixel(.init(image: covered, point: .init(x: 20, y: 20))), 0.99)
-        let camera = PrivacyMaskRenderer.render(.init(image: image, masks: [mask], source: .camera, time: 2))
+        let camera = PrivacyMaskRenderer.render(.init(image: image, masks: [mask], source: .camera, time: 2, bake: { $0 }))
         XCTAssertGreaterThan(pixel(.init(image: camera, point: .init(x: 20, y: 80))), 0.99)
     }
 

@@ -34,7 +34,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         )
         window.title = "BlitzRecorder Editor"
         window.isReleasedWhenClosed = false
-        window.tabbingMode = .disallowed
+        window.tabbingMode = .automatic
+        window.tabbingIdentifier = MainWindowChrome.tabbingIdentifier
         window.collectionBehavior = [.moveToActiveSpace]
         MainWindowChrome.configure(window)
         window.center()
@@ -111,25 +112,25 @@ private struct EditorWindowView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            HStack(spacing: 4) {
+            StudioToolbarCapsule {
                 if vm.isEditorVisible {
-                    Button(action: vm.showProjects) { Label("Library", systemImage: "chevron.left") }
-                        .blitzButton(.quiet)
+                    StudioExitButton(configuration: .init(destination: .recordings, action: vm.showProjects))
                 }
                 Button(action: vm.showRecorder) {
-                    Image(systemName: "record.circle")
+                    StudioToolbarIcon(name: "record.circle", color: BlitzUI.secondaryText)
                 }
-                .blitzButton(.quiet)
+                .buttonStyle(BlitzMenuTriggerStyle(isPresented: false, variant: .borderless))
                 .accessibilityLabel("Show Recorder")
                 .help("Bring the recorder window to the front")
             }
             .frame(height: MainWindowChrome.toolbarHeight)
-            .padding(.leading, MainWindowChrome.trafficLightsWidth)
+            .padding(.leading, MainWindowChrome.trafficLightsWidth + MainWindowChrome.toolbarLeadingGap)
         }
         .overlay(alignment: .bottomTrailing) {
             ExportResultToast(vm: vm).padding(16)
         }
-        .environment(\.windowToolbarLeadingInset, MainWindowChrome.trafficLightsWidth + (vm.isEditorVisible ? 144 : 52))
+        .environment(\.windowToolbarLeadingInset, MainWindowChrome.trafficLightsWidth + MainWindowChrome.studioExitWidth
+            + (vm.isEditorVisible ? MainWindowChrome.toolbarIconWidth : 0))
         .workspaceWindowSurface(vm: vm)
     }
 }

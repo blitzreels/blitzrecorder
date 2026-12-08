@@ -42,21 +42,41 @@ struct BlitzReelsHTTPClient {
             http.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
         let (data, response) = try await session.data(for: http)
-        try Self.validate(.init(data: data, response: response))
-        return try JSONDecoder().decode(Response.self, from: data)
+        do {
+            try Self.validate(.init(data: data, response: response))
+            return try JSONDecoder().decode(Response.self, from: data)
+        } catch {
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let path = request.path.split(separator: "?").first.map(String.init) ?? request.path
+            CaptureLog.note("BlitzReels \(request.method) \(path) failed (\(status)): \(error)")
+            throw error
+        }
     }
 
     struct ResponseValidation { let data: Data; let response: URLResponse }
 
+    /// OAuth errors, in both the standard and the Supabase shape, that mean the saved sign-in no longer works.
+    static let expiredSignInCodes: Set<String> = [
+        "invalid_grant", "refresh_token_not_found", "refresh_token_already_used", "session_not_found",
+        "session_expired", "bad_jwt", "invalid_token",
+    ]
+    /// The app's OAuth client registration is gone, so it has to register again before signing in.
+    static let unknownClientCodes: Set<String> = ["invalid_client", "invalid_credentials"]
+
     static func validate(_ request: ResponseValidation) throws {
         guard let response = request.response as? HTTPURLResponse else { throw BlitzReelsHandoffError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else {
+            let object = (try? JSONSerialization.jsonObject(with: request.data)) as? [String: Any]
+            let oauthCode = object?["error"] as? String ?? object?["error_code"] as? String
+            if let oauthCode, Self.unknownClientCodes.contains(oauthCode) {
+                throw BlitzReelsHandoffError.unknownClient
+            }
             if response.statusCode == 401 { throw BlitzReelsHandoffError.signInAgain }
             if response.statusCode == 404 { throw BlitzReelsHandoffError.missingAsset }
-            let object = (try? JSONSerialization.jsonObject(with: request.data)) as? [String: Any]
             let error = object?["error"] as? [String: Any]
             let message = error?["message"] as? String ?? object?["error_description"] as? String
-            if object?["error"] as? String == "invalid_grant" {
+                ?? object?["msg"] as? String
+            if let oauthCode, Self.expiredSignInCodes.contains(oauthCode) {
                 throw BlitzReelsHandoffError.signInAgain
             }
             if response.statusCode == 402 {
@@ -279,9 +299,16 @@ final class BlitzReelsConnection {
         UserDefaults.standard.set(id, forKey: "BlitzReelsWorkspace:\(client.origin.absoluteString)")
     }
 
+    /// Signs in through the browser when there is no saved sign-in, or when the saved one has expired.
     func connect() async throws {
-        if !hasCredential { try await signIn() }
-        try await reload()
+        let usesSavedSignIn = hasCredential
+        if !usesSavedSignIn { try await signIn() }
+        do {
+            try await reload()
+        } catch BlitzReelsHandoffError.signInAgain where usesSavedSignIn {
+            try await signIn()
+            try await reload()
+        }
     }
 
     func hostingAuthorization() async throws -> String {
@@ -351,9 +378,8 @@ final class BlitzReelsConnection {
             path: ".well-known/oauth-authorization-server", method: "GET", key: nil, body: nil
         ))
         guard discovery.authorization_endpoint.scheme == "https" else { throw BlitzReelsHandoffError.authorization }
-        let scheme = Bundle.main.bundleIdentifier?.hasSuffix(".debug") == true ? "blitzrecorder-dev" : "blitzrecorder"
+        let scheme = Self.callbackScheme
         let redirect = URL(string: "\(scheme)://oauth/callback")!
-        let registrationKey = "BlitzReelsOAuthClient:\(client.origin.absoluteString):\(scheme)"
         let clientID: String
         if let saved = UserDefaults.standard.string(forKey: registrationKey) {
             clientID = saved
@@ -380,16 +406,30 @@ final class BlitzReelsConnection {
         ]
         let callback = try await browser.authorize(.init(url: url.url!, callbackScheme: scheme))
         let code = try proof.code(.init(url: callback, redirectURI: redirect))
-        let token: Token = try await client.send(.init(
-            path: "api/oauth/token", method: "POST", key: nil,
-            body: [
-                "grant_type": "authorization_code", "client_id": clientID,
-                "redirect_uri": redirect.absoluteString, "code": code, "code_verifier": proof.verifier
-            ]
-        ))
+        let token: Token
+        do {
+            token = try await client.send(.init(
+                path: "api/oauth/token", method: "POST", key: nil,
+                body: [
+                    "grant_type": "authorization_code", "client_id": clientID,
+                    "redirect_uri": redirect.absoluteString, "code": code, "code_verifier": proof.verifier
+                ]
+            ))
+        } catch BlitzReelsHandoffError.unknownClient {
+            UserDefaults.standard.removeObject(forKey: registrationKey)
+            throw BlitzReelsHandoffError.authorization
+        }
         guard let refresh = token.refresh_token, !refresh.isEmpty else { throw BlitzReelsHandoffError.authorization }
         try store.save(.init(clientID: clientID, accessToken: token.access_token, refreshToken: refresh,
                              expiresAt: Date().addingTimeInterval(token.expires_in)))
+    }
+
+    private static var callbackScheme: String {
+        Bundle.main.bundleIdentifier?.hasSuffix(".debug") == true ? "blitzrecorder-dev" : "blitzrecorder"
+    }
+
+    private var registrationKey: String {
+        "BlitzReelsOAuthClient:\(client.origin.absoluteString):\(Self.callbackScheme)"
     }
 
     private func accessToken(forceRefresh: Bool) async throws -> String {
@@ -410,6 +450,11 @@ final class BlitzReelsConnection {
         defer { refreshTask = nil }
         do { return try await task.value }
         catch BlitzReelsHandoffError.signInAgain {
+            store.clear()
+            setAccount(nil)
+            throw BlitzReelsHandoffError.signInAgain
+        } catch BlitzReelsHandoffError.unknownClient {
+            UserDefaults.standard.removeObject(forKey: registrationKey)
             store.clear()
             setAccount(nil)
             throw BlitzReelsHandoffError.signInAgain

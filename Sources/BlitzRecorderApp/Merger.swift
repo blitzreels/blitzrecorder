@@ -76,15 +76,6 @@ enum Merger {
             at: outputDirectory,
             withIntermediateDirectories: true
         )
-        let temporaryDirectory = outputDirectory.appendingPathComponent(
-            ".blitzrecorder-export-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try fileManager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: false)
-        defer { try? fileManager.removeItem(at: temporaryDirectory) }
-        let temporaryOutputURL = temporaryDirectory.appendingPathComponent(
-            "recording.\(take.outputVideoFormat.fileExtension)"
-        )
 
         let videoSources = try await availableVideoSources(.init(
             take: take, settings: settings, sceneEvents: sceneEvents, loadsAllCameraAngles: false
@@ -109,6 +100,16 @@ enum Merger {
         let composition = AVMutableComposition()
         let duration = exportPlan.duration
         let renderSize = exportPlan.renderSize
+        let temporaryDirectory = ExportStaging.directory(.init(
+            outputDirectory: outputDirectory,
+            estimatedBytes: settings.exportEncoding?.estimatedBytes(duration: duration.seconds, layoutCount: 1)
+                ?? Int64(duration.seconds * Double(settings.finalVideoBitrate) / 8)
+        ))
+        try fileManager.createDirectory(at: temporaryDirectory, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: temporaryDirectory) }
+        let temporaryOutputURL = temporaryDirectory.appendingPathComponent(
+            "recording.\(take.outputVideoFormat.fileExtension)"
+        )
 
         var compositedSources: [CompositedVideoSource] = []
         for source in videoSources {
@@ -336,5 +337,40 @@ enum Merger {
             CMTimeRange(start: compositionStart, duration: sourceDuration),
             toDuration: outputDuration
         )
+    }
+}
+
+/// Where an export is written before it lands in its folder. The finished file is rewritten once to put its index
+/// first, as TikTok and Instagram require. On an external exFAT drive that rewrite took 2–15 s for a two-minute
+/// 1080p export; on the internal disk it takes under a second and copying the result over about 0.4 s.
+enum ExportStaging {
+    struct Request {
+        let outputDirectory: URL
+        let estimatedBytes: Int64
+    }
+
+    /// Room left on the internal disk after the export and its rewritten copy.
+    private static let reservedBytes: Int64 = 2_000_000_000
+
+    static func directory(_ request: Request) -> URL {
+        let name = ".blitzrecorder-export-\(UUID().uuidString)"
+        let internalTemporary = FileManager.default.temporaryDirectory
+        guard let outputVolume = volumeIdentifier(of: request.outputDirectory),
+              let internalVolume = volumeIdentifier(of: internalTemporary),
+              !outputVolume.isEqual(internalVolume),
+              let available = availableBytes(at: internalTemporary),
+              available > request.estimatedBytes * 2 + reservedBytes else {
+            return request.outputDirectory.appendingPathComponent(name, isDirectory: true)
+        }
+        return internalTemporary.appendingPathComponent(name, isDirectory: true)
+    }
+
+    private static func volumeIdentifier(of url: URL) -> NSObject? {
+        (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+    }
+
+    private static func availableBytes(at url: URL) -> Int64? {
+        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage
     }
 }

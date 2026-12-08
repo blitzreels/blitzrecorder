@@ -20,6 +20,8 @@ struct EditorLayoutInspector: View {
     @Binding var preservesCanvasPreviewOnNextProjectRefresh: Bool
     @Binding var selection: EditorSelection?
     @Binding var editErrorMessage: String?
+    @State private var screenHeightDraft: Double?
+    @State private var popoutHeadroomDraft: Double?
 
     var body: some View {
         VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing + 8) {
@@ -189,6 +191,7 @@ struct EditorLayoutInspector: View {
                         }
                     }
                 }
+                arrangementControls(scene)
             }
         }
     }
@@ -252,6 +255,115 @@ struct EditorLayoutInspector: View {
                 }
             }
         }
+    }
+
+    /// The studio's Arrangement, Order, Screen and Pop out height, so a part reads and changes like its scene did.
+    @ViewBuilder
+    private func arrangementControls(_ scene: RecordingScene) -> some View {
+        if scene.renderedSources.isSuperset(of: [.screen, .camera]), scene.sceneLayout.secondCameraFrame == nil {
+            let canvas = captureLayout ?? .horizontal
+            let context = SceneArrangementLayout.Context(current: scene.sceneLayout, layout: canvas,
+                                                         visibleSources: scene.renderedSources)
+            let arrangement = SceneArrangementLayout.arrangement(context)
+            let isVertical = canvas == .vertical
+            SceneLayoutChoiceRow(configuration: .init(
+                title: "Arrangement",
+                options: [SceneCameraArrangement.split, .floating, .popOut],
+                selection: arrangement,
+                label: {
+                    switch $0 {
+                    case .split: isVertical ? "Stacked" : "Side by side"
+                    case .floating: "Floating"
+                    case .popOut: "Pop out"
+                    }
+                },
+                help: {
+                    switch $0 {
+                    case .split: "The screen and camera each get their own space"
+                    case .floating: "The camera floats over the screen"
+                    case .popOut: "Your head breaks out of the camera frame. Your room stays inside."
+                    }
+                },
+                sceneLayout: { SceneArrangementLayout.layout(.init(context: context, arrangement: $0)) },
+                layout: canvas,
+                preview: scenePresetPreview,
+                select: { applyArrangementLayout(SceneArrangementLayout.layout(.init(context: context, arrangement: $0))) }
+            ))
+            if let splitHeight = scene.sceneLayout.screenSplitHeight {
+                if arrangement == .split {
+                    SceneLayoutChoiceRow(configuration: .init(
+                        title: "Order",
+                        options: [false, true],
+                        selection: scene.sceneLayout.cameraOnTop,
+                        label: { $0 ? "Camera on top" : "Screen on top" },
+                        help: { $0 ? "The camera sits above the screen" : "The screen sits above the camera" },
+                        sceneLayout: {
+                            SceneArrangementLayout.stacked(.init(
+                                current: scene.sceneLayout, screenHeight: splitHeight, cameraOnTop: $0))
+                        },
+                        layout: canvas,
+                        preview: scenePresetPreview,
+                        select: {
+                            applyArrangementLayout(SceneArrangementLayout.stacked(.init(
+                                current: scene.sceneLayout, screenHeight: splitHeight, cameraOnTop: $0)))
+                        }
+                    ))
+                }
+                BlitzInspectorSlider(configuration: .init(
+                    title: "Screen",
+                    value: Binding(get: { screenHeightDraft ?? Double(splitHeight) }, set: { screenHeightDraft = $0 }),
+                    range: Double(SceneLayout.minimumScreenSplitHeight)...Double(SceneLayout.maximumScreenSplitHeight),
+                    step: 0.005,
+                    valueLabel: "\(Int(((screenHeightDraft ?? Double(splitHeight)) * 100).rounded()))%",
+                    onEditingChanged: { editing in
+                        guard !editing, let draft = screenHeightDraft else { return }
+                        screenHeightDraft = nil
+                        applyArrangementLayout(SceneArrangementLayout.stacked(.init(
+                            current: scene.sceneLayout, screenHeight: CGFloat(draft),
+                            cameraOnTop: scene.sceneLayout.cameraOnTop)))
+                    },
+                    onReset: {
+                        applyArrangementLayout(SceneArrangementLayout.stacked(.init(
+                            current: scene.sceneLayout, screenHeight: SceneLayout.defaultScreenSplitHeight,
+                            cameraOnTop: scene.sceneLayout.cameraOnTop)))
+                    }
+                ))
+                .help("How much of the height the screen takes")
+                if arrangement == .popOut {
+                    let headroom = popoutHeadroomDraft ?? Double(scene.sceneLayout.cameraPopoutHeadroom)
+                    BlitzInspectorSlider(configuration: .init(
+                        title: "Pop out height",
+                        value: Binding(get: { headroom }, set: { popoutHeadroomDraft = $0 }),
+                        range: Double(CameraPopoutStyle.headroomRange.lowerBound)...Double(
+                            CameraPopoutStyle.headroomRange.upperBound),
+                        step: 0.01,
+                        valueLabel: "\(Int((headroom * 100).rounded()))%",
+                        onEditingChanged: { editing in
+                            guard !editing, let draft = popoutHeadroomDraft else { return }
+                            popoutHeadroomDraft = nil
+                            applyArrangementLayout(SceneArrangementLayout.withPopoutHeadroom(.init(
+                                current: scene.sceneLayout, headroom: CGFloat(draft))))
+                        },
+                        onReset: {
+                            applyArrangementLayout(SceneArrangementLayout.withPopoutHeadroom(.init(
+                                current: scene.sceneLayout, headroom: CameraPopoutStyle.defaultHeadroom)))
+                        }
+                    ))
+                    .help("How much of you breaks out above the camera box. "
+                        + "Your picture keeps its size; the screen comes down over the box.")
+                }
+            }
+        }
+    }
+
+    private func applyArrangementLayout(_ layout: SceneLayout) {
+        guard let scene = currentEventScene, scene.sceneLayout != layout else { return }
+        playback.pauseForEditing()
+        guard vm.applyProjectSceneEdit(eventIndex: currentEventIndex, { $0.sceneLayout = layout }) else {
+            editErrorMessage = vm.detailMessage
+            return
+        }
+        selection = .segment(currentEventIndex)
     }
 
     private func editorLayout(for preset: ScenePreset) -> SceneLayout {

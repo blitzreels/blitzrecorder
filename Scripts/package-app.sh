@@ -17,7 +17,7 @@ SIGN_IDENTITY="${SIGN_IDENTITY:-$(
     | awk -F '"' '/Developer ID Application/ { print $2; found=1; exit } /Apple Distribution/ && !dist { dist=$2 } /3rd Party Mac Developer Application/ && !third { third=$2 } /Apple Development/ && !dev { dev=$2 } END { if (!found && dist) print dist; else if (!found && third) print third; else if (!found && dev) print dev }'
 )}"
 
-SWIFT_BUILD_ARGS=(-c "$CONFIG" --product "$PRODUCT_NAME")
+SWIFT_BUILD_ARGS=(-c "$CONFIG")
 if [[ "$CONFIG" == "release" && "${APP_INTEGRITY_CHECKS:-1}" == "1" && -n "$SIGN_IDENTITY" ]]; then
   SWIFT_BUILD_ARGS+=(-Xswiftc -D -Xswiftc RELEASE_APP_INTEGRITY_CHECKS)
 fi
@@ -35,18 +35,29 @@ fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 
+ARCH_BUILD_DIRECTORY="$(mktemp -d /tmp/blitzrecorder-arch-builds.XXXXXX)"
+
+# Builds one product for one architecture and copies it out, because newer SwiftPM
+# writes every architecture to the same products folder (ask it with --show-bin-path).
+build_arch_binary() {
+  local product="$1" arch="$2" triple="${2}-apple-macosx${MACOS_TRIPLE_VERSION}"
+  shift 2
+  echo "Building $product for $arch..." >&2
+  swift build "$@" --product "$product" --triple "$triple" >&2
+  local binary
+  binary="$(swift build "$@" --product "$product" --triple "$triple" --show-bin-path)/$product"
+  if [[ ! -f "$binary" ]]; then
+    echo "error: expected $arch binary at $binary" >&2
+    exit 1
+  fi
+  cp "$binary" "$ARCH_BUILD_DIRECTORY/$product-$arch"
+  echo "$ARCH_BUILD_DIRECTORY/$product-$arch"
+}
+
 if [[ -n "$APP_ARCHS" && "$APP_ARCHS" != "native" ]]; then
   ARCH_BINARIES=()
   for ARCH in $APP_ARCHS; do
-    TRIPLE="${ARCH}-apple-macosx${MACOS_TRIPLE_VERSION}"
-    echo "Building $PRODUCT_NAME for $ARCH..." >&2
-    swift build "${SWIFT_BUILD_ARGS[@]}" --triple "$TRIPLE" >&2
-    ARCH_BINARY="$ROOT/.build/${ARCH}-apple-macosx/$CONFIG/$PRODUCT_NAME"
-    if [[ ! -f "$ARCH_BINARY" ]]; then
-      echo "error: expected $ARCH binary at $ARCH_BINARY" >&2
-      exit 1
-    fi
-    ARCH_BINARIES+=("$ARCH_BINARY")
+    ARCH_BINARIES+=("$(build_arch_binary "$PRODUCT_NAME" "$ARCH" "${SWIFT_BUILD_ARGS[@]}")")
   done
 
   if [[ "${#ARCH_BINARIES[@]}" -eq 1 ]]; then
@@ -56,7 +67,7 @@ if [[ -n "$APP_ARCHS" && "$APP_ARCHS" != "native" ]]; then
   fi
 else
   echo "Building $PRODUCT_NAME for native host architecture..." >&2
-  swift build "${SWIFT_BUILD_ARGS[@]}" >&2
+  swift build "${SWIFT_BUILD_ARGS[@]}" --product "$PRODUCT_NAME" >&2
   BINARY="$ROOT/.build/$CONFIG/$PRODUCT_NAME"
   if [[ ! -f "$BINARY" ]]; then
     echo "error: expected native binary at $BINARY" >&2
@@ -199,6 +210,97 @@ else
   ENTITLEMENTS="$ROOT/BlitzRecorder.entitlements"
 fi
 
+# --- BlitzRecorder Camera ------------------------------------------------------
+# The virtual camera is a Core Media IO system extension. Installing it needs the
+# app to carry com.apple.developer.system-extension.install, which only a
+# provisioning profile can grant, so the camera ships only when the profile for
+# this bundle id is in .local/signing (or CAMERA_EXTENSION_PROFILE points to it).
+# Bump CAMERA_EXTENSION_VERSION only when the extension's own code changes: macOS
+# replaces an installed extension only when its version changes, a new version
+# must be notarized first, and the camera stays off until the Mac restarts
+# (the old version is "waiting to uninstall on reboot"). App-only changes keep the
+# version and need neither.
+CAMERA_EXTENSION_VERSION="${CAMERA_EXTENSION_VERSION:-2}"
+if [[ "$PRODUCT_BUNDLE_IDENTIFIER" == *.debug ]]; then
+  CAMERA_EXTENSION_PROFILE="${CAMERA_EXTENSION_PROFILE:-$ROOT/.local/signing/BlitzRecorderDev.provisionprofile}"
+  CAMERA_DEVICE_ID="B45DEF61-64D7-466B-8303-B1EED7A6E327"
+  CAMERA_SOURCE_STREAM_ID="9E4ADCC2-479A-457B-A0A4-8363C0A276CF"
+  CAMERA_SINK_STREAM_ID="552E84C6-6AD6-4D0C-B527-125148DA13DF"
+else
+  CAMERA_EXTENSION_PROFILE="${CAMERA_EXTENSION_PROFILE:-$ROOT/.local/signing/BlitzRecorder.provisionprofile}"
+  CAMERA_DEVICE_ID="454B71A5-945E-4754-936C-EF1D97D88323"
+  CAMERA_SOURCE_STREAM_ID="2BB6F65F-F240-403C-AD52-56259F9186F5"
+  CAMERA_SINK_STREAM_ID="859E5E71-F197-445D-A058-F9CF7585BDEC"
+fi
+CAMERA_EXTENSION=""
+if [[ -n "$SIGN_IDENTITY" && -f "$CAMERA_EXTENSION_PROFILE" ]]; then
+  CAMERA_EXTENSION_ID="$PRODUCT_BUNDLE_IDENTIFIER.CameraExtension"
+  CAMERA_EXTENSION="$APP/Contents/Library/SystemExtensions/$CAMERA_EXTENSION_ID.systemextension"
+  TEAM_ID="$(security cms -D -i "$CAMERA_EXTENSION_PROFILE" | plutil -extract TeamIdentifier.0 raw -)"
+  echo "Building BlitzRecorder Camera ($CAMERA_EXTENSION_ID)..." >&2
+  mkdir -p "$CAMERA_EXTENSION/Contents/MacOS"
+  if [[ -n "$APP_ARCHS" && "$APP_ARCHS" != "native" ]]; then
+    EXTENSION_BINARIES=()
+    for ARCH in $APP_ARCHS; do
+      EXTENSION_BINARIES+=("$(build_arch_binary BlitzRecorderCameraExtension "$ARCH" -c "$CONFIG")")
+    done
+    lipo -create "${EXTENSION_BINARIES[@]}" -output "$CAMERA_EXTENSION/Contents/MacOS/$CAMERA_EXTENSION_ID"
+  else
+    swift build -c "$CONFIG" --product BlitzRecorderCameraExtension >&2
+    cp "$ROOT/.build/$CONFIG/BlitzRecorderCameraExtension" "$CAMERA_EXTENSION/Contents/MacOS/$CAMERA_EXTENSION_ID"
+  fi
+  cat >"$CAMERA_EXTENSION/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>BlitzRecorder Camera</string>
+  <key>CFBundleExecutable</key><string>$CAMERA_EXTENSION_ID</string>
+  <key>CFBundleIdentifier</key><string>$CAMERA_EXTENSION_ID</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>$CAMERA_EXTENSION_ID</string>
+  <key>CFBundlePackageType</key><string>SYSX</string>
+  <key>CFBundleShortVersionString</key><string>$MARKETING_VERSION</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+  <key>CFBundleVersion</key><string>$CAMERA_EXTENSION_VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>CMIOExtension</key>
+  <dict>
+    <key>CMIOExtensionMachServiceName</key><string>$TEAM_ID.$CAMERA_EXTENSION_ID</string>
+  </dict>
+  <key>NSSystemExtensionUsageDescription</key>
+  <string>BlitzRecorder Camera shows your BlitzRecorder scene in LIVE Studio, OBS, Zoom and other camera apps.</string>
+  <key>BlitzRecorderCameraName</key><string>BlitzRecorder Camera</string>
+  <key>BlitzRecorderCameraDeviceID</key><string>$CAMERA_DEVICE_ID</string>
+  <key>BlitzRecorderCameraSourceStreamID</key><string>$CAMERA_SOURCE_STREAM_ID</string>
+  <key>BlitzRecorderCameraSinkStreamID</key><string>$CAMERA_SINK_STREAM_ID</string>
+</dict>
+</plist>
+PLIST
+  CAMERA_ENTITLEMENTS="$(mktemp /tmp/blitzrecorder-camera-entitlements.XXXXXX)"
+  cat >"$CAMERA_ENTITLEMENTS" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.application-groups</key>
+  <array><string>$TEAM_ID.$PRODUCT_BUNDLE_IDENTIFIER</string></array>
+</dict>
+</plist>
+PLIST
+  cp "$CAMERA_EXTENSION_PROFILE" "$APP/Contents/embedded.provisionprofile"
+  APP_ENTITLEMENTS="$(mktemp /tmp/blitzrecorder-app-entitlements.XXXXXX)"
+  cp "$ENTITLEMENTS" "$APP_ENTITLEMENTS"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.developer.system-extension.install bool true" "$APP_ENTITLEMENTS"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM_ID.$PRODUCT_BUNDLE_IDENTIFIER" "$APP_ENTITLEMENTS"
+  /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM_ID" "$APP_ENTITLEMENTS"
+  ENTITLEMENTS="$APP_ENTITLEMENTS"
+elif [[ -n "$SIGN_IDENTITY" ]]; then
+  echo "note: no provisioning profile at $CAMERA_EXTENSION_PROFILE; building without BlitzRecorder Camera." >&2
+fi
+
 if [[ -n "$SIGN_IDENTITY" ]]; then
   CODESIGN_ARGS=(
     --force
@@ -211,6 +313,19 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
     CODESIGN_ARGS+=(--timestamp)
   fi
   codesign "${CODESIGN_ARGS[@]}" "$APP" >/dev/null
+  if [[ -n "$CAMERA_EXTENSION" ]]; then
+    # --deep gave the extension the app's entitlements: sign it with its own, then
+    # seal the app again around it without touching the other nested code.
+    EXTENSION_SIGN_ARGS=(--force --options runtime --entitlements "$CAMERA_ENTITLEMENTS" --sign "$SIGN_IDENTITY")
+    APP_SEAL_ARGS=(--force --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY")
+    if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+      EXTENSION_SIGN_ARGS+=(--timestamp)
+      APP_SEAL_ARGS+=(--timestamp)
+    fi
+    codesign "${EXTENSION_SIGN_ARGS[@]}" "$CAMERA_EXTENSION" >/dev/null
+    codesign "${APP_SEAL_ARGS[@]}" "$APP" >/dev/null
+    rm -f "$CAMERA_ENTITLEMENTS" "$APP_ENTITLEMENTS"
+  fi
 else
   if [[ "$CONFIG" == "release" && "${ALLOW_AD_HOC_RELEASE_SIGNING:-0}" != "1" ]]; then
     echo "Release packaging requires a valid Apple code-signing identity. Set ALLOW_AD_HOC_RELEASE_SIGNING=1 only for local throwaway builds." >&2

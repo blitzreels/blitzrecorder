@@ -15,6 +15,11 @@ extension RecorderViewModel {
         syncSettings()
     }
 
+    func setPauseMessage(_ message: String) {
+        coordinator.setPauseMessage(message)
+        syncSettings()
+    }
+
     func setCanvasPadding(_ padding: CGFloat) {
         coordinator.setCanvasPadding(padding)
         syncSettings()

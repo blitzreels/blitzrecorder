@@ -95,6 +95,7 @@ extension RecorderCaptureRuntime {
 
         Task { [weak self, binding] in
             guard let self else { return }
+            if await self.switchToReplacementWindow(.init(binding: binding, zoom: zoom, revision: revision)) { return }
             do {
                 guard let arrangement = try await self.screenSourceWindowArrangement(
                     for: binding,
@@ -167,6 +168,7 @@ extension RecorderCaptureRuntime {
         let revision = beginScreenWindowFit()
         Task { [weak self, binding] in
             guard let self else { return }
+            if await self.switchToReplacementWindow(.init(binding: binding, zoom: zoom, revision: revision)) { return }
             do {
                 guard let arrangement = try await ScreenWindowFitRetry.run({
                     try await self.screenSourceWindowArrangement(
@@ -203,6 +205,18 @@ extension RecorderCaptureRuntime {
         case .skip:
             return
         }
+    }
+
+    /// The picked window was closed: the screen moves to the same app's main window, which then fits.
+    func switchToReplacementWindow(_ request: ReplacementWindowRequest) async -> Bool {
+        guard state == .idle,
+              let replacement = await ScreenCaptureGeometry.replacementWindowBinding(for: request.binding),
+              isCurrentScreenSourceWindowFit(request.revision, binding: request.binding) else { return false }
+        layoutLog.notice("window fit: picked window closed, switching to \(replacement.id, privacy: .public)")
+        resetWindowFitLoopGuard()
+        setScreenSource(replacement, autoFitWindowZoom: request.zoom)
+        publishWindowFitMessage("The window you picked was closed, so the screen now shows \(replacement.displayName).")
+        return true
     }
 
     func screenSourceWindowArrangement(
@@ -391,6 +405,12 @@ extension RecorderCaptureRuntime {
             return false
         }
     }
+}
+
+struct ReplacementWindowRequest {
+    let binding: ScreenSourceBinding
+    let zoom: CGFloat
+    let revision: Int
 }
 
 struct WindowFitAdmission {

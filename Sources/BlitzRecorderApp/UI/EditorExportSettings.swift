@@ -200,15 +200,18 @@ struct EditorExportSizeSlider: View {
                     .frame(width: 88, alignment: .leading)
                 if configuration.isAvailable {
                     HStack(spacing: 10) {
-                        Slider(value: position, in: 0...1, onEditingChanged: { editing in
-                            guard !editing, let pendingBytes else { return }
-                            configuration.select(pendingBytes)
-                            self.pendingBytes = nil
-                        })
-                        .controlSize(.small)
-                        .tint(BlitzUI.accent)
-                        .accessibilityLabel("File size")
-                        .accessibilityValue(Self.text(shownBytes))
+                        BlitzSlider(configuration: .init(
+                            title: "File size",
+                            value: position,
+                            range: 0...1,
+                            step: 0,
+                            valueLabel: Self.text(shownBytes),
+                            onEditingChanged: { editing in
+                                guard !editing, let pendingBytes else { return }
+                                configuration.select(pendingBytes)
+                                self.pendingBytes = nil
+                            }
+                        ))
                         Text(Self.text(shownBytes))
                             .font(BlitzType.label.monospacedDigit())
                             .foregroundStyle(BlitzUI.primaryText)
@@ -286,7 +289,7 @@ struct EditorExportQualityPicker: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 46)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
                 .accessibilityLabel("\(quality.displayName), about \(configuration.size(quality))")
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
                 .help(quality.plainDescription)
@@ -330,16 +333,17 @@ struct EditorExportSpeedControl: View {
                 .foregroundStyle(BlitzUI.secondaryText)
                 .frame(width: 88, alignment: .leading)
             HStack(spacing: 10) {
-                Slider(value: value,
-                       in: ExportPlaybackRate.normal.value...Double(TimelineTimeMap.maximumPlaybackRateTenths) / 10,
-                       step: 0.1, onEditingChanged: { editing in
-                    if editing { pendingValue = selection.value }
-                    else { commit() }
-                })
-                .controlSize(.small)
-                .tint(BlitzUI.accent)
-                .accessibilityLabel("Export speed")
-                .accessibilityValue(ExportPlaybackRate(clamping: value.wrappedValue).displayName)
+                BlitzSlider(configuration: .init(
+                    title: "Export speed",
+                    value: value,
+                    range: ExportPlaybackRate.normal.value...Double(TimelineTimeMap.maximumPlaybackRateTenths) / 10,
+                    step: 0.1,
+                    valueLabel: ExportPlaybackRate(clamping: value.wrappedValue).displayName,
+                    onEditingChanged: { editing in
+                        if editing { pendingValue = selection.value }
+                        else { commit() }
+                    }
+                ))
                 Text(ExportPlaybackRate(clamping: value.wrappedValue).displayName)
                     .font(BlitzType.label.monospacedDigit())
                     .foregroundStyle(BlitzUI.primaryText)

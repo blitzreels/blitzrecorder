@@ -1,9 +1,10 @@
-DAEDAL free packs — License: CC0 1.0 Universal (Public Domain Dedication)
+luttie-*.cube: Webcam & Streaming LUTs by Luttie, made for BlitzReels.
+https://luttie.app/luts/webcam-luts
+Free to use and to share with BlitzReels users. Credit "LUTs by Luttie" with a link
+to https://luttie.app/luts/webcam-luts. Keep them free. Do not resell or repackage them.
+Questions: dom@luttie.app
 
-To the extent possible under law, the authors have waived all copyright and related
-rights to the files in this pack. You can use them in personal and commercial projects
-(client work, YouTube, ads, films), modify them, and redistribute them, without asking
-permission and without attribution. Credit is appreciated but never required.
+moody.cube, nordic.cube, mono.cube: DAEDAL free packs, CC0 1.0 Universal (Public Domain Dedication).
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
 
-Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
-All files were generated procedurally by DAEDAL; no third-party footage or presets were used.
+sample-face.jpg: a frame from Luttie's preview, photo by Vitaly Gariev on Pexels (Pexels license, free to use).

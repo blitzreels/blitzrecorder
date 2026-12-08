@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import CoreMedia
 import Foundation
 
@@ -24,6 +25,7 @@ extension LiveCompositedRecorder {
     private func render(to outputBuffer: CVPixelBuffer, settings: RecordingSettings) -> Bool {
         lock.lock()
         let screenBuffer = latestScreenBuffer
+        let screenContentRect = latestScreenContentRect
         let cameraBuffer = latestCameraBuffer
         let scene = currentRecordingScene(at: Date())
         lock.unlock()
@@ -31,14 +33,21 @@ extension LiveCompositedRecorder {
         guard let scene else {
             return false
         }
-        return renderer.render(
-            screenBuffer: screenBuffer,
-            cameraBuffer: cameraBuffer,
+        let screenFrame = screenBuffer.map { buffer -> LiveCompositorImageFrame in
+            let image = CIImage(cvPixelBuffer: buffer)
+            guard let screenContentRect else { return LiveCompositorImageFrame(image: image) }
+            return LiveCompositorImageFrame(image: ScreenContentRegion.cropped(.init(
+                image: image, normalizedRect: screenContentRect
+            )))
+        }
+        return renderer.render(LiveCompositorImageRenderRequest(
+            screenFrame: screenFrame,
+            cameraFrame: cameraBuffer.map(LiveCompositorImageFrame.init),
             scene: scene,
             settings: settings,
             backgroundPhase: backgroundAnimationPhase(for: scene),
-            to: outputBuffer
-        )
+            outputBuffer: outputBuffer
+        ))
     }
 
     /// Loop phase (0...1) for the animated background, anchored to the first
@@ -79,6 +88,7 @@ extension LiveCompositedRecorder {
         recordingScene = nil
         recordingSceneTransition = nil
         latestScreenBuffer = nil
+        latestScreenContentRect = nil
         latestCameraBuffer = nil
         hasProducedMicrophoneStartupSample = false
         backgroundAnimationStartUptime = nil

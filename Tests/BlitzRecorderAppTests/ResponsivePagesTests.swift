@@ -15,7 +15,7 @@ final class ResponsivePagesTests: XCTestCase {
         defer { vm.prepareForWindowClose() }
         let server = BlitzRecorderMCPServer(coordinator: coordinator)
         let pages: [(String, AnyView, [String])] = [
-            ("recording", AnyView(RecordingSettingsPage(vm: vm)), ["Recording", "Change Folder", "Audio quality"]),
+            ("recording", AnyView(RecordingSettingsPage(vm: vm)), ["Recording", "Change Folder", "Recording controls", "Audio quality"]),
             ("speakers", AnyView(SpeakersSettingsPage(projects: [], openRecording: { _ in })), ["Speakers", "Detect voices"]),
             ("iphone", AnyView(RemoteCameraPage(vm: vm)), ["Phone Camera", "Get iPhone app", "Search again"]),
             ("permissions", AnyView(PermissionsPage(vm: vm)), ["Permissions", "Recheck"]),

@@ -351,13 +351,15 @@ struct RemoteCameraControlsPane: View {
         let sliderValue = min(sliderRange.upperBound, max(sliderRange.lowerBound, pendingCinematicAperture ?? value))
         return VStack(alignment: .leading, spacing: 5) {
             sliderHeader(.init(title: "Depth of field", value: String(format: "f/%.1f", sliderValue)))
-            Slider(
+            BlitzSlider(configuration: .init(
+                title: "Depth of field",
                 value: Binding(
                     get: { sliderValue },
                     set: { pendingCinematicAperture = $0 }
                 ),
-                in: sliderRange,
+                range: sliderRange,
                 step: step,
+                valueLabel: String(format: "f/%.1f", sliderValue),
                 onEditingChanged: { isEditing in
                     guard !isEditing else { return }
                     let committedValue = min(
@@ -367,8 +369,7 @@ struct RemoteCameraControlsPane: View {
                     pendingCinematicAperture = nil
                     vm.setRemoteCameraCinematicAperture(committedValue)
                 }
-            )
-            .controlSize(.small)
+            ))
             .disabled(!allowsFormatChanges || !isEnabled)
             helperText("Lower f-number means stronger blur. Applies when you release the slider.")
         }

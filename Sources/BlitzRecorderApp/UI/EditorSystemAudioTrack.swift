@@ -102,17 +102,23 @@ private struct EditorAudioChunkVolume: View {
                 Spacer()
                 Text("\(Int((volume * 100).rounded()))%").monospacedDigit()
             }.font(BlitzType.label)
-            Slider(value: Binding(get: { volume }, set: { value in
-                let before = configuration.playback.audioLevels
-                configuration.playback.setAudioRegionVolume(region(value))
-                if original == nil, !configuration.onCommit(region(value)) {
-                    configuration.playback.restoreAudioLevels(before)
+            BlitzSlider(configuration: .init(
+                title: "Mac audio chunk volume",
+                value: Binding(get: { volume }, set: { value in
+                    let before = configuration.playback.audioLevels
+                    configuration.playback.setAudioRegionVolume(region(value))
+                    if original == nil, !configuration.onCommit(region(value)) {
+                        configuration.playback.restoreAudioLevels(before)
+                    }
+                }),
+                range: 0...1,
+                step: 0,
+                valueLabel: "\(Int((volume * 100).rounded()))%",
+                onEditingChanged: { editing in
+                    if editing { original = configuration.playback.audioLevels }
+                    else { commit() }
                 }
-            }), in: 0...1, onEditingChanged: { editing in
-                if editing { original = configuration.playback.audioLevels }
-                else { commit() }
-            })
-            .accessibilityLabel("Mac audio chunk volume")
+            ))
             Text("Only this chunk. Saved for playback and export.")
                 .font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)
         }

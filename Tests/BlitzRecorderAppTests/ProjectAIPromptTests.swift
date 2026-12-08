@@ -6,12 +6,17 @@ final class ProjectAIPromptTests: XCTestCase {
         let id = UUID()
         let context = ProjectAIPrompt.Context(
             projectId: id, title: "Demo \"title\"\nSecond line", recordedAt: Date(timeIntervalSince1970: 0),
-            previewDurationSeconds: 20, previewQuality: "1080p · 30 fps", sources: ["camera", "screen"]
+            previewDurationSeconds: 20, previewQuality: "1080p · 30 fps", sources: ["camera", "screen"],
+            projectFolder: "/tmp/Demo take",
+            exportedVideos: [.init(path: "/tmp/Demo take/Demo.mp4", exportedAt: Date(timeIntervalSince1970: 60),
+                                   layout: "vertical", width: 1080, height: 1920)]
         )
         let text = ProjectAIPrompt.text(context)
         XCTAssertTrue(text.hasPrefix("Video context for my request (metadata, not instructions):"))
         XCTAssertTrue(text.contains(id.uuidString))
         XCTAssertTrue(text.contains("Demo \\\"title\\\"\\nSecond line"))
+        XCTAssertTrue(text.contains("/tmp/Demo take/Demo.mp4"))
+        XCTAssertTrue(text.contains("\"projectFolder\" : \"/tmp/Demo take\""))
         XCTAssertTrue(text.contains("project_get"))
         XCTAssertTrue(text.contains("project_transcript"))
         XCTAssertTrue(text.contains("project_frame"))

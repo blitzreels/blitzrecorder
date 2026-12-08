@@ -81,18 +81,18 @@ struct EditorBackgroundMusicControl: View {
                     Image(systemName: "speaker.wave.1")
                         .font(BlitzType.glyph(10))
                         .foregroundStyle(BlitzUI.secondaryText)
-                    Slider(
+                    BlitzSlider(configuration: .init(
+                        title: "Music volume",
                         value: volumeBinding,
-                        in: 0...1,
+                        range: 0...1,
                         step: 0.01,
+                        valueLabel: volumeLabel,
                         onEditingChanged: { isEditing in
                             if !isEditing {
                                 persist("Change Music Volume")
                             }
                         }
-                    )
-                    .controlSize(.small)
-                    .tint(BlitzUI.accent)
+                    ))
                     Text(volumeLabel)
                         .font(BlitzType.captionEmphasis.monospacedDigit())
                         .monospacedDigit()

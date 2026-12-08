@@ -174,7 +174,7 @@ extension Merger {
     ) async throws -> [ReadablePlaybackAudioSource] {
         let settings = request.settings
         var versions: [(source: ExpectedAudioSource, version: EditorMicrophoneVersion?)] = []
-        for originalSource in playbackAudioSources(for: request.take, settings: settings) {
+        for originalSource in expectedAudioSources(for: request.take, settings: settings) {
             guard originalSource.source == .microphone, settings.voiceCleanup.isEnabled else {
                 versions.append((originalSource, nil))
                 continue
@@ -212,39 +212,6 @@ extension Merger {
                 duration: playableDuration,
                 version: version
             ))
-        }
-        return sources
-    }
-
-    private static func playbackAudioSources(for take: RecordingTake, settings: RecordingSettings) -> [ExpectedAudioSource] {
-        var sources = expectedAudioSources(for: take, settings: settings)
-        var includedSources = Set(sources.map(\.source))
-        for sidecar in sidecarAudioSources(.init(take: take, settings: settings)) where !includedSources.contains(sidecar.source) {
-            if FileManager.default.fileExists(atPath: sidecar.url.path) {
-                sources.append(sidecar)
-                includedSources.insert(sidecar.source)
-            }
-        }
-        let embeddedVideoAudio = [
-            ExpectedAudioSource(
-                source: .screen,
-                url: take.screenURL,
-                volume: 1,
-                sourceStart: take.timelineTrimOffset
-            ),
-            ExpectedAudioSource(
-                source: .camera,
-                url: take.cameraURL,
-                volume: 1,
-                sourceStart: take.timelineTrimOffset
-            )
-        ]
-        // A multicam project plays one angle's sound, already in `audioURL`; the other angles stay silent.
-        let embeddedSources = take.cameraAngles.isEmpty ? embeddedVideoAudio : embeddedVideoAudio.filter { $0.source != .camera }
-        for embedded in embeddedSources where settings.enabledSources.contains(embedded.source) {
-            if FileManager.default.fileExists(atPath: embedded.url.path) {
-                sources.append(embedded)
-            }
         }
         return sources
     }

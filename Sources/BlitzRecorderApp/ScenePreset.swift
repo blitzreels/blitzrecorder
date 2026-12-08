@@ -17,11 +17,16 @@ enum ScenePreset: String, CaseIterable {
     case twoCameras = "Two Cameras"
     /// The screen with Camera 1 and Camera 2 next to it; offered once a second camera is added.
     case twoCamerasScreen = "Two Cameras + Screen"
+    /// A message on the scene's background, no screen or camera: a pause during a recording or a LIVE.
+    case pause = "Be right back"
 
     /// Presets that need a camera angle, and the scene names that need no "Camera N" numbering.
     static let twoCameraPresets: [ScenePreset] = [.twoCameras, .twoCamerasScreen]
 
     var needsSecondCamera: Bool { Self.twoCameraPresets.contains(self) }
+
+    /// Presets older builds cannot decode, saved under a key they skip.
+    var needsNewerBuild: Bool { needsSecondCamera || self == .pause }
 
     static var allCases: [ScenePreset] {
         [
@@ -65,6 +70,8 @@ enum ScenePreset: String, CaseIterable {
             return "Two cameras"
         case .twoCamerasScreen:
             return "Screen + two cameras"
+        case .pause:
+            return "Pause screen"
         }
     }
 }
@@ -91,7 +98,7 @@ extension ScenePreset {
             return [.vertical, .horizontal, .square]
         case .screenFocus:
             return [.vertical, .horizontal, .square]
-        case .screenFullscreen, .webcamFullscreen, .twoCameras, .twoCamerasScreen:
+        case .screenFullscreen, .webcamFullscreen, .twoCameras, .twoCamerasScreen, .pause:
             return [.vertical, .horizontal, .square]
         case .webcamLeft, .cameraRight, .equalSplit:
             return [.horizontal, .square]
@@ -112,6 +119,7 @@ extension ScenePreset {
         switch self {
         case .screenFullscreen: [.screen]
         case .webcamFullscreen, .twoCameras: [.camera]
+        case .pause: []
         default: [.screen, .camera]
         }
     }

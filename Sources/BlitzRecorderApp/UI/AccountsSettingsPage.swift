@@ -247,7 +247,7 @@ struct AccountsSettingsPage: View {
             .frame(minHeight: 44)
             .contentShape(.rect)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: request.isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: request.isSelected, variant: .tile))
         .disabled(reels.isWorking)
         .accessibilityAddTraits(request.isSelected ? [.isSelected] : [])
         .accessibilityLabel("\(workspace.name) workspace")

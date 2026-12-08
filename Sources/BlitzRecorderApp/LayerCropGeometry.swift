@@ -132,10 +132,10 @@ struct LayerCropGeometry {
                 x: SourceCropGeometry.clampedCropAmount(1 - scale),
                 y: SourceCropGeometry.clampedCropAmount(1 - scale)
             ),
-            position: CGPoint(
+            position: renderGeometry.origin.cropPosition(CGPoint(
                 x: SourceCropGeometry.clampedCropPosition((crop.midX - sourceFrame.midX) / max(0.0001, (sourceFrame.width - crop.width) / 2)),
                 y: SourceCropGeometry.clampedCropPosition((crop.midY - sourceFrame.midY) / max(0.0001, (sourceFrame.height - crop.height) / 2))
-            )
+            ))
         )
     }
 

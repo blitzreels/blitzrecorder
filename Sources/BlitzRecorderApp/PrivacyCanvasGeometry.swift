@@ -41,9 +41,7 @@ enum PrivacyCanvasGeometry {
         }
         return geometry.activeLayerOrder.compactMap { kind in
             guard !request.hiddenKinds.contains(kind), let aspect = request.aspectRatios[kind], aspect > 0 else { return nil }
-            let original = geometry.sourceFrame(for: kind, sourceAspectRatio: aspect,
-                sourceCropAmount: kind == .camera ? request.scene.cameraCropAmount : request.scene.screenCropAmount,
-                sourceCropPosition: kind == .camera ? request.scene.cameraCropPosition : request.scene.screenCropPosition)
+            let original = geometry.sourceFrame(for: kind, sourceAspectRatio: aspect)
             let frame = scaled(original)
             let visible = frame.intersection(scaled(geometry.targetRect(for: kind))).intersection(canvas)
             guard frame.width > 0, frame.height > 0, !visible.isNull, !visible.isEmpty else { return nil }

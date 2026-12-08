@@ -11,7 +11,29 @@ extension RecorderCaptureRuntime {
         let screenFilter = settings.usesPickedScreenContent
             ? screenSourceSelection.pickedContentFilter
             : nil
-        return RecordingScene.live(settings: settings, pickedFilter: screenFilter)
+        return withRecordedScreenContent(RecordingScene.live(settings: settings, pickedFilter: screenFilter))
+    }
+
+    var writesScreenFrames: Bool {
+        state == .starting || state == .recording || state == .paused
+    }
+
+    func withRecordedScreenContent(_ scene: RecordingScene) -> RecordingScene {
+        var scene = scene
+        guard writesScreenFrames, let picture = recordedScreenPicture else { return scene }
+        scene.screenSourceGeometry.recordedContentRect = picture.normalizedRect
+        scene.screenSourceGeometry.sourceAspectRatio = picture.aspectRatio
+        return scene
+    }
+
+    /// The window changed shape during the take: later scenes show only the part of the frame it fills.
+    func noteRecordedScreenPicture(_ picture: ScreenContentRegion.RecordedPicture) {
+        guard writesScreenFrames,
+              !ScreenContentRegion.isSameRect(recordedScreenPicture?.normalizedRect, picture.normalizedRect)
+                || recordedScreenPicture == nil else { return }
+        recordedScreenPicture = picture
+        layoutLog.notice("recorded screen picture \(picture.normalizedRect.map { "\($0)" } ?? "fills frame", privacy: .public)")
+        _ = updateRecordingSceneTimeline(transition: .cut)
     }
 
     func updateRecordingSceneIfNeeded(transition: RecordingSceneTransition = .cut) {
@@ -99,10 +121,10 @@ extension RecorderCaptureRuntime {
                     settings: captureSettings,
                     pickedScreenFilter: pickedScreenFilter
                 )
-                let resolvedScene = RecordingScene.live(
+                let resolvedScene = self.withRecordedScreenContent(RecordingScene.live(
                     settings: effectiveSettings,
                     pickedFilter: pickedScreenFilter
-                )
+                ))
                 self.takeRecording.appendPendingSceneEvent(
                     effectiveEvent.resolving(scene: resolvedScene),
                     state: self.state

@@ -33,7 +33,6 @@ extension RecorderStudioConfiguration {
         applySceneSnapshot(scene.snapshot)
         restoreScreenSourceSelection(screenSelection)
         settings.screenSourceAspectRatio = screenAspectRatio
-        carryCameraFraming(from: previousSettings)
         persist(saveSceneSnapshot: false)
         updateRecordingScene?(previousSettings.cameraFeeds == settings.cameraFeeds ? .sceneSwitch : .cut)
         onScreenCaptureConfigurationChanged?()

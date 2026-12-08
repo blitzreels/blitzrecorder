@@ -108,7 +108,7 @@ struct EditorPlaybackControls: View {
                 .frame(width: 30, height: 30)
                 .contentShape(Circle())
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
         .clipShape(Circle())
         .accessibilityLabel(transport.title)
         .help(transport.help)
@@ -129,7 +129,7 @@ struct EditorPlaybackControls: View {
                 }
             }
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: showsPosition))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: showsPosition, variant: .tile))
         .accessibilityLabel("Playback position")
         .accessibilityValue(
             "\(EditorPlaybackPosition.display(displayedTime)) of \(EditorPlaybackPosition.display(configuration.duration))"

@@ -54,6 +54,14 @@ final class PreviewStageView: NSView {
     }
     private var occlusionObserver: NSObjectProtocol?
     let safeZoneOverlay = SafeZoneOverlayView()
+    let pauseCard = PauseCardView()
+    /// The "Be right back" scene's message, or nil in every other scene.
+    var pauseMessage: String? {
+        didSet {
+            guard oldValue != pauseMessage else { return }
+            pauseCard.message = pauseMessage
+        }
+    }
     let selectionOverlay = SceneSelectionOverlayView()
     let outlineOverlay = SourceOutlineView()
     let screenCanvasMask = CAShapeLayer()
@@ -462,6 +470,8 @@ final class PreviewStageView: NSView {
         addSubview(screenPreview)
         addSubview(cameraPreview)
         addSubview(secondCameraPreview)
+        pauseCard.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(pauseCard)
         addSubview(outlineOverlay)
         addSubview(safeZoneOverlay)
         addSubview(selectionOverlay)

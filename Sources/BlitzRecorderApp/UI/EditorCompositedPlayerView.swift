@@ -58,6 +58,9 @@ final class EditorCompositedPlayerView: NSView {
         let clip = CALayer()
         let shadowHost = CALayer()
         private(set) var playerLayer = AVPlayerLayer()
+        private let pictureMask = CALayer()
+        /// Where the picture is drawn in `clip`; the player layer is larger when the picture fills part of its frame.
+        private(set) var contentFrame = CGRect.zero
 
         /// A player layer handed another player can stay black, as a multicam tile does when it switches cameras,
         /// so a new player gets a new layer in the same place.
@@ -67,9 +70,34 @@ final class EditorCompositedPlayerView: NSView {
             fresh.actions = actions
             fresh.videoGravity = playerLayer.videoGravity
             fresh.frame = playerLayer.frame
+            fresh.mask = playerLayer.mask
+            playerLayer.mask = nil
             playerLayer.player = nil
             clip.replaceSublayer(playerLayer, with: fresh)
             playerLayer = fresh
+        }
+
+        struct Placement {
+            let contentFrame: CGRect
+            let recordedContentRect: CGRect?
+            let actions: [String: CAAction]
+        }
+
+        func place(_ placement: Placement) {
+            contentFrame = placement.contentFrame
+            let fullFrame = ScreenContentRegion.fullFrame(.init(
+                contentFrame: placement.contentFrame,
+                normalizedRect: placement.recordedContentRect
+            ))
+            playerLayer.frame = fullFrame
+            guard placement.recordedContentRect != nil else {
+                playerLayer.mask = nil
+                return
+            }
+            pictureMask.actions = placement.actions
+            pictureMask.backgroundColor = CGColor(gray: 0, alpha: 1)
+            pictureMask.frame = placement.contentFrame.offsetBy(dx: -fullFrame.minX, dy: -fullFrame.minY)
+            playerLayer.mask = pictureMask
         }
     }
 
@@ -311,7 +339,7 @@ final class EditorCompositedPlayerView: NSView {
             if let layers = sourceLayers[.screen],
                let sample = controller.cursorTrack.sample(.init(time: time, style: controller.edits.cursorStyle)),
                let sprite = CursorPresentationRenderer.sprite(.init(
-                sample: sample, style: controller.edits.cursorStyle, sourceFrame: layers.playerLayer.frame)) {
+                sample: sample, style: controller.edits.cursorStyle, sourceFrame: layers.contentFrame)) {
                 performWithoutUIAnimation {
                     cursorLayer.isHidden = false
                     cursorLayer.contents = sprite.image
@@ -387,7 +415,7 @@ final class EditorCompositedPlayerView: NSView {
                     source.clip.addSublayer(layer)
                     privacyLayers[mask.id] = layer
                 }
-                let frame = source.playerLayer.frame
+                let frame = source.contentFrame
                 let look = PrivacyLayerLook(
                     frame: CGRect(x: frame.minX + mask.frame.minX * frame.width,
                                   y: frame.minY + (1 - mask.frame.maxY) * frame.height,
@@ -461,6 +489,7 @@ final class EditorCompositedPlayerView: NSView {
     ) {
         let targetRect = geometry.targetRect(for: kind)
         let aspect = aspectRatios[kind] ?? (targetRect.height > 0 ? targetRect.width / targetRect.height : 1)
+        let recordedContentRect = kind == .screen ? scene.screenSourceGeometry.recordedContentRect : nil
         if isCropEditing {
             let sourceFrame = geometry.cropSourceFrame(for: kind, sourceAspectRatio: aspect)
             let displayedFrame = CGRect(
@@ -473,14 +502,20 @@ final class EditorCompositedPlayerView: NSView {
             layers.shadowHost.shadowOpacity = 0
             layers.clip.frame = CGRect(origin: .zero, size: displayedFrame.size)
             layers.clip.cornerRadius = 0
-            layers.playerLayer.frame = layers.clip.bounds
+            layers.place(.init(
+                contentFrame: layers.clip.bounds,
+                recordedContentRect: recordedContentRect,
+                actions: disabledActions
+            ))
             return
         }
         let sourceFrame = geometry.sourceFrame(
             for: kind,
             sourceAspectRatio: aspect,
             sourceCropAmount: scene.sourceCropAmount(for: kind),
-            sourceCropPosition: scene.sourceCropPosition(for: kind)
+            // `clip` is flipped back to y-up so video draws upright, so the picture is placed y-up too,
+            // like the recording compositor and the pop-out mask; the top-left geometry would flip it again.
+            sourceCropPosition: geometry.origin.cropPosition(scene.sourceCropPosition(for: kind))
         )
         let radius = geometry.sourceCornerRadius(for: kind) * scale
 
@@ -494,12 +529,16 @@ final class EditorCompositedPlayerView: NSView {
         layers.clip.frame = CGRect(origin: .zero, size: clipFrame.size)
         let popsOut = kind == .camera && scene.sceneLayout.cameraMask == .popout
         layers.clip.cornerRadius = popsOut ? 0 : radius
-        layers.playerLayer.frame = CGRect(
-            x: (sourceFrame.minX - targetRect.minX) * scale,
-            y: (sourceFrame.minY - targetRect.minY) * scale,
-            width: sourceFrame.width * scale,
-            height: sourceFrame.height * scale
-        )
+        layers.place(.init(
+            contentFrame: CGRect(
+                x: (sourceFrame.minX - targetRect.minX) * scale,
+                y: (sourceFrame.minY - targetRect.minY) * scale,
+                width: sourceFrame.width * scale,
+                height: sourceFrame.height * scale
+            ),
+            recordedContentRect: recordedContentRect,
+            actions: disabledActions
+        ))
 
         let shadowEnabled = kind == .screen ? scene.screenShadowEnabled : scene.cameraShadowEnabled
         if shadowEnabled {

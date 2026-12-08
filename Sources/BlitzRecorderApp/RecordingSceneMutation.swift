@@ -35,6 +35,8 @@ enum RecordingSceneMutation {
             settings.hiddenSources.remove(.screen)
             settings.hiddenSources.insert(.camera)
             settings.screenCrop = nil
+        case .pause:
+            settings.hiddenSources.formUnion([.screen, .camera])
         default:
             settings.hiddenSources.remove(.screen)
             settings.hiddenSources.remove(.camera)

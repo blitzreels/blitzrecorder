@@ -130,7 +130,7 @@ struct SettingsView: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
             Spacer(minLength: 0)

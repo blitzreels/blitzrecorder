@@ -3,31 +3,20 @@ import SwiftUI
 
 /// The studio top bar. The centre capsule says what file you are about to make and whether you are ready
 /// (format, quality, readiness), like Xcode's activity view or Logic's display. Preview tools are quiet icons
-/// on the right, and each panel toggle sits on the side of the panel it shows.
+/// on the right. The side panels are shown and hidden from the View menu.
 struct CaptureCommandBar: View {
     @Bindable var vm: RecorderViewModel
 
     var body: some View {
         StudioToolbarLayout(spacing: 12) {
-            HStack(spacing: 8) {
-                StudioPanelToggle(panel: .inputs)
+            HStack(spacing: 0) {
                 FolderRecordTargetChip(vm: vm)
                     .frame(maxWidth: 220, alignment: .leading)
             }
             StudioOutputCapsule(vm: vm)
-            HStack(spacing: 2) {
-                Toggle("Framing guide", isOn: Binding(
-                    get: { vm.settings.showsRuleOfThirdsOverlay },
-                    set: { vm.setRuleOfThirds($0) }
-                ))
-                .toggleStyle(.blitzSwitch)
-                .controlSize(.small)
-                .fixedSize()
-                .help("Eyes on the top line. Keep your face centered, or on a vertical line with space in front of you. Preview only; never recorded.")
-                PreviewOptionsButton(vm: vm)
+            HStack(spacing: 4) {
+                GuidesChip(vm: vm)
                 RecorderVisibilityMenu(vm: vm)
-                StudioPanelToggle(panel: .inspector)
-                    .padding(.leading, 6)
             }
         }
     }
@@ -71,61 +60,91 @@ struct StudioToolbarIcon: View {
     }
 }
 
-private struct StudioPanelToggle: View {
-    enum Panel {
-        case inputs
-        case inspector
+/// A toolbar setting that says its current state in words, "Guides · Framing", like Riverside's
+/// "Live stream · off". Opens its choices; never a bare switch or a coloured icon to decode.
+struct StudioStateChip: View {
+    struct Configuration {
+        let symbol: String
+        let name: String
+        let state: String
+        let tone: Tone
+        let isPresented: Bool
+        let action: () -> Void
     }
 
-    let panel: Panel
-    @AppStorage(StudioPanels.sourcesHiddenKey) private var sourcesHidden = false
-    @AppStorage(StudioPanels.inspectorHiddenKey) private var inspectorHidden = false
+    enum Tone {
+        case quiet
+        case active
+        case warning
+    }
 
-    private var isHidden: Binding<Bool> { panel == .inputs ? $sourcesHidden : $inspectorHidden }
-    private var name: String { panel == .inputs ? "inputs" : "inspector" }
-    private var shortcut: KeyEquivalent { panel == .inputs ? "1" : "2" }
+    let configuration: Configuration
+
+    private var symbolColor: Color {
+        switch configuration.tone {
+        case .quiet: BlitzUI.secondaryText
+        case .active: BlitzUI.accent
+        case .warning: BlitzUI.warning
+        }
+    }
 
     var body: some View {
-        Button {
-            isHidden.wrappedValue.toggle()
-        } label: {
-            StudioToolbarIcon(
-                name: panel == .inputs ? "sidebar.left" : "sidebar.right",
-                color: isHidden.wrappedValue ? BlitzUI.tertiaryText : BlitzUI.secondaryText
-            )
+        Button(action: configuration.action) {
+            HStack(spacing: 6) {
+                Image(systemName: configuration.symbol)
+                    .font(BlitzType.symbol(12))
+                    .foregroundStyle(symbolColor)
+                    .accessibilityHidden(true)
+                Text(configuration.name)
+                    .font(BlitzType.label)
+                    .foregroundStyle(BlitzUI.primaryText)
+                Text(configuration.state)
+                    .font(BlitzType.label)
+                    .foregroundStyle(configuration.tone == .warning ? BlitzUI.warning : BlitzUI.secondaryText)
+                Image(systemName: "chevron.down")
+                    .font(BlitzType.symbol(9))
+                    .foregroundStyle(BlitzUI.tertiaryText)
+                    .accessibilityHidden(true)
+            }
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(height: 28)
         }
-        .buttonStyle(BlitzMenuTriggerStyle(isPresented: false, variant: .borderless))
-        .keyboardShortcut(shortcut, modifiers: [.control, .command])
-        .help("\(isHidden.wrappedValue ? "Show" : "Hide") \(name) (⌃⌘\(String(shortcut.character)))")
-        .accessibilityLabel("\(isHidden.wrappedValue ? "Show" : "Hide") \(name)")
+        .buttonStyle(BlitzMenuTriggerStyle(isPresented: configuration.isPresented, variant: .borderless))
     }
 }
 
-/// What the preview shows: guides (never recorded) and whether live previews run while idle.
-private struct PreviewOptionsButton: View {
+/// Preview guides, never recorded: the framing grid and, for vertical video, the app safe zones.
+private struct GuidesChip: View {
     @Bindable var vm: RecorderViewModel
     @AppStorage(ShortFormSafeZone.preferenceKey) private var showsSafeZones = false
     @State private var isPresented = false
 
     private var showsSafeZoneOption: Bool { vm.settings.layout == .vertical }
-    private var anyGuideOn: Bool {
-        vm.settings.showsRuleOfThirdsOverlay || (showsSafeZoneOption && showsSafeZones)
-    }
+    private var showsFraming: Bool { vm.settings.showsRuleOfThirdsOverlay }
+    private var showsZones: Bool { showsSafeZoneOption && showsSafeZones }
 
-    private var iconColor: Color {
-        if !vm.isLivePreviewEnabled { return BlitzUI.warning }
-        return anyGuideOn ? BlitzUI.accent : BlitzUI.secondaryText
+    private var state: String {
+        switch (showsFraming, showsZones) {
+        case (true, true): "Framing, safe zones"
+        case (true, false): "Framing"
+        case (false, true): "Safe zones"
+        case (false, false): "Off"
+        }
     }
 
     var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            StudioToolbarIcon(name: "ellipsis", color: iconColor)
-        }
-        .buttonStyle(BlitzMenuTriggerStyle(isPresented: isPresented, variant: .borderless))
-        .help(vm.isLivePreviewEnabled ? "Preview guides and live preview" : "Live preview is paused")
-        .accessibilityLabel("Preview options")
+        StudioStateChip(configuration: .init(
+            symbol: "squareshape.split.3x3",
+            name: "Guides",
+            state: state,
+            tone: showsFraming || showsZones ? .active : .quiet,
+            isPresented: isPresented,
+            action: { isPresented.toggle() }
+        ))
+        .help("Guides on the preview. They are never recorded.")
+        .accessibilityLabel("Guides, \(state)")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             BlitzMenuList(entries: entries, width: 280, maxHeight: BlitzMenuList.adaptiveMaxHeight) {
                 isPresented = false
@@ -137,22 +156,14 @@ private struct PreviewOptionsButton: View {
         var entries: [BlitzMenuEntry] = [
             .section("Guides · never recorded"),
             .item(.init(title: "Framing guide", subtitle: "Eyes on the top line of the 3×3 grid",
-                        systemImage: "squareshape.split.3x3", isSelected: vm.settings.showsRuleOfThirdsOverlay,
-                        action: { vm.setRuleOfThirds(!vm.settings.showsRuleOfThirdsOverlay) }))
+                        systemImage: "squareshape.split.3x3", isSelected: showsFraming,
+                        action: { vm.setRuleOfThirds(!showsFraming) }))
         ]
         if showsSafeZoneOption {
             entries.append(.item(.init(title: "App safe zones", subtitle: "Where TikTok, Reels and Shorts put buttons",
                                        systemImage: "iphone", isSelected: showsSafeZones,
                                        action: { showsSafeZones.toggle() })))
         }
-        entries += [
-            .section("Preview"),
-            .item(.init(title: "Live preview",
-                        subtitle: "Turn off to pause camera, mic and screen previews (⌥⌘L). Recording still works.",
-                        systemImage: "livephoto", isSelected: vm.isLivePreviewEnabled,
-                        isEnabled: vm.state == .idle,
-                        action: { vm.setLivePreviewEnabled(!vm.isLivePreviewEnabled) }))
-        ]
         return entries
     }
 }
@@ -164,20 +175,29 @@ private struct StudioOutputCapsule: View {
     @Bindable var vm: RecorderViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
+        StudioToolbarCapsule {
             FormatSegment(vm: vm)
             CapsuleSeparator()
             QualitySegment(vm: vm)
             CapsuleSeparator()
             ReadinessSegment(vm: vm)
         }
-        .padding(2)
-        .background {
-            RoundedRectangle(cornerRadius: BlitzUI.cardRadius, style: .continuous)
-                .fill(BlitzUI.quietFill)
-                .overlay { BlitzEdgeHighlight(cornerRadius: BlitzUI.cardRadius) }
-        }
-        .fixedSize()
+    }
+}
+
+/// A toolbar group on one quiet fill, its radius concentric with the borderless buttons inside it.
+struct StudioToolbarCapsule<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 0, content: content)
+            .padding(2)
+            .background {
+                RoundedRectangle(cornerRadius: BlitzUI.cardRadius, style: .continuous)
+                    .fill(BlitzUI.quietFill)
+                    .overlay { BlitzEdgeHighlight(cornerRadius: BlitzUI.cardRadius) }
+            }
+            .fixedSize()
     }
 }
 
@@ -243,7 +263,7 @@ private struct FormatSegment: View {
     }
 }
 
-/// Three formats as pictures of their frame, with where each one is used.
+/// Three formats as pictures of their frame. Where each one is used shows on hover.
 private struct FormatPicker: View {
     let selection: CaptureLayout
     let choose: (CaptureLayout) -> Void
@@ -270,8 +290,8 @@ private struct FormatPicker: View {
                 shape
                     .fill(isSelected ? BlitzUI.accent.opacity(0.22) : BlitzUI.quietFill)
                     .overlay { shape.strokeBorder(isSelected ? BlitzUI.accent : BlitzUI.strongStroke, lineWidth: 1.5) }
-                    .aspectRatio(layout.aspectRatio, contentMode: .fit)
-                    .frame(width: 64, height: 56)
+                    .frame(width: 44 * layout.aspectRatio, height: 44)
+                    .frame(maxWidth: .infinity)
                 VStack(spacing: 2) {
                     Text(layout.formatName)
                         .font(BlitzType.strong)
@@ -280,19 +300,15 @@ private struct FormatPicker: View {
                         .font(BlitzType.caption)
                         .foregroundStyle(BlitzUI.secondaryText)
                         .monospacedDigit()
-                    Text(layout.formatUse)
-                        .font(BlitzType.caption)
-                        .foregroundStyle(BlitzUI.tertiaryText)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.vertical, 10)
             .padding(.horizontal, 6)
-            .frame(width: 108)
+            .frame(width: 96)
             .contentShape(.rect)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
+        .help("For \(layout.formatUse)")
         .accessibilityLabel(layout.formatTitle)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -357,9 +373,6 @@ private struct QualitySegment: View {
                     selection: Binding(get: { vm.settings.framesPerSecond }, set: { vm.setFrameRate($0) }),
                     label: { "\($0) fps" }
                 ))
-                Text(frameRateDescription)
-                    .font(BlitzType.footnote)
-                    .foregroundStyle(BlitzUI.secondaryText)
             }
         }
         .disabled(vm.state != .idle)
@@ -370,14 +383,6 @@ private struct QualitySegment: View {
     private var resolutionDimensions: String {
         let dimensions = vm.settings.outputResolution.dimensions(for: vm.settings.layout)
         return "\(dimensions.width) × \(dimensions.height) pixels"
-    }
-
-    private var frameRateDescription: String {
-        switch vm.settings.framesPerSecond {
-        case 24: return "Cinematic motion"
-        case 60: return "Extra smooth motion, for fast screens and games"
-        default: return "Standard motion"
-        }
     }
 }
 
@@ -390,7 +395,13 @@ private struct ReadinessSegment: View {
 
     var body: some View {
         let status = StudioReadiness(vm: vm)
-        CapsuleSegment(isPresented: isPresented, action: { isPresented.toggle() }) {
+        CapsuleSegment(isPresented: isPresented, action: {
+            if let fix = status.fix {
+                vm.resolveSourceReadiness(fix)
+            } else {
+                isPresented.toggle()
+            }
+        }) {
             HStack(spacing: 7) {
                 status.indicator
                 Text(status.title)
@@ -404,8 +415,11 @@ private struct ReadinessSegment: View {
             }
             .lineLimit(1)
         }
-        .help("Check every input before you record")
+        .help(status.fix.map { "\($0.title). Click to fix it." } ?? "Check every input before you record")
         .accessibilityLabel("Status, \(status.title)")
+        .contextMenu {
+            Button("Show every input") { isPresented = true }
+        }
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             ReadinessChecklist(vm: vm)
         }
@@ -421,6 +435,8 @@ private struct StudioReadiness {
     let kind: Kind
     let title: String
     let detail: String?
+    /// A lone problem with a fix: the capsule names it and clicking fixes it, instead of "1 to fix".
+    var fix: SourceReadinessNotice.Action?
 
     init(vm: RecorderViewModel) {
         let problems = vm.studioReadinessProblems
@@ -437,6 +453,9 @@ private struct StudioReadiness {
         case .idle:
             if let countdown = vm.session.countdownRemaining {
                 (kind, title, detail) = (.starting, "Starting in \(countdown)", nil)
+            } else if problems.blocking.count == 1, let only = problems.blocking.first, let action = only.action {
+                (kind, title, detail) = (.problems, only.title, nil)
+                fix = action
             } else if !problems.blocking.isEmpty {
                 let count = problems.blocking.count
                 (kind, title, detail) = (.problems, count == 1 ? "1 to fix" : "\(count) to fix", nil)

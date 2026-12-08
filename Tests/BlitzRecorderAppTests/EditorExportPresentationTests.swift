@@ -149,7 +149,7 @@ final class EditorExportPresentationTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(heights).count, 1, "Changing export options must not shift adjacent rows.")
-        XCTAssertEqual(heights.first, 38)
+        XCTAssertEqual(heights.first, 36)
     }
 
     @MainActor

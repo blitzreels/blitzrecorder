@@ -90,6 +90,19 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH"
           security find-identity -v -p codesigning
 
+      - name: Install BlitzRecorder Camera Profile
+        env:
+          CAMERA_EXTENSION_PROFILE_BASE64: ${{ secrets.CAMERA_EXTENSION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CAMERA_EXTENSION_PROFILE_BASE64" ]]; then
+            echo "CAMERA_EXTENSION_PROFILE_BASE64 is not configured; building without BlitzRecorder Camera."
+            exit 0
+          fi
+          PROFILE_PATH="$RUNNER_TEMP/BlitzRecorder.provisionprofile"
+          echo -n "$CAMERA_EXTENSION_PROFILE_BASE64" | base64 --decode -o "$PROFILE_PATH"
+          echo "CAMERA_EXTENSION_PROFILE=$PROFILE_PATH" >> "$GITHUB_ENV"
+
       - name: Build DMG
         id: build_dmg
         env:

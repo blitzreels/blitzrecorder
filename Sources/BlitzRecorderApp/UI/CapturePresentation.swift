@@ -99,6 +99,7 @@ extension ScenePreset {
         case .webcamFullscreen: return BlitzSymbols.camera
         case .twoCameras: return BlitzSymbols.layout
         case .twoCamerasScreen: return "rectangle.split.3x1"
+        case .pause: return "pause.rectangle"
         }
     }
 }

@@ -25,6 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         TitlebarDoubleClick.install()
         coordinator.recorderUISharing.start(includesRecorderUI: coordinator.settings.includesRecorderUI)
         launchIfNeeded()
+        CameraColorLookLibrary.shared.preloadAfterLaunch()
     }
 
     func launchIfNeeded() {
@@ -63,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         MCPDebugCameraService.shared.showDevicesPage = { [weak windowController] in
             windowController?.presentSettings(selecting: .devices)
         }
+        MCPDebugCameraService.shared.viewModel = windowController.viewModel
         #endif
         windowController.viewModel.onOpenEditorWindow = { [weak self] request in
             self?.presentEditorWindow(request)

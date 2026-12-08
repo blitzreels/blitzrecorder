@@ -60,7 +60,7 @@ struct SceneRenderPlacementPolicy {
             kind: kind,
             targetRect: targetRect(for: kind),
             sourceCropAmount: sourceCropAmount ?? defaultSourceCropAmount(for: kind),
-            sourceCropPosition: sourceCropPosition ?? defaultSourceCropPosition(for: kind),
+            sourceCropPosition: origin.cropPosition(sourceCropPosition ?? scene.sourceCropPosition(for: kind)),
             contentMode: contentMode(for: kind)
         )
     }
@@ -74,7 +74,7 @@ struct SceneRenderPlacementPolicy {
             kind: kind,
             targetRect: targetRect,
             sourceCropAmount: defaultSourceCropAmount(for: kind),
-            sourceCropPosition: defaultSourceCropPosition(for: kind),
+            sourceCropPosition: origin.cropPosition(scene.sourceCropPosition(for: kind)),
             contentMode: contentMode(for: kind)
         )
         return SceneRenderLayerPlacement(
@@ -226,9 +226,6 @@ struct SceneRenderPlacementPolicy {
         scene.sourceCropAmount(for: kind)
     }
 
-    private func defaultSourceCropPosition(for kind: SceneLayerKind) -> CGPoint {
-        scene.sourceCropPosition(for: kind)
-    }
 }
 
 private extension CGRect {

@@ -163,8 +163,8 @@ struct BlitzUIKitMenus: View {
                 }
                 BlitzUIKitSpecimen(label: "BlitzSelectionButtonStyle · selected / not") {
                     HStack {
-                        Button("Selected") {}.buttonStyle(BlitzSelectionButtonStyle(isSelected: true))
-                        Button("Normal") {}.buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+                        Button("Selected") {}.buttonStyle(BlitzSelectionButtonStyle(isSelected: true, variant: .tile))
+                        Button("Normal") {}.buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
                     }
                 }
             }

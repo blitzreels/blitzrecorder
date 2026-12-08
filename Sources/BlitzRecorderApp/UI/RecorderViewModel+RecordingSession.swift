@@ -17,6 +17,13 @@ extension RecorderViewModel {
         NotificationCenter.default.post(name: .livePreviewChanged, object: nil)
     }
 
+    func setLiveOutputOn(_ isOn: Bool) {
+        guard canGoLive, isLiveOutputOn != isOn else { return }
+        isLiveOutputOn = isOn
+        if !isOn { liveOutputNotice = nil }
+        onLiveOutputToggled?(isOn)
+    }
+
     func applyExportProject(_ url: URL?) {
         exports.activeExportProjectURL = url
         if url != nil {
@@ -85,6 +92,12 @@ extension RecorderViewModel {
         }
     }
 
+    /// After Stop, the new recording opens in the library, ready to edit or export.
+    private func showNewRecordingInLibrary() {
+        guard let project = lastExportedProject else { return }
+        showInLibrary(projectID: project.id)
+    }
+
     func applyPostRecordingProjectOutput(_ output: PostRecordingProjectOutput) {
         lastPostRecordingProjectOutput = output
         lastExportedURL = nil
@@ -96,6 +109,7 @@ extension RecorderViewModel {
         transcriptionController.enqueueProject(output.projectURL)
         clearEditorHistory()
         studioMode = .record
+        showNewRecordingInLibrary()
     }
 
     func applyRecoveryOutput(_ output: RecordingRecoveryOutput) {
@@ -154,6 +168,7 @@ extension RecorderViewModel {
             SceneLayout.screenSplitLayout(screenHeight: CGFloat($0))
         } ?? sideSplitPreviewLayout ?? coordinator.settings.sceneLayout
         previewStage.enabledSources = coordinator.settings.visibleSources
+        previewStage.pauseMessage = RecordingScene(settings: coordinator.settings).pauseMessage
         previewStage.fillsCanvasWhenOnlyVideoSource =
             coordinator.settings.enabledSources.intersection([.screen, .camera]).count == 1
         previewStage.applySettingsAspectRatio(coordinator.currentScreenSourceAspectRatio())

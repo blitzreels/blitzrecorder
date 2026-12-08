@@ -22,13 +22,14 @@ struct RecorderVisibilityMenu: View {
     private var hidden: Bool { !vm.settings.includesRecorderUI }
 
     var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            StudioToolbarIcon(name: RecorderVisibility.symbol(hidden: hidden),
-                              color: hidden ? BlitzUI.secondaryText : BlitzUI.warning)
-        }
-        .buttonStyle(BlitzMenuTriggerStyle(isPresented: isPresented, variant: .borderless))
+        StudioStateChip(configuration: .init(
+            symbol: RecorderVisibility.symbol(hidden: hidden),
+            name: "App",
+            state: hidden ? "Hidden" : "Visible",
+            tone: hidden ? .quiet : .warning,
+            isPresented: isPresented,
+            action: { isPresented.toggle() }
+        ))
         .help(RecorderVisibility.help(hidden: hidden))
         .accessibilityLabel(hidden ? "BlitzRecorder hidden from recordings" : "BlitzRecorder shown in recordings")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
@@ -52,123 +53,38 @@ struct RecorderVisibilityMenu: View {
     }
 }
 
+/// The sidebar's one preview control. It says whether previews run, with a switch, never the action's name.
 struct AppSidebarRecordingControls: View {
-    @Bindable var vm: RecorderViewModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            AppSidebarRecorderVisibilityRow(vm: vm)
-            AppSidebarLivePreviewRow(vm: vm)
-        }
-    }
-}
-
-private struct AppSidebarControlRow: View {
-    struct Configuration {
-        let title: String
-        let symbol: String
-        let symbolColor: Color
-        let help: String
-        let isEnabled: Bool
-        let action: () -> Void
-    }
-
-    let configuration: Configuration
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: configuration.action) {
-            HStack(spacing: 10) {
-                Image(systemName: configuration.symbol)
-                    .font(BlitzType.symbol(14))
-                    .foregroundStyle(configuration.symbolColor)
-                    .frame(width: 20)
-                Text(configuration.title)
-                    .font(BlitzType.navigation)
-                    .foregroundStyle(BlitzUI.supportingText)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-            }
-            .padding(.horizontal, AppSidebarRow.inset)
-            .frame(minHeight: AppSidebarRow.height)
-            .contentShape(.rect)
-        }
-        .buttonStyle(BlitzPressButtonStyle())
-        .background {
-            RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-                .fill(isHovering && configuration.isEnabled ? BlitzUI.quietFill : .clear)
-        }
-        .disabled(!configuration.isEnabled)
-        .opacity(configuration.isEnabled ? 1 : 0.45)
-        .onHover { isHovering = $0 }
-        .help(configuration.help)
-        .accessibilityLabel(configuration.title)
-    }
-}
-
-private struct AppSidebarRecorderVisibilityRow: View {
-    @Bindable var vm: RecorderViewModel
-
-    private var hidden: Bool { !vm.settings.includesRecorderUI }
-
-    var body: some View {
-        AppSidebarControlRow(configuration: .init(
-            title: hidden ? "Show app UI" : "Hide app UI",
-            symbol: RecorderVisibility.symbol(hidden: hidden),
-            symbolColor: hidden ? BlitzUI.secondaryText : BlitzUI.warning,
-            help: RecorderVisibility.help(hidden: hidden),
-            isEnabled: vm.state == .idle,
-            action: { vm.setRecorderUIIncluded(hidden) }
-        ))
-    }
-}
-
-private struct AppSidebarLivePreviewRow: View {
     @Bindable var vm: RecorderViewModel
 
     private var isLive: Bool { vm.isLivePreviewEnabled }
 
     var body: some View {
-        AppSidebarControlRow(configuration: .init(
-            title: isLive ? "Pause live preview" : "Resume live preview",
-            symbol: isLive ? "livephoto" : "livephoto.slash",
-            symbolColor: isLive ? BlitzUI.secondaryText : BlitzUI.warning,
-            help: isLive
-                ? "Pause camera, mic and screen previews (⌥⌘L). Recording still works."
-                : "Camera, mic and screen previews are paused (⌥⌘L). Recording still works.",
-            isEnabled: vm.state == .idle,
-            action: { vm.setLivePreviewEnabled(!isLive) }
-        ))
-    }
-}
-
-/// Recording controls: says whether the controls themselves are being recorded.
-/// Recording controls: whether BlitzRecorder shows in the take, switched with a click while recording.
-struct RecorderVisibilityToggle: View {
-    let hidden: Bool
-    let toggle: () -> Void
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 4) {
-                Image(systemName: RecorderVisibility.symbol(hidden: hidden))
-                    .font(BlitzType.glyph(11))
-                Text(RecorderVisibility.title(hidden: hidden))
-                    .font(BlitzType.captionEmphasis)
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Live preview")
+                    .font(BlitzType.navigation)
+                    .foregroundStyle(BlitzUI.supportingText)
+                Text(isLive ? "On · ⌥⌘L" : "Paused · ⌥⌘L")
+                    .font(BlitzType.caption)
+                    .foregroundStyle(isLive ? BlitzUI.tertiaryText : BlitzUI.warning)
             }
-            .foregroundStyle(hidden ? BlitzUI.secondaryText : BlitzUI.warning)
-            .padding(.horizontal, 6)
-            .frame(height: 24)
-            .background(isHovering ? BlitzUI.hoverFill : .clear, in: .rect(cornerRadius: BlitzUI.controlRadius))
-            .contentShape(.rect)
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
+            Spacer(minLength: 4)
+            Toggle("Live preview", isOn: Binding(
+                get: { isLive },
+                set: { vm.setLivePreviewEnabled($0) }
+            ))
+            .toggleStyle(.blitzSwitchOnly)
+            .controlSize(.small)
+            .disabled(vm.state != .idle)
         }
-        .buttonStyle(BlitzPressButtonStyle())
-        .fixedSize()
-        .onHover { isHovering = $0 }
-        .help(hidden ? "BlitzRecorder is hidden from this recording. Click to show it, for a tutorial."
-              : "BlitzRecorder appears in this recording. Click to hide it.")
-        .accessibilityLabel(hidden ? "BlitzRecorder hidden from this recording" : "BlitzRecorder shown in this recording")
-        .accessibilityHint(hidden ? "Shows BlitzRecorder in the recording" : "Hides BlitzRecorder from the recording")
+        .padding(.horizontal, AppSidebarRow.inset)
+        .frame(minHeight: AppSidebarRow.height)
+        .help(isLive
+              ? "Camera, mic and screen previews are on (⌥⌘L). Recording works either way."
+              : "Camera, mic and screen previews are paused (⌥⌘L). Recording still works.")
     }
 }

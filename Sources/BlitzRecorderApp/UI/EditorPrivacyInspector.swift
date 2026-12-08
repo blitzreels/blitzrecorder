@@ -116,7 +116,7 @@ struct EditorPrivacyInspector: View {
                 .padding(8)
                 .contentShape(.rect)
             }
-            .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+            .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
             .help("Show it on the video")
             Button("Hide") { session.hide([finding.id]) }.blitzButton(.secondary).controlSize(.small)
             Button("Ignore") { session.ignore(finding.id) }.blitzButton(.quiet).controlSize(.small)
@@ -192,7 +192,7 @@ struct EditorPrivacyInspector: View {
                         Spacer(minLength: 0)
                     }.padding(8)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: session.selected?.id == mask.id))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: session.selected?.id == mask.id, variant: .tile))
                 .contextMenu {
                     Button("Delete", role: .destructive) { session.remove(mask.id) }
                 }
@@ -269,7 +269,7 @@ private struct PrivacyStyleTile: View {
             .padding(8)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: configuration.isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: configuration.isSelected, variant: .tile))
         .accessibilityLabel(configuration.style.title)
         .accessibilityHint(detail)
         .accessibilityAddTraits(configuration.isSelected ? [.isSelected] : [])

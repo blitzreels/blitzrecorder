@@ -13,8 +13,11 @@ extension LiveCompositedRecorder {
                   let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
                 return
             }
+            let frameSize = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+            let contentRect = ScreenContentRegion.observe(sampleBuffer, frameSize: frameSize)?.normalizedRect
             lock.lock()
             latestScreenBuffer = pixelBuffer
+            latestScreenContentRect = contentRect
             lock.unlock()
             publishScreenPreviewFrame(sampleBuffer, imageBuffer: pixelBuffer)
         case .audio:

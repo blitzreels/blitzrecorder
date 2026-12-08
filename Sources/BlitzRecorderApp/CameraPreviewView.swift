@@ -14,6 +14,8 @@ final class CameraPreviewView: NSView {
         didSet { onPopoutChanged?(usesRenderedPicture) }
     }
     private var displayedPicture: CVPixelBuffer?
+    /// Every camera picture this view receives, ungraded and without black bars, for BlitzRecorder Camera.
+    var onLivePicture: ((CIImage) -> Void)?
     private var pendingStill: (@MainActor (CGImage?) -> Void)?
     var grade = CameraColorGrade.neutral {
         didSet {
@@ -132,6 +134,10 @@ final class CameraPreviewView: NSView {
         let height = plan?.outputSize.height ?? CGFloat(CVPixelBufferGetHeight(pixelBuffer))
         capturePictureSize = CGSize(width: width, height: height)
         sourceAspectRatio = width / max(1, height)
+        if let onLivePicture {
+            let image = CIImage(cvPixelBuffer: pixelBuffer)
+            onLivePicture(plan.map { image.cropped(to: $0.cropRect) } ?? image)
+        }
         if usesRenderedPicture || pendingStill != nil {
             let image = CIImage(cvPixelBuffer: pixelBuffer)
             let picture = plan.map { image.cropped(to: $0.cropRect) } ?? image
@@ -148,6 +154,7 @@ final class CameraPreviewView: NSView {
         sampleBufferLayer?.removeFromSuperlayer()
         sampleBufferLayer = nil
         let image = CIImage(cvPixelBuffer: picture)
+        onLivePicture?(image)
         if pendingStill != nil { deliverStill(image) }
         if usesRenderedPicture {
             renderPicture(image)
@@ -165,6 +172,7 @@ final class CameraPreviewView: NSView {
         previewLayer = nil
         sampleBufferLayer?.removeFromSuperlayer()
         sampleBufferLayer = nil
+        onLivePicture?(CIImage(cgImage: image))
         deliverStill(CIImage(cgImage: image))
         if usesRenderedPicture {
             renderPicture(CIImage(cgImage: image))
@@ -182,6 +190,9 @@ final class CameraPreviewView: NSView {
         height: Int,
         sourceAspectRatio overrideAspectRatio: CGFloat? = nil
     ) {
+        if let onLivePicture, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            onLivePicture(CIImage(cvPixelBuffer: buffer))
+        }
         if pendingStill != nil, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
             deliverStill(CIImage(cvPixelBuffer: buffer))
         }
@@ -224,8 +235,17 @@ final class CameraPreviewView: NSView {
         unavailableOverlay.apply(message: message)
     }
 
+    /// The next frame as a small picture. Requests waiting together all get that frame: the scene strip and the
+    /// inspector ask for pictures at the same moments.
     func requestStillFrame(_ handler: @escaping @MainActor (CGImage?) -> Void) {
-        pendingStill = handler
+        if let waiting = pendingStill {
+            pendingStill = { image in
+                waiting(image)
+                handler(image)
+            }
+        } else {
+            pendingStill = handler
+        }
     }
 
     private func deliverStill(_ image: CIImage) {

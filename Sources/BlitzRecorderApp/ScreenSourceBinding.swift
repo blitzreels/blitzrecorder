@@ -96,6 +96,8 @@ struct ScreenSourceGeometry: Equatable {
     var selectedDisplayID: String?
     var normalizedCrop: CGRect?
     var sourceAspectRatio: CGFloat?
+    /// The part of each recorded screen frame that holds the picture (see `ScreenContentRegion`); nil = all of it.
+    var recordedContentRect: CGRect?
 
     init(
         usesPickedContent: Bool = false,

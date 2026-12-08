@@ -4,6 +4,7 @@ import SwiftUI
 struct RecordingSettingsPage: View {
     @Bindable var vm: RecorderViewModel
     @AppStorage(BlitzPreviewPreferences.animatePreviewsKey) private var animatePreviews = true
+    @Bindable private var recordingControls = RecordingControls.shared
 
     private var canEdit: Bool {
         vm.state == .idle
@@ -27,6 +28,7 @@ struct RecordingSettingsPage: View {
 
                 storageSection
                 livePreviewSection
+                duringRecordingSection
                 RecordingTranscriptionSettingsSection(vm: vm)
                 interfaceSection
 
@@ -92,6 +94,29 @@ struct RecordingSettingsPage: View {
             title: "Before recording",
             detail: nil,
             systemImage: "eye"
+        ))
+    }
+
+    private var duringRecordingSection: some View {
+        BlitzAdaptiveRow() {
+            SettingsRowLabel(.init(
+                title: "Recording controls",
+                detail: "\(recordingControls.mode.help) Press \(RecordingControls.shortcutLabel) in any app to hide or show them, or right-click them to switch."
+            ))
+            BlitzSegmentedPicker(configuration: .init(
+                title: "Recording controls",
+                options: RecordingControlsMode.allCases,
+                selection: $recordingControls.mode,
+                label: \.title,
+                help: \.help
+            ))
+            .frame(width: 240)
+        }
+        .settingsRow()
+        .settingsSection(.init(
+            title: "During recording",
+            detail: nil,
+            systemImage: "record.circle"
         ))
     }
 
@@ -176,13 +201,15 @@ struct RecordingSettingsPage: View {
                 }
                 if vm.settings.customVideoBitrate != nil {
                     HStack(spacing: 12) {
-                        Slider(
+                        BlitzSlider(configuration: .init(
+                            title: "Video bitrate",
                             value: bitrateBinding,
-                            in: Double(RecordingSettings.minCustomVideoBitrate / 1_000_000)
+                            range: Double(RecordingSettings.minCustomVideoBitrate / 1_000_000)
                                 ... Double(RecordingSettings.maxCustomVideoBitrate / 1_000_000),
-                            step: 1
-                        )
-                        .tint(BlitzUI.accent)
+                            step: 1,
+                            valueLabel: "\(Int(bitrateBinding.wrappedValue)) Mbps",
+                            onEditingChanged: { _ in }
+                        ))
                         Text("\(Int(bitrateBinding.wrappedValue)) Mbps")
                             .font(BlitzType.label.monospacedDigit())
                             .frame(width: 70, alignment: .trailing)

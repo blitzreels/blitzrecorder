@@ -76,7 +76,7 @@ extension SceneLayout {
             return sceneLayout
         case .screenInset:
             return screenInsetLayout(.init(layout: .vertical, screenAspectRatio: screenAspectRatio))
-        case .webcamLeft, .cameraRight, .webcamFullscreen:
+        case .webcamLeft, .cameraRight, .webcamFullscreen, .pause:
             var sceneLayout = SceneLayout()
             sceneLayout.screenFrame = canvasFillingFrame(sourceAspectRatio: screenAspectRatio, canvasAspectRatio: canvasAR)
             sceneLayout.cameraFrame = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -169,7 +169,7 @@ extension SceneLayout {
             sceneLayout.cameraFrame = canvasFillingFrame(sourceAspectRatio: cameraAspectRatio, canvasAspectRatio: canvasAR)
             sceneLayout.layerOrder = [.camera, .screen]
             return sceneLayout
-        case .webcamFullscreen:
+        case .webcamFullscreen, .pause:
             var sceneLayout = SceneLayout()
             sceneLayout.screenFrame = canvasFillingFrame(sourceAspectRatio: screenAspectRatio, canvasAspectRatio: canvasAR)
             sceneLayout.cameraFrame = fittedSourceFrame(

@@ -72,6 +72,7 @@ extension RecorderViewModel {
 
     /// Names the camera by number once a second camera exists: "Screen + Camera 2".
     func sceneLabel(_ scene: RecordingSceneDefinition) -> String {
+        if scene.snapshot.selectedScenePreset == .pause { return ScenePreset.pause.rawValue }
         let name = sceneLayout(scene).arrangementName(visibleSources: sceneVisibleSources(scene))
         guard !settings.extraCameraAngleIDs.isEmpty,
               sceneLayout(scene).secondCameraFrame == nil,

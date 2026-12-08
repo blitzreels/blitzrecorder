@@ -60,6 +60,7 @@ extension RecordingProject {
         let selectedDisplayID: String?
         let normalizedCrop: RectValue?
         let sourceAspectRatio: Double?
+        let recordedContentRect: RectValue?
 
         init(_ geometry: ScreenSourceGeometry) {
             self.usesPickedContent = geometry.usesPickedContent
@@ -67,6 +68,19 @@ extension RecordingProject {
             self.selectedDisplayID = geometry.selectedDisplayID
             self.normalizedCrop = geometry.normalizedCrop.map(RectValue.init)
             self.sourceAspectRatio = geometry.sourceAspectRatio.map(Double.init)
+            self.recordedContentRect = geometry.recordedContentRect.map(RectValue.init)
+        }
+
+        var geometry: ScreenSourceGeometry {
+            var geometry = ScreenSourceGeometry(
+                usesPickedContent: usesPickedContent,
+                fillsSceneFrame: fillsSceneFrame ?? false,
+                selectedDisplayID: selectedDisplayID,
+                normalizedCrop: normalizedCrop.map(\.rect),
+                sourceAspectRatio: sourceAspectRatio.map { CGFloat($0) }
+            )
+            geometry.recordedContentRect = recordedContentRect.map(\.rect)
+            return geometry
         }
     }
 
@@ -96,6 +110,8 @@ extension RecordingProject {
         /// Absent while the second camera shows its whole picture.
         let secondCameraCropAmount: PointValue?
         let secondCameraCropPosition: PointValue?
+        /// Only in the "Be right back" scene.
+        let pauseMessage: String?
 
         init(_ scene: RecordingScene) {
             self.enabledSources = scene.enabledSources.map(\.rawValue).sorted()
@@ -124,6 +140,7 @@ extension RecordingProject {
             let hasSecondCameraCrop = scene.secondCameraCropAmount != .zero || scene.secondCameraCropPosition != .zero
             self.secondCameraCropAmount = hasSecondCameraCrop ? PointValue(scene.secondCameraCropAmount) : nil
             self.secondCameraCropPosition = hasSecondCameraCrop ? PointValue(scene.secondCameraCropPosition) : nil
+            self.pauseMessage = scene.pauseMessage
         }
     }
 
@@ -234,13 +251,7 @@ extension RecordingScene {
                 camera: snapshot.cameraFeed ?? CameraFeeds.mainRole,
                 secondCamera: snapshot.secondCameraFeed ?? CameraFeeds.firstAngleRole
             ),
-            screenSourceGeometry: ScreenSourceGeometry(
-                usesPickedContent: snapshot.screenSourceGeometry.usesPickedContent,
-                fillsSceneFrame: snapshot.screenSourceGeometry.fillsSceneFrame ?? false,
-                selectedDisplayID: snapshot.screenSourceGeometry.selectedDisplayID,
-                normalizedCrop: snapshot.screenSourceGeometry.normalizedCrop.map(\.rect),
-                sourceAspectRatio: snapshot.screenSourceGeometry.sourceAspectRatio.map { CGFloat($0) }
-            ),
+            screenSourceGeometry: snapshot.screenSourceGeometry.geometry,
             screenCropAmount: snapshot.screenCropAmount.map(\.point) ?? .zero,
             screenCropPosition: snapshot.screenCropPosition.map(\.point) ?? .zero,
             cameraCropAmount: snapshot.cameraCropAmount.point,
@@ -263,6 +274,7 @@ extension RecordingScene {
         )
         secondCameraCropAmount = snapshot.secondCameraCropAmount?.point ?? .zero
         secondCameraCropPosition = snapshot.secondCameraCropPosition?.point ?? .zero
+        pauseMessage = snapshot.pauseMessage
     }
 
     func corrected(

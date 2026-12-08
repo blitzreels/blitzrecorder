@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import AVFoundation
 import QuartzCore
 
@@ -8,6 +9,8 @@ final class ScreenPreviewView: NSView {
     private let unavailableOverlay = PreviewUnavailableOverlay(kind: .screen)
     private var pendingStill: (@MainActor (CGImage?) -> Void)?
     private var isPaused = false
+    /// Every screen picture this view receives, for BlitzRecorder Camera.
+    var onLivePicture: ((CIImage) -> Void)?
 
     /// Frames are arriving, so a still can come from the next one instead of a new screen capture.
     var showsLiveFrames: Bool { sampleBufferLayer != nil && !isPaused }
@@ -49,8 +52,17 @@ final class ScreenPreviewView: NSView {
         CATransaction.commit()
     }
 
+    /// The next frame as a small picture. Requests waiting together all get that frame: the scene strip and the
+    /// inspector ask for pictures at the same moments.
     func requestStillFrame(_ handler: @escaping @MainActor (CGImage?) -> Void) {
-        pendingStill = handler
+        if let waiting = pendingStill {
+            pendingStill = { image in
+                waiting(image)
+                handler(image)
+            }
+        } else {
+            pendingStill = handler
+        }
     }
 
     func setImage(_ image: CGImage) {
@@ -61,6 +73,9 @@ final class ScreenPreviewView: NSView {
     }
 
     func enqueuePreviewSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        if let onLivePicture, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
+            onLivePicture(CIImage(cvPixelBuffer: buffer))
+        }
         imageLayer.contents = nil
         if sampleBufferLayer == nil {
             let layer = AVSampleBufferDisplayLayer.previewDisplayLayer(backgroundColor: NSColor.clear.cgColor)

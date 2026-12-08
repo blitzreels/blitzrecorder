@@ -23,18 +23,6 @@ final class RecordingHUDTests: XCTestCase {
         }
     }
 
-    func testStartingDragKeepsExpandedBarStable() {
-        let model = RecordingHUDModel()
-        model.isHovering = true
-        XCTAssertTrue(model.isExpanded)
-        model.isDragging = true
-        XCTAssertTrue(model.isExpanded, "Starting a drag must not collapse the bar beneath the pointer")
-        model.isHovering = false
-        XCTAssertTrue(model.isExpanded, "Moving beyond the old bounds must not collapse the drag surface")
-        model.isDragging = false
-        XCTAssertFalse(model.isExpanded)
-    }
-
     func testSettingsAspectNeverOverridesLiveFrames() {
         let stage = PreviewStageView()
         stage.applyLiveFrameAspectRatio(1.8156)
@@ -55,18 +43,29 @@ final class RecordingHUDTests: XCTestCase {
         for index in 0..<32 { vm.micLevels.append(Float(abs(sin(Double(index) / 2))) * 0.9) }
         let notion = ScreenSourceBinding(kind: .window, displayID: nil, bundleIdentifier: "com.openai.codex",
             applicationName: "ChatGPT", processID: nil, windowID: 2, windowTitle: "Plan")
-        let states: [(String, Bool, ScreenSourceBinding?, RecordingHUDAnchor)] = [
-            ("compact", false, nil, .topCenter), ("expanded", true, nil, .topCenter),
-            ("prompt", false, notion, .topCenter), ("bottom", true, nil, .bottomRight),
-            ("missing", false, nil, .topCenter)
+        let states: [(String, RecordingControlsMode, ScreenSourceBinding?, RecordingHUDAnchor)] = [
+            ("large", .large, nil, .topCenter), ("call", .large, nil, .topCenter), ("call-notes", .large, nil, .topCenter),
+            ("discreet", .discreet, nil, .topCenter), ("call-discreet", .discreet, nil, .topCenter),
+            ("prompt", .discreet, notion, .topCenter), ("hidden-prompt", .hidden, notion, .topCenter),
+            ("bottom", .large, nil, .bottomRight), ("missing", .discreet, nil, .topCenter)
         ]
-        for (name, expanded, suggestion, anchor) in states {
+        let controls = RecordingControls(defaults: defaults)
+        let shownKey = "liveNotes.shownInRecordingControls"
+        let savedShown = UserDefaults.standard.object(forKey: shownKey)
+        defer { UserDefaults.standard.set(savedShown, forKey: shownKey) }
+        for (name, mode, suggestion, anchor) in states {
             let model = RecordingHUDModel()
             model.anchor = anchor
-            model.isHovering = expanded
+            controls.mode = mode
+            let isCall = name.hasPrefix("call")
+            vm.transcriptionController.isLiveNotesEnabled = isCall
+            vm.settings.includesRecorderUI = isCall
+            vm.session.elapsedSeconds = isCall ? 3_723 : 74
             vm.screenSource.suggestedScreenSource = suggestion
             vm.screenSource.unavailableScreenSource = name == "missing" ? vm.settings.screenSourceBinding : nil
-            let view = RecordingHUDView(vm: vm, model: model, liveNotes: .preview(),
+            let liveNotes = LiveCallSession.preview()
+            liveNotes.isShownInRecordingControls = name == "call-notes"
+            let view = RecordingHUDView(vm: vm, model: model, controls: controls, liveNotes: liveNotes,
                                         actions: .init(resize: { _ in }, dragChanged: {}, dragEnded: {}))
                 .padding(24)
                 .background(Color(red: 0.86, green: 0.88, blue: 0.92))
@@ -74,7 +73,9 @@ final class RecordingHUDTests: XCTestCase {
             host.appearance = NSAppearance(named: .darkAqua)
             host.setFrameSize(host.fittingSize)
             host.layoutSubtreeIfNeeded()
-            XCTAssertEqual(host.fittingSize.width, 424, "HUD width changed in the \(name) state")
+            if mode == .large || suggestion != nil || name == "missing" {
+                XCTAssertEqual(host.fittingSize.width, 424, "HUD width changed in the \(name) state")
+            }
             guard let directory = ProcessInfo.processInfo.environment["BLITZRECORDER_SILENCE_UI_PROOF"] else { continue }
             let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: bitmap)

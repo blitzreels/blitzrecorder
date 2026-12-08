@@ -100,6 +100,7 @@ enum ShortsWindowArranger {
     @discardableResult
     static func fitWindow(
         ownerPID: pid_t,
+        windowID: CGWindowID?,
         bounds: CGRect,
         title: String?,
         appName: String,
@@ -110,7 +111,7 @@ enum ShortsWindowArranger {
         canvasPadding: CGFloat = 0,
         zoom: CGFloat = 1
     ) async throws -> ShortsWindowArrangement {
-        let candidate = WindowCandidate(ownerPID: ownerPID, ownerName: appName, title: title, bounds: bounds)
+        let candidate = WindowCandidate(ownerPID: ownerPID, windowID: windowID, ownerName: appName, title: title, bounds: bounds)
         return try await fit(
             FitRequest(appName: appName, displayID: displayID, captureLayout: captureLayout, sceneLayout: sceneLayout,
                        enabledSources: enabledSources, canvasPadding: canvasPadding, zoom: zoom),
@@ -166,6 +167,9 @@ enum ShortsWindowArranger {
             zoom: request.zoom
         )
         let window = try resolveWindow(screen)
+        let revision = fitRevision
+        try await restoreIfMinimized(window)
+        guard fitRevision == revision else { throw CancellationError() }
         let appliedFrame = try await applyFittingPlan(.init(window: window, plan: plan, screen: screen))
 
         return arrangement(.init(

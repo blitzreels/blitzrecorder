@@ -155,28 +155,6 @@ struct AppSidebarShortcuts: View {
     }
 }
 
-struct AppSidebarToggle: View {
-    @Binding var isSidebarHidden: Bool
-
-    var body: some View {
-        Button {
-            isSidebarHidden.toggle()
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(BlitzType.symbol(13))
-                .frame(width: 18)
-                .overlay(alignment: .topTrailing) {
-                    if isSidebarHidden { AppUpdateBadge().offset(x: 4, y: -3) }
-                }
-        }
-        .blitzButton(.quiet)
-        .controlSize(.small)
-        .keyboardShortcut("s", modifiers: [.control, .command])
-        .help(isSidebarHidden ? "Show sidebar (⌃⌘S)" : "Hide sidebar (⌃⌘S)")
-        .accessibilityLabel(isSidebarHidden ? "Show sidebar" : "Hide sidebar")
-    }
-}
-
 struct StudioExitButton: View {
     struct Configuration {
         let destination: AppSidebarDestination
@@ -185,13 +163,15 @@ struct StudioExitButton: View {
 
     let configuration: Configuration
 
+    private var title: String { configuration.destination == .editor ? "Back to the editor" : "Back to your recordings" }
+
     var body: some View {
         Button(action: configuration.action) {
-            Label(configuration.destination == .editor ? "Editor" : "Library", systemImage: "chevron.left")
-                .font(BlitzType.label)
+            StudioToolbarIcon(name: "chevron.left", color: BlitzUI.secondaryText)
         }
-        .blitzButton(.quiet)
-        .controlSize(.small)
-        .help(configuration.destination == .editor ? "Back to the editor" : "Back to your recordings")
+        .buttonStyle(BlitzMenuTriggerStyle(isPresented: false, variant: .borderless))
+        .keyboardShortcut("[", modifiers: .command)
+        .help("\(title) (⌘[)")
+        .accessibilityLabel(title)
     }
 }

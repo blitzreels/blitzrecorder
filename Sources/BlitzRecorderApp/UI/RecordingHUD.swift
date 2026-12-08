@@ -62,25 +62,10 @@ final class RecordingHUDModel {
     var freeTopLeft: CGPoint {
         didSet { UserDefaults.standard.set([freeTopLeft.x, freeTopLeft.y], forKey: Self.freeKey) }
     }
-    var isHovering = false
-    var isPeeking = false
-    var openPopovers = 0
-    var isDragging = false {
-        didSet {
-            if isDragging && !oldValue {
-                expansionDuringDrag = isHovering || isPeeking || openPopovers > 0
-            } else if !isDragging {
-                expansionDuringDrag = nil
-            }
-        }
-    }
-    private var expansionDuringDrag: Bool?
-
-    var isExpanded: Bool { expansionDuringDrag ?? (isHovering || isPeeking || openPopovers > 0) }
+    var isDragging = false
 
     private static let anchorKey = "recordingHUD.anchor"
     private static let freeKey = "recordingHUD.freeTopLeft"
-    static let taughtKey = "recordingHUD.taughtHover"
 
     init() {
         anchor = UserDefaults.standard.string(forKey: Self.anchorKey).flatMap(RecordingHUDAnchor.init) ?? .topCenter
@@ -95,10 +80,23 @@ private final class RecordingHUDPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+extension RecorderViewModel {
+    /// A warning about the screen being recorded: shown even when the recording controls are hidden.
+    var hasRecordingControlsPrompt: Bool {
+        unavailableScreenSourceNotice != nil || screenSource.autoSwitchNotice != nil
+            || (screenSource.suggestedScreenSource != nil && state == .recording)
+    }
+}
+
 @MainActor
 final class RecordingHUDController {
     private let viewModel: RecorderViewModel
     private let model = RecordingHUDModel()
+    private let controls = RecordingControls.shared
+    private let shortcut = GlobalHotKey(.init(keyCode: GlobalHotKey.recordingControlsKeyCode,
+                                              modifiers: GlobalHotKey.controlOption))
+    private var isActive = false
+    private var take = 0
     private var panel: NSPanel?
     private var screen: NSScreen?
     private var contentSize = CGSize(width: 220, height: 40)
@@ -111,12 +109,28 @@ final class RecordingHUDController {
     func update(for state: RecordingState) {
         switch state {
         case .starting, .recording, .paused:
-            show()
+            guard !isActive else { return }
+            isActive = true
+            take += 1
+            shortcut.register { [controls] in controls.toggleHidden() }
+            trackVisibility(take: take)
         case .idle, .finishing:
+            isActive = false
+            shortcut.unregister()
             panel?.orderOut(nil)
-            model.isHovering = false
-            model.openPopovers = 0
         }
+    }
+
+    private var shouldShow: Bool {
+        isActive && (controls.mode != .hidden || viewModel.hasRecordingControlsPrompt)
+    }
+
+    private func trackVisibility(take: Int) {
+        guard isActive, take == self.take else { return }
+        let visible = withObservationTracking { shouldShow } onChange: { [weak self] in
+            Task { @MainActor in self?.trackVisibility(take: take) }
+        }
+        if visible { show() } else { panel?.orderOut(nil) }
     }
 
     private func show() {
@@ -126,21 +140,10 @@ final class RecordingHUDController {
         screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         place(animated: false)
         panel.orderFrontRegardless()
-        teachHoverOnce()
-    }
-
-    private func teachHoverOnce() {
-        guard !UserDefaults.standard.bool(forKey: RecordingHUDModel.taughtKey) else { return }
-        UserDefaults.standard.set(true, forKey: RecordingHUDModel.taughtKey)
-        model.isPeeking = true
-        Task { @MainActor [model] in
-            try? await Task.sleep(for: .seconds(3))
-            model.isPeeking = false
-        }
     }
 
     private func makePanel() -> NSPanel {
-        let root = RecordingHUDView(vm: viewModel, model: model, liveNotes: .shared, actions: .init(
+        let root = RecordingHUDView(vm: viewModel, model: model, controls: controls, liveNotes: .shared, actions: .init(
             resize: { [weak self] size in self?.resize(size) },
             dragChanged: { [weak self] in self?.dragChanged() },
             dragEnded: { [weak self] in self?.dragEnded() }
@@ -220,7 +223,6 @@ struct RecordingHUDPickerRow: View {
         let symbol: String
         let title: String
         let model: BlitzSourcePickerModel
-        let openPopovers: Binding<Int>
     }
 
     let configuration: Configuration
@@ -272,9 +274,6 @@ struct RecordingHUDPickerRow: View {
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
             BlitzSourcePickerPopover(model: configuration.model) { isPresented = false }
                 .preferredColorScheme(.dark)
-        }
-        .onChange(of: isPresented) { _, presented in
-            configuration.openPopovers.wrappedValue = max(0, configuration.openPopovers.wrappedValue + (presented ? 1 : -1))
         }
     }
 }

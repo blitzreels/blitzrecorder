@@ -69,6 +69,8 @@ struct RecordingSettings {
     var sceneLayout = SceneLayout()
     var cameraFeeds = CameraFeeds.main
     var selectedScenePreset: ScenePreset?
+    /// What the "Be right back" scene says.
+    var pauseMessage = PauseCard.defaultMessage
     var projectLibrary: RecordingStorageLocation?
     var additionalProjectLibraries: [RecordingStorageLocation] = []
     var outputDirectoryBookmarkData: Data?

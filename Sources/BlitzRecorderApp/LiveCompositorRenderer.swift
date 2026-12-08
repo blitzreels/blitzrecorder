@@ -45,9 +45,10 @@ final class LiveCompositorRenderer: @unchecked Sendable {
     private var lastShadowKeys: [ShadowKey] = []
     private var currentShadowKeys: [ShadowKey] = []
     private let shadowPictures = IOSurfacePictureRenderer()
+    private let privacyPictures = IOSurfacePictureRenderer()
 
-    init(popoutQuality: CameraPopoutQuality) {
-        cameraPopoutRenderer = CameraPopoutRenderer(quality: popoutQuality)
+    init(popoutMasks: CameraPopoutMaskCache) {
+        cameraPopoutRenderer = CameraPopoutRenderer(masks: popoutMasks)
         if let metalDevice = MTLCreateSystemDefaultDevice() {
             ciContext = CIContext(mtlDevice: metalDevice, options: [.cacheIntermediates: false])
         } else {
@@ -74,7 +75,8 @@ final class LiveCompositorRenderer: @unchecked Sendable {
     }
 
     func render(_ request: LiveCompositorImageRenderRequest) -> Bool {
-        guard request.screenFrame != nil || request.cameraFrame != nil || request.secondCameraFrame != nil else {
+        guard request.screenFrame != nil || request.cameraFrame != nil || request.secondCameraFrame != nil
+                || request.scene.pauseMessage != nil else {
             return false
         }
 
@@ -158,6 +160,10 @@ final class LiveCompositorRenderer: @unchecked Sendable {
 
         lastShadowKeys = currentShadowKeys
         currentShadowKeys = []
+        if let message = request.scene.pauseMessage,
+           let card = PauseCard.image(.init(message: message, canvasSize: canvasRect.size)) {
+            image = card.composited(over: image)
+        }
         for overlay in request.overlays { image = overlay.composited(over: image) }
         ciContext.render(
             image,
@@ -311,15 +317,30 @@ final class LiveCompositorRenderer: @unchecked Sendable {
         currentShadowKeys.append(key)
         if let baked = bakedShadows.first(where: { $0.key == key }) { return baked.image }
         let live = shadow(for: key.target, cornerRadius: key.cornerRadius)
-        guard lastShadowKeys.contains(key), let baked = bake(live) else { return live }
+        guard lastShadowKeys.contains(key), let baked = bake(.init(image: live, pictures: shadowPictures)) else {
+            return live
+        }
         bakedShadows = Array((bakedShadows + [(key, baked)]).suffix(4))
         return baked
     }
 
+    /// Draws a blurred privacy patch on its own. Its graph is then the same every frame, so Core Image prepares it
+    /// once; inside the frame's graph it was prepared again whenever anything else moved (the cursor, a caption,
+    /// a zoom), which took 15 to 40 ms of CPU a frame and made exports with a blur several times slower.
+    func bakedPrivacyPatch(_ patch: CIImage) -> CIImage {
+        if ProcessInfo.processInfo.environment["TMP_NO_BAKE"] != nil { return patch }
+        return bake(.init(image: patch, pictures: privacyPictures)) ?? patch
+    }
+
+    private struct BakeRequest {
+        let image: CIImage
+        let pictures: IOSurfacePictureRenderer
+    }
+
     /// Renders an image once into an IOSurface-backed buffer; compositing it afterwards reads that memory directly.
-    private func bake(_ image: CIImage) -> CIImage? {
-        let extent = image.extent.integral
-        guard let buffer = shadowPictures.render(.init(image: image, context: ciContext)) else { return nil }
+    private func bake(_ request: BakeRequest) -> CIImage? {
+        let extent = request.image.extent.integral
+        guard let buffer = request.pictures.render(.init(image: request.image, context: ciContext)) else { return nil }
         return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
             .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
     }

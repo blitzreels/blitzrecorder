@@ -275,7 +275,7 @@ struct CameraDiagramPicker<Value: Hashable>: View {
                     .frame(maxWidth: .infinity, minHeight: 56)
                     .contentShape(.rect)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
         }

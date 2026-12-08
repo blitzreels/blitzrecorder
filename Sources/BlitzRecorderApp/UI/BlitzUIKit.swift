@@ -309,7 +309,6 @@ private struct BlitzUIKitInspector: View {
 }
 
 private struct BlitzUIKitNavigation: View {
-    @State private var isSidebarHidden = false
 
     var body: some View {
         BlitzUIKitSection(title: "Navigation", detail: "App sidebar rows, update card, studio exit.") {
@@ -341,9 +340,10 @@ private struct BlitzUIKitNavigation: View {
                         AppUpdateSidebarCard().frame(width: MainWindowChrome.sidebarWidth - 20)
                     }
                     HStack(spacing: 24) {
-                        BlitzUIKitSpecimen(label: "AppSidebarToggle") { AppSidebarToggle(isSidebarHidden: $isSidebarHidden) }
                         BlitzUIKitSpecimen(label: "StudioExitButton") {
-                            StudioExitButton(configuration: .init(destination: .recordings, action: {}))
+                            StudioToolbarCapsule {
+                                StudioExitButton(configuration: .init(destination: .recordings, action: {}))
+                            }
                         }
                         BlitzUIKitSpecimen(label: "AppUpdateBadge") { AppUpdateBadge() }
                     }

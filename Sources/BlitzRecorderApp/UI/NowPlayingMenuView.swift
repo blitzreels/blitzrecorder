@@ -49,11 +49,14 @@ struct NowPlayingMenuView: View {
             .buttonStyle(.borderless)
             .frame(maxWidth: .infinity)
 
-            Slider(value: Binding(
-                get: { playback.elapsedTime },
-                set: { playback.perform(.seek($0)) }
-            ), in: 0...max(playback.duration, 0.01))
-            .accessibilityLabel("Playback position")
+            BlitzSlider(configuration: .init(
+                title: "Playback position",
+                value: Binding(get: { playback.elapsedTime }, set: { playback.perform(.seek($0)) }),
+                range: 0...max(playback.duration, 0.01),
+                step: 0,
+                valueLabel: time(playback.elapsedTime),
+                onEditingChanged: { _ in }
+            ))
 
             HStack {
                 Text(time(playback.elapsedTime))

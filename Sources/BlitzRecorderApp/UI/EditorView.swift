@@ -43,6 +43,8 @@ struct EditorView: View {
     @State var privacy = PrivacyEditingSession()
     @State var inspectorTab: EditorInspectorTab = .silence
     @State var hidesShortFormNudge = false
+    /// The project whose video is already in BlitzReels, so the suggestion to send it stays away.
+    @State var projectInBlitzReels: UUID?
     @AppStorage("blitzReels.shortFormNudgeDismissedProjects") var dismissedShortFormNudges = ""
     @State var exportDestination: EditorExportDestination = .file
     @State var preparesHostedExport = false
@@ -198,6 +200,11 @@ struct EditorView: View {
                   library.durations[microphone.id] != nil else { return }
             await library.showWaveform(.init(assetID: microphone.id, url: playback.heardMicrophoneURL ?? microphone.url))
         }
+        .task(id: "\(project?.id.uuidString ?? "-")|\(String(describing: BlitzReelsHandoffController.shared.phase))") {
+            guard let project else { return }
+            let sent = BlitzReelsExportFiles.receipts(takeDirectoryPath: project.takeDirectoryPath).contains { $0.assetID != nil }
+            projectInBlitzReels = sent ? project.id : nil
+        }
         .task(id: vm.lastExportedSourceTakeURL) {
             vm.refreshLastExportedProject()
             reloadTask?.cancel()
@@ -307,6 +314,7 @@ struct EditorView: View {
 
     private var showsShortFormNudge: Bool {
         guard let project, !hidesShortFormNudge, inspectorTab != .blitzReels, vm.state == .idle,
+              projectInBlitzReels != project.id,
               !dismissedShortFormNudges.contains(project.id.uuidString) else { return false }
         return BlitzReelsPitch.isShortForm(EditorTimelineProjection(.init(duration: playback.duration, cuts: project.edits.cuts)))
     }

@@ -126,14 +126,21 @@ final class RecorderCoordinator {
         didSet { capture.cameraRecorder.setThumbnailHandler(onLocalCameraThumbnailSampleBuffer) }
     }
 
+    /// BlitzRecorder Camera composes every camera frame itself, so Live needs them all.
+    var keepsCameraFramesForLiveOutput = false
+
     var cameraPreviewNeedsEveryFrame: Bool {
-        settings.sceneLayout.cameraMask == .popout || !settings.cameraGrade.isNeutral
+        settings.sceneLayout.cameraMask == .popout || !settings.cameraGrade.isNeutral || keepsCameraFramesForLiveOutput
     }
 
     func setCameraPopoutPreviewEnabled(_ enabled: Bool) {
+        let enabled = enabled || keepsCameraFramesForLiveOutput
         capture.cameraRecorder.setPopoutPreviewEnabled(enabled && !settings.cameraFeeds.usesCameraAngle)
         capture.cameraAngles.setPopoutPreviewDevice(enabled
             ? settings.cameraAngleDeviceID(role: settings.cameraFeeds.camera) : nil)
+        if keepsCameraFramesForLiveOutput, let secondCamera = settings.cameraAngleDeviceID(role: settings.cameraFeeds.secondCamera) {
+            capture.cameraAngles.setThumbnailEveryFrame(deviceID: secondCamera)
+        }
     }
     var onRemoteCameraPreviewFrame: ((CGImage) -> Void)?
     var onRemoteCameraPreviewSampleBuffer: ((CMSampleBuffer, Int, Int) -> Void)?

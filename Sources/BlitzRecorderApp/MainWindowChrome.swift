@@ -4,8 +4,11 @@ enum MainWindowChrome {
     static let toolbarHeight: CGFloat = 52
     static let sidebarWidth: CGFloat = 216
     static let trafficLightsWidth: CGFloat = 78
-    static let sidebarToggleWidth: CGFloat = 52
-    static let studioExitWidth: CGFloat = 104
+    static let toolbarLeadingGap: CGFloat = 8
+    static let studioExitWidth: CGFloat = 56
+    static let toolbarIconWidth: CGFloat = 32
+    /// BlitzRecorder windows tab like any Mac window: merged, dragged in and out, following the system setting.
+    static let tabbingIdentifier = "dev.blitzreels.blitzrecorder.window"
 
     @MainActor
     static func configure(_ window: NSWindow) {

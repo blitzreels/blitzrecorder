@@ -171,7 +171,7 @@ struct EditorCaptionsInspector: View {
                         }
                         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(BlitzSelectionButtonStyle(isSelected: selectedID == cue.id))
+                    .buttonStyle(BlitzSelectionButtonStyle(isSelected: selectedID == cue.id, variant: .tile))
                     .accessibilityLabel("Edit caption: \(cue.text)")
                     .help("Edit this caption’s words")
                 }

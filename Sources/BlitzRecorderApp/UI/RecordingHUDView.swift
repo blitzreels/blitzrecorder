@@ -10,86 +10,48 @@ struct RecordingHUDActions {
 struct RecordingHUDView: View {
     @Bindable var vm: RecorderViewModel
     @Bindable var model: RecordingHUDModel
+    let controls: RecordingControls
     /// The take's live transcript and notes, shown under the controls when turned on.
     let liveNotes: LiveCallSession
     let actions: RecordingHUDActions
     @State private var isDragHovering = false
-    @State private var isIdle = false
-    @State private var collapseTask: Task<Void, Never>?
-    @State private var idleTask: Task<Void, Never>?
 
-    private var hasPrompt: Bool {
-        vm.unavailableScreenSourceNotice != nil || vm.screenSource.autoSwitchNotice != nil
-            || (vm.screenSource.suggestedScreenSource != nil && vm.state == .recording)
-    }
+    private var hasPrompt: Bool { vm.hasRecordingControlsPrompt }
+    private var isDiscreet: Bool { controls.mode != .large }
 
-    private var isWide: Bool { model.isExpanded || hasPrompt || showsLiveNotes }
     private static let width: CGFloat = 376
     private static let liveNotesHeight: CGFloat = 320
 
     private var hasLiveNotes: Bool { vm.transcriptionController.isLiveNotesEnabled }
-    private var showsLiveNotes: Bool { hasLiveNotes && liveNotes.isShownInRecordingControls }
+    private var showsLiveNotes: Bool { hasLiveNotes && liveNotes.isShownInRecordingControls && !isDiscreet }
+    private var showsDetails: Bool { !isDiscreet }
+    private var isNarrow: Bool { isDiscreet && !hasPrompt }
 
     var body: some View {
         VStack(spacing: 0) {
             if model.anchor.isBottom {
                 if showsLiveNotes { liveNotesSection; divider }
-                if model.isExpanded { details; divider }
+                if showsDetails { details; divider }
                 prompt
                 bar
             } else {
                 bar
                 prompt
-                if model.isExpanded { divider; details }
+                if showsDetails { divider; details }
                 if showsLiveNotes { divider; liveNotesSection }
             }
         }
-        .frame(width: Self.width)
+        .frame(width: isNarrow ? nil : Self.width)
         .fixedSize()
         .background(RecordingHUDSurface())
-        .opacity(isIdle && !isWide ? 0.5 : 1)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { actions.resize($0) }
-        .onHover(perform: hover)
-        .onChange(of: model.isDragging) { _, dragging in
-            if dragging {
-                collapseTask?.cancel()
-                idleTask?.cancel()
-                isIdle = false
-            }
-        }
-        .onAppear(perform: scheduleIdle)
         .environment(\.colorScheme, .dark)
-        .animation(.spring(duration: 0.18, bounce: 0), value: model.isExpanded)
-        .animation(.easeOut(duration: 0.18), value: showsLiveNotes)
-        .animation(.easeOut(duration: 0.18), value: hasPrompt)
-        .animation(.easeOut(duration: 0.18), value: isIdle)
+        .animation(.easeOut(duration: 0.12), value: controls.mode)
+        .animation(.easeOut(duration: 0.12), value: showsLiveNotes)
+        .animation(.easeOut(duration: 0.12), value: hasPrompt)
     }
 
-    private func hover(_ hovering: Bool) {
-        guard !model.isDragging else { return }
-        collapseTask?.cancel()
-        idleTask?.cancel()
-        isIdle = false
-        if hovering {
-            model.isHovering = true
-            return
-        }
-        collapseTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled else { return }
-            model.isHovering = false
-            scheduleIdle()
-        }
-    }
-
-    private func scheduleIdle() {
-        idleTask?.cancel()
-        idleTask = Task {
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled, !model.isHovering else { return }
-            isIdle = true
-        }
-    }
+    private var recorderHidden: Bool { !vm.settings.includesRecorderUI }
 
     private var divider: some View {
         Rectangle().fill(BlitzUI.hoverFill).frame(height: 1).padding(.horizontal, 12)
@@ -114,34 +76,40 @@ struct RecordingHUDView: View {
                     RecordingHUDMeter(levels: vm.micLevels, isActive: vm.state == .recording)
                         .help(vm.selectedMicrophoneDisplayName)
                 }
-                RecorderVisibilityToggle(hidden: !vm.settings.includesRecorderUI) {
-                    vm.setRecorderUIIncluded(!vm.settings.includesRecorderUI)
+                if !recorderHidden {
+                    Image(systemName: RecorderVisibility.symbol(hidden: false))
+                        .font(BlitzType.glyph(11))
+                        .foregroundStyle(BlitzUI.warning)
+                        .help(RecorderVisibility.help(hidden: false))
+                        .accessibilityLabel("BlitzRecorder shown in this recording")
                 }
                 Spacer(minLength: 8)
             }
             .padding(.horizontal, 10)
             .frame(height: 40)
-            .background(isDragHovering || model.isDragging ? BlitzUI.hoverFill : BlitzUI.quietFill, in: .capsule)
-            .contentShape(.capsule)
-            .gesture(WindowDragGesture()
-                .onChanged { _ in actions.dragChanged() }
-                .onEnded { _ in actions.dragEnded() })
-            .allowsWindowActivationEvents(true)
-            .blitzCursor(model.isDragging ? .closedHand : .openHand)
-            .onHover { isDragHovering = $0 }
-            .help("Drag to move recording controls")
-            Image(systemName: model.anchor.isBottom ? "chevron.up" : "chevron.down")
-                .font(BlitzType.symbol(9))
-                .foregroundStyle(BlitzUI.tertiaryText)
-                .padding(.horizontal, 4)
-                .opacity(isWide ? 0 : 1)
-                .accessibilityHidden(true)
-            controls
+            .background(isDragHovering || model.isDragging ? BlitzUI.hoverFill : .clear, in: .capsule)
+            .overlay {
+                RecordingHUDDragHandle(onBegan: actions.dragChanged, onEnded: actions.dragEnded)
+                    .blitzCursor(model.isDragging ? .closedHand : .openHand)
+                    .onHover { isDragHovering = $0 }
+                    .help("Drag to move recording controls")
+                    .accessibilityHidden(true)
+            }
+            buttons
         }
         .padding(.leading, 4)
         .padding(.trailing, 5)
         .frame(height: 40)
-        .help(model.isExpanded ? "Drag to move" : "Hover to change scene, screen and mic. Drag to move.")
+        .contextMenu { modeMenu }
+    }
+
+    @ViewBuilder
+    private var modeMenu: some View {
+        ForEach(RecordingControlsMode.allCases) { mode in
+            Toggle(isOn: Binding(get: { controls.mode == mode }, set: { if $0 { controls.mode = mode } })) {
+                Text(mode == .hidden ? "Hidden (\(RecordingControls.shortcutLabel))" : mode.title)
+            }
+        }
     }
 
     private var status: some View {
@@ -175,7 +143,38 @@ struct RecordingHUDView: View {
             .transition(.opacity)
     }
 
-    private var controls: some View {
+    @ViewBuilder
+    private var buttons: some View {
+        if isDiscreet { discreetControls } else { largeControls }
+    }
+
+    private var sizeButton: some View {
+        RecordingHUDIconButton(configuration: .init(
+            symbol: isDiscreet ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+            fill: .clear,
+            help: isDiscreet ? "Show screen, mic and live notes" : "Make the recording controls discreet. Right-click for Hidden (\(RecordingControls.shortcutLabel)).",
+            isEnabled: true,
+            action: { controls.mode = isDiscreet ? .large : .discreet }
+        ))
+    }
+
+    private var stopButton: some View {
+        RecordingHUDIconButton(configuration: .init(
+            symbol: "stop.fill", fill: BlitzUI.recordRed,
+            help: "Stop recording",
+            isEnabled: vm.state == .recording || vm.state == .paused,
+            action: vm.primaryAction
+        ))
+    }
+
+    private var discreetControls: some View {
+        HStack(spacing: 2) {
+            sizeButton
+            stopButton
+        }
+    }
+
+    private var largeControls: some View {
         HStack(spacing: 2) {
             if hasLiveNotes {
                 RecordingHUDIconButton(configuration: .init(
@@ -193,6 +192,7 @@ struct RecordingHUDView: View {
                     action: { liveNotes.isShownInRecordingControls.toggle() }
                 ))
             }
+            sizeButton
             RecordingHUDIconButton(configuration: .init(
                 symbol: vm.state == .paused ? "play.fill" : "pause.fill",
                 fill: .clear,
@@ -200,12 +200,7 @@ struct RecordingHUDView: View {
                 isEnabled: vm.state == .recording || vm.state == .paused,
                 action: vm.togglePause
             ))
-            RecordingHUDIconButton(configuration: .init(
-                symbol: "stop.fill", fill: BlitzUI.recordRed,
-                help: "Stop recording",
-                isEnabled: vm.state == .recording || vm.state == .paused,
-                action: vm.primaryAction
-            ))
+            stopButton
         }
     }
 
@@ -284,72 +279,48 @@ struct RecordingHUDView: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if model.isPeeking {
-                Text("Hover the bar anytime to change scene, screen and mic.")
-                    .font(BlitzType.caption)
-                    .foregroundStyle(BlitzUI.secondaryText)
-            }
-            if vm.currentScenes.count > 1 { scenes }
             VStack(spacing: 2) {
                 if vm.settings.enabledSources.contains(.screen) {
                     RecordingHUDPickerRow(configuration: .init(
                         symbol: vm.settings.screenSourceBinding?.kind == .display ? "display" : "macwindow",
                         title: "Screen",
-                        model: ScreenCaptureSourcePickerModel(vm: vm, enabled: vm.canAdjustScreenCapture).model,
-                        openPopovers: $model.openPopovers
+                        model: ScreenCaptureSourcePickerModel(vm: vm, enabled: vm.canAdjustScreenCapture).model
                     ))
                     followRow
                 }
                 if vm.settings.enabledSources.contains(.microphone) {
                     RecordingHUDPickerRow(configuration: .init(
                         symbol: "mic.fill", title: "Microphone",
-                        model: MicrophoneSourcePickerModel(vm: vm, enabled: true).model,
-                        openPopovers: $model.openPopovers
+                        model: MicrophoneSourcePickerModel(vm: vm, enabled: true).model
                     ))
                 }
+                visibilityRow
             }
         }
         .padding(12)
-        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: model.anchor.isBottom ? .bottom : .top)))
+        .transition(.opacity)
     }
 
-    private var scenes: some View {
-        HStack(spacing: 6) {
-            ForEach(vm.currentScenes.prefix(4)) { scene in
-                let isSelected = vm.selectedSceneID == scene.id
-                Button {
-                    vm.selectScene(scene.id)
-                } label: {
-                    VStack(spacing: 5) {
-                        BlitzSceneLayoutThumbnail(
-                            layout: scene.layout,
-                            sceneLayout: vm.sceneLayout(scene),
-                            visibleSources: vm.sceneVisibleSources(scene)
-                        )
-                        .frame(height: 36)
-                        Text(vm.sceneLabel(scene))
-                            .font(BlitzType.footnote)
-                            .minimumScaleFactor(0.8)
-                            .foregroundStyle(isSelected ? BlitzUI.primaryText : BlitzUI.secondaryText)
-                            .lineLimit(1)
-                    }
-                    .padding(6)
-                    .frame(maxWidth: .infinity)
-                    .background {
-                        if isSelected {
-                            BlitzSelectedBackground(cornerRadius: BlitzUI.controlRadius)
-                        } else {
-                            RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous).fill(BlitzUI.quietFill)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(BlitzPressButtonStyle())
-                .disabled(!vm.canSwitchScene && !isSelected)
-                .help(vm.sceneLabel(scene))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
+    private var visibilityRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: RecorderVisibility.symbol(hidden: recorderHidden))
+                .font(BlitzType.symbol(12))
+                .foregroundStyle(recorderHidden ? BlitzUI.secondaryText : BlitzUI.warning)
+                .frame(width: 20)
+            Text("Hide BlitzRecorder")
+                .font(BlitzType.label)
+                .foregroundStyle(BlitzUI.primaryText)
+            Spacer(minLength: 8)
+            Toggle("Hide BlitzRecorder", isOn: Binding(
+                get: { recorderHidden },
+                set: { vm.setRecorderUIIncluded(!$0) }
+            ))
+            .toggleStyle(.blitzSwitchOnly)
+            .controlSize(.mini)
         }
+        .padding(.horizontal, 8)
+        .frame(height: 34)
+        .help(RecorderVisibility.help(hidden: recorderHidden))
     }
 
     private var followRow: some View {
@@ -372,6 +343,50 @@ struct RecordingHUDView: View {
         .help(vm.settings.screenSourceBinding?.kind == .display
             ? "You're recording a whole display, so every window is already in the video"
             : "On: switch and fit the active window automatically. Off: ask before switching.")
+    }
+}
+
+/// Moves the recording controls with the mouse. `WindowDragGesture` never moved this nonactivating panel, so the
+/// drag is tracked in AppKit: the first click counts even when the panel isn't key.
+private struct RecordingHUDDragHandle: NSViewRepresentable {
+    let onBegan: () -> Void
+    let onEnded: () -> Void
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onBegan = onBegan
+        view.onEnded = onEnded
+    }
+
+    /// Holds the mouse from press to release, so a lost mouse-up can never leave the controls following the cursor.
+    final class HandleView: NSView {
+        var onBegan: () -> Void = {}
+        var onEnded: () -> Void = {}
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            let startMouse = NSEvent.mouseLocation
+            let startOrigin = window.frame.origin
+            var isMoving = false
+            while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]),
+                  next.type == .leftMouseDragged,
+                  NSEvent.pressedMouseButtons & 1 == 1 {
+                let mouse = NSEvent.mouseLocation
+                let dx = mouse.x - startMouse.x
+                let dy = mouse.y - startMouse.y
+                if !isMoving {
+                    guard hypot(dx, dy) >= 3 else { continue }
+                    isMoving = true
+                    onBegan()
+                }
+                window.setFrameOrigin(NSPoint(x: (startOrigin.x + dx).rounded(), y: (startOrigin.y + dy).rounded()))
+            }
+            if isMoving { onEnded() }
+        }
     }
 }
 

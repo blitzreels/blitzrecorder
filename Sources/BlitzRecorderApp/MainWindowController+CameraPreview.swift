@@ -73,8 +73,8 @@ extension MainWindowController {
 
     private func currentIdleCameraPreviewRequest() -> IdleCameraPreviewRequest {
         IdleCameraPreviewRequest(
-            appIsActive: NSApp.isActive,
-            windowIsVisible: window?.isVisible == true,
+            appIsActive: NSApp.isActive || isLiveOutputOn,
+            windowIsVisible: window?.isVisible == true || isLiveOutputOn,
             keepsIdleCaptureResourcesActive: idlePreviewIsAllowed
         )
     }

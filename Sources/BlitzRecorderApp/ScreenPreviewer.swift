@@ -20,6 +20,8 @@ final class ScreenPreviewer: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
     private var frameHandler: FrameHandler?
     private var sourceAspectRatio = SceneLayout.defaultScreenAspectRatio
     private var lastFrameTime = DispatchTime(uptimeNanoseconds: 0)
+    private var lastContentRect: CGRect?
+    private let pictureCropper = ScreenPictureCropper()
     var failureHandler: FailureHandler?
 
     var isRunning: Bool {
@@ -129,12 +131,31 @@ final class ScreenPreviewer: NSObject, SCStreamOutput, SCStreamDelegate, @unchec
         }
         lastFrameTime = now
 
-        let sourceAspectRatio = sourceAspectRatio
-        let width = CVPixelBufferGetWidth(imageBuffer)
-        let height = CVPixelBufferGetHeight(imageBuffer)
+        let frameSize = CGSize(width: CVPixelBufferGetWidth(imageBuffer), height: CVPixelBufferGetHeight(imageBuffer))
+        let observation = ScreenContentRegion.observe(sampleBuffer, frameSize: frameSize)
+        let contentRect = observation?.normalizedRect
+        if !ScreenContentRegion.isSameRect(contentRect, lastContentRect) {
+            lastContentRect = contentRect
+            layoutLog.notice("preview picture \(contentRect.map { "\($0)" } ?? "fills frame", privacy: .public) content=\(observation.map { "\($0.reportedContentRect)" } ?? "none", privacy: .public) frame=\(frameSize.width)x\(frameSize.height)")
+        }
+        let previewBuffer = contentRect.flatMap {
+            pictureCropper.crop(.init(sampleBuffer: sampleBuffer, normalizedRect: $0))
+        } ?? sampleBuffer
+        let sourceAspectRatio: CGFloat
+        let width: Int
+        let height: Int
+        if previewBuffer !== sampleBuffer, let cropped = CMSampleBufferGetImageBuffer(previewBuffer) {
+            width = CVPixelBufferGetWidth(cropped)
+            height = CVPixelBufferGetHeight(cropped)
+            sourceAspectRatio = CGFloat(width) / CGFloat(max(1, height))
+        } else {
+            width = Int(frameSize.width)
+            height = Int(frameSize.height)
+            sourceAspectRatio = self.sourceAspectRatio
+        }
         Task { @MainActor [weak self] in
             self?.frameHandler?(ScreenPreviewFrame(
-                sampleBuffer: sampleBuffer,
+                sampleBuffer: previewBuffer,
                 width: width,
                 height: height,
                 sourceAspectRatio: sourceAspectRatio

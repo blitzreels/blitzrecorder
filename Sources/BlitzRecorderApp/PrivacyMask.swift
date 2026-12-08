@@ -56,6 +56,8 @@ enum PrivacyMaskRenderer {
         let masks: [PrivacyMask]
         let source: SceneLayerKind
         let time: Double
+        /// Turns a blurred patch into a picture drawn on its own, see `LiveCompositorRenderer.bakedPrivacyPatch`.
+        let bake: (CIImage) -> CIImage
     }
 
     static func render(_ request: Request) -> CIImage {
@@ -72,9 +74,9 @@ enum PrivacyMaskRenderer {
             case .cover:
                 patch = CIImage(color: .black).cropped(to: rect)
             case .blur:
-                patch = image.clampedToExtent()
+                patch = request.bake(image.clampedToExtent()
                     .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(12, bounds.width * 0.025)])
-                    .cropped(to: rect)
+                    .cropped(to: rect.integral))
             }
             image = patch.composited(over: image)
         }

@@ -28,13 +28,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private lazy var recordingHUD = RecordingHUDController(viewModel: viewModel)
     var idlePreviewRestartTask: Task<Void, Never>?
     var studioModeCaptureResourceTask: Task<Void, Never>?
+    var liveOutput: LiveOutputSession?
+    let sceneHotKeys = SceneHotKeys()
+    let liveStatusItem = LiveStatusItem()
     var idlePreviewIsAllowed: Bool {
-        viewModel.studioMode.keepsIdleCaptureResourcesActive && viewModel.isLivePreviewEnabled
+        (viewModel.studioMode.keepsIdleCaptureResourcesActive && viewModel.isLivePreviewEnabled)
+            || viewModel.isLiveOutputOn
     }
 
     private var previewFramesAreAllowed: Bool {
-        viewModel.studioMode.keepsIdleCaptureResourcesActive
-            && (coordinator.state != .idle || viewModel.isLivePreviewEnabled)
+        (viewModel.studioMode.keepsIdleCaptureResourcesActive
+            && (coordinator.state != .idle || viewModel.isLivePreviewEnabled))
+            || viewModel.isLiveOutputOn
     }
 
     private var remoteCameraPreviewFramesAreAllowed: Bool {
@@ -81,7 +86,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace]
         window.minSize = Self.minimumWindowContentSize
-        window.tabbingMode = .disallowed
+        window.tabbingMode = .automatic
+        window.tabbingIdentifier = MainWindowChrome.tabbingIdentifier
         window.center()
 
         super.init(window: window)
@@ -111,6 +117,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             self.syncIdleCaptureResources(for: self.viewModel.studioMode)
         }
+        configureLiveOutput()
         viewModel.onProjectOpened = { [weak self] in
             self?.showEditorAfterOpeningProject()
             self?.saveStudioPage()
@@ -333,6 +340,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let previousState = currentRecordingState
         currentRecordingState = state
         viewModel.applyState(state)
+        syncSceneHotKeys()
         recordingHUD.update(for: state)
         switch state {
         case .idle:

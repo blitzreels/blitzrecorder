@@ -25,6 +25,8 @@ struct RecordingScene: Equatable {
     /// The second camera's own crop in two-camera scenes. Zero shows its whole picture.
     var secondCameraCropAmount: CGPoint = .zero
     var secondCameraCropPosition: CGPoint = .zero
+    /// Set only in the "Be right back" scene: the message shown over the background instead of the sources.
+    var pauseMessage: String?
 
     init(settings: RecordingSettings) {
         self.init(
@@ -50,6 +52,10 @@ struct RecordingScene: Equatable {
         )
         secondCameraCropAmount = settings.secondCameraCropAmount
         secondCameraCropPosition = settings.secondCameraCropPosition
+        pauseMessage = settings.selectedScenePreset == .pause
+            ? (settings.pauseMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? PauseCard.defaultMessage : settings.pauseMessage)
+            : nil
     }
 
     init(

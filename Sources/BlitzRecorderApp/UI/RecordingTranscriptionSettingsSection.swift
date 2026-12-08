@@ -161,7 +161,7 @@ struct RecordingTranscriptionSettingsSection: View {
             .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
             .contentShape(.rect)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 

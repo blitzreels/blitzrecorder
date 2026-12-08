@@ -156,6 +156,12 @@ extension ProjectLibraryView {
                     .fixedSize()
             }
             .font(BlitzType.body)
+            if vm.lastExportedProject?.id == project.id, let warning = vm.lastExportWarning {
+                Text(warning)
+                    .font(BlitzType.body)
+                    .foregroundStyle(BlitzUI.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let url = sharing.sharedURL(forProject: project.projectPath) {
                 HostedVideoLinkActions(url: url).controlSize(.small)
             }
@@ -164,36 +170,59 @@ extension ProjectLibraryView {
     }
 
     private func detailActions(_ project: RecordingProjectHistory.Entry) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let exportedVideos = ProjectAIPrompt.exportedVideos(.init(
+            records: project.exports ?? [], finalVideoPath: project.finalVideoPath))
+        let aiContext = aiContextButton(.init(project: project, exportedVideos: exportedVideos))
+        let actions = BlitzInlineActions(entries: projectActions(.init(project: project, exportedVideos: exportedVideos)))
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
                 editRecordingAction(project)
-                detailUtilities(project)
+                aiContext
+                actions
             }
             .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    editRecordingAction(project)
+                    aiContext
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                actions
+            }
+            VStack(alignment: .leading, spacing: 10) {
                 editRecordingAction(project)
-                detailUtilities(project)
+                aiContext
+                actions
             }
         }
         .disabled(vm.projectTrash.isWorking)
     }
 
-    private func detailUtilities(_ project: RecordingProjectHistory.Entry) -> some View {
-        HStack(spacing: 8) {
-            ProjectAIPromptButton(context: .init(
-                projectId: project.id,
-                title: displayTitle(project),
-                recordedAt: project.recordedAt,
-                previewDurationSeconds: metadataByProjectID[project.id]?.durationSeconds,
-                previewQuality: metadataByProjectID[project.id]?.videoQuality?.label,
-                sources: metadataByProjectID[project.id]?.sourceRoles.sorted() ?? []
-            ))
-            BlitzInlineActions(entries: projectActions(project))
-        }
+    private func aiContextButton(_ request: ProjectActionsRequest) -> some View {
+        let project = request.project
+        return ProjectAIPromptButton(context: .init(
+            projectId: project.id,
+            title: displayTitle(project),
+            recordedAt: project.recordedAt,
+            previewDurationSeconds: metadataByProjectID[project.id]?.durationSeconds,
+            previewQuality: metadataByProjectID[project.id]?.videoQuality?.label,
+            sources: metadataByProjectID[project.id]?.sourceRoles.sorted() ?? [],
+            projectFolder: project.takeDirectoryPath,
+            exportedVideos: request.exportedVideos
+        ), emphasis: .secondary)
     }
 
-    private func projectActions(_ project: RecordingProjectHistory.Entry) -> [BlitzMenuEntry] {
+    private struct ProjectActionsRequest {
+        let project: RecordingProjectHistory.Entry
+        let exportedVideos: [ProjectAIPrompt.ExportedVideo]
+    }
+
+    private func projectActions(_ request: ProjectActionsRequest) -> [BlitzMenuEntry] {
+        let project = request.project
         var entries: [BlitzMenuEntry] = [
+            .item(.init(title: "Export", subtitle: "Choose export settings and save a video file to your Mac",
+                        systemImage: BlitzSymbols.export, isEnabled: !vm.isExporting && vm.canOpenProjectEditor,
+                        action: { vm.exportProject(project) })),
             .item(.init(title: "Rename", subtitle: "Rename this recording (or double-click the title)",
                         systemImage: BlitzSymbols.rename, action: { beginRename(project) }))
         ]
@@ -201,6 +230,8 @@ extension ProjectLibraryView {
             entries.append(.item(.init(title: "Copy link", subtitle: "Copy the watch link", systemImage: BlitzSymbols.copyLink,
                                        action: { BlitzClipboard.copyInBackground(url.absoluteString) })))
         }
+        entries += ProjectCopyActions.entries(.init(
+            projectFolder: project.takeDirectoryPath, exportedVideos: request.exportedVideos))
         entries.append(.item(.init(title: "Delete", subtitle: "Move to Trash (⌫)", systemImage: BlitzSymbols.delete,
                                    isDestructive: true, action: { queueDeletion([project]) })))
         return entries

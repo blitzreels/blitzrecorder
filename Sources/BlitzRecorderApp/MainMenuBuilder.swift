@@ -190,6 +190,16 @@ final class MainMenuBuilder {
         submenu.addItem(livePreview)
         submenu.addItem(menuItem("Toggle Framing Guide", action: #selector(MenuActionsTarget.toggleRuleOfThirds)))
         submenu.addItem(.separator())
+        let sidebar = menuItem("Toggle Sidebar", action: #selector(MenuActionsTarget.toggleAppSidebar), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.control, .command]
+        submenu.addItem(sidebar)
+        let devices = menuItem("Toggle Devices Panel", action: #selector(MenuActionsTarget.toggleDevicesPanel), keyEquivalent: "1")
+        devices.keyEquivalentModifierMask = [.control, .command]
+        submenu.addItem(devices)
+        let inspector = menuItem("Toggle Inspector", action: #selector(MenuActionsTarget.toggleInspectorPanel), keyEquivalent: "2")
+        inspector.keyEquivalentModifierMask = [.control, .command]
+        submenu.addItem(inspector)
+        submenu.addItem(.separator())
         submenu.addItem(menuItem("Increase App Content Size", action: #selector(MenuActionsTarget.zoomIn), keyEquivalent: "+"))
         submenu.addItem(menuItem("Decrease App Content Size", action: #selector(MenuActionsTarget.zoomOut), keyEquivalent: "-"))
         submenu.addItem(menuItem("Reset App Content Size", action: #selector(MenuActionsTarget.resetZoom), keyEquivalent: "0"))
@@ -342,6 +352,9 @@ final class MainMenuBuilder {
     func chooseLayoutItem(_ sender: NSMenuItem)
     func pickScreen()
     func toggleRuleOfThirds()
+    func toggleAppSidebar()
+    func toggleDevicesPanel()
+    func toggleInspectorPanel()
     func toggleLivePreview()
     func showCommandMenu()
     func toggleLiveNotes()

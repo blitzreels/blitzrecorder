@@ -39,7 +39,7 @@ struct BlitzTimeStepper: View {
         return Button { configuration.onCommit(next) } label: {
             Image(systemName: symbol).font(BlitzType.glyph(11)).frame(width: 26, height: 28).contentShape(.rect)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
         .disabled(next == configuration.value)
         .accessibilityLabel(delta < 0 ? "Less" : "More")
     }

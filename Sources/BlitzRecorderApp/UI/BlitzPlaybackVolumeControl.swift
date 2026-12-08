@@ -29,13 +29,12 @@ struct BlitzPlaybackVolumeControl: View {
                 )
             )
             .help(configuration.volume.wrappedValue == 0 ? "Restore listening volume" : "Mute preview playback")
-            Slider(value: configuration.volume, in: 0...1)
-                .tint(BlitzUI.accent)
-                .controlSize(.small)
+            BlitzSlider(configuration: .init(
+                title: "Playback volume", value: configuration.volume, range: 0...1, step: 0,
+                valueLabel: percentage, onEditingChanged: { _ in }
+            ))
                 .frame(minWidth: configuration.sliderWidth.lowerBound, idealWidth: configuration.sliderWidth.lowerBound,
                        maxWidth: configuration.sliderWidth.upperBound)
-                .accessibilityLabel("Playback volume")
-                .accessibilityValue(percentage)
                 .help("Listening volume for preview playback. Export audio is unchanged.")
             Text(percentage)
                 .font(BlitzType.footnote.monospaced())

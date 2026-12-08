@@ -35,18 +35,18 @@ final class ExportVideoQualityTests: XCTestCase {
         XCTAssertEqual(profile.maxKeyFrameInterval, 150)
     }
 
-    func testHighStandardAndLosslessShareOneFixedHEVCTier() {
+    func testHighStandardAndLosslessShareOneH264UploadTier() {
         let high = ExportVideoQuality.high.encodingProfile(
             baseBitrate: 8_000_000,
             framesPerSecond: 30,
             audioBitrate: 192_000
         )
 
-        XCTAssertEqual(high.codec, .hevc)
-        XCTAssertEqual(high.bitrate, 10_000_000)
+        XCTAssertEqual(high.codec, .h264)
+        XCTAssertEqual(high.bitrate, 16_000_000)
         XCTAssertNil(high.quality)
         XCTAssertTrue(high.usesAverageBitRate)
-        XCTAssertTrue(high.prefersFullRangeRGB)
+        XCTAssertFalse(high.prefersFullRangeRGB)
         for legacy in [ExportVideoQuality.standard, .maximum] {
             XCTAssertEqual(legacy.encodingProfile(baseBitrate: 8_000_000, framesPerSecond: 30, audioBitrate: 192_000), high)
             XCTAssertEqual(legacy.resolvedMenuQuality, .high)
@@ -83,11 +83,11 @@ final class ExportVideoQualityTests: XCTestCase {
         )
         XCTAssertEqual(
             ExportVideoQuality.standard.videoBitrate(baseBitrate: 1_000_000),
-            1_250_000
+            2_000_000
         )
         XCTAssertEqual(
             ExportVideoQuality.maximum.videoBitrate(baseBitrate: 100_000_000),
-            RecordingSettings.maxCustomVideoBitrate
+            20_000_000
         )
     }
 
@@ -144,10 +144,10 @@ final class ExportVideoQualityTests: XCTestCase {
         XCTAssertEqual(compression[AVVideoMaxKeyFrameIntervalKey] as? Int, 60)
         XCTAssertNil(compression[kVTCompressionPropertyKey_Quality as String])
         let limits = try XCTUnwrap(compression[kVTCompressionPropertyKey_DataRateLimits as String] as? [Int])
-        XCTAssertEqual(limits, [625_000, 1])
+        XCTAssertEqual(limits, [937_500, 1])
     }
 
-    func testHighExportHoldsAFixedAverageSoItsSizeIsPredictable() throws {
+    func testHighExportAveragesSixteenMegabitsWithRoomForBusyFrames() throws {
         let encoding = ExportVideoQuality.maximum.encodingProfile(
             baseBitrate: 8_000_000,
             framesPerSecond: 30,
@@ -163,12 +163,13 @@ final class ExportVideoQualityTests: XCTestCase {
             )
         )
 
-        XCTAssertEqual(settings[AVVideoCodecKey] as? AVVideoCodecType, .hevc)
+        XCTAssertEqual(settings[AVVideoCodecKey] as? AVVideoCodecType, .h264)
         let compression = try XCTUnwrap(settings[AVVideoCompressionPropertiesKey] as? [String: Any])
-        XCTAssertEqual(compression[AVVideoAverageBitRateKey] as? Int, 10_000_000)
+        XCTAssertEqual(compression[AVVideoAverageBitRateKey] as? Int, 16_000_000)
+        XCTAssertEqual(compression[AVVideoProfileLevelKey] as? String, AVVideoProfileLevelH264HighAutoLevel)
         XCTAssertNil(compression[kVTCompressionPropertyKey_Quality as String])
         let limits = try XCTUnwrap(compression[kVTCompressionPropertyKey_DataRateLimits as String] as? [Int])
-        XCTAssertEqual(limits, [1_250_000, 1])
+        XCTAssertEqual(limits, [3_000_000, 1])
     }
 
     func testProResExportUsesMezzanineCodecWithoutBitrateControls() throws {

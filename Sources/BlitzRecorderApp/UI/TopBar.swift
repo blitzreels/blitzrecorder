@@ -22,13 +22,18 @@ extension CaptureLayout {
         switch self {
         case .vertical: "Shorts, Reels, TikTok"
         case .horizontal: "YouTube, demos, courses"
-        case .square: "Feed posts"
+        case .square: "feed posts"
         }
     }
 }
 
-/// Which studio side panels show. Both the top bar toggles and the studio layout read these.
+/// Which side panels show. The View menu toggles them and the layouts read them.
 enum StudioPanels {
+    static let appSidebarHiddenKey = "appSidebarHidden"
     static let sourcesHiddenKey = "recorder.sourcesHidden"
     static let inspectorHiddenKey = "recorder.inspectorHidden"
+
+    static func toggle(key: String) {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)
+    }
 }

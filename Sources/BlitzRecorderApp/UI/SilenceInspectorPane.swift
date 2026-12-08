@@ -98,8 +98,7 @@ struct SilenceInspectorPane: View {
                 set: { linked in
                     session.linkedPadding = linked
                     if linked { session.paddingAfter = session.paddingBefore }
-                    session.customized = true
-                    session.recalculate()
+                    session.customize()
                 }
             ))
                 .toggleStyle(.blitzSwitch)
@@ -127,8 +126,7 @@ struct SilenceInspectorPane: View {
                 title: parameter.title,
                 value: Binding(get: { parameter.value.wrappedValue }, set: { value in
                     parameter.value.wrappedValue = value
-                    session.customized = true
-                    session.recalculate()
+                    session.customize()
                 }),
                 range: parameter.range,
                 step: parameter.step,

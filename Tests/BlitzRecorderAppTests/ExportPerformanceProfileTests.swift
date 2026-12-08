@@ -52,8 +52,8 @@ final class ExportPerformanceProfileTests: XCTestCase {
         XCTAssertEqual(profile.framesPerSecond, 24)
         XCTAssertEqual(settings.outputResolution, .p1440)
         XCTAssertEqual(settings.framesPerSecond, 24)
-        XCTAssertEqual(settings.finalVideoBitrate, 17_500_000)
-        XCTAssertEqual(settings.exportEncoding?.codec, .hevc)
+        XCTAssertEqual(settings.finalVideoBitrate, 20_000_000)
+        XCTAssertEqual(settings.exportEncoding?.codec, .h264)
         XCTAssertNil(settings.exportEncoding?.quality)
         XCTAssertEqual(settings.exportEncoding?.usesAverageBitRate, true)
     }
@@ -99,14 +99,14 @@ final class ExportPerformanceProfileTests: XCTestCase {
         XCTAssertEqual(settings.finalAudioBitrate, 96_000)
     }
 
-    func testArchivePresetAppliesHighHEVCAtSourceResolution() {
+    func testArchivePresetAppliesHighAtSourceResolution() {
         let settings = profile(.maximum).applying(to: RecordingSettings())
 
         XCTAssertEqual(settings.outputResolution, .p2160)
-        XCTAssertEqual(settings.exportEncoding?.codec, .hevc)
+        XCTAssertEqual(settings.exportEncoding?.codec, .h264)
         XCTAssertNil(settings.exportEncoding?.quality)
         XCTAssertEqual(settings.exportEncoding?.usesAverageBitRate, true)
-        XCTAssertTrue(settings.exportEncoding?.prefersFullRangeRGB ?? false)
+        XCTAssertFalse(settings.exportEncoding?.prefersFullRangeRGB ?? true)
     }
 
     func testMasterPresetUsesProResAtSourceResolution() {

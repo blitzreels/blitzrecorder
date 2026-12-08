@@ -185,6 +185,8 @@ public enum BlitzColors {
     public static let raisedFillBottom = BlitzColorPair(light: BlitzPlatformColor(white: 0.985, alpha: 1), dark: BlitzPlatformColor(white: 1, alpha: 0.055))
     public static let edgeHighlight = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.07), dark: BlitzPlatformColor(white: 1, alpha: 0.13))
     public static let glassTint = BlitzColorPair(light: BlitzPlatformColor(white: 0.99, alpha: 0.55), dark: BlitzPlatformColor(white: 0.11, alpha: 0.55))
+    /// The chosen segment of a segmented control: white paper on light, a clearly lit plate on dark.
+    public static let segmentFill = BlitzColorPair(light: BlitzPlatformColor(white: 1, alpha: 1), dark: BlitzPlatformColor(white: 1, alpha: 0.17))
     public static let insetWell = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.05), dark: BlitzPlatformColor(white: 0, alpha: 0.24))
     public static let elevationShadow = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.06), dark: BlitzPlatformColor(white: 0, alpha: 0.22))
     public static let deepShadow = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.1), dark: BlitzPlatformColor(white: 0, alpha: 0.32))

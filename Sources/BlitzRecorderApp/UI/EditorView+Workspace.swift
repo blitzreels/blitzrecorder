@@ -15,6 +15,7 @@ extension EditorView {
                 vm.selectOutputLayout($0)
             },
             exportButton: AnyView(HStack(spacing: 8) {
+                if let project { copyActions(project).padding(.trailing, 6) }
                 Button { showOutputs(.link) } label: { Label("Share", systemImage: BlitzSymbols.share).lineLimit(1).fixedSize() }
                 .blitzButton(.secondary)
                 .controlSize(.large)
@@ -29,6 +30,28 @@ extension EditorView {
                 .help("Save a video file to your Mac")
             })
         )
+    }
+
+    private func copyActions(_ project: RecordingProject) -> some View {
+        let exportedVideos = ProjectAIPrompt.exportedVideos(.init(
+            records: project.exports, finalVideoPath: project.finalVideoPath))
+        return HStack(spacing: 2) {
+            ProjectAIPromptButton(context: .init(
+                projectId: project.id,
+                title: project.displayTitle,
+                recordedAt: project.createdAt,
+                previewDurationSeconds: playback.outputDuration > 0 ? playback.outputDuration : nil,
+                previewQuality: nil,
+                sources: project.sources.filter(\.exists).map(\.role).sorted(),
+                projectFolder: project.takeDirectoryPath,
+                exportedVideos: exportedVideos
+            ), emphasis: .quiet)
+            .controlSize(.large)
+            BlitzInlineActions(entries: ProjectCopyActions.entries(.init(
+                projectFolder: project.takeDirectoryPath, exportedVideos: exportedVideos)))
+                .controlSize(.large)
+                .fixedSize()
+        }
     }
 
     func sourceResolution(for project: RecordingProject) -> OutputResolution {

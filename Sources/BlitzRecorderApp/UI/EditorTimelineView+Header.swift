@@ -184,15 +184,15 @@ extension EditorTimelineView {
             Rectangle().fill(BlitzUI.separator).frame(width: 1, height: 18).accessibilityHidden(true)
             HStack(spacing: 2) {
                 zoomButton(.init(symbol: "minus.magnifyingglass", title: "Zoom out", help: "Zoom out (⌘−)", factor: 1 / 1.5))
-                Slider(
+                BlitzSlider(configuration: .init(
+                    title: "Timeline zoom",
                     value: logarithmicZoom,
-                    in: log2(EditorTimelineZoom.minimum)...log2(EditorTimelineZoom.maximum(for: projection.duration))
-                )
-                    .controlSize(.small)
-                    .tint(BlitzUI.accent)
+                    range: log2(EditorTimelineZoom.minimum)...log2(EditorTimelineZoom.maximum(for: projection.duration)),
+                    step: 0,
+                    valueLabel: String(format: "%.2f×", zoomLevel),
+                    onEditingChanged: { _ in }
+                ))
                     .frame(minWidth: compact ? 64 : 88, idealWidth: compact ? 64 : 88, maxWidth: compact ? 64 : 200)
-                    .accessibilityLabel("Timeline zoom")
-                    .accessibilityValue(String(format: "%.2f×", zoomLevel))
                     .help("Timeline zoom (⌘− / ⌘+). Fit with F.")
                 zoomButton(.init(symbol: "plus.magnifyingglass", title: "Zoom in", help: "Zoom in (⌘+)", factor: 1.5))
             }

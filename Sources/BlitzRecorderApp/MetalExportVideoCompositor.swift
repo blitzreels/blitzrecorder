@@ -138,7 +138,7 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
             instruction: instruction,
             compositionRequest: request
         ))
-        let secondCameraFrame = sourceFrame(SourceFrameRequest(
+        var secondCameraFrame = sourceFrame(SourceFrameRequest(
             kind: .secondCamera,
             instruction: instruction,
             compositionRequest: request
@@ -156,21 +156,28 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
                 .truncatingRemainder(dividingBy: 1)
             : nil
         let takeTime = instruction.timeMap.takeSeconds(forOutputSeconds: request.compositionTime.seconds)
+        if let frame = screenFrame {
+            screenFrame = LiveCompositorImageFrame(image: PrivacyMaskRenderer.render(.init(
+                image: frame.image, masks: instruction.edits.privacyMasks, source: .screen, time: takeTime,
+                bake: renderer.bakedPrivacyPatch)))
+        }
+        // The cursor goes over the privacy masks: under a blur, its movement made the blur slow to prepare.
         if let frame = screenFrame,
            let sample = instruction.cursorTrack.sample(.init(time: takeTime, style: instruction.edits.cursorStyle)) {
             screenFrame = LiveCompositorImageFrame(image: CursorPresentationRenderer.composite(.init(
                 image: frame.image, sample: sample, style: instruction.edits.cursorStyle)))
         }
-        if let frame = screenFrame {
-            screenFrame = LiveCompositorImageFrame(image: PrivacyMaskRenderer.render(.init(
-                image: frame.image, masks: instruction.edits.privacyMasks, source: .screen, time: takeTime)))
-        }
         if let frame = cameraFrame {
             cameraFrame = LiveCompositorImageFrame(image: PrivacyMaskRenderer.render(.init(
-                image: frame.image, masks: instruction.edits.privacyMasks, source: .camera, time: takeTime)))
+                image: frame.image, masks: instruction.edits.privacyMasks, source: .camera, time: takeTime,
+                bake: renderer.bakedPrivacyPatch)))
         }
-        var scene = TimelineOverlayRenderer.scene(.init(scene: instruction.scene, edits: instruction.edits, time: takeTime))
-        if instruction.edits.zoom.isActive { scene.screenCropPosition.y *= -1 }
+        if let frame = secondCameraFrame {
+            secondCameraFrame = LiveCompositorImageFrame(image: PrivacyMaskRenderer.render(.init(
+                image: frame.image, masks: instruction.edits.privacyMasks, source: .secondCamera, time: takeTime,
+                bake: renderer.bakedPrivacyPatch)))
+        }
+        let scene = TimelineOverlayRenderer.scene(.init(scene: instruction.scene, edits: instruction.edits, time: takeTime))
         let size = request.renderContext.size
         var overlays = instruction.edits.textOverlays.compactMap { overlay -> CIImage? in
             guard overlay.opacity(at: takeTime) > 0,
@@ -222,6 +229,10 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
                 by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY)
             )
         }
+        if request.kind == .screen,
+           let contentRect = request.instruction.scene.screenSourceGeometry.recordedContentRect {
+            image = ScreenContentRegion.cropped(.init(image: image, normalizedRect: contentRect))
+        }
         if let grade {
             image = grade.applied(to: image)
         }
@@ -249,7 +260,8 @@ private final class MetalExportRendererPool: @unchecked Sendable {
     init() {
         let count = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 3))
         semaphore = DispatchSemaphore(value: count)
-        renderers = (0..<count).map { _ in LiveCompositorRenderer(popoutQuality: .export) }
+        let popoutMasks = CameraPopoutMaskCache()
+        renderers = (0..<count).map { _ in LiveCompositorRenderer(popoutMasks: popoutMasks) }
     }
 
     func acquire() -> LiveCompositorRenderer {

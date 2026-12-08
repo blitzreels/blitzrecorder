@@ -38,10 +38,18 @@ extension ScreenCaptureGeometry {
         return window.pickedTarget(displayID: binding.displayID ?? displayID(for: window, displays: content.displays))
     }
 
+    /// A minimized window is missing from the single-window lookup but still in the full list.
+    private static func windowInfo(_ windowID: CGWindowID) -> [String: Any]? {
+        if let info = (CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]])?.first {
+            return info
+        }
+        return (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]])?
+            .first { ($0[kCGWindowNumber as String] as? CGWindowID) == windowID }
+    }
+
     static func knownWindowTarget(_ binding: ScreenSourceBinding) -> PickedWindowTarget? {
         guard let identity = ScreenWindowIdentity(binding),
-              let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, identity.windowID) as? [[String: Any]],
-              let info = windows.first,
+              let info = windowInfo(identity.windowID),
               let windowID = info[kCGWindowNumber as String] as? UInt32,
               let pid = info[kCGWindowOwnerPID as String] as? Int32,
               let application = NSRunningApplication(processIdentifier: pid),
@@ -51,11 +59,32 @@ extension ScreenCaptureGeometry {
               frame.width > 0, frame.height > 0 else { return nil }
         return PickedWindowTarget(
             pid: pid,
+            windowID: windowID,
             bounds: frame,
             title: info[kCGWindowName as String] as? String ?? binding.windowTitle,
             appName: application.localizedName,
             displayID: binding.displayID
         )
+    }
+
+    /// The same app's main window, when the picked window was closed. Nil while the picked window still exists,
+    /// even minimized or on another desktop.
+    static func replacementWindowBinding(for binding: ScreenSourceBinding) async -> ScreenSourceBinding? {
+        guard binding.kind == .window,
+              knownWindowTarget(binding) == nil,
+              let content = try? await SCShareableContent.current,
+              window(matching: binding, in: content) == nil,
+              let application = application(matching: binding, in: content) else { return nil }
+        let replacement = content.windows
+            .filter { window in
+                window.isOnScreen
+                    && window.windowLayer == 0
+                    && window.frame.width >= 200
+                    && window.frame.height >= 150
+                    && windowBelongs(window, to: application)
+            }
+            .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+        return replacement.map { windowBinding(.init(window: $0, displays: content.displays)) }
     }
 
     static func applicationWindowTarget(for binding: ScreenSourceBinding) async -> PickedWindowTarget? {
@@ -165,6 +194,7 @@ private extension SCWindow {
         guard let pid = owningApplication?.processID else { return nil }
         return PickedWindowTarget(
             pid: pid,
+            windowID: windowID,
             bounds: frame,
             title: title,
             appName: owningApplication?.applicationName,

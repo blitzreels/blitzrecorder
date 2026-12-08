@@ -11,7 +11,7 @@ struct MainView: View {
     @Bindable var vm: RecorderViewModel
     private let mcpServer: BlitzRecorderMCPServer
     @State private var retainsEditor = false
-    @AppStorage("appSidebarHidden") private var isSidebarHidden = false
+    @AppStorage(StudioPanels.appSidebarHiddenKey) private var isSidebarHidden = false
     @State private var studioExitDestination: AppSidebarDestination = .recordings
     @AppStorage("recorder.sourcesWidth") private var savedSourcesWidth = 232.0
     @State private var sourcesWidthDraft: Double?
@@ -56,17 +56,15 @@ struct MainView: View {
             }
         }
         .overlay(alignment: .topLeading) {
-            Group {
-                if vm.isStudioOnScreen {
+            if vm.isStudioOnScreen {
+                StudioToolbarCapsule {
                     StudioExitButton(configuration: .init(destination: studioExitDestination) {
                         vm.showSidebarDestination(studioExitDestination)
                     })
-                } else {
-                    AppSidebarToggle(isSidebarHidden: $isSidebarHidden)
                 }
+                .frame(height: MainWindowChrome.toolbarHeight)
+                .padding(.leading, MainWindowChrome.trafficLightsWidth + MainWindowChrome.toolbarLeadingGap)
             }
-            .frame(height: MainWindowChrome.toolbarHeight)
-            .padding(.leading, MainWindowChrome.trafficLightsWidth)
         }
         .overlay(alignment: .bottomTrailing) {
             ExportResultToast(vm: vm)
@@ -122,7 +120,7 @@ struct MainView: View {
 
     private var toolbarLeadingInset: CGFloat {
         if vm.isStudioOnScreen { return MainWindowChrome.trafficLightsWidth + MainWindowChrome.studioExitWidth }
-        if isSidebarHidden { return MainWindowChrome.trafficLightsWidth + MainWindowChrome.sidebarToggleWidth }
+        if isSidebarHidden { return MainWindowChrome.trafficLightsWidth }
         return 16
     }
 

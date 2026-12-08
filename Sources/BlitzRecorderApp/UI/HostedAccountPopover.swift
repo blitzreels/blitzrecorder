@@ -78,6 +78,6 @@ struct HostedAccountPopover: View {
             .padding(.horizontal, 8)
             .frame(height: BlitzControlMetrics.height(.small))
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
     }
 }

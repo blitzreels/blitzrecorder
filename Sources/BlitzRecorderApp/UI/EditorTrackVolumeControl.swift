@@ -43,20 +43,25 @@ struct EditorTrackVolumeSlider: View {
                 Text("\(Int((volume * 100).rounded()))%")
                     .font(BlitzType.captionEmphasis.monospacedDigit())
             }
-            Slider(value: Binding(get: { volume }, set: { value in
-                let previous = volume
-                configuration.playback.setTrackVolume(.init(source: configuration.source, volume: value))
-                if startingVolume == nil { commit(previous) }
-            }), in: 0...1, onEditingChanged: { editing in
-                if editing {
-                    startingVolume = volume
-                } else if let previous = startingVolume {
-                    startingVolume = nil
-                    commit(previous)
+            BlitzSlider(configuration: .init(
+                title: "\(configuration.title) volume",
+                value: Binding(get: { volume }, set: { value in
+                    let previous = volume
+                    configuration.playback.setTrackVolume(.init(source: configuration.source, volume: value))
+                    if startingVolume == nil { commit(previous) }
+                }),
+                range: 0...1,
+                step: 0,
+                valueLabel: "\(Int((volume * 100).rounded())) percent",
+                onEditingChanged: { editing in
+                    if editing {
+                        startingVolume = volume
+                    } else if let previous = startingVolume {
+                        startingVolume = nil
+                        commit(previous)
+                    }
                 }
-            })
-            .accessibilityLabel("\(configuration.title) volume")
-            .accessibilityValue("\(Int((volume * 100).rounded())) percent")
+            ))
             if configuration.playback.mutedSources.contains(configuration.source) {
                 Text("Muted. Unmute this track to hear its saved level.")
                     .font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)

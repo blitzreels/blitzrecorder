@@ -21,7 +21,7 @@ enum TimelineOverlayRenderer {
         var scene = request.scene
         let zoom = request.edits.zoom.sample(at: request.time)
         scene.screenCropAmount = CGPoint(x: zoom.amount, y: zoom.amount)
-        scene.screenCropPosition = zoom.position
+        scene.screenCropPosition = SceneCanvasOrigin.upperLeft.cropPosition(zoom.position)
         if request.edits.cameraFollowsZoom {
             scene = CameraZoomMotion.scene(.init(scene: scene, zoom: zoom, intensity: request.edits.zoom.intensity))
         }

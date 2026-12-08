@@ -21,7 +21,44 @@ public struct BlitzToggleStyle: ToggleStyle {
     @State private var isHovering = false
     @FocusState private var isFocused: Bool
 
+    @ViewBuilder
     public func makeBody(configuration: Configuration) -> some View {
+        #if os(macOS)
+        if presentation == .checkbox {
+            drawn(configuration)
+        } else {
+            nativeSwitch(configuration)
+        }
+        #else
+        drawn(configuration)
+        #endif
+    }
+
+    #if os(macOS)
+    /// The real macOS switch, so it gets the system's knob, press, drag and Liquid Glass on Tahoe.
+    private func nativeSwitch(_ configuration: Configuration) -> some View {
+        HStack(spacing: 10) {
+            if presentation == .switchRow {
+                configuration.label
+                    .font(BlitzType.control(BlitzControlMetrics.fontSize(controlSize)))
+                    .foregroundStyle(isEnabled ? BlitzUI.primaryText : BlitzUI.tertiaryText)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 12)
+            }
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .tint(BlitzUI.accent)
+                .controlSize(isCompact ? .mini : .small)
+        }
+        .padding(.vertical, presentation == .switchRow ? 4 : 0)
+        .frame(minHeight: presentation == .switchRow ? max(28, BlitzControlMetrics.height(controlSize)) : nil)
+    }
+    #endif
+
+    private func drawn(_ configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
         } label: {
@@ -88,28 +125,25 @@ public struct BlitzToggleStyle: ToggleStyle {
     }
 
     private func switchTrack(isOn: Bool) -> some View {
-        let knob: CGFloat = isCompact ? 12 : 16
-        return ZStack(alignment: isOn ? .trailing : .leading) {
+        let width: CGFloat = isCompact ? 28 : 36
+        let height: CGFloat = isCompact ? 16 : 20
+        let inset: CGFloat = 2
+        let knobHeight = height - inset * 2
+        let travel = width - knobHeight - inset * 2
+        return ZStack(alignment: .leading) {
             Capsule()
                 .fill(isOn ? BlitzUI.accent : BlitzUI.strongFill)
             Capsule()
                 .strokeBorder(isOn ? .clear : outline, lineWidth: 1)
-            HStack {
-                Image(systemName: "checkmark")
-                    .font(BlitzType.glyph(8))
-                    .foregroundStyle(BlitzUI.onAccent)
-                    .opacity(isOn && !isCompact ? 1 : 0)
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 6)
-            Circle()
+            Capsule()
                 .fill(Color.white)
-                .frame(width: knob, height: knob)
-                .shadow(color: BlitzUI.elevationShadow, radius: 1.5, y: 1)
-                .padding(isCompact ? 2 : 3)
+                .frame(width: knobHeight, height: knobHeight)
+                .shadow(color: BlitzUI.deepShadow, radius: 1.5, y: 1)
+                .offset(x: inset + (isOn ? travel : 0))
         }
-        .frame(width: isCompact ? 28 : 38, height: isCompact ? 16 : 22)
+        .frame(width: width, height: height)
         .fixedSize()
+        .animation(reduceMotion ? nil : .spring(duration: 0.18, bounce: 0.2), value: isOn)
     }
 
     private func checkbox(isOn: Bool) -> some View {

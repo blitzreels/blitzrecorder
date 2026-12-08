@@ -7,14 +7,20 @@ struct BottomDock: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if vm.state == .idle {
-                if let recovery = vm.lastRecoveryOutput {
-                    RecoveryAvailableView(vm: vm, recovery: recovery)
-                        .floatingRecordingNotice()
-                } else if vm.canOpenEditor {
-                    SavedProjectActions(vm: vm)
-                        .floatingRecordingNotice()
-                }
+            if vm.state == .idle, let recovery = vm.lastRecoveryOutput {
+                RecoveryAvailableView(vm: vm, recovery: recovery)
+                    .floatingRecordingNotice()
+            }
+            if vm.isLiveOutputOn, let notice = vm.liveOutputNotice {
+                LiveOutputNotice(text: notice)
+                    .floatingRecordingNotice()
+            }
+            if let reset = vm.recentSceneReset {
+                SceneResetNotice(sceneName: reset.sceneName, undo: vm.undoSceneReset)
+                    .floatingRecordingNotice()
+            } else if !vm.canSwitchScene, vm.state == .idle {
+                DockNotice(symbol: "lock", text: "Scenes are locked while the take saves")
+                    .floatingRecordingNotice()
             }
 
             ViewThatFits(in: .horizontal) {
@@ -29,109 +35,6 @@ struct BottomDock: View {
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: vm.state)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: vm.canStartRecording)
-    }
-}
-
-private struct SavedProjectActions: View {
-    @Bindable var vm: RecorderViewModel
-    @State private var metadata = ProjectLibraryMetadata.empty
-    @State private var exportedFile: URL?
-
-    var body: some View {
-        HStack(spacing: 14) {
-            summary
-            Spacer(minLength: 8)
-            actions
-                .layoutPriority(1)
-        }
-        .frame(maxWidth: 640)
-        .contextMenu {
-            BlitzContextMenuItems(entries: [.item(editItem)] + secondaryActions + [.divider, .item(clearItem)])
-        }
-        .task(id: vm.currentEditorHistoryEntry?.id) {
-            guard let entry = vm.currentEditorHistoryEntry else { return }
-            metadata = await ProjectLibraryMetadataLoader.load(entry)
-        }
-        .task(id: vm.lastExportedURL) {
-            exportedFile = vm.lastExportedURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
-        }
-    }
-
-    private var clearItem: BlitzMenuItem {
-        .init(title: "Hide", systemImage: "xmark", action: vm.clearPostRecordingStatus)
-    }
-
-    private var summary: some View {
-        HStack(spacing: 12) {
-            RecordingThumbnailButton(
-                image: metadata.thumbnail,
-                durationLabel: nil,
-                height: 44,
-                help: "Open in the editor",
-                action: vm.openEditor
-            )
-            .accessibilityLabel("Open recording in the editor")
-            VStack(alignment: .leading, spacing: 3) {
-                Text(vm.lastExportedProject?.displayTitle ?? "Your recording")
-                    .font(BlitzType.navigation)
-                    .foregroundStyle(BlitzUI.primaryText)
-                    .lineLimit(1)
-                Text(facts)
-                    .font(BlitzType.caption)
-                    .foregroundStyle(BlitzUI.secondaryText)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                if let warning = vm.lastExportWarning {
-                    Text(warning)
-                        .font(BlitzType.caption)
-                        .foregroundStyle(BlitzUI.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    private var facts: String {
-        (["Saved"] + [metadata.durationLabel].compactMap { $0 }).joined(separator: " · ")
-    }
-
-    private var editItem: BlitzMenuItem {
-        .init(title: "Edit", systemImage: BlitzSymbols.edit, action: vm.openEditor)
-    }
-
-    private var secondaryActions: [BlitzMenuEntry] {
-        let reveal: BlitzMenuItem = if let exportedFile {
-            .init(title: "Show in Finder", subtitle: "Show the exported video in Finder",
-                  systemImage: BlitzSymbols.folder) { NSWorkspace.shared.activateFileViewerSelecting([exportedFile]) }
-        } else {
-            .init(title: "Show in Library", subtitle: "Show this recording in the library",
-                  systemImage: BlitzSymbols.library, action: vm.showLastRecordingInLibrary)
-        }
-        return [
-            .item(.init(title: "Export", subtitle: "Choose export settings and save a video file to your Mac",
-                        systemImage: BlitzSymbols.export, isEnabled: !vm.isExporting, action: vm.openEditorForExport)),
-            .item(reveal)
-        ]
-    }
-
-    private var actions: some View {
-        HStack(spacing: 8) {
-            BlitzInlineActions(entries: secondaryActions)
-            EditRecordingButton(configuration: .init(
-                title: "Edit",
-                isLoading: false,
-                help: "Open this recording in the editor",
-                placement: .page,
-                action: vm.openEditor
-            ))
-            Button(action: vm.clearPostRecordingStatus) {
-                Image(systemName: "xmark")
-            }
-            .blitzButton(.quiet)
-            .accessibilityLabel("Hide")
-            .help("Hide. The recording stays in your library.")
-        }
-        .fixedSize()
     }
 }
 
@@ -176,6 +79,7 @@ private struct RecordingActionRow: View {
         HStack(spacing: 8) {
             switch vm.state {
             case .idle:
+                LiveOutputButton(vm: vm)
                 RecordButton(vm: vm)
 
                 if let blocker = vm.dockRecordingBlockerSummary, vm.lastRecoveryOutput == nil {
@@ -200,6 +104,7 @@ private struct RecordingActionRow: View {
                     HStack(spacing: 8) {
                         transportStatus
                         screenSwitchButton
+                        LiveOutputButton(vm: vm)
                         RecordButton(vm: vm)
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -254,6 +159,92 @@ private struct RecordingActionRow: View {
 
 }
 
+/// Publishes the scene as BlitzRecorder Camera for LIVE Studio, OBS or Zoom, with or without recording.
+/// Styled like a scene tile in its own well, so it reads as part of the dock rather than a loose button.
+private struct LiveOutputButton: View {
+    @Bindable var vm: RecorderViewModel
+    @Environment(\.blitzDockIsCompact) private var isCompact
+
+    private var isSending: Bool { vm.isLiveOutputOn && vm.liveOutputNotice == nil }
+
+    var body: some View {
+        if vm.canGoLive {
+            Button {
+                vm.setLiveOutputOn(!vm.isLiveOutputOn)
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(BlitzType.glyph(isCompact ? 17 : 15))
+                        .frame(height: isCompact ? 34 : 26)
+                        .overlay(alignment: .topTrailing) {
+                            if isSending {
+                                BlitzStatusDot(tone: .live, diameter: 6)
+                                    .offset(x: 5, y: 2)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                    if !isCompact {
+                        Text("Live")
+                            .font(BlitzType.control(11))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(minWidth: RecorderSceneStrip.tileHeight, minHeight: RecorderSceneStrip.tileHeight,
+                       maxHeight: RecorderSceneStrip.tileHeight)
+            }
+            .buttonStyle(BlitzSelectionButtonStyle(isSelected: vm.isLiveOutputOn, variant: .tile))
+            .padding(RecorderSceneStrip.wellPadding)
+            .background(BlitzUI.insetWell, in: .rect(cornerRadius: BlitzControlMetrics.dockRadius, style: .continuous))
+            .accessibilityLabel(vm.isLiveOutputOn ? "Live, on" : "Live")
+            .accessibilityAddTraits(vm.isLiveOutputOn ? [.isSelected] : [])
+            .help(vm.isLiveOutputOn
+                  ? "Stop sending this scene to BlitzRecorder Camera"
+                  : "Send this scene to BlitzRecorder Camera for LIVE Studio, OBS or Zoom, without recording")
+        }
+    }
+}
+
+/// What BlitzRecorder Camera still waits for, floating above the dock so the dock itself never changes width.
+private struct LiveOutputNotice: View {
+    let text: String
+
+    var body: some View {
+        DockNotice(symbol: "dot.radiowaves.left.and.right", text: text)
+    }
+}
+
+/// One line floating above the dock: what just happened or why something is unavailable.
+private struct DockNotice: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(BlitzType.captionEmphasis)
+            .foregroundStyle(BlitzUI.supportingText)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 360, alignment: .leading)
+    }
+}
+
+/// A reset scene, with Undo while it is still recent.
+private struct SceneResetNotice: View {
+    let sceneName: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            DockNotice(symbol: "arrow.counterclockwise", text: "\(sceneName) reset to its default layout")
+            Button("Undo", action: undo)
+                .blitzButton(.quiet)
+                .controlSize(.small)
+        }
+    }
+}
+
 private struct TransportDivider: View {
     var body: some View {
         Rectangle()
@@ -295,7 +286,7 @@ struct DockActionButton: View {
 
 #if DEBUG
 @MainActor
-private func bottomDockPreviewModel(warning: String? = nil) -> RecorderViewModel {
+private func bottomDockPreviewModel() -> RecorderViewModel {
     let suiteName = "BlitzRecorder.BottomDockPreview.\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!
     defaults.removePersistentDomain(forName: suiteName)
@@ -306,7 +297,6 @@ private func bottomDockPreviewModel(warning: String? = nil) -> RecorderViewModel
     let vm = RecorderViewModel(coordinator: coordinator, previewStage: PreviewStageView())
     vm.lastExportedURL = URL(fileURLWithPath: "/Volumes/harddrive/recordings/video-exa.mov")
     vm.lastExportedSourceTakeURL = URL(fileURLWithPath: "/Volumes/harddrive/recordings/sources/video-exa")
-    vm.lastExportWarning = warning
     return vm
 }
 

@@ -302,7 +302,7 @@ struct EditorCamerasInspector: View {
                             }
                             .padding(5)
                         }
-                        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+                        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
                         .accessibilityLabel(closeness.title)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                         .help("Frame the speakers \(closeness.title.lowercased()). Your next cuts keep it.")
@@ -343,7 +343,7 @@ struct EditorCamerasInspector: View {
                     .background(BlitzUI.panelBackground, in: .rect(cornerRadius: 3))
                     .padding(4)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
                 .accessibilityLabel("\(spacing.title) gap")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help("\(spacing.title) gap around and between the speakers")

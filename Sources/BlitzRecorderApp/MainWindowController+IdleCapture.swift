@@ -25,7 +25,7 @@ extension MainWindowController {
     }
 
     func syncIdleCaptureResources(for mode: RecorderViewModel.StudioMode) {
-        if mode.keepsIdleCaptureResourcesActive && viewModel.isLivePreviewEnabled {
+        if idlePreviewIsAllowed {
             resumeIdleCaptureResources()
         } else {
             suspendIdleCaptureResources()
@@ -38,21 +38,24 @@ extension MainWindowController {
         studioModeCaptureResourceTask = Task { @MainActor [weak self] in
             _ = await previousTask?.result
             guard let self,
-                  NSApp.isActive,
-                  self.window?.isVisible == true,
+                  self.captureMayRunInForeground,
                   self.coordinator.state == .idle,
                   self.idlePreviewIsAllowed else { return }
             await coordinator.resumeIdleAudioLevelMonitoring()
-            guard NSApp.isActive,
-                  self.window?.isVisible == true,
+            guard self.captureMayRunInForeground,
                   self.idlePreviewIsAllowed else { return }
             startScreenPreview()
             startCameraPreview()
         }
     }
 
+    /// Previews run while the studio is in front, and always while Live sends the scene to other apps.
+    var captureMayRunInForeground: Bool {
+        isLiveOutputOn || (NSApp.isActive && window?.isVisible == true)
+    }
+
     func suspendIdleCaptureResources() {
-        guard coordinator.state == .idle else { return }
+        guard coordinator.state == .idle, !isLiveOutputOn else { return }
         cancelScheduledIdlePreviewRestart()
         screenPreviewStartRevision += 1
         cancelScreenPreviewWatchdog()

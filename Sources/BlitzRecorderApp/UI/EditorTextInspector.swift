@@ -140,7 +140,7 @@ struct EditorTextInspector: View {
                     .padding(8)
                     .contentShape(.rect)
                 }
-                .buttonStyle(BlitzSelectionButtonStyle(isSelected: selected?.id == overlay.id))
+                .buttonStyle(BlitzSelectionButtonStyle(isSelected: selected?.id == overlay.id, variant: .tile))
                 .contextMenu { BlitzContextMenuItems(entries: actions(overlay)) }
                 .accessibilityLabel("Edit \(overlay.text)")
             }

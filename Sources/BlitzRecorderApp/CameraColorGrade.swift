@@ -417,10 +417,12 @@ enum CubeLUTFile {
 
 struct CameraColorLook: Identifiable, Sendable {
     enum Group: String, CaseIterable, Sendable {
-        case clean = "Clean"
-        case warm = "Warm and soft"
-        case cinematic = "Cinematic"
+        case fix = "Fix your light"
+        case looks = "Looks"
+        case more = "More looks"
     }
+
+    static let luttieCredit = URL(string: "https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com")!
 
     let id: String
     let title: String
@@ -429,39 +431,54 @@ struct CameraColorLook: Identifiable, Sendable {
     let tip: String
 
     static let all: [CameraColorLook] = [
-        .init(id: "clean", title: "Clean", group: .clean, strength: 1,
-              tip: "Tidy color, true skin. A safe start."),
-        .init(id: "true-skin", title: "True Skin", group: .clean, strength: 1,
-              tip: "Made for faces. Use it when skin looks off."),
-        .init(id: "neutral", title: "Neutral", group: .clean, strength: 1,
-              tip: "Fixes color without adding a style."),
-        .init(id: "bright", title: "Bright", group: .clean, strength: 1,
-              tip: "Lifts a dull room. Good for tutorials."),
-        .init(id: "vivid", title: "Vivid", group: .clean, strength: 1,
-              tip: "Richer color with natural skin."),
-        .init(id: "soft", title: "Soft", group: .warm, strength: 1,
-              tip: "Gentle on skin. Good for close-ups."),
-        .init(id: "portrait", title: "Portrait", group: .warm, strength: 1,
-              tip: "A warm film look that flatters faces."),
-        .init(id: "golden", title: "Golden", group: .warm, strength: 0.8,
-              tip: "Warm evening light for cold or blue rooms."),
-        .init(id: "matte", title: "Matte", group: .warm, strength: 0.9,
-              tip: "Faded blacks and calm color."),
-        .init(id: "film-daylight", title: "Film Daylight", group: .cinematic, strength: 1,
-              tip: "Film look for daylight or a bright window."),
-        .init(id: "film-tungsten", title: "Film Tungsten", group: .cinematic, strength: 1,
-              tip: "Film look for warm lamps indoors."),
-        .init(id: "teal-orange", title: "Teal & Orange", group: .cinematic, strength: 0.6,
-              tip: "Movie trailer look. Starts at 60% for natural skin."),
-        .init(id: "moody", title: "Moody", group: .cinematic, strength: 0.9,
+        .init(id: "luttie-natural-fix", title: "Natural Fix", group: .fix, strength: 1,
+              tip: "Start here. A little contrast, color and warmth."),
+        .init(id: "luttie-warm-up", title: "Warm Up", group: .fix, strength: 1,
+              tip: "For a blue picture from window daylight or a cold LED panel."),
+        .init(id: "luttie-cool-down", title: "Cool Down", group: .fix, strength: 1,
+              tip: "For an orange picture from a lamp or ceiling bulb at night."),
+        .init(id: "luttie-fluorescent-fix", title: "Fluorescent Fix", group: .fix, strength: 1,
+              tip: "For green skin from office tubes or LED strips."),
+        .init(id: "luttie-low-light", title: "Low Light", group: .fix, strength: 1,
+              tip: "For a dim room. Brighter, without gray noisy blacks."),
+        .init(id: "luttie-bright-window", title: "Bright Window", group: .fix, strength: 1,
+              tip: "For sitting in front of a window. Lifts your face, keeps the window."),
+        .init(id: "luttie-studio-pop", title: "Studio Pop", group: .looks, strength: 1,
+              tip: "Punchy and clean. Reads well on a phone."),
+        .init(id: "luttie-podcast-warm", title: "Podcast Warm", group: .looks, strength: 1,
+              tip: "Warm highlights and deep shadows."),
+        .init(id: "luttie-cinematic-stream", title: "Cinematic Stream", group: .looks, strength: 1,
+              tip: "Subtle teal and orange with natural skin."),
+        .init(id: "luttie-soft-film", title: "Soft Film", group: .looks, strength: 1,
+              tip: "Faded blacks and softer, warm color."),
+        .init(id: "luttie-rgb-room", title: "RGB Room", group: .looks, strength: 1,
+              tip: "Calms purple, blue and pink LED light on faces."),
+        .init(id: "luttie-clean-office", title: "Clean Office", group: .looks, strength: 1,
+              tip: "Bright and neutral for calls and demos."),
+        .init(id: "moody", title: "Moody", group: .more, strength: 0.9,
               tip: "Darker and quieter, for serious stories."),
-        .init(id: "nordic", title: "Nordic", group: .cinematic, strength: 1,
+        .init(id: "nordic", title: "Nordic", group: .more, strength: 1,
               tip: "Cool and calm with muted color."),
-        .init(id: "mono", title: "Black & White", group: .cinematic, strength: 1,
+        .init(id: "mono", title: "Black & White", group: .more, strength: 1,
               tip: "No color, with full detail in skin.")
     ]
 
     static func look(id: String) -> CameraColorLook? { all.first { $0.id == id } }
+
+    private static let retiredTitles = [
+        "clean": "Clean", "true-skin": "True Skin", "neutral": "Neutral", "bright": "Bright", "vivid": "Vivid",
+        "soft": "Soft", "portrait": "Portrait", "golden": "Golden", "matte": "Matte",
+        "film-daylight": "Film Daylight", "film-tungsten": "Film Tungsten", "teal-orange": "Teal & Orange"
+    ]
+
+    static func title(of lut: CameraColorLUT) -> String {
+        guard let id = lut.lookID else { return lut.name }
+        return look(id: id)?.title ?? retiredTitles[id] ?? lut.name
+    }
+
+    static func isRetired(_ lut: CameraColorLUT) -> Bool {
+        lut.lookID.map { look(id: $0) == nil } ?? false
+    }
 
     func applying(to grade: CameraColorGrade) -> CameraColorGrade? {
         guard let loaded = CameraColorLookLibrary.shared.lut(for: self) else { return nil }
@@ -489,8 +506,17 @@ final class CameraColorLookLibrary: @unchecked Sendable {
     }
 
     func preload() async {
-        await Task.detached(priority: .userInitiated) {
-            for look in CameraColorLook.all { _ = self.lut(for: look) }
-        }.value
+        await Task.detached(priority: .userInitiated) { self.loadAll() }.value
+    }
+
+    func preloadAfterLaunch() {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: .seconds(2))
+            self.loadAll()
+        }
+    }
+
+    private func loadAll() {
+        for look in CameraColorLook.all { _ = lut(for: look) }
     }
 }

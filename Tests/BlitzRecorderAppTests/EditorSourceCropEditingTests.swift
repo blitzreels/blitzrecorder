@@ -80,6 +80,6 @@ final class EditorSourceCropEditingTests: XCTestCase {
         XCTAssertTrue(presentation.sourceFrame.contains(presentation.cropFrame))
         XCTAssertLessThan(presentation.cropFrame.width, presentation.sourceFrame.width)
         XCTAssertGreaterThan(presentation.cropFrame.midX, presentation.sourceFrame.midX)
-        XCTAssertLessThan(presentation.cropFrame.midY, presentation.sourceFrame.midY)
+        XCTAssertGreaterThan(presentation.cropFrame.midY, presentation.sourceFrame.midY)
     }
 }

@@ -5,6 +5,8 @@ import ScreenCaptureKit
 
 struct PickedWindowTarget {
     let pid: pid_t
+    /// The exact window to fit. Nil when only the app is known, so its main window is used.
+    let windowID: CGWindowID?
     let bounds: CGRect
     let title: String?
     let appName: String?
@@ -94,12 +96,12 @@ enum ScreenCaptureGeometry {
         }
     }
 
-    private struct WindowBindingRequest {
+    struct WindowBindingRequest {
         let window: SCWindow
         let displays: [SCDisplay]
     }
 
-    private static func windowBinding(_ request: WindowBindingRequest) -> ScreenSourceBinding {
+    static func windowBinding(_ request: WindowBindingRequest) -> ScreenSourceBinding {
         let window = request.window
         return ScreenSourceBinding(
             kind: .window,

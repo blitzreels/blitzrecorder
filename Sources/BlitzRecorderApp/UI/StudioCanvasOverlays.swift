@@ -44,14 +44,15 @@ struct CropToolbarOverlay: View {
     }
 }
 
+/// The missing screen drawn where it will sit: a dashed frame in the screen layer's slot that says what is missing
+/// and fixes it, so the problem shows in the scene rather than as a button floating over black.
 struct ScreenPickPromptOverlay: View {
     @Bindable var vm: RecorderViewModel
 
     var body: some View {
         GeometryReader { proxy in
             if let frame = vm.canvas.screenLayerFrame, frame.width > 1, frame.height > 1 {
-                ScreenPickPrompt(vm: vm)
-                    .fixedSize()
+                ScreenPickPlaceholder(vm: vm, size: frame.size)
                     .position(x: frame.midX, y: proxy.size.height - frame.midY)
             } else {
                 ScreenPickPrompt(vm: vm)
@@ -59,6 +60,35 @@ struct ScreenPickPromptOverlay: View {
                     .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
             }
         }
+    }
+}
+
+private struct ScreenPickPlaceholder: View {
+    @Bindable var vm: RecorderViewModel
+    let size: CGSize
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
+        VStack(spacing: 10) {
+            if size.height > 120 {
+                Image(systemName: "macwindow")
+                    .font(BlitzType.symbol(22))
+                    .foregroundStyle(BlitzUI.warning)
+                    .accessibilityHidden(true)
+                Text("No screen chosen")
+                    .font(BlitzType.headline)
+                    .foregroundStyle(BlitzUI.primaryText)
+            }
+            ScreenPickPrompt(vm: vm)
+                .fixedSize()
+        }
+        .frame(width: max(0, size.width - 8), height: max(0, size.height - 8))
+        .background(BlitzUI.quietFill.opacity(0.5), in: shape)
+        .overlay {
+            shape.strokeBorder(BlitzUI.warning.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("No screen chosen")
     }
 }
 

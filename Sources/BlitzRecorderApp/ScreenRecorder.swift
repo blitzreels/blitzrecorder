@@ -28,7 +28,11 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
     private var hasReportedActiveFailure = false
     private var hasLostSource = false
     var onPreviewFrame: ScreenPreviewer.FrameHandler?
+    /// The part of the written frames that holds the picture changed (nil = all of it); see `ScreenContentRegion`.
+    var onRecordedPictureChange: (@MainActor (ScreenContentRegion.RecordedPicture) -> Void)?
     private var lastPreviewTime: UInt64 = 0
+    private var contentObservation: ScreenContentRegion.Observation?
+    private let pictureCropper = ScreenPictureCropper()
 
     var failureHandler: (@MainActor (Error) -> Void)?
 
@@ -99,6 +103,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
         }
         currentDimensions = dimensions
         queue.sync {
+            contentObservation = nil
             clockSlip = CaptureClockSlipDetector()
             trackName = url.lastPathComponent
             trackURL = url
@@ -244,21 +249,46 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             ))
         }
         writer?.append(correction.sampleBuffer)
-        publishPreviewFrame(sampleBuffer)
+        let contentRect = noteContentRegion(sampleBuffer)
+        publishPreviewFrame(sampleBuffer, contentRect: contentRect)
         completeStartup(.success(()))
     }
 
-    func publishPreviewFrame(_ sampleBuffer: CMSampleBuffer) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        if now - lastPreviewTime >= 33_333_333, let handler = onPreviewFrame,
-            let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) {
-            lastPreviewTime = now
-            let width = CVPixelBufferGetWidth(buffer)
-            let height = CVPixelBufferGetHeight(buffer)
-            let frame = ScreenPreviewFrame(sampleBuffer: sampleBuffer, width: width, height: height,
-                sourceAspectRatio: CGFloat(width) / CGFloat(max(1, height)))
-            Task { @MainActor in handler(frame) }
+    private func noteContentRegion(_ sampleBuffer: CMSampleBuffer) -> CGRect? {
+        guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return contentObservation?.normalizedRect }
+        let frameSize = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        guard let observation = ScreenContentRegion.observe(sampleBuffer, frameSize: frameSize) else {
+            return contentObservation?.normalizedRect
         }
+        let previous = contentObservation?.normalizedRect
+        let changed = contentObservation == nil
+            ? observation.normalizedRect != nil
+            : !ScreenContentRegion.isSameRect(previous, observation.normalizedRect)
+        contentObservation = observation
+        if changed {
+            let rect = observation.normalizedRect
+            CaptureLog.note("\(trackName) picture \(rect.map { "\($0)" } ?? "fills frame") content=\(observation.reportedContentRect) frame=\(frameSize)")
+            if let handler = onRecordedPictureChange {
+                let picture = observation.picture
+                Task { @MainActor in handler(picture) }
+            }
+        }
+        return observation.normalizedRect
+    }
+
+    func publishPreviewFrame(_ sampleBuffer: CMSampleBuffer, contentRect: CGRect?) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now - lastPreviewTime >= 33_333_333, let handler = onPreviewFrame else { return }
+        let previewBuffer = contentRect.flatMap {
+            pictureCropper.crop(.init(sampleBuffer: sampleBuffer, normalizedRect: $0))
+        } ?? sampleBuffer
+        guard let buffer = CMSampleBufferGetImageBuffer(previewBuffer) else { return }
+        lastPreviewTime = now
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let frame = ScreenPreviewFrame(sampleBuffer: previewBuffer, width: width, height: height,
+            sourceAspectRatio: CGFloat(width) / CGFloat(max(1, height)))
+        Task { @MainActor in handler(frame) }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {

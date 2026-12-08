@@ -142,7 +142,7 @@ struct TranscriptTimestampButton: View {
                 .foregroundStyle(isActive ? BlitzUI.accent : BlitzUI.secondaryText)
                 .frame(width: 52, height: 24, alignment: .leading)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
         .disabled(!isEnabled)
         .help("Play from \(timestamp)")
         .accessibilityLabel("Play transcript from \(timestamp)")

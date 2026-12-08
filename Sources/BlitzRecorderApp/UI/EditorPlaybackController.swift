@@ -170,6 +170,12 @@ final class EditorPlaybackController: NowPlayingPlayback {
     /// Source aspect ratios as a scene shows them, with the camera angle's own ratio in the camera layer.
     func sourceAspectRatios(for scene: RecordingScene) -> [SceneLayerKind: CGFloat] {
         var ratios = sourceAspectRatios
+        if let screenRatio = ratios[.screen] {
+            ratios[.screen] = ScreenContentRegion.aspectRatio(
+                frameAspectRatio: screenRatio,
+                normalizedRect: scene.screenSourceGeometry.recordedContentRect
+            )
+        }
         let mainCameraRatio = ratios[.camera]
         if let angleRatio = playback?.cameraAngleAspectRatios[scene.cameraFeeds.camera] {
             ratios[.camera] = angleRatio

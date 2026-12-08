@@ -231,7 +231,7 @@ enum OptimizedCompositionExporter {
             }
             if !request.prioritizesSpeed {
                 compression[kVTCompressionPropertyKey_DataRateLimits as String] = [
-                    request.bitrate / 8,
+                    ExportEncodingProfile.peakBitrate(average: request.bitrate) / 8,
                     1
                 ]
             }

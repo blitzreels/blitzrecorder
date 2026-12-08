@@ -25,9 +25,9 @@ struct SceneLibrary: Codable, Equatable {
     static func presets(for layout: CaptureLayout) -> [ScenePreset] {
         switch layout {
         case .vertical:
-            return [.screenTop50, .screenFullscreen, .webcamFullscreen]
+            return [.screenTop50, .screenFullscreen, .webcamFullscreen, .pause]
         case .horizontal, .square:
-            return [.webcamLeft, .screenFullscreen, .webcamFullscreen]
+            return [.webcamLeft, .screenFullscreen, .webcamFullscreen, .pause]
         }
     }
 
@@ -389,7 +389,7 @@ struct RecordingSceneSnapshot: Codable, Equatable {
         try container.encode(cameraShadowEnabled, forKey: .cameraShadowEnabled)
         try container.encode(sceneLayout, forKey: .sceneLayout)
         try container.encode(cameraFeeds, forKey: .cameraFeeds)
-        let presetKey: CodingKeys = selectedScenePreset?.needsSecondCamera == true ? .scenePresetV2 : .selectedScenePreset
+        let presetKey: CodingKeys = selectedScenePreset?.needsNewerBuild == true ? .scenePresetV2 : .selectedScenePreset
         try container.encodeIfPresent(selectedScenePreset, forKey: presetKey)
     }
 

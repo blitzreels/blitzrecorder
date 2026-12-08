@@ -150,6 +150,7 @@ public enum BlitzUI {
     public static let edgeHighlight = BlitzColors.edgeHighlight.color
     public static let glassTint = BlitzColors.glassTint.color
     public static let insetWell = BlitzColors.insetWell.color
+    public static let segmentFill = BlitzColors.segmentFill.color
     public static let elevationShadow = BlitzColors.elevationShadow.color
     public static let deepShadow = BlitzColors.deepShadow.color
 

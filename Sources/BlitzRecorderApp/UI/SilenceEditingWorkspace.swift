@@ -47,6 +47,9 @@ final class SilenceEditingSession {
     @ObservationIgnored private var sourceOffset = 0.0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var active = false
+    /// What a project without saved settings opened with, so moving a slider (which updates the remembered
+    /// settings) still counts as a change to apply.
+    @ObservationIgnored private var unsavedBaseline = SilenceRemovalSettings.standard
 
     var removedDuration: Double { timeMap.removedDuration }
     var timeMap: TimelineTimeMap { .init(takeDuration: TimelineTimeMap.time(duration), cuts: cuts.filter(\.isEnabled)) }
@@ -67,7 +70,7 @@ final class SilenceEditingSession {
     }
 
     var hasSettingsChanges: Bool {
-        var saved = request?.vm.lastExportedProject?.edits.silenceSettings ?? .standard
+        var saved = request?.vm.lastExportedProject?.edits.silenceSettings ?? unsavedBaseline
         var current = settingsSnapshot
         if saved.automaticThreshold && current.automaticThreshold {
             saved.threshold = 0
@@ -207,6 +210,7 @@ final class SilenceEditingSession {
         edits.cuts = cuts
         edits.silenceRemovalApplied = true
         edits.silenceSettings = settingsSnapshot
+        rememberSettings()
         previewTask?.cancel()
         request.playback.pauseForEditing()
         guard request.vm.applyTimelineEdits(.init(edits: edits, actionName: "Remove Silence")) else {
@@ -285,6 +289,18 @@ final class SilenceEditingSession {
     func selectPacing(_ pacing: SilencePacing) {
         intensity = Double(pacing.rawValue)
         changeIntensity()
+        rememberSettings()
+    }
+
+    /// A fine-tune slider or switch moved: the settings become custom and the next project starts from them.
+    func customize() {
+        customized = true
+        rememberSettings()
+        recalculate()
+    }
+
+    private func rememberSettings() {
+        SilenceSettingsPreference().remember(settingsSnapshot)
     }
 
     /// Moving the quiet level takes over from the automatic one, which starts the slider where it stood.
@@ -292,12 +308,14 @@ final class SilenceEditingSession {
         guard value != threshold || automaticThreshold else { return }
         automaticThreshold = false
         threshold = value
+        rememberSettings()
         recalculate()
     }
 
     func useAutomaticThreshold() {
         automaticThreshold = true
         threshold = windows.isEmpty ? Self.defaultThreshold : SilenceDetection.suggestedThreshold(windows)
+        rememberSettings()
         recalculate()
     }
 
@@ -469,7 +487,8 @@ final class SilenceEditingSession {
     }
 
     private func restoreSettings(_ saved: SilenceRemovalSettings?) {
-        let value = (saved ?? .standard).sanitized
+        let value = (saved ?? SilenceSettingsPreference().settings).sanitized
+        if saved == nil { unsavedBaseline = value }
         intensity = value.intensity
         threshold = value.threshold
         automaticThreshold = value.automaticThreshold

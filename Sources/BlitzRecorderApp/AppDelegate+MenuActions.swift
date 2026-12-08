@@ -111,6 +111,18 @@ extension AppDelegate {
         coordinator.setRuleOfThirdsOverlayVisible(!coordinator.settings.showsRuleOfThirdsOverlay)
     }
 
+    @objc func toggleAppSidebar() {
+        StudioPanels.toggle(key: StudioPanels.appSidebarHiddenKey)
+    }
+
+    @objc func toggleDevicesPanel() {
+        StudioPanels.toggle(key: StudioPanels.sourcesHiddenKey)
+    }
+
+    @objc func toggleInspectorPanel() {
+        StudioPanels.toggle(key: StudioPanels.inspectorHiddenKey)
+    }
+
     @objc func zoomIn() {
         coordinator.zoomIn()
     }

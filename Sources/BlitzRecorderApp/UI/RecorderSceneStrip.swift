@@ -13,6 +13,7 @@ struct RecorderSceneStrip: View {
 
     @Bindable var vm: RecorderViewModel
     let density: Density
+    @State private var pictures = ScenePictures()
 
     private var isLive: Bool { vm.state == .recording || vm.state == .paused }
 
@@ -37,6 +38,7 @@ struct RecorderSceneStrip: View {
         }
         .padding(Self.wellPadding)
         .background(BlitzUI.insetWell, in: .rect(cornerRadius: BlitzControlMetrics.dockRadius, style: .continuous))
+        .modifier(ScenePicturesModifier(vm: vm, pictures: $pictures))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scenes")
     }
@@ -77,10 +79,35 @@ struct RecorderSceneStrip: View {
                 BlitzSceneLayoutThumbnail(
                     layout: scene.layout,
                     sceneLayout: vm.sceneLayout(scene),
-                    visibleSources: vm.sceneVisibleSources(scene)
+                    visibleSources: vm.sceneVisibleSources(scene),
+                    preview: BlitzScenePreview(
+                        screen: pictures.screen,
+                        camera: pictures.camera,
+                        background: scene.id == vm.selectedSceneID
+                            ? vm.settings.canvasBackgroundStyle : scene.snapshot.canvasBackgroundStyle
+                    )
                 )
                 .frame(width: thumbnailSize.width, height: thumbnailSize.height)
+                .overlay {
+                    if scene.snapshot.selectedScenePreset == .pause {
+                        Image(systemName: "pause.fill")
+                            .font(BlitzType.symbol(9))
+                            .foregroundStyle(BlitzUI.secondaryText)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .opacity(isSelected ? 1 : 0.8)
+                .overlay(alignment: .bottomTrailing) {
+                    if let status = status(scene) {
+                        Image(systemName: status.symbol)
+                            .font(BlitzType.symbol(9))
+                            .foregroundStyle(status.color)
+                            .padding(2)
+                            .background(BlitzUI.insetWell, in: .circle)
+                            .offset(x: 5, y: 4)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay(alignment: .topTrailing) {
                     if showsLiveDot && !density.showsTitle {
                         BlitzStatusDot(tone: .recording, diameter: 6)
@@ -105,9 +132,10 @@ struct RecorderSceneStrip: View {
             .padding(.horizontal, 10)
             .frame(minWidth: Self.tileHeight, minHeight: Self.tileHeight, maxHeight: Self.tileHeight)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
         .disabled(!vm.canSwitchScene && !isSelected)
-        .accessibilityLabel("Scene \(tile.index + 1), \(vm.sceneLabel(scene))\(showsLiveDot ? ", live" : "")")
+        .accessibilityLabel("Scene \(tile.index + 1), \(vm.sceneLabel(scene))\(showsLiveDot ? ", live" : "")"
+                            + (status(scene).map { ", \($0.detail)" } ?? ""))
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .keyboardShortcut(tile.shortcutDigit.map { KeyboardShortcut(KeyEquivalent($0), modifiers: .command) })
         .help(helpText(tile))
@@ -121,12 +149,63 @@ struct RecorderSceneStrip: View {
     }
 
     private func helpText(_ tile: Tile) -> String {
-        let shortcut = tile.shortcutDigit.map { " (⌘\(String($0)))" } ?? ""
+        let shortcut = tile.shortcutDigit.map { " (⌘\(String($0)), or ⌃⌥\(String($0)) from any app while Live or recording)" } ?? ""
         let label = vm.sceneLabel(tile.scene)
         let remembers = "Move the camera anytime, even while recording. This scene remembers where you put it."
-        if isLive {
-            return "Cut to \(label)\(shortcut). \(remembers)"
+        let problems = details(tile.scene).map { "\($0). " }.joined()
+        if !vm.canSwitchScene {
+            return "\(problems)Scenes are locked while the take saves."
         }
-        return "Start on \(label)\(shortcut). \(remembers)"
+        if tile.scene.snapshot.selectedScenePreset == .pause {
+            return "Show the Be right back message\(shortcut). Edit it in the inspector."
+        }
+        if isLive {
+            return "\(problems)Cut to \(label)\(shortcut). \(remembers)"
+        }
+        return "\(problems)Start on \(label)\(shortcut). \(remembers)"
+    }
+
+    private struct TileStatus {
+        let symbol: String
+        let color: Color
+        let detail: String
+    }
+
+    /// What a scene's tile has to say about itself: a source it shows that is not ready, else a layer hidden in it.
+    private func status(_ scene: RecordingSceneDefinition) -> TileStatus? {
+        if let missing = missingSourceDetail(scene) {
+            return TileStatus(symbol: "exclamationmark.triangle.fill", color: BlitzUI.warning, detail: missing)
+        }
+        if let hidden = hiddenLayersDetail(scene) {
+            return TileStatus(symbol: "eye.slash", color: BlitzUI.secondaryText, detail: hidden)
+        }
+        return nil
+    }
+
+    private func details(_ scene: RecordingSceneDefinition) -> [String] {
+        [missingSourceDetail(scene), hiddenLayersDetail(scene)].compactMap { $0 }
+    }
+
+    /// The same problems the status capsule lists, for the sources this scene shows. A device still starting is
+    /// not a problem.
+    private func missingSourceDetail(_ scene: RecordingSceneDefinition) -> String? {
+        let shown = vm.sceneVisibleSources(scene)
+        return [CaptureSource.screen, .camera]
+            .filter(shown.contains)
+            .compactMap { vm.sourceReadinessNotice($0) }
+            .first { !$0.isWaiting }?
+            .title
+    }
+
+    private func hiddenLayersDetail(_ scene: RecordingSceneDefinition) -> String? {
+        let byDesign = scene.snapshot.selectedScenePreset.map(SceneLibrary.presetHiddenVideoSources) ?? []
+        let hiddenInScene = scene.id == vm.selectedSceneID ? vm.settings.hiddenSources : scene.snapshot.hiddenVideoSources
+        let hidden = Set<CaptureSource>([.screen, .camera])
+            .intersection(vm.settings.enabledSources.union(vm.settings.hiddenSources))
+            .intersection(hiddenInScene)
+            .subtracting(byDesign)
+        guard !hidden.isEmpty else { return nil }
+        let names = [CaptureSource.screen, .camera].filter(hidden.contains).map(\.rawValue).joined(separator: " and ")
+        return "\(names) hidden in this scene"
     }
 }

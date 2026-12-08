@@ -60,6 +60,9 @@ extension AppDelegate {
         case .starting, .finishing:
             break
         }
+        if coordinator.state == .recording || coordinator.state == .paused {
+            addRecordingControlsItems(to: menu)
+        }
         if coordinator.state == .idle {
             let livePreview = menu.addItem(withTitle: "Live Preview", action: #selector(toggleLivePreview), keyEquivalent: "")
             livePreview.state = LivePreviewPreference().isEnabled ? .on : .off
@@ -103,6 +106,28 @@ extension AppDelegate {
         for item in menu.items {
             item.target = self
         }
+    }
+
+    private func addRecordingControlsItems(to menu: NSMenu) {
+        menu.addItem(.separator())
+        let heading = NSMenuItem(title: "Recording Controls", action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        menu.addItem(heading)
+        for mode in RecordingControlsMode.allCases {
+            let item = menu.addItem(
+                withTitle: mode == .hidden ? "Hidden (\(RecordingControls.shortcutLabel))" : mode.title,
+                action: #selector(selectRecordingControlsMode), keyEquivalent: ""
+            )
+            item.representedObject = mode.rawValue
+            item.state = RecordingControls.shared.mode == mode ? .on : .off
+            item.toolTip = mode.help
+        }
+        menu.addItem(.separator())
+    }
+
+    @objc private func selectRecordingControlsMode(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let mode = RecordingControlsMode(rawValue: raw) else { return }
+        RecordingControls.shared.mode = mode
     }
 
     @objc private func showAgentSettings() {

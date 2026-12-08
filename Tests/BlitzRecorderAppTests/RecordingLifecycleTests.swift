@@ -1269,7 +1269,7 @@ final class RecordingLifecycleTests: XCTestCase {
         XCTAssertEqual(audioTracks.count, 1)
     }
 
-    func testEditorPlaybackCompositionPlaysExistingAudioSidecarWhenSourceIsDisabled() async throws {
+    func testEditorPlaybackCompositionLeavesOutAudioOfDisabledSourcesLikeTheExport() async throws {
         var settings = RecordingSettings()
         settings.outputDirectory = temporaryDirectory()
         settings.enabledSources = [.screen]
@@ -1304,8 +1304,8 @@ final class RecordingLifecycleTests: XCTestCase {
         _ = playback.playerItem()
         let audioTracks = try await playback.composition.loadTracks(withMediaType: .audio)
 
-        XCTAssertEqual(playback.audioInputs.map(\.source), [.microphone])
-        XCTAssertEqual(audioTracks.count, 1)
+        XCTAssertEqual(playback.audioInputs.map(\.source), [])
+        XCTAssertEqual(audioTracks.count, 0)
     }
 
     func testTakeFileStoreCanOptOutOfRecoverableProjectFiles() throws {

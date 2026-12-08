@@ -3,6 +3,9 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
+@_silgen_name("_AXUIElementGetWindow")
+private func axWindowID(_ element: AXUIElement, _ windowID: UnsafeMutablePointer<CGWindowID>) -> AXError
+
 extension ShortsWindowArranger {
     static func requireAccessibilityTrust() throws {
         guard accessibilityTrusted(prompt: false) else {
@@ -71,6 +74,13 @@ extension ShortsWindowArranger {
             throw ShortsWindowArrangerError.noWindowFound
         }
         let movable = windows.filter { isMovableWindow($0) }
+        let identified = movable.map { (window: $0, id: Self.windowID(of: $0)) }
+        if let windowID = candidate.windowID, identified.contains(where: { $0.id != nil }) {
+            guard let exact = identified.first(where: { $0.id == windowID }) else {
+                throw ShortsWindowArrangerError.noWindowFound
+            }
+            return exact.window
+        }
         if let matched = movable.first(where: { window($0, matches: candidate) }) {
             return matched
         }
@@ -122,6 +132,22 @@ extension ShortsWindowArranger {
         }
 
         return windowsInPriorityPool[selected.id]
+    }
+
+    private static func windowID(of window: AXUIElement) -> CGWindowID? {
+        var id: CGWindowID = 0
+        return axWindowID(window, &id) == .success && id != 0 ? id : nil
+    }
+
+    /// A minimized window comes back first: resizing it in the Dock would leave the picture unchanged.
+    static func restoreIfMinimized(_ window: AXUIElement) async throws {
+        guard copyAttribute(kAXMinimizedAttribute, from: window) as? Bool == true else { return }
+        AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(20))
+            if copyAttribute(kAXMinimizedAttribute, from: window) as? Bool != true { break }
+        }
+        try await Task.sleep(for: .milliseconds(250))
     }
 
     private static func window(_ window: AXUIElement, matches candidate: WindowCandidate) -> Bool {
@@ -187,14 +213,16 @@ extension ShortsWindowArranger {
 
     struct WindowCandidate {
         let ownerPID: pid_t
+        let windowID: CGWindowID?
         let ownerName: String
         let title: String?
         let bounds: CGRect
         let layer: Int
         let alpha: Double
 
-        init(ownerPID: pid_t, ownerName: String, title: String?, bounds: CGRect) {
+        init(ownerPID: pid_t, windowID: CGWindowID?, ownerName: String, title: String?, bounds: CGRect) {
             self.ownerPID = ownerPID
+            self.windowID = windowID
             self.ownerName = ownerName
             self.title = title
             self.bounds = bounds
@@ -212,6 +240,7 @@ extension ShortsWindowArranger {
             }
 
             self.ownerPID = ownerPID
+            self.windowID = info[kCGWindowNumber as String] as? CGWindowID
             self.ownerName = ownerName
             self.title = info[kCGWindowName as String] as? String
             self.bounds = bounds

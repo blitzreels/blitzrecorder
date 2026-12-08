@@ -44,6 +44,7 @@ enum RecordingSettingsStore {
         static let secondCameraCropPosition = "camera.secondCropPosition"
         static let canvasBackgroundStyle = "scene.canvasBackgroundStyle"
         static let canvasBackgroundAnimated = "scene.canvasBackgroundAnimated"
+        static let pauseMessage = "scene.pauseMessage"
         static let canvasPadding = "scene.canvasPadding"
         static let screenContentMode = "scene.screenContentMode"
         static let cameraContentMode = "scene.cameraContentMode"
@@ -176,6 +177,9 @@ enum RecordingSettingsStore {
         if let rawCanvasBackgroundStyle = defaults.string(forKey: Key.canvasBackgroundStyle),
            let canvasBackgroundStyle = CanvasBackgroundStyle(rawValue: rawCanvasBackgroundStyle) {
             settings.canvasBackgroundStyle = canvasBackgroundStyle
+        }
+        if let message = defaults.string(forKey: Key.pauseMessage), !message.isEmpty {
+            settings.pauseMessage = message
         }
         if defaults.object(forKey: Key.canvasBackgroundAnimated) != nil {
             settings.canvasBackgroundAnimated = defaults.bool(forKey: Key.canvasBackgroundAnimated)
@@ -394,6 +398,7 @@ enum RecordingSettingsStore {
         defaults.set(string(from: settings.secondCameraCropPosition), forKey: Key.secondCameraCropPosition)
         defaults.set(settings.canvasBackgroundStyle.rawValue, forKey: Key.canvasBackgroundStyle)
         defaults.set(settings.canvasBackgroundAnimated, forKey: Key.canvasBackgroundAnimated)
+        defaults.set(settings.pauseMessage, forKey: Key.pauseMessage)
         defaults.set(CaptureValueClamps.canvasPadding(settings.canvasPadding), forKey: Key.canvasPadding)
         defaults.set(settings.screenContentMode.rawValue, forKey: Key.screenContentMode)
         defaults.set(settings.cameraContentMode.rawValue, forKey: Key.cameraContentMode)

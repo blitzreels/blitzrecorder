@@ -53,6 +53,9 @@ struct RecorderLayerInspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
+                if vm.selectedScenePreset == .pause {
+                    PauseMessageSection(vm: vm)
+                }
                 layerList
                 pane
             }
@@ -117,7 +120,7 @@ struct RecorderLayerInspector: View {
             let grade = vm.settings.cameraGrade
             if grade.isNeutral { return "Original" }
             guard let lut = grade.lut else { return "Adjusted" }
-            return lut.lookID.flatMap { CameraColorLook.look(id: $0)?.title } ?? lut.name
+            return CameraColorLook.title(of: lut)
         case .background:
             return vm.settings.canvasBackgroundStyle.displayName
         }
@@ -438,35 +441,11 @@ struct RecorderLayerInspector: View {
     }
 
     private func arrangementPreviewLayout(_ arrangement: SceneCameraArrangement) -> SceneLayout {
-        if arrangement == vm.cameraArrangement { return vm.settings.sceneLayout }
-        let layout = vm.settings.layout
-        let screenHeight = CGFloat(vm.screenSplitHeight)
-        let insetSize: CGFloat? = vm.cameraFloats ? CGFloat(vm.cameraInsetSize) : nil
-        switch arrangement {
-        case .split where layout == .vertical:
-            return SceneLayout.screenSplitLayout(.init(screenHeight: screenHeight, cameraOnTop: false, popoutHeadroom: nil))
-        case .split:
-            return SceneLayout.presetLayout(.webcamLeft, for: layout)
-        case .floating:
-            return SceneLayout.cameraInsetLayout(
-                for: layout,
-                alignment: vm.cameraFloats ? vm.cameraInsetAlignment : .bottomRight,
-                shape: .landscape,
-                size: insetSize
-            )
-        case .popOut where layout == .vertical && !vm.cameraFloats:
-            return SceneLayout.screenSplitLayout(.init(screenHeight: screenHeight, cameraOnTop: false,
-                                                                  popoutHeadroom: CameraPopoutStyle.defaultHeadroom))
-        case .popOut:
-            var sceneLayout = SceneLayout.cameraInsetLayout(
-                for: layout,
-                alignment: vm.cameraFloats ? vm.cameraInsetAlignment.atBottom : .bottomRight,
-                shape: .popout,
-                size: insetSize
-            )
-            sceneLayout.cameraMask = .popout
-            return sceneLayout
-        }
+        SceneArrangementLayout.layout(.init(
+            context: .init(current: vm.settings.sceneLayout, layout: vm.settings.layout,
+                           visibleSources: vm.settings.visibleSources),
+            arrangement: arrangement
+        ))
     }
 
     @ViewBuilder
@@ -750,5 +729,27 @@ struct SceneBackgroundSwatchRow: View {
         ))
         .disabled(!vm.canEditScene)
         .opacity(vm.canEditScene ? 1 : 0.52)
+    }
+}
+
+/// What the "Be right back" scene says. It shows over the scene's background in the preview, the recording and
+/// BlitzRecorder Camera.
+private struct PauseMessageSection: View {
+    @Bindable var vm: RecorderViewModel
+
+    var body: some View {
+        EditorInspectorSection(configuration: .init(title: "Message") {
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(PauseCard.defaultMessage, text: Binding(
+                    get: { vm.settings.pauseMessage },
+                    set: { vm.setPauseMessage($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                Text("Shown over the background while this scene is on, so viewers never see a frozen frame.")
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        })
     }
 }

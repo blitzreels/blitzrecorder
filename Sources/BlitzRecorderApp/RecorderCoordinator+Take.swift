@@ -43,6 +43,7 @@ extension RecorderCaptureRuntime {
                     throw RecorderError.noSourcesSelected
                 }
                 await prepareScreenSourceWindowForRecording()
+                recordedScreenPicture = nil
                 var recordingSettingsForStart = RecordingStartSettings.effective(
                     settings,
                     hasScreenCaptureAccess: hasScreenCaptureAccess()

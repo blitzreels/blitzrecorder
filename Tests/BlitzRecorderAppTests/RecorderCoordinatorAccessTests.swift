@@ -415,7 +415,8 @@ final class RecorderCoordinatorAccessTests: XCTestCase {
 
         XCTAssertNil(vm.lastExportedURL)
         XCTAssertTrue(vm.canOpenEditor)
-        XCTAssertEqual(vm.studioMode, .record)
+        XCTAssertEqual(vm.studioMode, .projects, "A finished take opens in the library")
+        XCTAssertEqual(vm.projectLibraryNavigation.selectedProjectIDs, [try XCTUnwrap(vm.lastExportedProject?.id)])
         vm.openEditor()
         XCTAssertEqual(vm.studioMode, .edit)
         XCTAssertFalse(vm.exports.isEditorExportPresented)

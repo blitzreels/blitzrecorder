@@ -42,6 +42,14 @@ final class RecorderViewModel {
     var screenWindowFitMessage: String?
     var showsScreenSourcePicker = false
     var isLivePreviewEnabled = LivePreviewPreference().isEnabled
+    /// The studio scene is published as BlitzRecorder Camera, with or without a take recording.
+    var isLiveOutputOn = false
+    /// What BlitzRecorder Camera is waiting for, or nil once other apps receive the scene.
+    var liveOutputNotice: String?
+    /// Builds signed without the camera extension cannot go live.
+    var canGoLive = false
+    /// The scene just reset, while its Undo is still offered.
+    var recentSceneReset: RecentSceneReset?
     var lastExportedURL: URL?
     var lastExportedSourceTakeURL: URL?
     var lastExportWarning: String?
@@ -135,6 +143,7 @@ final class RecorderViewModel {
     @ObservationIgnored var onStudioModeChanged: ((StudioMode) -> Void)?
     @ObservationIgnored var onCameraBackgroundRemovalChanged: (() -> Void)?
     @ObservationIgnored var onLivePreviewChanged: ((Bool) -> Void)?
+    @ObservationIgnored var onLiveOutputToggled: ((Bool) -> Void)?
     @ObservationIgnored var onEditorHistoryChanged: (() -> Void)?
     @ObservationIgnored var automaticTitleTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var editorHistory = EditorProjectHistory()

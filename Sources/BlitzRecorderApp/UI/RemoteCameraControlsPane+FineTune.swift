@@ -180,15 +180,14 @@ extension RemoteCameraControlsPane {
         let sliderValue = min(sliderRange.upperBound, max(sliderRange.lowerBound, value))
         return VStack(alignment: .leading, spacing: 5) {
             sliderHeader(.init(title: title, value: label))
-            Slider(
-                value: Binding(
-                    get: { sliderValue },
-                    set: onChange
-                ),
-                in: sliderRange,
-                step: step
-            )
-            .controlSize(.small)
+            BlitzSlider(configuration: .init(
+                title: title,
+                value: Binding(get: { sliderValue }, set: onChange),
+                range: sliderRange,
+                step: step,
+                valueLabel: label,
+                onEditingChanged: { _ in }
+            ))
             .disabled(!allowsLiveCameraChanges || !isEnabled)
         }
     }

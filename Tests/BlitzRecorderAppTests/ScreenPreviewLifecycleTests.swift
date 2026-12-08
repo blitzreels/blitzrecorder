@@ -228,8 +228,8 @@ final class RecordingScreenPreviewTests: XCTestCase {
             XCTAssertEqual(frame.sourceAspectRatio, 16.0 / 9, accuracy: 0.001)
             received.fulfill()
         }
-        recorder.publishPreviewFrame(try fixture.videoSample(at: 0))
-        recorder.publishPreviewFrame(try fixture.videoSample(at: 1))
+        recorder.publishPreviewFrame(try fixture.videoSample(at: 0), contentRect: nil)
+        recorder.publishPreviewFrame(try fixture.videoSample(at: 1), contentRect: nil)
         await fulfillment(of: [received], timeout: 3)
         XCTAssertEqual(count, 1)
     }

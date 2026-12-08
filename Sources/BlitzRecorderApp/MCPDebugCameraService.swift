@@ -10,6 +10,7 @@ import MCP
 final class MCPDebugCameraService {
     static let shared = MCPDebugCameraService()
     weak var coordinator: RecorderCoordinator?
+    weak var viewModel: RecorderViewModel?
     /// The latest status line the recorder showed, to explain a stuck step.
     var lastMessage: String?
     /// Opens the iPhone Camera page in the main window, for screenshots of its states.
@@ -496,6 +497,42 @@ extension BlitzRecorderMCPServer {
             ])
         ),
         Tool(
+            name: "debug_blitzreels",
+            title: "Send to BlitzReels (debug)",
+            description: "action: status, restore, connect (browser sign-in) or send (projectPath, optional filePath). Reports the connection and the last status line.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "action": .object(["type": "string"]),
+                    "projectPath": .object(["type": "string"]),
+                    "filePath": .object(["type": "string"]),
+                ]),
+                "required": ["action"],
+                "additionalProperties": false,
+            ])
+        ),
+        Tool(
+            name: "debug_window_fit",
+            title: "Fit a window to the scene (debug)",
+            description: "Use the first window of an app as the screen, apply an arrangement (stacked, floating, popout, keep), fit it, and report the window against its slot.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "app": .object(["type": "string"]),
+                    "arrangement": .object(["type": "string"]),
+                    "screenHeight": .object(["type": "number"]),
+                    "manualFit": .object(["type": "boolean"]),
+                    "delaySeconds": .object(["type": "number", "description": "Wait this long before acting, to act during a take."]),
+                    "windowSize": .object([
+                        "type": "array", "items": .object(["type": "number"]),
+                        "description": "Resize the screen window to [width, height] points instead of fitting it, as a person dragging its corner would.",
+                    ]),
+                ]),
+                "required": ["app", "arrangement"],
+                "additionalProperties": false,
+            ])
+        ),
+        Tool(
             name: "debug_select_scene",
             title: "Select a scene (debug)",
             description: "Select the first scene whose name contains the given text, such as 'Camera 2'. Lists the scenes.",
@@ -571,6 +608,27 @@ extension BlitzRecorderMCPServer {
                 return try Self.debugResult(await service.applyIPhoneControl(.init(
                     control: parameters.arguments?["control"]?.stringValue ?? "",
                     value: parameters.arguments?["value"]?.stringValue ?? ""
+                )))
+            case "debug_blitzreels":
+                let arguments = parameters.arguments ?? [:]
+                return try Self.debugResult(await service.blitzReels(.init(
+                    action: arguments["action"]?.stringValue ?? "status",
+                    projectPath: arguments["projectPath"]?.stringValue,
+                    filePath: arguments["filePath"]?.stringValue
+                )))
+            case "debug_window_fit":
+                let arguments = parameters.arguments ?? [:]
+                return try Self.debugResult(await service.windowFit(.init(
+                    appName: arguments["app"]?.stringValue ?? "",
+                    arrangement: arguments["arrangement"]?.stringValue ?? "keep",
+                    screenHeight: (arguments["screenHeight"]?.doubleValue).map { CGFloat($0) },
+                    manualFit: arguments["manualFit"]?.boolValue ?? false,
+                    delaySeconds: arguments["delaySeconds"].flatMap { $0.doubleValue ?? $0.intValue.map(Double.init) } ?? 0,
+                    windowSize: arguments["windowSize"]?.arrayValue.flatMap { values -> CGSize? in
+                        let numbers = values.compactMap { $0.doubleValue ?? $0.intValue.map(Double.init) }
+                        guard numbers.count == 2 else { return nil }
+                        return CGSize(width: numbers[0], height: numbers[1])
+                    }
                 )))
             case "debug_select_scene":
                 let name = parameters.arguments?["name"]?.stringValue ?? ""

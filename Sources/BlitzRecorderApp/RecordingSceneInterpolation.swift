@@ -28,6 +28,7 @@ extension RecordingScene {
         scene.secondCameraCropAmount = secondCameraCropAmount.interpolated(to: target.secondCameraCropAmount, progress: progress)
         scene.secondCameraCropPosition = secondCameraCropPosition.interpolated(
             to: target.secondCameraCropPosition, progress: progress)
+        scene.pauseMessage = progress < 0.5 ? pauseMessage : target.pauseMessage
         return scene
     }
 

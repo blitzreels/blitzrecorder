@@ -30,7 +30,7 @@ struct BlitzVisualChoice<Preview: View>: View {
             .frame(maxWidth: .infinity)
             .padding(8)
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: configuration.isSelected))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: configuration.isSelected, variant: .tile))
         .accessibilityLabel(configuration.title)
         .accessibilityAddTraits(configuration.isSelected ? .isSelected : [])
         .help(configuration.help)
@@ -75,6 +75,7 @@ struct BlitzInspectorDisclosure<Content: View>: View {
                 .frame(maxWidth: .infinity)
             }
             .blitzButton(.quiet)
+            .padding(.horizontal, -BlitzControlMetrics.horizontalPadding(controlSize))
             .accessibilityLabel(configuration.title)
             .accessibilityValue(configuration.isExpanded.wrappedValue ? "Expanded" : "Collapsed")
             if configuration.isExpanded.wrappedValue {
@@ -123,25 +124,25 @@ struct BlitzInspectorSlider: View {
     let configuration: Configuration
     @Environment(\.controlSize) private var controlSize
 
-    /// Below this width the slider would be too short to grab, so the label and value move above it.
-    private static let minimumInlineSliderWidth: CGFloat = 120
-
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
                 title
-                slider(controlSize: .small)
-                    .frame(minWidth: Self.minimumInlineSliderWidth)
+                Spacer(minLength: 0)
                 valueText
             }
-            .frame(minHeight: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    title
-                    Spacer(minLength: 0)
-                    valueText
+            BlitzSlider(configuration: .init(
+                title: configuration.title,
+                value: configuration.value,
+                range: configuration.range,
+                step: configuration.step,
+                valueLabel: configuration.valueLabel,
+                onEditingChanged: configuration.onEditingChanged
+            ))
+            .accessibilityActions {
+                if let onReset = configuration.onReset {
+                    Button("Reset", action: onReset)
                 }
-                slider(controlSize: .regular)
             }
         }
         .contextMenu {
@@ -155,7 +156,7 @@ struct BlitzInspectorSlider: View {
         Text(configuration.title)
             .font(controlSize == .large ? BlitzType.section : BlitzType.captionEmphasis)
             .foregroundStyle(controlSize == .large ? BlitzUI.supportingText : BlitzUI.secondaryText)
-            .frame(width: controlSize == .large ? 70 : 64, alignment: .leading)
+            .lineLimit(1)
     }
 
     private var valueText: some View {
@@ -163,36 +164,7 @@ struct BlitzInspectorSlider: View {
             .font((controlSize == .large ? BlitzType.label : BlitzType.captionEmphasis).monospacedDigit())
             .foregroundStyle(BlitzUI.primaryText)
             .monospacedDigit()
-            .frame(width: controlSize == .large ? 48 : 38, alignment: .trailing)
             .accessibilityHidden(true)
-    }
-
-    private func slider(controlSize: ControlSize) -> some View {
-        Slider(
-            value: steppedValue,
-            in: configuration.range,
-            onEditingChanged: configuration.onEditingChanged
-        )
-        .controlSize(controlSize)
-        .tint(BlitzUI.accent)
-        .accessibilityLabel(configuration.title)
-        .accessibilityValue(configuration.valueLabel)
-        .accessibilityActions {
-            if let onReset = configuration.onReset {
-                Button("Reset", action: onReset)
-            }
-        }
-    }
-
-    private var steppedValue: Binding<Double> {
-        Binding(
-            get: { configuration.value.wrappedValue },
-            set: { proposed in
-                let step = configuration.step
-                let snapped = step > 0 ? (proposed / step).rounded() * step : proposed
-                configuration.value.wrappedValue = min(configuration.range.upperBound, max(configuration.range.lowerBound, snapped))
-            }
-        )
     }
 }
 

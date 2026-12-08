@@ -17,7 +17,7 @@ enum ShortsWindowArrangerError: LocalizedError {
         case .displayUnavailable:
             return "Selected display is not available."
         case .noWindowFound:
-            return "No other window found to fit."
+            return "The window to fit is closed. Open it again, or pick another window under Screen."
         case .windowListUnavailable:
             return "Could not read the visible window list."
         case .windowMoveFailed:
@@ -70,18 +70,23 @@ enum WindowFrameWriter {
         let read: () throws -> CGRect
     }
 
+    /// A window that grows moves first: resized in place near a screen edge, apps such as Chrome clamp it to
+    /// the room left on screen and the fit comes out the wrong shape.
     static func apply(_ request: Request) async throws -> CGRect {
-        let changes: [Change] = [
-            .size(request.frame.size),
-            .position(request.frame.origin),
-            .size(request.frame.size)
-        ]
-        var moved = false
+        let start = try request.read()
+        let grows = request.frame.width > start.width + 1 || request.frame.height > start.height + 1
+        let size = Change.size(request.frame.size)
+        let position = Change.position(request.frame.origin)
+        let changes = grows ? [position, size, position, size] : [size, position, size]
+        var lastStepChanged = true
         for (index, change) in changes.enumerated() {
             try Task.checkCancellation()
-            if index == 2, !moved { continue }
+            if index >= 2, !lastStepChanged { break }
             let original = try request.read()
-            if change.matches(original) { continue }
+            if change.matches(original) {
+                lastStepChanged = false
+                continue
+            }
             try request.write(change)
             var previous = original
             var stablePolls = 0
@@ -96,9 +101,7 @@ enum WindowFrameWriter {
                 try await request.settle()
                 try Task.checkCancellation()
             }
-            if case .position = change {
-                moved = try request.read().origin != original.origin
-            }
+            lastStepChanged = try request.read() != original
         }
         return try request.read()
     }

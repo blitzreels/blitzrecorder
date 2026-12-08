@@ -16,7 +16,7 @@ final class LiveCompositedRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
     let cameraQueue = DispatchQueue(label: "blitzrecorder.live-compositor.camera")
     let microphoneQueue = DispatchQueue(label: "blitzrecorder.live-compositor.microphone")
     let lock = NSLock()
-    let renderer = LiveCompositorRenderer(popoutQuality: .playback)
+    let renderer = LiveCompositorRenderer(popoutMasks: CameraPopoutMaskCache())
 
     var writer: DirectMovieWriter?
     var settings: RecordingSettings?
@@ -29,6 +29,8 @@ final class LiveCompositedRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
     var recordingScene: RecordingScene?
     var recordingSceneTransition: LiveRecordingSceneTransition?
     var latestScreenBuffer: CVPixelBuffer?
+    /// The part of `latestScreenBuffer` that holds the picture; nil = all of it.
+    var latestScreenContentRect: CGRect?
     var latestCameraBuffer: CVPixelBuffer?
     let cameraFrameConformer = CameraFrameConformer(.init(outputSize: nil, sourceSize: .zero, plan: nil))
     var hasProducedMicrophoneStartupSample = false
@@ -235,6 +237,7 @@ final class LiveCompositedRecorder: NSObject, SCStreamOutput, SCStreamDelegate, 
             recordingSceneTransition = nil
         }
         latestScreenBuffer = nil
+        latestScreenContentRect = nil
         lock.unlock()
     }
 

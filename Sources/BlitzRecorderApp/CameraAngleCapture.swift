@@ -30,6 +30,11 @@ final class CameraAngleRecorders {
         }
     }
 
+    /// The second camera of a two-camera scene, sent whole to BlitzRecorder Camera while Live is on.
+    func setThumbnailEveryFrame(deviceID: String) {
+        recorders[deviceID]?.setPopoutPreviewEnabled(true)
+    }
+
     func stopPreview(deviceID: String) async {
         await recorders[deviceID]?.stopSession()
     }

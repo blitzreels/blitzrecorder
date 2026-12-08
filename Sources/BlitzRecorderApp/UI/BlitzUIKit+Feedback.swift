@@ -208,7 +208,9 @@ struct BlitzUIKitAnimations: View {
                 BlitzUIKitSpecimen(label: "ProjectAIPromptButton · symbol replace on click") {
                     ProjectAIPromptButton(context: .init(projectId: UUID(), title: "trailer", recordedAt: Date(),
                                                          previewDurationSeconds: 317, previewQuality: "1080p",
-                                                         sources: ["Screen", "Camera"]))
+                                                         sources: ["Screen", "Camera"],
+                                                         projectFolder: "/Users/me/Movies/BlitzRecorder/trailer",
+                                                         exportedVideos: []), emphasis: .secondary)
                 }
             }
             BlitzUIKitGroup("Motion previews · EditorMotionPreview (TimelineView loop)") {

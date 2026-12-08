@@ -94,7 +94,7 @@ struct HostedSharingPlanPicker: View {
             .frame(height: BlitzControlMetrics.detailedRowHeight - 10)
             .background(BlitzUI.quietFill, in: .rect(cornerRadius: BlitzUI.controlRadius))
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .tile))
     }
 
     @ViewBuilder private var connect: some View {

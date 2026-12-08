@@ -104,6 +104,7 @@ enum ScreenWindowFit {
             return try await request.fitWindow(.init(
                 target: PickedWindowTarget(
                     pid: processID,
+                    windowID: binding.windowID,
                     bounds: ScreenCaptureGeometry.knownWindowTarget(binding)?.bounds ?? request.filter.contentRect,
                     title: binding.windowTitle,
                     appName: nil,
@@ -228,6 +229,7 @@ private extension ScreenWindowFitPlacement {
     func fitWindow(_ window: WindowFitTarget) async throws -> ShortsWindowArrangement {
         try await ShortsWindowArranger.fitWindow(
             ownerPID: window.target.pid,
+            windowID: window.target.windowID,
             bounds: window.target.bounds,
             title: window.target.title,
             appName: window.target.appName ?? window.fallbackAppName,

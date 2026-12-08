@@ -82,7 +82,7 @@ final class BlitzReelsHandoffTests: XCTestCase {
         }
     }
 
-    func testExportPickerExcludesSourcesMissingFilesAndMOVAndKeepsAllMP4Variants() throws {
+    func testExportPickerExcludesSourcesAndMissingFilesAndKeepsMP4AndMOVExports() throws {
         var settings = RecordingSettings()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         settings.outputDirectory = directory
@@ -104,7 +104,7 @@ final class BlitzReelsHandoffTests: XCTestCase {
         }
         try JSONSerialization.data(withJSONObject: document).write(to: take.projectURL)
         let project = try store.loadRecordingProject(at: take.projectURL)
-        XCTAssertEqual(BlitzReelsExportFiles.files(project).map(\.path), [paths[1], paths[0]])
+        XCTAssertEqual(BlitzReelsExportFiles.files(project).map(\.path), [paths[3], paths[1], paths[0]])
     }
 
     func testReceiptIdentityChangesWhenExportBytesChange() throws {

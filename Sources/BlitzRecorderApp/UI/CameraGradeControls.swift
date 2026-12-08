@@ -17,21 +17,38 @@ struct CameraGradeControls: View {
         case after = "After"
     }
 
+    private enum Tab: String, CaseIterable {
+        case looks = "Looks"
+        case adjust = "Adjust"
+        case profile = "Profile"
+    }
+
     let configuration: Configuration
 
     @State private var draft: CameraColorGrade?
     @State private var lutError: String?
     @State private var comparison = Comparison.after
+    @AppStorage("cameraColor.tab") private var tab = Tab.looks
 
     private var savedGrade: CameraColorGrade { configuration.savedGrade }
     private var grade: CameraColorGrade { draft ?? savedGrade }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            looks
-            light
-            color
-            profile
+        VStack(alignment: .leading, spacing: 16) {
+            BlitzTabBar(configuration: .init(
+                title: "Color tools",
+                options: Tab.allCases,
+                selection: $tab,
+                label: { $0.rawValue }
+            ))
+            compare
+            switch tab {
+            case .looks: looks
+            case .adjust:
+                light
+                color
+            case .profile: profile
+            }
             if !grade.isNeutral {
                 Button(configuration.resetTitle) { commit(.neutral) }
                     .blitzButton(.quiet)
@@ -54,12 +71,19 @@ struct CameraGradeControls: View {
 
     private var lookTip: String {
         if let selectedLook { return selectedLook.tip }
+        if let lut = grade.lut, CameraColorLook.isRetired(lut) {
+            return "\(CameraColorLook.title(of: lut)) is an older look. It stays until you pick a new one."
+        }
         if let lut = grade.lut { return "Your LUT, \(lut.name). Use Strength to blend it with the original." }
         return "Your camera's picture. Pick a look, then set how strong it is."
     }
 
-    private var looks: some View {
-        EditorInspectorSection(configuration: .init(title: "Looks") {
+    private var compare: some View {
+        HStack(spacing: 8) {
+            Text("Compare")
+                .font(BlitzType.label)
+                .foregroundStyle(BlitzUI.secondaryText)
+            Spacer(minLength: 8)
             BlitzSegmentedPicker(configuration: .init(
                 title: "Compare camera color",
                 options: Comparison.allCases,
@@ -67,7 +91,13 @@ struct CameraGradeControls: View {
                 label: { $0.rawValue }
             ))
             .controlSize(.small)
-            .help("Compare the original camera and your grade in the main preview")
+            .frame(width: 150)
+        }
+        .help("Compare the original camera and your grade in the main preview")
+    }
+
+    private var looks: some View {
+        VStack(alignment: .leading, spacing: 12) {
             slider(.init(title: "Strength", path: \.lutStrength, range: 0...1, label: Self.unitPercent))
                 .disabled(grade.lut == nil)
             Text(lookTip)
@@ -79,8 +109,9 @@ struct CameraGradeControls: View {
                     .font(BlitzType.captionEmphasis)
                     .foregroundStyle(BlitzUI.secondaryText)
                     .padding(.top, 4)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    if group == .clean { originalChoice }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6, alignment: .top), count: 3),
+                          spacing: 6) {
+                    if group == .fix { originalChoice }
                     ForEach(CameraColorLook.all.filter { $0.group == group }) { look in
                         BlitzVisualChoice(configuration: .init(
                             title: look.title,
@@ -94,8 +125,22 @@ struct CameraGradeControls: View {
                         ))
                     }
                 }
+                .lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.center)
+                if group == .looks { luttieCredit }
             }
-        })
+        }
+    }
+
+    private var luttieCredit: some View {
+        HStack(spacing: 4) {
+            Text("LUTs by Luttie, provided by")
+                .foregroundStyle(BlitzUI.secondaryText)
+            Link("luttie.app", destination: CameraColorLook.luttieCredit)
+                .help("Open luttie.app for more LUTs")
+        }
+        .font(BlitzType.caption)
+        .padding(.top, 2)
     }
 
     private var originalChoice: some View {
@@ -115,7 +160,9 @@ struct CameraGradeControls: View {
 
     private func thumbnail(look: CameraColorLook?) -> some View {
         CameraLookThumbnail(request: .init(
-            source: configuration.source, sourceLook: grade.sourceLook, look: look
+            source: configuration.source ?? CameraLookSample.image,
+            sourceLook: configuration.source == nil ? .standard : grade.sourceLook,
+            look: look
         ))
     }
 
@@ -275,6 +322,13 @@ private extension CameraColorGrade {
         get { lut?.strength ?? 1 }
         set { lut?.strength = newValue }
     }
+}
+
+private enum CameraLookSample {
+    static let image: CGImage? = Bundle.main
+        .url(forResource: "sample-face", withExtension: "jpg", subdirectory: "ColorLooks")
+        .flatMap { NSImage(contentsOf: $0) }
+        .flatMap { $0.cgImage(forProposedRect: nil, context: nil, hints: nil) }
 }
 
 private struct CameraLookThumbnail: View {

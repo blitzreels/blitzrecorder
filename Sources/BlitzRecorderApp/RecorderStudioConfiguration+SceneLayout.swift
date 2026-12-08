@@ -76,6 +76,13 @@ extension RecorderStudioConfiguration {
         updateRecordingScene?(.cut)
     }
 
+    func setPauseMessage(_ message: String) {
+        guard sceneChangeIsAllowed() else { return }
+        settings.pauseMessage = message
+        persist()
+        updateRecordingScene?(.cut)
+    }
+
     func setCanvasPadding(_ padding: CGFloat) {
         guard sceneChangeIsAllowed() else { return }
         settings.canvasPadding = CaptureValueClamps.canvasPadding(padding)
@@ -151,6 +158,25 @@ extension RecorderStudioConfiguration {
         if screenCaptureConfigurationChanged {
             onScreenCaptureConfigurationChanged?()
         }
+    }
+
+    /// The selected scene as it is now, so a reset can be undone.
+    func sceneResetUndo() -> SceneResetUndo {
+        SceneResetUndo(
+            sceneLayout: settings.sceneLayout,
+            cameraContentMode: settings.cameraContentMode,
+            selectedScenePreset: settings.selectedScenePreset
+        )
+    }
+
+    func restoreScene(_ undo: SceneResetUndo) {
+        guard sceneChangeIsAllowed() else { return }
+        settings.sceneLayout = undo.sceneLayout
+        settings.cameraContentMode = undo.cameraContentMode
+        settings.selectedScenePreset = undo.selectedScenePreset
+        persist()
+        updateRecordingScene?(.sceneSwitch)
+        onScreenCaptureConfigurationChanged?()
     }
 
     func resetSceneLayout() {
@@ -437,4 +463,10 @@ extension RecorderStudioConfiguration {
         }
         return true
     }
+}
+
+struct SceneResetUndo: Equatable {
+    let sceneLayout: SceneLayout
+    let cameraContentMode: CameraContentMode
+    let selectedScenePreset: ScenePreset?
 }

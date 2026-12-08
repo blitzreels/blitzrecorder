@@ -154,6 +154,10 @@ extension RecorderCoordinator {
         studio.setCanvasBackgroundAnimated(animated)
     }
 
+    func setPauseMessage(_ message: String) {
+        studio.setPauseMessage(message)
+    }
+
     func setCanvasPadding(_ padding: CGFloat) {
         studio.setCanvasPadding(padding)
     }
@@ -192,6 +196,14 @@ extension RecorderCoordinator {
 
     func resetSceneLayout() {
         studio.resetSceneLayout()
+    }
+
+    func sceneResetUndo() -> SceneResetUndo {
+        studio.sceneResetUndo()
+    }
+
+    func restoreScene(_ undo: SceneResetUndo) {
+        studio.restoreScene(undo)
     }
 
     func applyScenePreset(_ preset: ScenePreset) {

@@ -32,6 +32,8 @@ final class RecorderCaptureRuntime {
     let screenReconfiguration = ActiveScreenCaptureReconfiguration()
     let recordingSession = RecordingSession()
     var idleCaptureResourcesEnabled = LivePreviewPreference().isEnabled
+    /// What this take's screen frames show once the window changed shape during it; nil until then.
+    var recordedScreenPicture: ScreenContentRegion.RecordedPicture?
     lazy var takeFinalizer: TakeFinalizer = {
         let finalizer = TakeFinalizer()
         finalizer.onMessage = { [weak self] message in
@@ -343,6 +345,9 @@ final class RecorderCaptureRuntime {
                 return
             }
             self.onLocalCameraPreviewSampleBuffer?(sampleBuffer, width, height)
+        }
+        screenRecorder.onRecordedPictureChange = { [weak self] picture in
+            self?.noteRecordedScreenPicture(picture)
         }
         screenRecorder.onPreviewFrame = { [weak self] frame in
             guard let self, self.state == .starting || self.state == .recording || self.state == .paused else { return }

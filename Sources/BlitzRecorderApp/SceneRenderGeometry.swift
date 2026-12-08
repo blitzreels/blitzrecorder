@@ -127,7 +127,7 @@ struct SceneRenderGeometry {
             source: cropSourceFrame(for: request.kind, sourceAspectRatio: request.sourceAspectRatio),
             target: targetRect(for: request.kind),
             sourceCropAmount: request.sourceCropAmount,
-            sourceCropPosition: request.sourceCropPosition
+            sourceCropPosition: origin.cropPosition(request.sourceCropPosition)
         )
     }
 

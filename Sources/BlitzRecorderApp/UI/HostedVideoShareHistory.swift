@@ -119,7 +119,7 @@ struct HostedVideoShareHistory: View {
         return row(.init(
             title: Self.exportTitle(record),
             detail: link.map { "\($0.video.statusLabel) · \(detail)" } ?? detail,
-            help: link.map { "\(record.path)\n\($0.url.absoluteString)" } ?? record.path,
+            help: [record.format.uppercased(), record.path, link?.url.absoluteString].compactMap { $0 }.joined(separator: "\n"),
             isAvailable: exists
         )) {
             BlitzInlineActions(entries: exportEntries(file).filter(\.isInline).map(\.entry))
@@ -151,6 +151,8 @@ struct HostedVideoShareHistory: View {
         var entries: [ExportEntry] = [
             .init(entry: .item(.init(title: "Export again with these settings", systemImage: "arrow.clockwise",
                 action: { configuration.reuseSettings(file.record) })), isInline: false),
+            .init(entry: .item(.init(title: "Copy path", systemImage: BlitzSymbols.copyLink,
+                action: { BlitzClipboard.copyInBackground(file.url.path) })), isInline: false),
             .init(entry: .divider, isInline: false),
         ]
         if let link = file.link {
@@ -211,7 +213,7 @@ struct HostedVideoShareHistory: View {
     private static func exportDetail(_ record: RecordingProject.ExportRecord) -> String {
         let size = record.fileSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
         return [record.layout.flatMap(CaptureLayout.init(rawValue:)).map(EditorExportLayouts.title),
-                size, record.format.uppercased(), dateLabel(record.createdAt)]
+                size, dateLabel(record.createdAt)]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
