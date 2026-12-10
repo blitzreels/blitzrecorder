@@ -3,20 +3,20 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { DownloadButton, GitHubMark } from "@/components/site/download-button";
+import { DownloadButton, GitHubStarButton } from "@/components/site/download-button";
 import { assets } from "@/lib/assets";
 import { videosPath } from "@/lib/hosting/paths";
-import { GITHUB_REPO_URL } from "@/lib/release";
 import { cn } from "@/lib/utils";
 
 /** Homepage sections, also linked from pages that live outside the homepage. */
 export const homeLinks = [
-  { href: "/#how", label: "How it works" },
-  { href: "/#made-with", label: "Examples" },
-  { href: "/#free", label: "Pricing" },
-  { href: "/#camera", label: "iPhone" },
+  { href: "/#formats", label: "Studio" },
+  { href: "/#edit", label: "Editor" },
+  { href: "/#features", label: "Features" },
+  { href: "/#compare", label: "Compare" },
+  { href: "/#free", label: "Open source" },
   { href: "/#faq", label: "FAQ" },
-]
+];
 
 const linkClass = "text-[13px] font-medium text-white/60 transition-colors duration-150 hover:text-white";
 
@@ -37,7 +37,7 @@ export function SiteNav() {
       className={cn(
         "fixed inset-x-0 top-0 z-40 transition-[background-color,box-shadow] duration-200",
         scrolled || open
-          ? "bg-background/72 shadow-[inset_0_-1px_0_rgb(255_255_255/7%)] backdrop-blur-xl backdrop-saturate-150"
+          ? "bg-background/78 shadow-[inset_0_-1px_0_rgb(255_255_255/8%)] backdrop-blur-xl backdrop-saturate-150"
           : "bg-transparent",
       )}
     >
@@ -47,7 +47,7 @@ export function SiteNav() {
           <span className="text-[15px] font-semibold tracking-[-0.02em]">BlitzRecorder</span>
         </Link>
 
-        <nav aria-label="Sections" className="hidden items-center gap-7 lg:flex">
+        <nav aria-label="Sections" className="hidden items-center gap-5 xl:gap-7 lg:flex">
           {homeLinks.map((link) => (
             <Link key={link.href} href={link.href} className={linkClass}>
               {link.label}
@@ -55,19 +55,11 @@ export function SiteNav() {
           ))}
         </nav>
 
-        <div className="col-start-3 flex items-center gap-5 justify-self-end">
-          <Link href={videosPath} className={cn(linkClass, "hidden lg:inline")}>
+        <div className="col-start-3 flex items-center gap-2.5 justify-self-end sm:gap-3">
+          <Link href={videosPath} className={cn(linkClass, "mr-1 hidden 2xl:inline")}>
             My videos
           </Link>
-          <a
-            href={GITHUB_REPO_URL}
-            target="_blank"
-            rel="noopener"
-            aria-label="BlitzRecorder on GitHub"
-            className="hidden text-white/60 transition-colors hover:text-white sm:inline-flex"
-          >
-            <GitHubMark className="size-[18px]" />
-          </a>
+          <GitHubStarButton source="nav" size="sm" label="Star" className="hidden sm:inline-flex" />
           <DownloadButton label="Download" source="nav" size="sm" className="max-sm:hidden" />
           <button
             type="button"
@@ -109,6 +101,10 @@ export function SiteNav() {
               </li>
             ))}
           </ul>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <DownloadButton label="Download free for Mac" source="nav_mobile" size="default" className="" />
+            <GitHubStarButton source="nav_mobile" size="default" label="Star on GitHub" />
+          </div>
         </nav>
       ) : null}
     </header>

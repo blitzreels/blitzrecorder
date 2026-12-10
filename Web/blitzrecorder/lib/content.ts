@@ -16,29 +16,29 @@ export type FaqItem = { q: string; a: string };
 export const faqs: FaqItem[] = [
   {
     q: "Is it really free? What's the catch?",
-    a: "Recording, editing and 4K export are free, with no watermark and no account. The only paid part is optional hosting for share links.",
+    a: "Recording, editing, silence cutting, local transcription, 4K 60fps export, and the local MCP server are all free, with no watermark and no account. The only paid option is managed hosting if you want us to host share links.",
   },
   {
-    q: "Do I need to know how to edit?",
-    a: "No. Pick a layout before you record, then cut your pauses in one click. The timeline is there when you want more.",
+    q: "Why make it open source?",
+    a: "BlitzRecorder is developed in public under AGPL-3.0 so you can inspect the code, build it yourself, and keep using your recordings without worrying about paywalls or shutdowns. Over 40 releases have shipped on GitHub since June 2026.",
   },
   {
-    q: "Where do my recordings go?",
-    a: "To a folder on your Mac. Nothing uploads unless you share a link.",
+    q: "Where do my recordings and transcripts go?",
+    a: "To a folder on your Mac, with screen, camera, mic, and system audio saved as separate files. The app has no analytics or crash-reporting SDK, and nothing uploads unless you share a link.",
   },
   {
     q: "Can I use my videos for work?",
-    a: "Yes. Your videos are yours. The open-source license covers the app's code, not what you make with it.",
+    a: "Yes. Your videos are yours. The AGPL-3.0 license covers the app's code, not what you record or publish with it.",
   },
   {
-    q: "Will it still be around next year?",
-    a: "BlitzRecorder has shipped more than 40 updates since June 2026, all in public on GitHub. The code stays open whatever happens.",
+    q: "How does the local MCP server work?",
+    a: "While BlitzRecorder is open, it listens on http://127.0.0.1:18473/mcp (loopback only). You can connect Claude Code or Codex to list projects, read local transcripts, and queue MP4 exports.",
   },
   {
-    q: "What does sharing a link cost?",
-    a: "Nothing through your own Cloudflare account. Our hosting is €9 a month for 50 GB.",
+    q: "What about Windows and iPhone?",
+    a: "The full recorder and editor run on macOS 15 or later (Apple silicon and Intel). An early Windows Studio capture app is available on GitHub Releases, and the iOS 18 iPhone camera app is in testing.",
   },
-]
+];
 
 export type ProductScreen = { title: string; text: string };
 

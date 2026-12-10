@@ -1,23 +1,19 @@
-import type { ReactNode } from "react";
-import { GitHubMark } from "@/components/site/download-button";
 import { Check } from "@/components/site/icons";
 import { GetApp } from "@/components/site/landing/get-app";
 import { LandingSection } from "@/components/site/landing/landing-section";
-import { GITHUB_REPO_URL } from "@/lib/release";
-import { cn } from "@/lib/utils";
+import { GITHUB_REPO_URL, RELEASES_URL } from "@/lib/release";
 
 const appIncludes = [
-  "Screen and camera in one take",
-  "Vertical, landscape and square from one recording",
-  "Pauses cut in one click",
-  "4K export with no watermark",
-  "Updates itself",
-];
-
-const hostingIncludes = [
-  "Share a link instead of sending a file",
-  "50 GB of storage and 5 hours of uploads a month",
-  "Cancel from the app",
+  "4K 60fps recording and export",
+  "No watermarks or time limits",
+  "16:9, 9:16, and 1:1 from one take",
+  "One-click silence cutting",
+  "Timeline with zooms, text, and blur",
+  "Local transcripts and speaker labels",
+  "Separate raw source files on disk",
+  "Local MCP server for agents",
+  "Full-quality iPhone camera companion",
+  "Automatic updates with Sparkle",
 ];
 
 export function Pricing() {
@@ -25,52 +21,69 @@ export function Pricing() {
     <LandingSection
       id="free"
       section="license"
-      title="Make every video for free."
-      intro="The whole app is free and open source. Pay only if you want us to host your share links."
+      title="Free and open source."
+      intro="Download the signed DMG or build BlitzRecorder from source on GitHub."
       action={null}
     >
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        <PricePanel price="Free" name="The app, with every feature" items={appIncludes} highlight action={<>
-          <GetApp source="home_free_app" align="start" />
-          <a
-            href={GITHUB_REPO_URL}
-            target="_blank"
-            rel="noopener"
-            className="mt-6 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-          >
-            <GitHubMark className="size-4" />
-            Read the code on GitHub
-          </a>
-        </>} />
-        <PricePanel price="€9" name="A month for hosting, if you want it" items={hostingIncludes}
-          highlight={false} action={null} />
+      <div className="studio-panel overflow-hidden rounded-[20px] p-7 sm:p-11">
+        <div className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:items-start">
+          <div>
+            <p className="type-hero text-[clamp(4rem,8vw,6rem)] leading-none text-foreground">Free</p>
+            <p className="mt-4 text-lg font-medium text-white/85">The full Mac app, licensed under AGPL-3.0.</p>
+            <p className="mt-3 max-w-[44ch] text-[15px] leading-6 text-muted-foreground">
+              Recording, editing, local transcripts, 4K 60fps export, and the local MCP server are all included
+              without an account or license key. If you find it useful, leave a star on GitHub.
+            </p>
+
+            <div className="mt-8">
+              <GetApp source="home_free_app" align="start" />
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-[13px] text-white/50">
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noopener"
+                className="transition-colors hover:text-white"
+              >
+                Read the source on GitHub →
+              </a>
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noopener"
+                className="transition-colors hover:text-white"
+              >
+                All releases &amp; Windows Studio →
+              </a>
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-between">
+            <ul className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+              {appIncludes.map((item) => (
+                <li key={item} className="flex items-start gap-2.5 text-[14px] leading-5 text-white/80">
+                  <Check className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={2.4} />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-8 border-t border-white/[0.08] pt-6">
+              <p className="text-[12px] text-white/45">Build from source</p>
+              <pre className="mt-2 overflow-x-auto rounded-[10px] border border-white/[0.07] bg-[#09090b] px-4 py-3 font-mono text-[12px] leading-5 text-white/80">
+                <code>{`git clone https://github.com/blitzreels/blitzrecorder.git\ncd blitzrecorder && ./script/build_and_run.sh run`}</code>
+              </pre>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-10 border-t border-white/[0.08] pt-6 text-[14px] leading-6 text-white/55">
+          <span className="font-medium text-white/85">Optional share links:</span> Connect your own Cloudflare R2
+          bucket for free, or use our optional hosting at €9/month for 50 GB and 5 hours of uploads (cancel anytime
+          from the app).
+        </div>
       </div>
     </LandingSection>
-  );
-}
-
-function PricePanel({ price, name, items, highlight, action }: {
-  price: string;
-  name: string;
-  items: string[];
-  highlight: boolean;
-  action: ReactNode | null;
-}) {
-  return (
-    <div className="product-surface flex flex-col rounded-card p-7 sm:p-10">
-      <p className={cn("type-hero text-[clamp(4rem,8vw,6rem)] leading-none", highlight ? "text-primary" : "text-foreground")}>
-        {price}
-      </p>
-      <p className="mt-4 text-lg font-medium text-pretty">{name}</p>
-      <ul className="mt-7 flex flex-col gap-3.5">
-        {items.map((item) => (
-          <li key={item} className="flex items-start gap-3 text-[15px] leading-6 text-muted-foreground">
-            <Check className={cn("mt-1 size-4 shrink-0", highlight ? "text-primary" : "text-faint")} strokeWidth={2.5} />
-            <span>{item}</span>
-          </li>
-        ))}
-      </ul>
-      {action ? <div className="mt-10">{action}</div> : null}
-    </div>
   );
 }

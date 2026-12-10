@@ -28,6 +28,8 @@ export type Release = {
   htmlUrl: string;
   /** ISO date the release was published, or null. */
   publishedAt: string | null;
+  /** Live GitHub star count for the public repository, when available. */
+  stars?: number | null;
 };
 
 type GitHubAsset = { name: string; browser_download_url: string };
@@ -37,6 +39,29 @@ type GitHubRelease = {
   published_at: string | null;
   assets: GitHubAsset[];
 };
+type GitHubRepo = {
+  stargazers_count?: number;
+};
+
+const GITHUB_HEADERS = {
+  Accept: "application/vnd.github+json",
+  "X-GitHub-Api-Version": "2022-11-28",
+};
+
+/** Live star count for the public repository, or null if GitHub cannot be reached. */
+export async function getGitHubStars(): Promise<number | null> {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}`, {
+      headers: GITHUB_HEADERS,
+      next: { revalidate: 600 },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as GitHubRepo;
+    return typeof data.stargazers_count === "number" ? data.stargazers_count : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Latest published release, or null when none exists or the request fails.
@@ -44,17 +69,14 @@ type GitHubRelease = {
  */
 export async function getLatestRelease(): Promise<Release | null> {
   try {
-    const res = await fetch(
-      `https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`,
-      {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "X-GitHub-Api-Version": "2022-11-28",
-        },
+    const [res, stars] = await Promise.all([
+      fetch(`https://api.github.com/repos/${OWNER}/${REPO}/releases/latest`, {
+        headers: GITHUB_HEADERS,
         // A new release shows on the site within 10 minutes, without a redeploy.
         next: { revalidate: 600 },
-      },
-    );
+      }),
+      getGitHubStars(),
+    ]);
     if (!res.ok) return null;
 
     const data = (await res.json()) as GitHubRelease;
@@ -71,6 +93,7 @@ export async function getLatestRelease(): Promise<Release | null> {
       windowsUrl: windows?.browser_download_url,
       htmlUrl: data.html_url,
       publishedAt: data.published_at,
+      stars,
     };
   } catch {
     return null;

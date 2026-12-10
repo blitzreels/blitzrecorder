@@ -13,6 +13,7 @@ import {
   WINDOWS_CI_WORKFLOW_URL,
 } from "@/lib/release";
 import { macCompatibility } from "@/lib/content";
+import { cn } from "@/lib/utils";
 
 /**
  * Primary CTA. Always offers the public website-hosted macOS DMG. Callers own
@@ -88,6 +89,57 @@ export function GitHubLink({ className }: { className?: string }) {
     >
       <GitHubMark className="size-5" />
     </a>
+  );
+}
+
+/** Open-source GitHub button with quiet live star count when available. */
+export function GitHubStarButton({
+  source,
+  size = "lg",
+  label = "Star on GitHub",
+  className,
+}: {
+  source: string;
+  size?: "sm" | "default" | "lg";
+  label?: string;
+  className?: string;
+}) {
+  const release = useRelease();
+  const stars = typeof release?.stars === "number" && release.stars > 0 ? release.stars : null;
+
+  function trackStar() {
+    trackJourneyEvent({
+      eventName: "github_star_clicked",
+      area: "open_source",
+      payload: { source },
+    });
+  }
+
+  return (
+    <Button
+      variant="outline"
+      size={size}
+      render={
+        <a
+          href={GITHUB_REPO_URL}
+          target="_blank"
+          rel="noopener"
+          onClick={trackStar}
+        />
+      }
+      className={cn(
+        "border-white/12 bg-white/[0.03] text-white/90 hover:border-white/22 hover:bg-white/[0.07] hover:text-white",
+        className,
+      )}
+    >
+      <GitHubMark className="size-4" />
+      <span>{label}</span>
+      {stars !== null ? (
+        <span className="border-l border-white/12 pl-2 font-mono text-[12px] text-white/55 tabular-nums">
+          {stars.toLocaleString("en-US")}
+        </span>
+      ) : null}
+    </Button>
   );
 }
 

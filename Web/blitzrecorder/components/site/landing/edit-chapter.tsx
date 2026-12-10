@@ -16,6 +16,7 @@ const TILE_HEIGHT = 54;
 const TILE_WIDTH = (TILE_HEIGHT * 16) / 9;
 const STRIP_FRAMES = Math.round(TAKE / realTake.stripFrameSeconds);
 const TRIMMED_LABEL = Math.round(TAKE - PAUSED);
+const SAVED_PERCENT = Math.round((PAUSED / TAKE) * 100);
 
 type Segment = { start: number; end: number; silent: boolean };
 
@@ -121,20 +122,29 @@ export function EditChapter() {
     <LandingSection
       id="edit"
       section="edit"
-      title="Finish the edit in one click."
-      intro="These are the first two minutes of a real take. BlitzRecorder found every pause. Press the button to cut them all."
+      title="Cut every pause in one click."
+      intro="These are the first two minutes of a real take. BlitzRecorder found all 14 pauses automatically. Click the button or scrub the timeline."
       action={null}
     >
-      <div className="product-surface overflow-hidden rounded-[16px] bg-[#0e0e10]">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 shadow-[inset_0_-1px_0_rgb(255_255_255/6%)] sm:px-5">
-          <p className="flex items-baseline gap-3 text-[14px]" aria-live="polite">
-            <span className="font-semibold">{trimmed ? "Pauses cut" : `${realTakePauses.length} pauses found`}</span>
-            <span className="text-muted-foreground tabular-nums">
+      <div className="product-surface overflow-hidden rounded-[18px] bg-[#0e0e10]">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
+          <p className="flex flex-wrap items-baseline gap-3 text-[14px]" aria-live="polite">
+            <span className="font-semibold text-white">
+              {trimmed ? "Pauses cut" : `${realTakePauses.length} pauses found`}
+            </span>
+            <span className="font-mono text-[12px] text-muted-foreground tabular-nums">
               {trimmed ? `${formatTime(TRIMMED_LABEL)}, down from ${formatTime(TAKE)}` : formatTime(TAKE)}
             </span>
-            {trimmed ? <span className="font-medium text-primary tabular-nums">−{formatTime(TAKE - TRIMMED_LABEL)}</span> : null}
+            <span className={cn("font-mono text-[12px] tabular-nums", trimmed ? "text-primary" : "text-white/45")}>
+              {trimmed ? `−${formatTime(TAKE - TRIMMED_LABEL)} (${SAVED_PERCENT}% shorter)` : `${SAVED_PERCENT}% silence`}
+            </span>
           </p>
-          <Button size="sm" variant={trimmed ? "outline" : "default"} aria-pressed={trimmed} onClick={toggleCut}>
+          <Button
+            size="sm"
+            variant={trimmed ? "outline" : "default"}
+            aria-pressed={trimmed}
+            onClick={toggleCut}
+          >
             {trimmed ? "Restore pauses" : `Cut ${realTakePauses.length} pauses`}
           </Button>
         </div>

@@ -168,11 +168,19 @@
 }
 /* A piece of the product on the page: hairline edge, lit top, deep soft shadow. */
 .product-surface {
-  background: rgb(255 255 255 / 3%);
+  background: rgb(255 255 255 / 2.5%);
   box-shadow:
     inset 0 0 0 1px rgb(255 255 255 / 8%),
     inset 0 1px 0 rgb(255 255 255 / 10%),
     0 50px 100px -40px rgb(0 0 0 / 90%);
+}
+
+/* Clean architectural panel: dark core, hairline border, quiet top edge. */
+.studio-panel {
+  background: rgb(255 255 255 / 2.2%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 8%),
+    inset 0 1px 0 rgb(255 255 255 / 9%);
 }
 
 

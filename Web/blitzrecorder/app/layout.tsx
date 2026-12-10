@@ -7,6 +7,7 @@ import "./globals.css";
 import { ReleaseProvider } from "@/components/site/release-context";
 import { MarketingOnly } from "@/components/site/marketing-only";
 import {
+  getGitHubStars,
   getLatestRelease,
   FALLBACK_VERSION,
   RELEASES_URL,
@@ -25,9 +26,8 @@ async function resolveRelease(): Promise<Release | null> {
   if (fromGitHub) return fromGitHub;
   try {
     const dir = path.join(process.cwd(), "public", "downloads");
-    const dmgs = (await readdir(dir))
-      .filter((name) => name.toLowerCase().endsWith(".dmg"))
-      .sort();
+    const [files, stars] = await Promise.all([readdir(dir), getGitHubStars()]);
+    const dmgs = files.filter((name) => name.toLowerCase().endsWith(".dmg")).sort();
     const dmg = dmgs.at(-1);
     if (!dmg) return null;
     return {
@@ -36,6 +36,7 @@ async function resolveRelease(): Promise<Release | null> {
       dmgUrl: `/downloads/${dmg}`,
       htmlUrl: RELEASES_URL,
       publishedAt: null,
+      stars,
     };
   } catch {
     return null;
@@ -60,16 +61,16 @@ const mono = Geist_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "BlitzRecorder: pro screen videos, free on your Mac",
+    default: "BlitzRecorder: free, open-source screen recorder for Mac",
     template: "%s · BlitzRecorder",
   },
   description:
-    "Record your screen and your face in one take, framed for YouTube or Shorts. Cut every pause in one click and export in 4K. Free and open source.",
+    "Native Swift screen and camera recorder for Mac. Multi-track timeline, silence removal, local transcripts, 4K 60fps export, iPhone camera, and a local MCP server. Free and open source.",
   openGraph: {
-    title: "BlitzRecorder",
+    title: "BlitzRecorder: free, open-source screen recorder for Mac",
     siteName: "BlitzRecorder",
     description:
-      "Record your screen and your face. Post it the same day. A free, open-source Mac app.",
+      "Record your screen and camera, cut the pauses, and export in 4K 60fps. Native Swift, local-first, free and open source.",
     type: "website",
     url: SITE_URL,
   },

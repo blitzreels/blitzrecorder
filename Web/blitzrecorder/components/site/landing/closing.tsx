@@ -6,12 +6,15 @@ import { assets } from "@/lib/assets";
 
 export function Closing() {
   return (
-    <Section width="page" className="flex flex-col items-center py-16 text-center sm:py-24">
+    <Section width="page" className="flex flex-col items-center py-20 text-center sm:py-28">
       <JourneySectionView area="landing" section="closing" payload={{ page: "home" }} />
       <Image src={assets.macIcon} alt="" width={96} height={96} className="size-20 rounded-[22.5%] sm:size-24" />
-      <h2 className="type-hero mt-8 max-w-[14ch] text-[clamp(2.5rem,5.6vw,4.75rem)]">
-        Your next video, ready to post today.
+      <h2 className="type-hero mt-8 max-w-[16ch] text-[clamp(2.4rem,5.4vw,4.5rem)]">
+        Record your next video today.
       </h2>
+      <p className="mt-5 max-w-[44ch] text-base leading-7 text-pretty text-muted-foreground sm:text-lg">
+        Free on macOS, open source on GitHub.
+      </p>
       <div className="mt-10">
         <GetApp source="home_closing" align="center" />
       </div>
