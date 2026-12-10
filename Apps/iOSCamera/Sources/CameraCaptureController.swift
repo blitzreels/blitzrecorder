@@ -91,8 +91,9 @@ final class CameraCaptureController {
     var onLevelRotationChanged: (@MainActor () -> Void)?
     var lensSmudgeWarning: String?
     var systemPressureWarning: String?
-    var systemPressurePreviewLoadProfile = CameraMonitorPreviewLoadProfile.normal
-    var networkPreviewLoadProfile = CameraMonitorPreviewLoadProfile.normal
+    var preferredMonitorPreviewLoadProfile = CameraMonitorPreviewLoadProfile.normal
+    var systemPressurePreviewLoadProfile = CameraMonitorPreviewLoadProfile.highQuality
+    var networkPreviewLoadProfile = CameraMonitorPreviewLoadProfile.highQuality
     var captureSessionWarning: String?
     private let sessionNotificationObservers = NotificationObserverBag()
     var onMonitorFrame: (@Sendable (Data, Int, Int) -> Void)?

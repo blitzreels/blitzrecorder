@@ -26,6 +26,7 @@ extension RecorderCaptureRuntime {
                 onMessage?(savedOutput.userMessage)
             } catch {
                 exportLog.error("Final video export failed: \(error.recorderFailureDescription, privacy: .public) | \(String(describing: error), privacy: .public)")
+                CaptureLog.failure(.init(what: "Exporting the final video", error: error))
                 onMessage?("Final video export failed: \(error.recorderFailureDescription)")
                 onExportFailure?("Final video export failed. \(error.recorderFailureDescription)")
             }
@@ -66,6 +67,7 @@ extension RecorderCaptureRuntime {
             return savedOutput
         } catch {
             exportLog.error("Project export failed (destination \(request.destinationURL.path, privacy: .public)): \(error.recorderFailureDescription, privacy: .public) | \(String(describing: error), privacy: .public)")
+            CaptureLog.failure(.init(what: "Exporting to \(request.destinationURL.lastPathComponent)", error: error))
             onMessage?(RecordingExportCopy.failed(error))
             onExportFailure?(error.recorderFailureDescription)
             throw error

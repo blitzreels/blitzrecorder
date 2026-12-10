@@ -29,6 +29,25 @@ struct CompanionCameraPresentation: Equatable {
     let captureFacts: String?
     let warning: String?
     let waitingClipCount: Int
+    let studioHUD: RemoteCameraStudioHUD?
+
+    init(
+        isMacConnected: Bool,
+        stage: Stage,
+        macName: String?,
+        captureFacts: String?,
+        warning: String?,
+        waitingClipCount: Int,
+        studioHUD: RemoteCameraStudioHUD? = nil
+    ) {
+        self.isMacConnected = isMacConnected
+        self.stage = stage
+        self.macName = macName
+        self.captureFacts = captureFacts
+        self.warning = warning
+        self.waitingClipCount = waitingClipCount
+        self.studioHUD = studioHUD
+    }
 
     var isPairing: Bool {
         if case .pairing = stage { return true }
@@ -41,6 +60,10 @@ struct CompanionCameraPresentation: Equatable {
         default: false
         }
     }
+
+    var isPaused: Bool {
+        isRecording && studioHUD?.isPaused == true
+    }
 }
 
 struct CompanionCameraActions {
@@ -51,6 +74,30 @@ struct CompanionCameraActions {
     let showDetails: () -> Void
     let stop: () -> Void
     let openClips: () -> Void
+    let markMoment: () -> Void
+    let togglePause: () -> Void
+
+    init(
+        approveMac: @escaping () -> Void,
+        useCode: @escaping () -> Void,
+        declineMac: @escaping () -> Void,
+        findMac: @escaping () -> Void,
+        showDetails: @escaping () -> Void,
+        stop: @escaping () -> Void,
+        openClips: @escaping () -> Void,
+        markMoment: @escaping () -> Void = {},
+        togglePause: @escaping () -> Void = {}
+    ) {
+        self.approveMac = approveMac
+        self.useCode = useCode
+        self.declineMac = declineMac
+        self.findMac = findMac
+        self.showDetails = showDetails
+        self.stop = stop
+        self.openClips = openClips
+        self.markMoment = markMoment
+        self.togglePause = togglePause
+    }
 }
 
 struct CompanionCameraOverlay: View {
@@ -61,26 +108,59 @@ struct CompanionCameraOverlay: View {
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if !presentation.isPairing {
-                    statusBar
-                }
-                Spacer(minLength: 8)
-                Button(action: actions.showDetails) {
-                    Image(systemName: "info.circle")
-                }
-                .blitzButton(.secondary)
-                .accessibilityLabel("Connection details")
+        ZStack {
+            if let cropRect = presentation.studioHUD?.cropRect, !presentation.isPairing {
+                CompanionSceneCropGuide(cropRect: cropRect)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
             }
-            Spacer(minLength: 16)
-            bottomContent
-                .frame(maxWidth: 460)
-                .frame(maxWidth: .infinity, alignment: isLandscape ? .trailing : .center)
+            if presentation.isRecording {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(
+                        presentation.isPaused ? BlitzUI.warning : BlitzUI.recordRed,
+                        lineWidth: 4
+                    )
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    if !presentation.isPairing {
+                        statusBar
+                    }
+                    if let hud = presentation.studioHUD, !presentation.isPairing {
+                        CompanionMicMeterPill(
+                            level: hud.micLevel,
+                            isMuted: hud.isMicMuted,
+                            isClipping: hud.isMicClipping
+                        )
+                    }
+                    Spacer(minLength: 8)
+                    Button(action: actions.showDetails) {
+                        Image(systemName: "info.circle")
+                    }
+                    .blitzButton(.secondary)
+                    .accessibilityLabel("Connection details")
+                }
+                if let hud = presentation.studioHUD,
+                   let prompt = hud.teleprompterText,
+                   !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !presentation.isPairing {
+                    CompanionTeleprompterCard(
+                        text: prompt,
+                        size: hud.teleprompterSize ?? .regular
+                    )
+                    .frame(maxWidth: 460)
+                }
+                Spacer(minLength: 16)
+                bottomContent
+                    .frame(maxWidth: 460)
+                    .frame(maxWidth: .infinity, alignment: isLandscape ? .trailing : .center)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
         .animation(.easeOut(duration: 0.15), value: presentation)
     }
 
@@ -88,8 +168,11 @@ struct CompanionCameraOverlay: View {
         Group {
             switch presentation.stage {
             case .recording(let elapsed):
-                CompanionStatusLabel(text: "REC  \(elapsed)", tone: .recording)
-                    .font(BlitzType.numeric)
+                CompanionStatusLabel(
+                    text: presentation.isPaused ? "PAUSED  \(elapsed)" : "REC  \(elapsed)",
+                    tone: presentation.isPaused ? .warning : .recording
+                )
+                .font(BlitzType.numeric)
             case .preparing:
                 CompanionStatusLabel(text: "Starting", tone: .recording)
             default:
@@ -128,6 +211,25 @@ struct CompanionCameraOverlay: View {
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+            }
+            if presentation.isMacConnected {
+                HStack(spacing: 10) {
+                    Button(action: actions.markMoment) {
+                        Label("Mark moment", systemImage: "bookmark")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .blitzButton(.secondary)
+                    .controlSize(.large)
+                    Button(action: actions.togglePause) {
+                        Label(
+                            presentation.isPaused ? "Resume" : "Pause",
+                            systemImage: presentation.isPaused ? "play.fill" : "pause.fill"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
+                    .blitzButton(.secondary)
+                    .controlSize(.large)
+                }
             }
             Button(action: actions.stop) {
                 Label("Stop recording", systemImage: "stop.fill")
@@ -340,6 +442,121 @@ private struct CompanionPairingCard: View {
         switch connection {
         case .degraded, .disconnected, .unavailable: true
         case .discovering, .pairing, .connected: false
+        }
+    }
+}
+
+private struct CompanionMicMeterPill: View {
+    let level: Double
+    let isMuted: Bool
+    let isClipping: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isMuted ? "mic.slash" : "mic")
+                .font(BlitzType.captionEmphasis)
+                .foregroundStyle(isMuted ? BlitzUI.warning : (isClipping ? BlitzUI.recordRed : BlitzUI.primaryText))
+            if isMuted {
+                Text("Muted")
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.warning)
+            } else {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(BlitzUI.primaryText.opacity(0.18))
+                        Capsule()
+                            .fill(isClipping ? BlitzUI.recordRed : (level > 0.78 ? BlitzUI.warning : BlitzUI.accent))
+                            .frame(width: max(4, proxy.size.width * min(1, max(0, level))))
+                    }
+                }
+                .frame(width: 54, height: 6)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: BlitzControlMetrics.height(.regular))
+        .blitzGlass(cornerRadius: BlitzUI.cardRadius)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(isMuted ? "Mac microphone muted" : (isClipping ? "Mac microphone clipping" : "Mac microphone level"))
+    }
+}
+
+private struct CompanionTeleprompterCard: View {
+    let text: String
+    let size: RemoteCameraTeleprompterSize
+    @State private var isCollapsed = false
+
+    private var textFont: Font {
+        switch size {
+        case .compact: return BlitzType.caption
+        case .regular: return BlitzType.body
+        case .large: return BlitzType.title
+        }
+    }
+
+    private var maxCardHeight: CGFloat {
+        switch size {
+        case .compact: return 96
+        case .regular: return 124
+        case .large: return 156
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Label("Teleprompter", systemImage: "text.alignleft")
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.secondaryText)
+                Spacer(minLength: 8)
+                Button {
+                    isCollapsed.toggle()
+                } label: {
+                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                }
+                .blitzButton(.quiet)
+                .controlSize(.mini)
+                .accessibilityLabel(isCollapsed ? "Show teleprompter" : "Hide teleprompter")
+            }
+            if !isCollapsed {
+                ScrollView(.vertical, showsIndicators: true) {
+                    Text(text)
+                        .font(textFont)
+                        .foregroundStyle(BlitzUI.primaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxHeight: maxCardHeight)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+    }
+}
+
+private struct CompanionSceneCropGuide: View {
+    let cropRect: RemoteCameraNormalizedRect
+
+    var body: some View {
+        GeometryReader { proxy in
+            let rect = CGRect(
+                x: proxy.size.width * min(1, max(0, cropRect.x)),
+                y: proxy.size.height * min(1, max(0, cropRect.y)),
+                width: proxy.size.width * min(1, max(0.05, cropRect.width)),
+                height: proxy.size.height * min(1, max(0.05, cropRect.height))
+            )
+            ZStack {
+                Path { path in
+                    path.addRect(CGRect(origin: .zero, size: proxy.size))
+                    path.addRect(rect)
+                }
+                .fill(BlitzUI.canvasBackground.opacity(0.42), style: FillStyle(eoFill: true))
+                Rectangle()
+                    .strokeBorder(BlitzUI.primaryText.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
         }
     }
 }

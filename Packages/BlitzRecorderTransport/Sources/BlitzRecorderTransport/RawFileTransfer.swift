@@ -257,7 +257,14 @@ public enum RawFileTransferClient {
     }
 
     /// Receives the file and returns its final size. Throws when the channel closes before every byte arrived.
+    /// On macOS, automatically prefers a wired USB-C `usbmuxd` tunnel whenever the iPhone is plugged in, falling
+    /// back transparently to TCP over Wi-Fi/AWDL.
     public static func receive(_ request: Request) async throws -> Int64 {
+        #if os(macOS)
+        if let usbTotal = try await receiveOverUSBIfAvailable(request) {
+            return usbTotal
+        }
+        #endif
         guard let port = NWEndpoint.Port(rawValue: request.port) else {
             throw RawFileTransfer.Failure.connectionFailed("invalid port \(request.port)")
         }
@@ -294,6 +301,76 @@ public enum RawFileTransferClient {
             connection.cancel()
         }
     }
+
+    #if os(macOS)
+    private static func receiveOverUSBIfAvailable(_ request: Request) async throws -> Int64? {
+        try await Task.detached(priority: .userInitiated) { () -> Int64? in
+            guard let fd = USBMuxClient.connect(toPort: request.port, timeoutSeconds: 2) else {
+                return nil
+            }
+            defer { Darwin.close(fd) }
+
+            var readTimeout = timeval(tv_sec: 15, tv_usec: 0)
+            _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &readTimeout, socklen_t(MemoryLayout<timeval>.size))
+
+            let greeting = Data((RawFileTransfer.greetingPrefix + request.token + "\n").utf8)
+            guard USBMuxClient.writeAll(greeting, to: fd) else {
+                return nil
+            }
+
+            if !FileManager.default.fileExists(atPath: request.destinationURL.path) {
+                FileManager.default.createFile(atPath: request.destinationURL.path, contents: nil)
+            }
+            let handle = try FileHandle(forWritingTo: request.destinationURL)
+            defer {
+                try? handle.synchronize()
+                try? handle.close()
+            }
+            try handle.truncate(atOffset: UInt64(max(0, request.offset)))
+
+            var total = max(0, request.offset)
+            var lastReported = total
+            var buffer = [UInt8](repeating: 0, count: RawFileTransfer.chunkSize)
+
+            while !Task.isCancelled {
+                let count = buffer.withUnsafeMutableBytes { raw -> Int in
+                    guard let base = raw.baseAddress else { return 0 }
+                    return Darwin.recv(fd, base, raw.count, 0)
+                }
+                if count > 0 {
+                    try handle.write(contentsOf: buffer[0..<count])
+                    total += Int64(count)
+                    if total - lastReported >= Int64(RawFileTransfer.chunkSize) {
+                        lastReported = total
+                        request.onProgress(total)
+                    }
+                } else if count == 0 {
+                    break
+                } else {
+                    if errno == EINTR { continue }
+                    if total == max(0, request.offset) {
+                        // Failed before any payload arrived; let the TCP/Bonjour path take over.
+                        return nil
+                    }
+                    throw RawFileTransfer.Failure.connectionFailed("USB transfer interrupted (\(errno))")
+                }
+            }
+
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            if total == max(0, request.offset), request.byteCount > total {
+                // Token was not served on this USB device (e.g. a different iPhone is plugged in); fall back.
+                return nil
+            }
+            guard total >= request.byteCount else {
+                throw RawFileTransfer.Failure.incomplete(expected: request.byteCount, received: total)
+            }
+            request.onProgress(total)
+            return total
+        }.value
+    }
+    #endif
 
     private final class Receiver: @unchecked Sendable {
         let request: Request

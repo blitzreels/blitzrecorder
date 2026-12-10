@@ -193,6 +193,11 @@ struct RecorderLayerInspector: View {
                     layoutCaption("Corners match the screen. Change them in Layout, under Style.")
                 }
             })
+            if vm.isRemoteCameraSelected {
+                EditorInspectorSection(configuration: .init(title: "Teleprompter") {
+                    IPhoneTeleprompterSection(vm: vm)
+                })
+            }
             hiddenNotice(for: .camera)
         }
     }

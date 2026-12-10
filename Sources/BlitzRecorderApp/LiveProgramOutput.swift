@@ -20,7 +20,7 @@ final class LiveProgramOutput: @unchecked Sendable {
     private static let framesPerSecond = 30
 
     private let renderQueue = DispatchQueue(label: "blitzrecorder.live-program", qos: .userInteractive)
-    private let renderer = LiveCompositorRenderer(popoutMasks: CameraPopoutMaskCache())
+    private let renderer = LiveCompositorRenderer(popoutMasks: CameraPopoutMaskCache(detail: .live))
     private let sink: VirtualCameraSink
     private let lock = NSLock()
     private var screen: CIImage?

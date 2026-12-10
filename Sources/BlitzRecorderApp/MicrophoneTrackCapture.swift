@@ -193,7 +193,8 @@ final class MicrophoneTrackRun {
         } catch {
             failures.append("Microphones could not be mixed (\(error.recorderFailureDescription)). "
                 + "The take uses one microphone; each microphone is still saved on its own.")
-            guard (try? MicrophoneMixdown.copy(first.url, to: take.audioURL)) != nil else {
+            guard Result(catching: { try MicrophoneMixdown.copy(first.url, to: take.audioURL) })
+                .noted(as: "Using the first microphone as the take's sound") != nil else {
                 summary.microphoneTrackFailures = failures
                 return summary
             }

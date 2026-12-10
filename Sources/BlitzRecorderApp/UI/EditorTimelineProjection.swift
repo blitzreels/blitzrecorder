@@ -46,6 +46,18 @@ struct EditorTimelineProjection: Equatable {
         return fragment.takeStart + max(0, displayTime - fragment.start)
     }
 
+    func takeRange(_ display: RangeRequest) -> EditorTimeRange? {
+        guard !fragments.isEmpty, display.start.isFinite, display.end.isFinite else { return nil }
+        let lower = TimelineTimeMap.time(min(duration, min(display.start, display.end))).seconds
+        let upper = TimelineTimeMap.time(min(duration, max(display.start, display.end))).seconds
+        let first = fragments[firstIndex { $0.start > lower } - 1]
+        let start = TimelineTimeMap.time(first.takeStart + lower - first.start).seconds
+        guard upper > lower else { return .init(start: start, end: start) }
+        let last = fragments[firstIndex { $0.start >= upper } - 1]
+        let end = TimelineTimeMap.time(last.takeStart + upper - last.start).seconds
+        return .init(start: start, end: end)
+    }
+
     func visibleFragments(_ request: RangeRequest) -> [Fragment] {
         guard request.end > request.start else { return [] }
         let first = firstIndex { $0.end > request.start }

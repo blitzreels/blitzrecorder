@@ -68,6 +68,7 @@ final class VirtualCameraInstaller: NSObject, OSSystemExtensionRequestDelegate {
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         let nsError = error as NSError
         installerLog.error("camera extension request failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code) \(nsError.localizedDescription, privacy: .public)")
+        CaptureLog.failure(.init(what: "Installing the virtual camera", error: error))
         update(.failed(Self.message(for: nsError)))
     }
 

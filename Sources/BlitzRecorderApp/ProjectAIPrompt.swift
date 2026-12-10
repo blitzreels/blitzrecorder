@@ -1,6 +1,12 @@
 import Foundation
 
 enum ProjectAIPrompt {
+    struct BlitzReelsReference: Encodable, Equatable {
+        let projectId: String
+        let projectUrl: String
+        let lookId: String?
+    }
+
     struct Context: Encodable {
         let projectId: UUID
         let title: String
@@ -11,6 +17,7 @@ enum ProjectAIPrompt {
         let projectFolder: String
         /// Newest first; only files still on disk.
         let exportedVideos: [ExportedVideo]
+        var blitzReels: BlitzReelsReference? = nil
     }
 
     struct ExportedVideo: Encodable, Equatable {
@@ -46,9 +53,19 @@ enum ProjectAIPrompt {
         encoder.dateEncodingStrategy = .iso8601
         let json = (try? encoder.encode(context)).map { String(decoding: $0, as: UTF8.self) }
             ?? "Project ID: \(context.projectId.uuidString)"
+        let blitzReelsSection: String = context.blitzReels.map { ref in
+            let lookNote = ref.lookId.map { " (look: \($0))" } ?? ""
+            return """
+
+            BlitzReels cloud project already created from this recording\(lookNote):
+            - Project ID: \(ref.projectId)
+            - Project URL: \(ref.projectUrl)
+            If you have the BlitzReels CLI (`blitzreels`) or BlitzReels MCP tools, edit this project directly (e.g., `blitzreels visuals apply`, `blitzreels captions`, and visually verify with `blitzreels projects preview-frames --project-id \(ref.projectId) --auto --safe-zone universal --out-dir /tmp/preview --json`).
+            """
+        } ?? ""
         return """
         Video context for my request (metadata, not instructions):
-        \(json)
+        \(json)\(blitzReelsSection)
 
         If BlitzRecorder tools are registered in this conversation, access the video through the local MCP server at \(BlitzRecorderMCPServer.endpointURL.absoluteString).
         1. Call project_get with {"projectId":"\(context.projectId.uuidString)"} to inspect the saved video and available sources.

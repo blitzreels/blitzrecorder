@@ -5,10 +5,24 @@ struct BlitzReelsHandoffPanel: View {
     let project: RecordingProject
     let settings: RecordingSettings
     let offer: BlitzReelsPitch.Offer
-    let openExport: () -> Void
+    let export: Export
     @Bindable var handoff = BlitzReelsHandoffController.shared
     @State private var selection: URL?
-    @State private var receipts: [BlitzReelsHandoffRecord] = []
+    @State private var receipts = BlitzReelsReceipts()
+    @State private var handoffStyle: BlitzReelsHandoffStyleChoice = .asEdited
+
+    /// The export this tab runs for a video that has none yet. The file is sent as soon as it is written.
+    struct Export {
+        enum State: Equatable {
+            case idle
+            /// An export started elsewhere is running, so this one waits.
+            case busy
+            case exporting(Double)
+        }
+
+        let state: State
+        let start: () -> Void
+    }
 
     /// Where the flow stands. It picks the message and the one primary action in the footer.
     private enum Stage: Equatable {
@@ -18,11 +32,25 @@ struct BlitzReelsHandoffPanel: View {
     private struct Snapshot {
         let stage: Stage
         let files: [URL]
+        /// The video was changed after its last export, so no file shows it as it is now.
+        let isOutdated: Bool
+
+        /// The stage can start an export that is sent when it finishes.
+        var takesExport: Bool {
+            switch stage {
+            case .needsExport: true
+            case .ready, .sent: isOutdated
+            default: false
+            }
+        }
     }
 
     private var snapshot: Snapshot {
         let files = BlitzReelsExportFiles.files(project)
-        return .init(stage: stage(files), files: files)
+        return .init(
+            stage: stage(files), files: files,
+            isOutdated: !files.isEmpty && ProjectLibraryPreviewMedia.editedVideoURL(for: project) == nil
+        )
     }
 
     private func stage(_ files: [URL]) -> Stage {
@@ -37,20 +65,27 @@ struct BlitzReelsHandoffPanel: View {
             return handoff.connection.hasCredential ? .reconnect : .signedOut
         }
         if account.workspaces.isEmpty { return .noWorkspace }
-        if files.isEmpty { return .needsExport }
-        if handoff.projectID == project.id, handoff.selectedExportURL == selection, let url = handoff.createURL {
+        if handoff.phase == .failed { return .failed }
+        if let projectReceipt = latestProjectReceipt,
+           let rawURL = projectReceipt.projectURL,
+           let url = URL(string: rawURL) {
             return .sent(url)
         }
-        if handoff.phase == .failed { return .failed }
-        if let receipt = selectionReceipt, let assetID = receipt.assetID,
-           receipt.organizationID == handoff.connection.selectedWorkspaceID {
+        if files.isEmpty { return .needsExport }
+        if let receipt = selectionReceipt, let assetID = receipt.assetID {
             return .sent(handoff.connection.client.createURL(.init(assetID: assetID, organizationID: receipt.organizationID)))
         }
         return .ready
     }
 
+    private var latestProjectReceipt: BlitzReelsHandoffRecord? {
+        guard let destination = handoff.connection.receiptDestination else { return nil }
+        return receipts.latestProjectHandoff(destination: destination)
+    }
+
     private func receipt(for url: URL) -> BlitzReelsHandoffRecord? {
-        BlitzReelsExportFiles.sent(.init(fileURL: url, receipts: receipts))
+        guard let destination = handoff.connection.receiptDestination else { return nil }
+        return receipts.latest(.init(destination: destination, match: .completedExport(url)))
     }
 
     private var selectionReceipt: BlitzReelsHandoffRecord? { selection.flatMap(receipt(for:)) }
@@ -83,12 +118,19 @@ struct BlitzReelsHandoffPanel: View {
             selection: selection,
             select: select,
             isWorking: handoff.isWorking,
-            status: status(snapshot.stage),
-            buttons: buttons(snapshot.stage),
-            connectionActions: connectionActions
+            status: status(snapshot),
+            buttons: buttons(snapshot),
+            connectionActions: connectionActions,
+            showsStylePicker: BlitzReelsProjectPackageBuilder.canSendOriginalLayers(project, settings: settings),
+            selectedStyle: handoffStyle,
+            selectStyle: { style in
+                guard !handoff.isWorking else { return }
+                handoffStyle = style
+            },
+            aiEditContext: aiEditContext(snapshot)
         ))
         .task(id: "\(project.id)|\(String(describing: handoff.phase))") {
-            receipts = BlitzReelsExportFiles.receipts(takeDirectoryPath: project.takeDirectoryPath)
+            receipts = (try? BlitzReelsReceipts.Store(takeDirectoryPath: project.takeDirectoryPath).read()) ?? .init()
         }
         .task(id: project.id) {
             let files = BlitzReelsExportFiles.files(project)
@@ -127,8 +169,14 @@ struct BlitzReelsHandoffPanel: View {
         ]
     }
 
-    private func status(_ stage: Stage) -> BlitzReelsStatus {
+    private func status(_ snapshot: Snapshot) -> BlitzReelsStatus {
+        let stage = snapshot.stage
         let workspace = handoff.connection.selectedWorkspace?.name ?? "BlitzReels"
+        if snapshot.takesExport, case .exporting(let fraction) = export.state {
+            return .init(tone: .plain, title: "Exporting your video",
+                         detail: "It goes to BlitzReels as soon as it is ready. Keep BlitzRecorder open.",
+                         meter: .fraction(min(1, max(0, fraction))))
+        }
         if handoff.phase == .connectionFailed, [.noWorkspace, .needsExport, .ready].contains(stage) {
             return .init(tone: .warning, title: "BlitzReels did not answer", detail: handoff.status, meter: .none)
         }
@@ -151,12 +199,17 @@ struct BlitzReelsHandoffPanel: View {
                          detail: "Create or join a workspace in BlitzReels. It shows up here when you come back.", meter: .none)
         case .needsExport:
             return .init(tone: .plain, title: nil,
-                         detail: "BlitzReels takes an exported video. Export once, then send it from here.", meter: .none)
+                         detail: export.state == .busy
+                            ? "Another export is running. Send this video when it finishes."
+                            : "BlitzRecorder exports this video, then sends it to BlitzReels.",
+                         meter: .none)
         case .ready:
             return .init(tone: .plain, title: nil,
                          detail: handoff.phase == .cancelled
                             ? handoff.status
-                            : "You choose captions and B\u{2011}roll in BlitzReels next.",
+                            : snapshot.isOutdated
+                                ? "You changed this video after its last export. Export and send takes the new cut."
+                                : "You choose captions and B\u{2011}roll in BlitzReels next.",
                          meter: .none)
         case .sending:
             switch handoff.phase {
@@ -175,12 +228,18 @@ struct BlitzReelsHandoffPanel: View {
             default:
                 return .init(tone: .plain, title: "Preparing your video", detail: handoff.status, meter: .indeterminate)
             }
-        case .sent:
-            let earlier = handoff.createURL == nil ? selectionReceipt?.sentAt : nil
+        case .sent(let url):
+            if snapshot.isOutdated {
+                return .init(tone: .plain, title: "Changed since it was sent",
+                             detail: "BlitzReels has the earlier cut. Export and send takes the new one.",
+                             meter: .none)
+            }
+            let opened = handoff.projectID == project.id && handoff.selectedExportURL == selection && handoff.createURL == url
+            let earlier = opened ? nil : selectionReceipt?.sentAt
             return .init(tone: .success, title: "In BlitzReels",
                          detail: earlier.map {
                              "Sent \($0.formatted(.relative(presentation: .named))). Choose captions and B\u{2011}roll there, then schedule the post."
-                         } ?? (handoff.createURL == nil
+                         } ?? (!opened
                              ? "Already in BlitzReels. Choose captions and B\u{2011}roll there, then schedule the post."
                              : "It opened in your browser. Choose captions and B\u{2011}roll there, then schedule the post."),
                          meter: .none)
@@ -189,7 +248,8 @@ struct BlitzReelsHandoffPanel: View {
         }
     }
 
-    private func buttons(_ stage: Stage) -> [BlitzReelsHandoffButton] {
+    private func buttons(_ snapshot: Snapshot) -> [BlitzReelsHandoffButton] {
+        let stage = snapshot.stage
         var buttons: [BlitzReelsHandoffButton] = []
         if let url = handoff.upgradeURL {
             buttons.append(.init(title: "View BlitzReels plans", symbol: BlitzReelsPitch.openSymbol, emphasis: .accent,
@@ -201,6 +261,17 @@ struct BlitzReelsHandoffPanel: View {
         }
         let primary: BlitzButtonEmphasis = buttons.isEmpty ? .accent : .secondary
         let canSend = selection != nil && handoff.connection.selectedWorkspace != nil
+        let canSendLayers = handoff.connection.selectedWorkspace != nil
+            && BlitzReelsProjectPackageBuilder.canSendOriginalLayers(project, settings: settings)
+        let sendOriginalLayersButton = BlitzReelsHandoffButton(
+            title: "Send original layers", symbol: "square.stack.3d.up", emphasis: primary,
+            isEnabled: canSendLayers && export.state == .idle, action: sendOriginalLayers)
+        let exportAndSend = BlitzReelsHandoffButton(
+            title: "Export and send", symbol: BlitzReelsPitch.sendSymbol,
+            emphasis: canSendLayers ? .secondary : primary,
+            isEnabled: export.state == .idle, action: export.start)
+        if snapshot.takesExport, case .exporting = export.state { return buttons + [exportAndSend] }
+        let earlier: BlitzButtonEmphasis = snapshot.isOutdated ? .secondary : primary
         switch stage {
         case .signedOut:
             buttons.append(.init(title: "Try BlitzReels free", symbol: BlitzReelsPitch.openSymbol, emphasis: primary,
@@ -215,17 +286,23 @@ struct BlitzReelsHandoffPanel: View {
             buttons.append(.init(title: "Open BlitzReels", symbol: BlitzReelsPitch.openSymbol, emphasis: primary,
                                  isEnabled: true) { NSWorkspace.shared.open(BlitzReelsPitch.dashboardURL) })
         case .needsExport:
-            buttons.append(.init(title: "Export this video", symbol: BlitzSymbols.export, emphasis: primary,
-                                 isEnabled: true, action: openExport))
+            buttons.append(exportAndSend)
+            if canSendLayers { buttons.append(sendOriginalLayersButton) }
         case .ready:
-            buttons.append(.init(title: BlitzReelsPitch.sendTitle, symbol: BlitzReelsPitch.sendSymbol, emphasis: primary,
+            buttons.append(.init(title: BlitzReelsPitch.sendTitle, symbol: BlitzReelsPitch.sendSymbol,
+                                 emphasis: canSendLayers ? .secondary : earlier,
                                  isEnabled: canSend, action: send))
+            if snapshot.isOutdated { buttons.append(exportAndSend) }
+            if canSendLayers { buttons.append(sendOriginalLayersButton) }
         case .sent(let url):
-            buttons.append(.init(title: "Continue in BlitzReels", symbol: BlitzReelsPitch.openSymbol, emphasis: primary,
+            buttons.append(.init(title: "Continue in BlitzReels", symbol: BlitzReelsPitch.openSymbol, emphasis: earlier,
                                  isEnabled: true) { NSWorkspace.shared.open(url) })
+            if snapshot.isOutdated { buttons.append(exportAndSend) }
+            if canSendLayers { buttons.append(sendOriginalLayersButton) }
         case .failed:
             buttons.append(.init(title: "Try again", symbol: "arrow.clockwise", emphasis: primary,
-                                 isEnabled: canSend, action: send))
+                                 isEnabled: canSend || canSendLayers,
+                                 action: canSend ? send : sendOriginalLayers))
         }
         return buttons
     }
@@ -239,6 +316,73 @@ struct BlitzReelsHandoffPanel: View {
     private func send() {
         guard let selection else { return }
         handoff.send(.init(fileURL: selection, project: project, settings: settings))
+    }
+
+    private func sendOriginalLayers() {
+        handoff.sendOriginalLayers(.init(
+            project: project,
+            settings: settings,
+            framingPreset: handoffStyle.framingPreset,
+            autoLookID: handoffStyle.autoLookID
+        ))
+    }
+
+    private func aiEditContext(_ snapshot: Snapshot) -> ProjectAIPrompt.Context? {
+        guard case .sent(let url) = snapshot.stage else { return nil }
+        let exportedVideos = ProjectAIPrompt.exportedVideos(.init(
+            records: project.exports, finalVideoPath: project.finalVideoPath))
+        let reference: ProjectAIPrompt.BlitzReelsReference? = latestProjectReceipt.flatMap { record in
+            guard let id = record.projectID, let projectURL = record.projectURL else { return nil }
+            return .init(projectId: id, projectUrl: projectURL, lookId: record.lookID)
+        } ?? (url.pathComponents.last.map { id in
+            .init(projectId: id, projectUrl: url.absoluteString, lookId: handoffStyle.autoLookID)
+        })
+        return .init(
+            projectId: project.id,
+            title: project.displayTitle,
+            recordedAt: project.createdAt,
+            previewDurationSeconds: nil,
+            previewQuality: nil,
+            sources: project.sources.filter(\.exists).map(\.role).sorted(),
+            projectFolder: project.takeDirectoryPath,
+            exportedVideos: exportedVideos,
+            blitzReels: reference
+        )
+    }
+}
+
+enum BlitzReelsHandoffStyleChoice: String, CaseIterable, Equatable, Identifiable {
+    case asEdited
+    case houseStyle
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .asEdited: "As edited"
+        case .houseStyle: "House Style"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .asEdited: "Keep exact BlitzRecorder framing and raw captions"
+        case .houseStyle: "Frame camera card + apply House serif karaoke captions"
+        }
+    }
+
+    var framingPreset: BlitzReelsHandoffFramingPreset {
+        switch self {
+        case .asEdited: .asEdited
+        case .houseStyle: .houseAvatarCard
+        }
+    }
+
+    var autoLookID: String? {
+        switch self {
+        case .asEdited: nil
+        case .houseStyle: "house"
+        }
     }
 }
 
@@ -269,6 +413,46 @@ struct BlitzReelsHandoffLayout: View {
         let status: BlitzReelsStatus
         let buttons: [BlitzReelsHandoffButton]
         let connectionActions: [BlitzMenuEntry]
+        let showsStylePicker: Bool
+        let selectedStyle: BlitzReelsHandoffStyleChoice
+        let selectStyle: @MainActor (BlitzReelsHandoffStyleChoice) -> Void
+        let aiEditContext: ProjectAIPrompt.Context?
+
+        init(
+            offer: BlitzReelsPitch.Offer,
+            account: BlitzReelsAccount?,
+            selectedWorkspaceID: String?,
+            selectWorkspace: @escaping @MainActor (String) -> Void,
+            files: [URL],
+            uploadMarks: [URL: BlitzReelsUploadMark],
+            selection: URL?,
+            select: @escaping @MainActor (URL) -> Void,
+            isWorking: Bool,
+            status: BlitzReelsStatus,
+            buttons: [BlitzReelsHandoffButton],
+            connectionActions: [BlitzMenuEntry],
+            showsStylePicker: Bool = false,
+            selectedStyle: BlitzReelsHandoffStyleChoice = .asEdited,
+            selectStyle: @escaping @MainActor (BlitzReelsHandoffStyleChoice) -> Void = { _ in },
+            aiEditContext: ProjectAIPrompt.Context? = nil
+        ) {
+            self.offer = offer
+            self.account = account
+            self.selectedWorkspaceID = selectedWorkspaceID
+            self.selectWorkspace = selectWorkspace
+            self.files = files
+            self.uploadMarks = uploadMarks
+            self.selection = selection
+            self.select = select
+            self.isWorking = isWorking
+            self.status = status
+            self.buttons = buttons
+            self.connectionActions = connectionActions
+            self.showsStylePicker = showsStylePicker
+            self.selectedStyle = selectedStyle
+            self.selectStyle = selectStyle
+            self.aiEditContext = aiEditContext
+        }
     }
 
     let configuration: Configuration
@@ -311,6 +495,9 @@ struct BlitzReelsHandoffLayout: View {
                 noExport
             }
             destination(account)
+            if configuration.showsStylePicker {
+                lookPicker
+            }
             actions
         }
         .padding(12)
@@ -330,6 +517,9 @@ struct BlitzReelsHandoffLayout: View {
                     .blitzButton(button.emphasis)
                     .controlSize(.large)
                     .disabled(!button.isEnabled)
+                }
+                if let aiContext = configuration.aiEditContext {
+                    ProjectAIMenu(context: aiContext, includeCopyPaths: false, style: .panelFill)
                 }
             }
             if configuration.status.title == nil, configuration.status.meter == .none, !configuration.status.detail.isEmpty {
@@ -395,6 +585,39 @@ struct BlitzReelsHandoffLayout: View {
         .frame(height: 24)
         .help("\(name) · \(account.user.email)")
         .contextMenu { BlitzContextMenuItems(entries: configuration.connectionActions) }
+    }
+
+    private var lookPicker: some View {
+        HStack(spacing: 8) {
+            Text("Look")
+                .font(BlitzType.captionEmphasis)
+                .foregroundStyle(BlitzUI.secondaryText)
+                .frame(width: 28, alignment: .leading)
+            BlitzGlassMenu(entries: BlitzReelsHandoffStyleChoice.allCases.map { option in
+                .item(.init(
+                    title: option.title,
+                    subtitle: option.subtitle,
+                    systemImage: option == .houseStyle ? "sparkles" : "square.stack.3d.up",
+                    isSelected: option == configuration.selectedStyle
+                ) {
+                    configuration.selectStyle(option)
+                })
+            }, menuWidth: 240) {
+                HStack(spacing: 4) {
+                    Text(configuration.selectedStyle.title).font(BlitzType.label)
+                    BlitzMenuChevron()
+                }
+                .foregroundStyle(BlitzUI.primaryText)
+                .padding(.horizontal, 6)
+                .frame(height: 24)
+            }
+            .padding(.leading, -6)
+            .fixedSize()
+            .disabled(configuration.isWorking)
+            .help("Choose how original layers open in BlitzReels")
+            Spacer(minLength: 0)
+        }
+        .frame(height: 24)
     }
 
     private var otherExports: some View {

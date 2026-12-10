@@ -8,6 +8,7 @@ enum EditorInspectorTab: String, CaseIterable {
     case captions = "Captions"
     case zoom = "Motion"
     case silence = "Silence"
+    case mistakes = "Mistakes"
     case privacy = "Privacy"
     case audio = "Audio"
     case exports = "Export"
@@ -22,6 +23,7 @@ enum EditorInspectorTab: String, CaseIterable {
         case .captions: return "captions.bubble"
         case .zoom: return "cursorarrow.motionlines"
         case .silence: return "waveform.badge.minus"
+        case .mistakes: return "text.badge.xmark"
         case .privacy: return "eye.slash"
         case .audio: return BlitzSymbols.systemAudio
         case .exports: return BlitzSymbols.export

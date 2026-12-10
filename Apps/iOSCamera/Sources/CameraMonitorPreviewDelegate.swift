@@ -89,6 +89,7 @@ final class CameraMonitorPreviewDelegate: NSObject, AVCaptureVideoDataOutputSamp
 }
 
 enum CameraMonitorPreviewLoadProfile: Int, Comparable {
+    case highQuality
     case normal
     case reduced
     case minimal
@@ -102,6 +103,7 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var targetWidth: Int {
         switch self {
+        case .highQuality: return 1280
         case .normal: return 720
         case .reduced: return 540
         case .minimal: return 420
@@ -110,6 +112,7 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var frameRate: Int {
         switch self {
+        case .highQuality: return 30
         case .normal: return 24
         case .reduced: return 18
         case .minimal: return 12
@@ -122,6 +125,7 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var averageBitRate: Int {
         switch self {
+        case .highQuality: return 4_500_000
         case .normal: return 1_200_000
         case .reduced: return 650_000
         case .minimal: return 360_000
@@ -134,6 +138,7 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var jpegCompressionQuality: CGFloat {
         switch self {
+        case .highQuality: return 0.78
         case .normal: return 0.62
         case .reduced: return 0.55
         case .minimal: return 0.48

@@ -4,6 +4,7 @@ import SwiftUI
 struct RecordingSettingsPage: View {
     @Bindable var vm: RecorderViewModel
     @AppStorage(BlitzPreviewPreferences.animatePreviewsKey) private var animatePreviews = true
+    @AppStorage(AfterRecordingPreference.key) private var afterRecording = AfterRecordingDestination.editor
     @Bindable private var recordingControls = RecordingControls.shared
 
     private var canEdit: Bool {
@@ -29,6 +30,7 @@ struct RecordingSettingsPage: View {
                 storageSection
                 livePreviewSection
                 duringRecordingSection
+                afterRecordingSection
                 RecordingTranscriptionSettingsSection(vm: vm)
                 interfaceSection
 
@@ -117,6 +119,29 @@ struct RecordingSettingsPage: View {
             title: "During recording",
             detail: nil,
             systemImage: "record.circle"
+        ))
+    }
+
+    private var afterRecordingSection: some View {
+        BlitzAdaptiveRow() {
+            SettingsRowLabel(.init(
+                title: "Open the new recording in",
+                detail: afterRecording.help
+            ))
+            BlitzSegmentedPicker(configuration: .init(
+                title: "Open the new recording in",
+                options: AfterRecordingDestination.allCases,
+                selection: $afterRecording,
+                label: \.title,
+                help: \.help
+            ))
+            .frame(width: 180)
+        }
+        .settingsRow()
+        .settingsSection(.init(
+            title: "After recording",
+            detail: nil,
+            systemImage: "stop.circle"
         ))
     }
 

@@ -61,7 +61,9 @@ struct CameraCompanionView: View {
             findMac: { store.retryConnection() },
             showDetails: { showsDiagnostics = true },
             stop: { store.stopFromPhone() },
-            openClips: { selectedTab = .library }
+            openClips: { selectedTab = .library },
+            markMoment: { store.markMomentFromPhone() },
+            togglePause: { store.togglePauseFromPhone() }
         ))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { cameraBackground }

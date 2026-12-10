@@ -103,6 +103,25 @@ extension RecorderViewModel {
         refreshRemoteCameraPreviewAspectRatioForCurrentFrame()
     }
 
+    func setRemoteCameraTeleprompterEnabled(_ enabled: Bool) {
+        isRemoteCameraTeleprompterEnabled = enabled
+        coordinator.isRemoteCameraTeleprompterEnabled = enabled
+    }
+
+    func setRemoteCameraTeleprompterText(_ text: String) {
+        remoteCameraTeleprompterText = text
+        coordinator.remoteCameraTeleprompterText = text
+    }
+
+    func setRemoteCameraTeleprompterSize(_ size: RemoteCameraTeleprompterSize) {
+        remoteCameraTeleprompterSize = size
+        coordinator.remoteCameraTeleprompterSize = size
+    }
+
+    func clearRemoteCameraTeleprompterText() {
+        setRemoteCameraTeleprompterText("")
+    }
+
     func resetRemoteCameraSettings() {
         coordinator.resetRemoteCameraSettings()
         remoteCameraPreview.remoteCameraRefreshToken += 1

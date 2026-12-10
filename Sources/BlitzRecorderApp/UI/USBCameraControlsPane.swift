@@ -66,6 +66,16 @@ struct USBCameraControlsPane: View {
                 if incoming != picture {
                     signalRow(.init(title: "Usable picture", value: CameraDeliverySnapshot.label(picture)))
                 }
+                if let health = vm.cameraFrameHealthIssue {
+                    Label(health.title, systemImage: "exclamationmark.triangle")
+                        .font(BlitzType.captionEmphasis).foregroundStyle(BlitzUI.warning)
+                    Text(health.detail)
+                        .font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let effects = vm.continuityEffectsSummary {
+                    signalRow(.init(title: "Continuity effects", value: effects))
+                }
                 if let shortfall = vm.cameraDeliveryShortfall {
                     signalRow(.init(title: "Available format", value: CameraDeliverySnapshot.label(shortfall.bestSize)))
                     Label("Lower resolution received", systemImage: "exclamationmark.triangle")

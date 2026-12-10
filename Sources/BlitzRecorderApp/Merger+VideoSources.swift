@@ -219,7 +219,8 @@ extension Merger {
         let decoder = JSONDecoder()
         for url in remoteCameraManifestCandidates(for: cameraURL) {
             guard let data = try? Data(contentsOf: url),
-                  let manifest = try? decoder.decode(RemoteCameraTransferManifest.self, from: data) else {
+                  let manifest = Result(catching: { try decoder.decode(RemoteCameraTransferManifest.self, from: data) })
+                      .noted(as: "Reading the iPhone transfer details in \(url.lastPathComponent)") else {
                 continue
             }
             return manifest

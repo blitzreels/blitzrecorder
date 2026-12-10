@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 @MainActor
@@ -27,14 +28,25 @@ final class MCPProjectService {
         let outputDirectory: URL
     }
 
+    typealias DeepRetakeScanner = @Sendable (
+        LocalTranscriptionEngine.CollapsedRetakeScanRequest
+    ) async throws -> LocalTranscriptionEngine.CollapsedRetakeScanResult
+
     private let coordinator: RecorderCoordinator
     private let fileStore: TakeFileStore
     private let transcriptStore: TranscriptArtifactStore
+    private let deepRetakeEngine: LocalTranscriptionEngine
+    private let deepRetakeScanner: DeepRetakeScanner?
     private var jobs: [UUID: MCPExportJobResponse] = [:]
     private var activeExportTask: Task<Void, Never>?
 
-    init(coordinator: RecorderCoordinator) {
+    init(
+        coordinator: RecorderCoordinator,
+        deepRetakeScanner: DeepRetakeScanner? = nil
+    ) {
         self.coordinator = coordinator
+        self.deepRetakeScanner = deepRetakeScanner
+        self.deepRetakeEngine = LocalTranscriptionEngine()
         fileStore = TakeFileStore()
         transcriptStore = TranscriptArtifactStore()
     }
@@ -103,6 +115,7 @@ final class MCPProjectService {
             title: selectedProject.entry.displayTitle,
             recordedAt: selectedProject.entry.recordedAt,
             updatedAt: project.updatedAt,
+            editRevision: project.editRevision,
             sourceResolution: project.settings.outputResolution,
             sourceFramesPerSecond: project.settings.framesPerSecond,
             sources: requiredSources.map { source in
@@ -115,6 +128,7 @@ final class MCPProjectService {
             missingCaptureSourceRoles: missingCaptureSourceRoles,
             canExport: missingCaptureSourceRoles.isEmpty,
             hasTranscript: hasTranscript,
+            cuts: Self.cutResponses(project.edits.cuts),
             exportRecipe: .init(
                 format: OutputVideoFormat.mp4.rawValue,
                 resolution: profile.resolution.rawValue,
@@ -158,6 +172,292 @@ final class MCPProjectService {
             transcript: transcript.formattedText,
             quality: transcript.quality
         )
+    }
+
+    func mistakes(projectID: UUID) async throws -> MCPProjectMistakesResponse {
+        try await mistakes(.init(projectID: projectID))
+    }
+
+    func mistakes(_ request: MCPProjectMistakesRequest) async throws -> MCPProjectMistakesResponse {
+        let selectedProject = try selectedProject(id: request.projectID)
+        let project = selectedProject.project
+        let resolved = try await detectMistakes(
+            project: project,
+            projectID: request.projectID,
+            deepAudioScan: request.deepAudioScan,
+            language: request.language,
+            vocabularyTerms: request.vocabularyTerms
+        )
+        let enabledCuts = project.edits.enabledCuts
+        let items = resolved.mistakes.map { mistake in
+            let alreadyCut = enabledCuts.contains { cut in
+                cut.start <= mistake.start + 0.05 && cut.end >= mistake.end - 0.05
+            }
+            return MCPProjectMistakesResponse.Item(
+                kind: Self.mistakeKindName(mistake.kind),
+                startSeconds: Self.roundedSeconds(mistake.start),
+                endSeconds: Self.roundedSeconds(mistake.end),
+                durationSeconds: Self.roundedSeconds(mistake.duration),
+                text: mistake.text,
+                alreadyCut: alreadyCut
+            )
+        }
+        return MCPProjectMistakesResponse(
+            projectID: request.projectID,
+            title: selectedProject.entry.displayTitle,
+            editRevision: project.editRevision,
+            isConversation: resolved.isConversation,
+            detectionMode: resolved.deepAudioPiecesScanned != nil ? "transcript+deep_audio" : "transcript",
+            deepAudioPiecesScanned: resolved.deepAudioPiecesScanned,
+            mistakes: items
+        )
+    }
+
+    private func detectMistakes(
+        project: RecordingProject,
+        projectID: UUID,
+        deepAudioScan: Bool,
+        language: TranscriptionLanguage,
+        vocabularyTerms: [String]
+    ) async throws -> (mistakes: [Mistake], isConversation: Bool, deepAudioPiecesScanned: Int?) {
+        let transcriptURL = transcriptStore.locations(for: project).jsonURL
+        let transcriptExistsOnDisk = FileManager.default.fileExists(atPath: transcriptURL.path)
+        if !transcriptExistsOnDisk && !deepAudioScan {
+            throw MCPProjectServiceError.transcriptNotFound(projectID)
+        }
+
+        let transcript = transcriptExistsOnDisk ? try transcriptStore.load(from: transcriptURL) : nil
+        let transcriptDetection = transcript.map { MistakeDetection.find(.init(transcript: $0)) }
+        let baseMistakes = transcriptDetection?.mistakes ?? []
+        let isConversation = transcriptDetection?.isConversation ?? false
+
+        guard deepAudioScan, !isConversation else {
+            return (baseMistakes, isConversation, nil)
+        }
+
+        let scanRequest = LocalTranscriptionEngine.CollapsedRetakeScanRequest(
+            source: .project(URL(fileURLWithPath: project.projectPath)),
+            language: language,
+            preferredModel: nil,
+            vocabularyTerms: vocabularyTerms
+        )
+        let scanResult: LocalTranscriptionEngine.CollapsedRetakeScanResult
+        if let scanner = deepRetakeScanner {
+            scanResult = try await scanner(scanRequest)
+        } else {
+            scanResult = try await deepRetakeEngine.scanCollapsedRetakes(scanRequest)
+        }
+        let merged = ChunkedRetakeDetector.merge(
+            transcriptMistakes: baseMistakes,
+            chunkedRetakes: scanResult.retakes
+        )
+        return (merged, false, scanResult.piecesScanned)
+    }
+
+    func editProject(_ request: MCPProjectEditRequest) async throws -> MCPProjectEditResponse {
+        guard !request.operations.isEmpty else {
+            throw MCPProjectServiceError.invalidEdit("Provide at least one edit operation.")
+        }
+        let selectedProject = try selectedProject(id: request.projectID)
+        let project = selectedProject.project
+        if let expected = request.baseRevision, project.editRevision != expected {
+            throw MCPProjectServiceError.revisionConflict(expected: expected, current: project.editRevision)
+        }
+
+        var edits = project.edits
+        var appliedDescriptions: [String] = []
+
+        for operation in request.operations {
+            switch operation {
+            case .cutRange(let startSeconds, let endSeconds, let kind):
+                guard startSeconds.isFinite, endSeconds.isFinite, startSeconds >= 0, endSeconds > startSeconds + 0.02 else {
+                    throw MCPProjectServiceError.invalidEdit("cut_range requires 0 <= startSeconds < endSeconds (at least 0.02 s).")
+                }
+                edits.cuts.append(TimelineCut(
+                    start: startSeconds,
+                    end: endSeconds,
+                    kind: kind,
+                    source: .automatic,
+                    isEnabled: true
+                ))
+                edits.cuts.sort { $0.start < $1.start }
+                appliedDescriptions.append("cut_range(\(Self.roundedSeconds(startSeconds))..\(Self.roundedSeconds(endSeconds))s)")
+
+            case .restoreRange(let startSeconds, let endSeconds):
+                guard startSeconds.isFinite, endSeconds.isFinite, startSeconds >= 0, endSeconds > startSeconds else {
+                    throw MCPProjectServiceError.invalidEdit("restore_range requires 0 <= startSeconds < endSeconds.")
+                }
+                edits.cuts = Self.restoringRange(start: startSeconds, end: endSeconds, from: edits.cuts)
+                appliedDescriptions.append("restore_range(\(Self.roundedSeconds(startSeconds))..\(Self.roundedSeconds(endSeconds))s)")
+
+            case .removeMistakes(let kinds, let deepAudioScan, let language, let vocabularyTerms):
+                let detection = try await detectMistakes(
+                    project: project,
+                    projectID: request.projectID,
+                    deepAudioScan: deepAudioScan,
+                    language: language,
+                    vocabularyTerms: vocabularyTerms
+                )
+                let allowedKinds = Set(kinds.isEmpty ? Mistake.Kind.allCases : kinds)
+                let candidates = detection.mistakes.filter { mistake in
+                    allowedKinds.contains(mistake.kind)
+                        && !edits.enabledCuts.contains { cut in
+                            cut.start <= mistake.start + 0.05 && cut.end >= mistake.end - 0.05
+                        }
+                }
+                for mistake in candidates where mistake.end - mistake.start > 0.02 {
+                    edits.cuts.append(TimelineCut(
+                        start: mistake.start,
+                        end: mistake.end,
+                        kind: .manual,
+                        source: .automatic,
+                        isEnabled: true
+                    ))
+                }
+                edits.cuts.sort { $0.start < $1.start }
+                appliedDescriptions.append(
+                    deepAudioScan
+                        ? "remove_mistakes(deep_audio,\(candidates.count))"
+                        : "remove_mistakes(\(candidates.count))"
+                )
+
+            case .removePauses(let minimumSilenceSeconds, let thresholdDB, let paddingBefore, let paddingAfter):
+                guard let audioSource = project.silenceAudioSources.first else {
+                    throw MCPProjectServiceError.invalidEdit("This project has no readable audio source for pause detection.")
+                }
+                let takeDuration = try await Self.audioDuration(url: audioSource.url)
+                let transcriptURL = transcriptStore.locations(for: project).jsonURL
+                let speechRanges = FileManager.default.fileExists(atPath: transcriptURL.path)
+                    ? ((try? transcriptStore.load(from: transcriptURL))?.silenceProtectedRanges ?? [])
+                    : []
+                let detectedCuts = try await SilenceDetection.detect(.init(
+                    audioURL: audioSource.url,
+                    takeDuration: takeDuration,
+                    sourceOffset: audioSource.offset,
+                    minimumSilence: max(0.1, minimumSilenceSeconds ?? 0.5),
+                    thresholdDB: thresholdDB ?? SilenceEditingSession.defaultThreshold,
+                    previousCuts: edits.cuts,
+                    paddingBefore: max(0, paddingBefore ?? 0.18),
+                    paddingAfter: max(0, paddingAfter ?? 0.18),
+                    speechRanges: speechRanges
+                ))
+                edits.cuts.removeAll { $0.kind == .silence }
+                edits.cuts.append(contentsOf: detectedCuts)
+                edits.cuts.sort { $0.start < $1.start }
+                appliedDescriptions.append("remove_pauses(\(detectedCuts.count))")
+            }
+        }
+
+        let previousRevision = project.editRevision
+        var finalRevision = previousRevision
+        var finalCuts = edits.cuts
+
+        if !request.dryRun {
+            let projectURL = URL(fileURLWithPath: selectedProject.entry.projectPath)
+            let expectedRevision = request.baseRevision ?? previousRevision
+            let saved: RecordingProject
+            do {
+                saved = try fileStore.editProject(.init(
+                    projectURL: projectURL,
+                    expectedEditRevision: expectedRevision
+                )) {
+                    try coordinator.updateProjectTimelineEdits(.init(
+                        projectURL: projectURL,
+                        edits: edits,
+                        baseSettings: coordinator.settings
+                    ))
+                }
+            } catch let conflict as ProjectEditConflict {
+                throw MCPProjectServiceError.revisionConflict(
+                    expected: expectedRevision,
+                    current: conflict.current.editRevision
+                )
+            }
+            finalRevision = saved.editRevision
+            finalCuts = saved.edits.cuts
+        }
+
+        let maxCutEnd = finalCuts.filter(\.isEnabled).map(\.end).max() ?? 0
+        let removedSeconds = TimelineTimeMap(
+            takeDuration: TimelineTimeMap.time(maxCutEnd),
+            cuts: finalCuts.filter(\.isEnabled)
+        ).removedDuration
+
+        return MCPProjectEditResponse(
+            projectID: request.projectID,
+            title: selectedProject.entry.displayTitle,
+            previousRevision: previousRevision,
+            editRevision: finalRevision,
+            dryRun: request.dryRun,
+            cutCount: finalCuts.filter(\.isEnabled).count,
+            removedSeconds: Self.roundedSeconds(removedSeconds),
+            appliedOperations: appliedDescriptions,
+            cuts: Self.cutResponses(finalCuts)
+        )
+    }
+
+    private static func cutResponses(_ cuts: [TimelineCut]) -> [MCPProjectDetailsResponse.Cut] {
+        cuts.sorted { $0.start < $1.start }.map { cut in
+            .init(
+                id: cut.id,
+                startSeconds: roundedSeconds(cut.start),
+                endSeconds: roundedSeconds(cut.end),
+                kind: cut.kind.rawValue,
+                source: cut.source.rawValue,
+                isEnabled: cut.isEnabled
+            )
+        }
+    }
+
+    private static func restoringRange(start: Double, end: Double, from cuts: [TimelineCut]) -> [TimelineCut] {
+        var result: [TimelineCut] = []
+        for cut in cuts {
+            guard cut.isEnabled else {
+                result.append(cut)
+                continue
+            }
+            if cut.end <= start || cut.start >= end {
+                result.append(cut)
+                continue
+            }
+            if cut.start < start {
+                var left = cut
+                left.end = start
+                if left.end - left.start > 0.02 { result.append(left) }
+            }
+            if cut.end > end {
+                let right = TimelineCut(
+                    start: end,
+                    end: cut.end,
+                    kind: cut.kind,
+                    source: cut.source,
+                    isEnabled: cut.isEnabled
+                )
+                if right.end - right.start > 0.02 { result.append(right) }
+            }
+        }
+        return result.sorted { $0.start < $1.start }
+    }
+
+    private static func audioDuration(url: URL) async throws -> Double {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0 else {
+            throw MCPProjectServiceError.invalidEdit("Could not read audio duration for pause detection.")
+        }
+        return duration
+    }
+
+    private static func mistakeKindName(_ kind: Mistake.Kind) -> String {
+        switch kind {
+        case .retake: "retake"
+        case .sound: "sound"
+        case .filler: "filler"
+        }
+    }
+
+    private static func roundedSeconds(_ value: Double) -> Double {
+        (value * 1000).rounded() / 1000
     }
 
     func startExport(_ request: MCPExportStartRequest) throws -> MCPExportJobResponse {

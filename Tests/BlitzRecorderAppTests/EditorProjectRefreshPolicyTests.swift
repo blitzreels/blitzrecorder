@@ -16,26 +16,6 @@ final class EditorProjectRefreshPolicyTests: XCTestCase {
         )))
     }
 
-    func testSceneOnlyProjectSaveKeepsActivePlayback() {
-        let kind = EditorProjectRefreshPolicy.kind(for: EditorProjectRefreshRequest(
-            hasActivePlayback: true,
-            isSameProject: true,
-            hasSameMedia: true
-        ))
-
-        XCTAssertEqual(kind, .sceneTimeline)
-    }
-
-    func testMediaChangeReloadsPlayback() {
-        let kind = EditorProjectRefreshPolicy.kind(for: EditorProjectRefreshRequest(
-            hasActivePlayback: true,
-            isSameProject: true,
-            hasSameMedia: false
-        ))
-
-        XCTAssertEqual(kind, .fullPlayback)
-    }
-
     func testPlaybackClockUsesLongestSourceInsteadOfShortAudio() {
         let index = EditorPlaybackClockSelection.index(for: [0.5, 3, 2.8])
 

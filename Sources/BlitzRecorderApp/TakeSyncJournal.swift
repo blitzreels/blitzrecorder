@@ -61,10 +61,13 @@ enum TakeSyncJournal {
             if !FileManager.default.fileExists(atPath: url.path) {
                 FileManager.default.createFile(atPath: url.path, contents: nil)
             }
-            guard let handle = try? FileHandle(forWritingTo: url) else { return }
+            let take = takeDirectory.lastPathComponent
+            guard let handle = Result(catching: { try FileHandle(forWritingTo: url) })
+                .noted(as: "Opening the sync journal of \(take)") else { return }
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: line + Data("\n".utf8))
+            Result { try handle.write(contentsOf: line + Data("\n".utf8)) }
+                .noted(as: "Writing the sync journal of \(take)")
         }
     }
 

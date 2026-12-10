@@ -91,15 +91,8 @@ extension EditorTimelineView {
                             .contentShape(.rect)
                             .simultaneousGesture(
                                 DragGesture(minimumDistance: 5, coordinateSpace: .named(timelineContentSpace))
-                                    .onChanged { value in
-                                        guard !clipTrim.isActive, !isPlacedTrack(at: value.startLocation.y),
-                                            let range = EditorTimeRange.resolve(.init(
-                                                anchor: projection.takeTime(Double(value.startLocation.x / pxPerSecond)),
-                                                head: projection.takeTime(Double(value.location.x / pxPerSecond)), duration: duration
-                                            ))
-                                        else { return }
-                                        selection = .range(range)
-                                    },
+                                    .updating($isDraggingRange) { _, isDragging, _ in isDragging = true }
+                                    .onChanged { dragRange($0, pixelsPerSecond: pxPerSecond) },
                                 isEnabled: isInteractive
                             )
 
@@ -110,6 +103,15 @@ extension EditorTimelineView {
                                     .equatable()
                                     .frame(width: viewport.width, height: contentHeight)
                                     .offset(x: viewport.lowerBound)
+                                if !silence.mistakes.isEmpty {
+                                    EditorTimelineMistakeOverlay(configuration: .init(
+                                        ranges: silence.mistakes.map { .init(start: $0.start, end: $0.end) },
+                                        projection: projection, pixelsPerSecond: pxPerSecond, viewport: viewport,
+                                        row: (clipRowHeight + 6)..<(clipRowHeight + 6 + transcriptRowHeight)))
+                                        .equatable()
+                                        .frame(width: viewport.width, height: contentHeight)
+                                        .offset(x: viewport.lowerBound)
+                                }
                                 linkedSegmentOverlay(pxPerSecond)
                                 if let range = hoveredClipRange, clipTrim.origin == nil,
                                     selection?.rangeSelection?.ranges.contains(range) != true {
@@ -143,6 +145,9 @@ extension EditorTimelineView {
                         .padding(.horizontal, 8)
                     }
                     .scrollPosition($scrollPosition)
+                    .onChange(of: isDraggingRange) { _, isDragging in
+                        if !isDragging { endRangeDrag() }
+                    }
                     .onChange(of: zoomLevel) { _, _ in
                         zoomFitDuration = projection.duration
                         scrollToFocus(.init(pixelsPerSecond: pxPerSecond, contentWidth: contentWidth, trackViewport: trackViewport))

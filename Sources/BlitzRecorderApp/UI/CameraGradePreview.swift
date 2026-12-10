@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import os
 
 @MainActor
 final class CameraGradePreview {
@@ -25,36 +26,31 @@ final class CameraGradePreview {
     }
 
     private final class GradeBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored = CameraColorGrade.neutral
-        private var storedPopouts: [PopoutSegment] = []
-
-        var popouts: [PopoutSegment] {
-            get {
-                lock.lock()
-                defer { lock.unlock() }
-                return storedPopouts
-            }
-            set {
-                lock.lock()
-                storedPopouts = newValue
-                lock.unlock()
-            }
+        private struct State {
+            var grade = CameraColorGrade.neutral
+            var popouts: [PopoutSegment] = []
+            var isInMotion = false
         }
 
-        var needsComposition: Bool { !grade.isNeutral || !popouts.isEmpty }
+        private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
         var grade: CameraColorGrade {
-            get {
-                lock.lock()
-                defer { lock.unlock() }
-                return stored
-            }
-            set {
-                lock.lock()
-                stored = newValue
-                lock.unlock()
-            }
+            get { state.withLockUnchecked { $0.grade } }
+            set { state.withLockUnchecked { $0.grade = newValue } }
+        }
+
+        var popouts: [PopoutSegment] {
+            get { state.withLockUnchecked { $0.popouts } }
+            set { state.withLockUnchecked { $0.popouts = newValue } }
+        }
+
+        var isInMotion: Bool {
+            get { state.withLockUnchecked { $0.isInMotion } }
+            set { state.withLockUnchecked { $0.isInMotion = newValue } }
+        }
+
+        var needsComposition: Bool {
+            state.withLockUnchecked { !$0.grade.isNeutral || !$0.popouts.isEmpty }
         }
     }
 
@@ -76,6 +72,7 @@ final class CameraGradePreview {
     private var entries: [Entry] = []
     private var popoutTimeline: PopoutTimeline?
     private var isGrading = false
+    private var isInMotion = false
 
     func setGrading(_ grading: Bool) {
         guard isGrading != grading else { return }
@@ -83,9 +80,24 @@ final class CameraGradePreview {
         entries.forEach(refresh)
     }
 
+    /// Playback and scrubbing cut the person with the fast mask. The frame they stop on is cut again with the
+    /// fine one, which is the cut the export makes.
+    func setInMotion(_ inMotion: Bool) {
+        guard isInMotion != inMotion else { return }
+        isInMotion = inMotion
+        for entry in entries {
+            entry.box.isInMotion = inMotion
+            guard !inMotion, !entry.box.popouts.isEmpty, entry.player.currentItem?.videoComposition != nil else {
+                continue
+            }
+            redraw(entry)
+        }
+    }
+
     func attach(_ request: AttachRequest) {
         entries.forEach { $0.installTask?.cancel() }
         entries = request.players.map(Entry.init)
+        entries.forEach { $0.box.isInMotion = isInMotion }
         popoutTimeline = nil
         update(request.grades)
         entries.forEach(refresh)
@@ -151,7 +163,8 @@ final class CameraGradePreview {
         let item = request.item
         guard entry.installTask == nil else { return }
         let box = entry.box
-        let popoutRenderer = CameraPopoutRenderer(masks: CameraPopoutMaskCache())
+        let liveRenderer = CameraPopoutRenderer(masks: CameraPopoutMaskCache(detail: .live))
+        let stillRenderer = CameraPopoutRenderer(masks: CameraPopoutMaskCache(detail: .still))
         let asset = item.asset
         entry.installTask = Task { [weak self, weak entry, weak item] in
             let composition = try? await AVVideoComposition.videoComposition(
@@ -163,7 +176,8 @@ final class CameraGradePreview {
                     if let segment = box.popouts.first(where: {
                         CMTimeRangeContainsTime($0.range, time: request.compositionTime)
                     }) {
-                        image = popoutRenderer.image(.init(image: image, style: segment.style))
+                        let renderer = box.isInMotion ? liveRenderer : stillRenderer
+                        image = renderer.image(.init(image: image, style: segment.style))
                     }
                     request.finish(with: image, context: nil)
                 }

@@ -133,11 +133,13 @@ struct CameraGradeControls: View {
     }
 
     private var luttieCredit: some View {
-        HStack(spacing: 4) {
-            Text("LUTs by Luttie, provided by")
+        HStack(spacing: 0) {
+            Text("LUTs by Luttie (")
                 .foregroundStyle(BlitzUI.secondaryText)
             Link("luttie.app", destination: CameraColorLook.luttieCredit)
                 .help("Open luttie.app for more LUTs")
+            Text(")")
+                .foregroundStyle(BlitzUI.secondaryText)
         }
         .font(BlitzType.caption)
         .padding(.top, 2)

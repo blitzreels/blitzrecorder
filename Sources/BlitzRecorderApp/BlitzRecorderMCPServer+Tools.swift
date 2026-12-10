@@ -21,6 +21,12 @@ extension BlitzRecorderMCPServer {
             case "project_transcript":
                 let projectID = try Self.projectID(arguments)
                 return try await Self.result(projectService.transcript(.init(projectID: projectID)))
+            case "project_mistakes":
+                let request = try Self.mistakesRequest(arguments)
+                return try await Self.result(projectService.mistakes(request))
+            case "project_edit":
+                let request = try Self.projectEditRequest(arguments)
+                return try await Self.result(projectService.editProject(request))
             case "project_frame":
                 let frame = try await projectService.frame(Self.frameRequest(arguments))
                 let result = try Self.result(frame.metadata)
@@ -130,6 +136,102 @@ extension BlitzRecorderMCPServer {
             description: "Read the saved local transcript for one BlitzRecorder project.",
             inputSchema: projectIDInputSchema,
             annotations: readOnlyAnnotations
+        ),
+        Tool(
+            name: "project_mistakes",
+            title: "Detect mistakes and retakes",
+            description: "Detect repeated takes (prefix, mid-sentence tail-to-head, and inline restarts), filler words, and wordless sounds from a project's saved transcript. Set deepAudioScan=true to run an isolated chunked audio pass (zero cross-chunk Whisper conditioning) that catches Whisper-collapsed retakes.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "projectId": .object([
+                        "type": "string",
+                        "description": "Project UUID returned by projects_list.",
+                    ]),
+                    "deepAudioScan": .object([
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Run isolated chunked audio transcription to catch Whisper-collapsed retakes.",
+                    ]),
+                    "language": .object([
+                        "type": "string",
+                        "enum": ["auto", "fr", "en"],
+                        "description": "Optional spoken language hint for deepAudioScan.",
+                    ]),
+                    "vocabulary": .object([
+                        "type": "array",
+                        "items": .object(["type": "string"]),
+                        "description": "Optional proper nouns/terms (e.g. BlitzReels, Affonso, Uneed) for deepAudioScan.",
+                    ]),
+                ]),
+                "required": ["projectId"],
+                "additionalProperties": false,
+            ]),
+            annotations: readOnlyAnnotations
+        ),
+        Tool(
+            name: "project_edit",
+            title: "Edit a BlitzRecorder project timeline",
+            description: "Apply atomic, revision-checked timeline edits (cut_range, restore_range, remove_mistakes, remove_pauses) to a local BlitzRecorder project. Supports dryRun to preview cuts before saving.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "projectId": .object([
+                        "type": "string",
+                        "description": "Project UUID returned by projects_list.",
+                    ]),
+                    "baseRevision": .object([
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Optional expected editRevision from project_get to prevent overwriting newer editor edits.",
+                    ]),
+                    "dryRun": .object([
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Preview the resulting cuts without saving to disk.",
+                    ]),
+                    "operations": .object([
+                        "type": "array",
+                        "minItems": 1,
+                        "items": .object([
+                            "type": "object",
+                            "properties": .object([
+                                "type": .object([
+                                    "type": "string",
+                                    "enum": ["cut_range", "restore_range", "remove_mistakes", "remove_pauses"],
+                                ]),
+                                "startSeconds": .object(["type": "number", "minimum": 0]),
+                                "endSeconds": .object(["type": "number", "minimum": 0]),
+                                "kind": .object(["type": "string", "enum": ["manual", "silence"]]),
+                                "kinds": .object([
+                                    "type": "array",
+                                    "items": .object(["type": "string", "enum": ["retake", "filler", "sound"]]),
+                                ]),
+                                "deepAudioScan": .object(["type": "boolean", "default": false]),
+                                "language": .object(["type": "string", "enum": ["auto", "fr", "en"]]),
+                                "vocabulary": .object([
+                                    "type": "array",
+                                    "items": .object(["type": "string"]),
+                                ]),
+                                "minimumSilenceSeconds": .object(["type": "number", "minimum": 0.1]),
+                                "thresholdDB": .object(["type": "number"]),
+                                "paddingBefore": .object(["type": "number", "minimum": 0]),
+                                "paddingAfter": .object(["type": "number", "minimum": 0]),
+                            ]),
+                            "required": ["type"],
+                            "additionalProperties": false,
+                        ]),
+                    ]),
+                ]),
+                "required": ["projectId", "operations"],
+                "additionalProperties": false,
+            ]),
+            annotations: .init(
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false
+            )
         ),
         Tool(
             name: "project_frame",
@@ -265,6 +367,43 @@ extension BlitzRecorderMCPServer {
         try uuid(.init(key: "projectId", arguments: arguments))
     }
 
+    nonisolated private static func parseTranscriptionLanguage(_ raw: String?) throws -> TranscriptionLanguage {
+        guard let raw else { return .automatic }
+        switch raw.lowercased() {
+        case "auto", "automatic": return .automatic
+        case "fr", "french": return .french
+        case "en", "english": return .english
+        default:
+            throw MCPToolArgumentError.invalid("language must be auto, fr, or en.")
+        }
+    }
+
+    nonisolated private static func parseVocabulary(_ value: Value?) throws -> [String] {
+        guard let value else { return [] }
+        guard case .array(let array) = value else {
+            throw MCPToolArgumentError.invalid("vocabulary must be an array of strings.")
+        }
+        return try array.map { item in
+            guard let text = item.stringValue else {
+                throw MCPToolArgumentError.invalid("vocabulary entries must be strings.")
+            }
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }.filter { !$0.isEmpty }
+    }
+
+    nonisolated private static func mistakesRequest(_ arguments: [String: Value]?) throws -> MCPProjectMistakesRequest {
+        let projectID = try projectID(arguments)
+        let deepAudioScan = try optionalBool(.init(key: "deepAudioScan", arguments: arguments)) ?? false
+        let language = try parseTranscriptionLanguage(try optionalString(.init(key: "language", arguments: arguments)))
+        let vocabulary = try parseVocabulary(arguments?["vocabulary"])
+        return MCPProjectMistakesRequest(
+            projectID: projectID,
+            deepAudioScan: deepAudioScan,
+            language: language,
+            vocabularyTerms: vocabulary
+        )
+    }
+
     nonisolated private static func frameRequest(_ arguments: [String: Value]?) throws -> MCPProjectFrameRequest {
         let projectID = try projectID(arguments)
         guard let rawSource = arguments?["source"]?.stringValue,
@@ -295,6 +434,87 @@ extension BlitzRecorderMCPServer {
             }
             return id
         }
+    }
+
+    nonisolated private static func projectEditRequest(
+        _ arguments: [String: Value]?
+    ) throws -> MCPProjectEditRequest {
+        let projectID = try Self.projectID(arguments)
+        let baseRevision = try optionalInt(.init(key: "baseRevision", arguments: arguments))
+        let dryRun = try optionalBool(.init(key: "dryRun", arguments: arguments)) ?? false
+        guard case .array(let rawOps) = arguments?["operations"], !rawOps.isEmpty else {
+            throw MCPToolArgumentError.invalid("operations must be a non-empty array.")
+        }
+        let operations: [MCPProjectEditOperation] = try rawOps.map { item in
+            guard case .object(let dict) = item, let type = dict["type"]?.stringValue else {
+                throw MCPToolArgumentError.invalid("Each operation must be an object with a string type.")
+            }
+            switch type {
+            case "cut_range":
+                guard let start = numberValue(dict["startSeconds"]),
+                      let end = numberValue(dict["endSeconds"]) else {
+                    throw MCPToolArgumentError.invalid("cut_range requires numeric startSeconds and endSeconds.")
+                }
+                let kindRaw = dict["kind"]?.stringValue ?? "manual"
+                guard let kind = TimelineCutKind(rawValue: kindRaw) else {
+                    throw MCPToolArgumentError.invalid("cut_range kind must be manual or silence.")
+                }
+                return .cutRange(startSeconds: start, endSeconds: end, kind: kind)
+            case "restore_range":
+                guard let start = numberValue(dict["startSeconds"]),
+                      let end = numberValue(dict["endSeconds"]) else {
+                    throw MCPToolArgumentError.invalid("restore_range requires numeric startSeconds and endSeconds.")
+                }
+                return .restoreRange(startSeconds: start, endSeconds: end)
+            case "remove_mistakes":
+                var parsedKinds: [Mistake.Kind] = []
+                if let rawKinds = dict["kinds"] {
+                    guard case .array(let array) = rawKinds else {
+                        throw MCPToolArgumentError.invalid("remove_mistakes kinds must be an array.")
+                    }
+                    for value in array {
+                        switch value.stringValue {
+                        case "retake": parsedKinds.append(.retake)
+                        case "filler": parsedKinds.append(.filler)
+                        case "sound": parsedKinds.append(.sound)
+                        default:
+                            throw MCPToolArgumentError.invalid("Invalid mistake kind: \(value.stringValue ?? "unknown").")
+                        }
+                    }
+                }
+                let deepAudioScan = dict["deepAudioScan"]?.boolValue ?? false
+                let language = try parseTranscriptionLanguage(dict["language"]?.stringValue)
+                let vocabulary = try parseVocabulary(dict["vocabulary"])
+                return .removeMistakes(
+                    kinds: parsedKinds,
+                    deepAudioScan: deepAudioScan,
+                    language: language,
+                    vocabularyTerms: vocabulary
+                )
+            case "remove_pauses":
+                return .removePauses(
+                    minimumSilenceSeconds: dict["minimumSilenceSeconds"].flatMap(numberValue),
+                    thresholdDB: dict["thresholdDB"].flatMap(numberValue),
+                    paddingBefore: dict["paddingBefore"].flatMap(numberValue),
+                    paddingAfter: dict["paddingAfter"].flatMap(numberValue)
+                )
+            default:
+                throw MCPToolArgumentError.invalid("Unsupported edit operation type: \(type).")
+            }
+        }
+        return MCPProjectEditRequest(
+            projectID: projectID,
+            baseRevision: baseRevision,
+            dryRun: dryRun,
+            operations: operations
+        )
+    }
+
+    nonisolated private static func numberValue(_ value: Value?) -> Double? {
+        guard let value else { return nil }
+        if case .double(let number) = value { return number }
+        if case .int(let number) = value { return Double(number) }
+        return nil
     }
 
     nonisolated private static func exportStartRequest(

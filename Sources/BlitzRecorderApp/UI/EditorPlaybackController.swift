@@ -10,7 +10,9 @@ final class EditorPlaybackController: NowPlayingPlayback {
     private(set) var currentTime: Double = 0
     private(set) var isPlaying = false {
         didSet {
-            if oldValue != isPlaying { NowPlayingController.shared.refresh() }
+            guard oldValue != isPlaying else { return }
+            NowPlayingController.shared.refresh()
+            cameraGradePreview.setInMotion(isPlaying || isScrubbing)
         }
     }
     private(set) var isReady = false
@@ -108,6 +110,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
     @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var nowPlayingTitle = "Recording"
     @ObservationIgnored private var loadedProjectPath: String?
+    @ObservationIgnored private var latestRefresh: EditorPlaybackRefresh?
     @ObservationIgnored private var loadedMediaSignature: EditorPlaybackMediaSignature?
     /// What the audio player was built with. Video players do not depend on it.
     @ObservationIgnored private var loadedVoiceCleanup: VoiceCleanupSettings?
@@ -122,7 +125,11 @@ final class EditorPlaybackController: NowPlayingPlayback {
     /// Keeps the tracks of a voice cleanup swap alive; the main composition owns the first load's tracks.
     @ObservationIgnored private var rebuiltAudioSource: AVComposition?
     @ObservationIgnored private var activeAudioReloads = 0
-    @ObservationIgnored private var isScrubbing = false
+    @ObservationIgnored private var isScrubbing = false {
+        didSet {
+            if oldValue != isScrubbing { cameraGradePreview.setInMotion(isPlaying || isScrubbing) }
+        }
+    }
     @ObservationIgnored private var resumesAfterScrub = false
     @ObservationIgnored private var seekGeneration = 0
     /// One scrub seek per player at a time; drags that arrive meanwhile keep only their newest time, sought when
@@ -224,7 +231,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
 
     /// Cleanup only changes the microphone audio, so swap the audio player in place and keep the
     /// video, the scene and the playhead where they are.
-    func reloadAudioIfNeeded(_ request: AudioReload) async {
+    private func reloadAudioIfNeeded(_ request: EditorPlaybackRefresh) async {
         guard isReady, let playback, loadedProjectPath == request.project.projectPath else { return }
         let resolved = ProjectSettings(project: request.project, baseSettings: request.baseSettings)
         let cleanup = Self.playbackVoiceCleanup(resolved.settings.voiceCleanup)
@@ -271,7 +278,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
         } catch {
             if requestID == audioRequestID { requestedVoiceCleanup = nil }
             guard isCurrent(), !(error is CancellationError) else { return }
-            await load(project: request.project, baseSettings: request.baseSettings)
+            if let latestRefresh { await rebuildPlayback(latestRefresh) }
             return
         }
         guard isCurrent(), isReady else {
@@ -331,6 +338,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
         mutedSources = []
         audioLevels = .unity
         loadedProjectPath = nil
+        latestRefresh = nil
         loadedMediaSignature = nil
         previewSceneOverride = nil
 
@@ -360,10 +368,13 @@ final class EditorPlaybackController: NowPlayingPlayback {
     }
 
     func load(project: RecordingProject, baseSettings: RecordingSettings) async {
-        await load(.init(project: project, baseSettings: baseSettings, previewCuts: nil))
+        let request = EditorPlaybackRefresh(project: project, baseSettings: baseSettings, previewCuts: nil,
+                                           preservesPreviewSceneOverride: false)
+        latestRefresh = request
+        await rebuildPlayback(request)
     }
 
-    func load(_ request: EditorPlaybackLoadRequest) async {
+    private func rebuildPlayback(_ request: EditorPlaybackRefresh) async {
         let project = request.project
         let baseSettings = request.baseSettings
         loadGeneration += 1
@@ -394,7 +405,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
                 take: take,
                 settings: settings,
                 sceneEvents: sceneEvents,
-                cuts: request.previewCuts ?? project.edits.enabledCuts
+                cuts: request.cuts
             )
             let cursor = await loadedCursor
             guard isCurrentLoad(generation) else { return }
@@ -404,7 +415,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
             cursorTrack = cursor
             loadedProjectPath = project.projectPath
             nowPlayingTitle = project.title
-            loadedMediaSignature = request.previewCuts == nil ? EditorPlaybackMediaSignature(project: project) : nil
+            loadedMediaSignature = EditorPlaybackMediaSignature(request)
             loadedVoiceCleanup = Self.playbackVoiceCleanup(settings.voiceCleanup)
             requestedVoiceCleanup = nil
             resumesAfterAudioSwap = false
@@ -439,34 +450,29 @@ final class EditorPlaybackController: NowPlayingPlayback {
         }
     }
 
-    func refreshSceneTimeline(_ update: EditorPlaybackSceneTimelineUpdate) -> Bool {
-        let incomingSignature = EditorPlaybackMediaSignature(project: update.project)
-        let kind = EditorProjectRefreshPolicy.kind(for: EditorProjectRefreshRequest(
-            hasActivePlayback: isReady && playback != nil,
-            isSameProject: loadedProjectPath == update.project.projectPath,
-            hasSameMedia: loadedMediaSignature == incomingSignature
-        ))
-        guard kind == .sceneTimeline, let playback else { return false }
-
-        guard let refreshedPlayback = try? playback.updatingSceneTimeline(EditorPlaybackSceneTimeline(
-            settings: ProjectSettings(project: update.project, baseSettings: update.baseSettings).settings,
-            sceneEvents: TakeFileStore().sceneEvents(from: update.project)
-        )) else {
-            return false
+    func refresh(_ update: EditorPlaybackRefresh) async {
+        guard !Task.isCancelled else { return }
+        latestRefresh = update
+        guard isReady, loadedMediaSignature == EditorPlaybackMediaSignature(update),
+              let refreshedPlayback = try? playback?.updatingSceneTimeline(.init(
+                  settings: ProjectSettings(project: update.project, baseSettings: update.baseSettings).settings,
+                  sceneEvents: TakeFileStore().sceneEvents(from: update.project)
+              )) else {
+            await rebuildPlayback(update)
+            return
         }
 
         self.playback = refreshedPlayback
         nowPlayingTitle = update.project.title
         NowPlayingController.shared.updateTitle(.init(playback: self, title: nowPlayingTitle))
         edits = update.project.edits
-        loadedMediaSignature = incomingSignature
         if !update.preservesPreviewSceneOverride {
             previewSceneOverride = nil
         }
         previewSceneRevision &+= 1
         renderSize = refreshedPlayback.renderSize
-        applyPreviewDuration()
-        return true
+        applyEditorState(update.project.playbackEditorState)
+        await reloadAudioIfNeeded(update)
     }
 
     private func buildPlayers(playback: EditorPlaybackComposition) {
@@ -933,6 +939,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
         isPlaying = false
         isReady = false
         loadedProjectPath = nil
+        latestRefresh = nil
         loadedMediaSignature = nil
         invalidateRenderSegments()
         previewSceneOverride = nil

@@ -46,6 +46,7 @@ public struct DiscoveredBonjourService: Identifiable, Equatable, Sendable {
 public final class BonjourServiceAdvertiser: @unchecked Sendable {
     private let serviceName: String
     private let serviceType: String
+    private let preferredPort: UInt16?
     private let queue: DispatchQueue
     private var listener: NWListener?
 
@@ -56,10 +57,12 @@ public final class BonjourServiceAdvertiser: @unchecked Sendable {
     public init(
         serviceName: String,
         serviceType: String,
+        preferredPort: UInt16? = nil,
         queue: DispatchQueue = DispatchQueue(label: "blitzrecorder.bonjour-advertiser")
     ) {
         self.serviceName = serviceName
         self.serviceType = serviceType
+        self.preferredPort = preferredPort
         self.queue = queue
     }
 
@@ -71,7 +74,14 @@ public final class BonjourServiceAdvertiser: @unchecked Sendable {
         let parameters = NWParameters(tls: nil, tcp: tcpOptions)
         parameters.includePeerToPeer = true
 
-        let listener = try NWListener(using: parameters)
+        let listener: NWListener
+        if let preferredPort,
+           let nwPort = NWEndpoint.Port(rawValue: preferredPort),
+           let fixedListener = try? NWListener(using: parameters, on: nwPort) {
+            listener = fixedListener
+        } else {
+            listener = try NWListener(using: parameters)
+        }
         listener.service = NWListener.Service(name: serviceName, type: serviceType)
         listener.stateUpdateHandler = { [weak self, weak listener] state in
             if case .ready = state,

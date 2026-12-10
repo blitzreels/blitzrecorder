@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 struct SilenceDetectionRequest: Sendable {
@@ -22,12 +23,223 @@ struct SilenceWindow: Equatable, Sendable {
 }
 
 enum SilenceDetection {
+    /// 20 ms of sound at the 16 kHz the audio is read at.
+    private static let windowSamples = 320
+
     static func detect(_ request: SilenceDetectionRequest) async throws -> [TimelineCut] {
         cuts(.init(windows: try await windows(request), configuration: request))
     }
 
+    /// Loudness of the audio in 20 ms windows on a fixed grid. Audio files are decoded directly, in several parts
+    /// at once; anything that reader cannot open (the sound of a video file) goes through the asset reader.
     static func windows(_ request: SilenceDetectionRequest) async throws -> [SilenceWindow] {
+        if let layout = try? FileLayout(url: request.audioURL) {
+            return try await fileWindows(.init(request: request, layout: layout))
+        }
         let asset = AVURLAsset(url: request.audioURL)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw SilenceDetectionError.noAudio
+        }
+        let range = try await track.load(.timeRange)
+        guard range.start.seconds.isFinite, range.duration.seconds.isFinite, range.duration.seconds > 0 else {
+            throw SilenceDetectionError.noAudio
+        }
+        let first = Int(floor(range.start.seconds * windowsPerSecond))
+        let count = max(1, Int(ceil(range.end.seconds * windowsPerSecond)) - first)
+        return try await readPart(.init(
+            url: request.audioURL, windows: first..<(first + count), sourceOffset: request.sourceOffset,
+            onProgress: request.onProgress ?? { _ in }
+        ))
+    }
+
+    /// What the direct decoder needs to know about a file before it is split into parts.
+    private struct FileLayout: Sendable {
+        let sampleRate: Double
+        let frames: Int
+        /// Frames in one 20 ms window.
+        let windowFrames: Int
+
+        init(url: URL) throws {
+            let file = try AVAudioFile(forReading: url)
+            sampleRate = file.processingFormat.sampleRate
+            frames = Int(file.length)
+            windowFrames = Int(sampleRate / windowsPerSecond)
+            guard frames > 0, windowFrames > 0, Double(windowFrames) * windowsPerSecond == sampleRate,
+                  file.processingFormat.commonFormat == .pcmFormatFloat32, !file.processingFormat.isInterleaved
+            else { throw SilenceDetectionError.noAudio }
+        }
+    }
+
+    private struct FileScan {
+        let request: SilenceDetectionRequest
+        let layout: FileLayout
+    }
+
+    private static func fileWindows(_ scan: FileScan) async throws -> [SilenceWindow] {
+        let layout = scan.layout
+        let count = (layout.frames + layout.windowFrames - 1) / layout.windowFrames
+        let parts = max(1, min(min(8, ProcessInfo.processInfo.activeProcessorCount), count / shortestPart))
+        let perPart = (count + parts - 1) / parts
+        let progress = ScanProgress(.init(parts: parts, report: scan.request.onProgress))
+        let url = scan.request.audioURL
+        let sourceOffset = scan.request.sourceOffset
+        let read: [[SilenceWindow]] = try await withThrowingTaskGroup(of: (Int, [SilenceWindow]).self) { group in
+            for part in 0..<parts {
+                let lower = part * perPart
+                let upper = min(count, lower + perPart)
+                guard upper > lower else { continue }
+                group.addTask {
+                    let windows = try decodePart(.init(
+                        url: url, windows: lower..<upper, sourceOffset: sourceOffset,
+                        onProgress: { progress.update(.init(part: part, fraction: $0)) }
+                    ))
+                    return (part, windows)
+                }
+            }
+            var result = [[SilenceWindow]](repeating: [], count: parts)
+            for try await (part, windows) in group { result[part] = windows }
+            return result
+        }
+        return read.flatMap { $0 }
+    }
+
+    /// Keeps what is below 7.5 kHz, like the 16 kHz audio the levels were first measured on, so a recording with
+    /// hiss reads the same as before.
+    private static func lowpass(sampleRate: Double) -> [Float] {
+        guard sampleRate > 16_000 else { return [] }
+        let taps = 47
+        let cutoff = 7_500 / sampleRate
+        let middle = Double(taps - 1) / 2
+        let shape = (0..<taps).map { tap -> Double in
+            let x = Double(tap) - middle
+            let sinc = x == 0 ? 2 * cutoff : sin(2 * .pi * cutoff * x) / (.pi * x)
+            return sinc * (0.54 - 0.46 * cos(2 * .pi * Double(tap) / Double(taps - 1)))
+        }
+        let gain = shape.reduce(0, +)
+        return shape.map { Float($0 / gain) }
+    }
+
+    /// One part of an audio file: decoded at its own sample rate, mixed to one channel at equal power, filtered,
+    /// then summed into the grid windows it covers. It starts a filter length early so the part before it and
+    /// this one agree at the seam.
+    private static func decodePart(_ part: Part) throws -> [SilenceWindow] {
+        let file = try AVAudioFile(forReading: part.url)
+        let format = file.processingFormat
+        let channels = Int(format.channelCount)
+        let windowFrames = Int(format.sampleRate / windowsPerSecond)
+        let filter = lowpass(sampleRate: format.sampleRate)
+        let lead = max(0, filter.count - 1)
+        let chunk = 65_536
+        guard channels > 0, windowFrames > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk)) else {
+            throw SilenceDetectionError.noAudio
+        }
+        let mono = UnsafeMutablePointer<Float>.allocate(capacity: lead + chunk)
+        let filtered = UnsafeMutablePointer<Float>.allocate(capacity: chunk)
+        defer {
+            mono.deallocate()
+            filtered.deallocate()
+        }
+        let total = part.windows.count
+        var sums = [Double](repeating: 0, count: total)
+        var counts = [Int32](repeating: 0, count: total)
+        let firstFrame = part.windows.lowerBound * windowFrames
+        let startFrame = max(0, firstFrame - lead)
+        let endFrame = min(Int(file.length), part.windows.upperBound * windowFrames)
+        var skipped = firstFrame - startFrame
+        var position = 0
+        var carried = 0
+        var reported = 0.0
+        file.framePosition = AVAudioFramePosition(startFrame)
+        while Int(file.framePosition) < endFrame {
+            try Task.checkCancellation()
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(min(chunk, endFrame - Int(file.framePosition))))
+            let read = Int(buffer.frameLength)
+            guard read > 0, let data = buffer.floatChannelData else { break }
+            let incoming = mono + carried
+            incoming.update(from: data[0], count: read)
+            for channel in 1..<max(1, channels) {
+                vDSP_vadd(incoming, 1, data[channel], 1, incoming, 1, vDSP_Length(read))
+            }
+            if channels > 1 {
+                var equalPower = Float(1 / Double(channels).squareRoot())
+                vDSP_vsmul(incoming, 1, &equalPower, incoming, 1, vDSP_Length(read))
+            }
+            var produced = read
+            if lead > 0 {
+                let available = carried + read
+                produced = max(0, available - lead)
+                if produced > 0 {
+                    filter.withUnsafeBufferPointer {
+                        vDSP_conv(mono, 1, $0.baseAddress!, 1, filtered, 1, vDSP_Length(produced), vDSP_Length(filter.count))
+                    }
+                    mono.update(from: mono + produced, count: available - produced)
+                }
+                carried = available - produced
+            } else {
+                filtered.update(from: mono, count: read)
+            }
+            var index = 0
+            if skipped > 0 {
+                index = min(skipped, produced)
+                skipped -= index
+            }
+            while index < produced {
+                let window = position / windowFrames
+                guard window < total else { break }
+                let taken = min(windowFrames - position % windowFrames, produced - index)
+                var squares: Float = 0
+                vDSP_svesq(filtered + index, 1, &squares, vDSP_Length(taken))
+                sums[window] += Double(squares)
+                counts[window] += Int32(taken)
+                index += taken
+                position += taken
+            }
+            let fraction = min(1, Double(position) / Double(max(1, total * windowFrames)))
+            if fraction - reported >= 0.05 {
+                reported = fraction
+                part.onProgress(fraction)
+            }
+        }
+        part.onProgress(1)
+        return gridWindows(.init(part: part, sums: sums, counts: counts))
+    }
+
+    private struct Levels {
+        let part: Part
+        let sums: [Double]
+        let counts: [Int32]
+    }
+
+    private static func gridWindows(_ levels: Levels) -> [SilenceWindow] {
+        var windows: [SilenceWindow] = []
+        windows.reserveCapacity(levels.counts.count)
+        for index in levels.counts.indices where levels.counts[index] > 0 {
+            let start = Double(levels.part.windows.lowerBound + index) / windowsPerSecond + levels.part.sourceOffset
+            windows.append(.init(
+                start: start, end: start + 1 / windowsPerSecond,
+                decibels: 10 * log10(max(1e-12, levels.sums[index] / Double(levels.counts[index])))
+            ))
+        }
+        return windows
+    }
+
+    private static let windowsPerSecond = 50.0
+    /// A part shorter than 30 seconds is not worth its own reader.
+    private static let shortestPart = 1_500
+
+    private struct Part: Sendable {
+        let url: URL
+        /// The grid windows this part fills, counted from the start of the file.
+        let windows: Range<Int>
+        let sourceOffset: Double
+        let onProgress: @Sendable (Double) -> Void
+    }
+
+    /// Every sample lands in the grid window its timestamp falls in, so the result does not depend on where the
+    /// reader starts or how it slices its buffers.
+    private static func readPart(_ part: Part) async throws -> [SilenceWindow] {
+        let asset = AVURLAsset(url: part.url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw SilenceDetectionError.noAudio
         }
@@ -37,48 +249,96 @@ enum SilenceDetection {
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsNonInterleaved: false,
             AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1
         ])
+        output.alwaysCopiesSampleData = false
         reader.add(output)
-        let totalSeconds = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        let startSeconds = Double(part.windows.lowerBound) / windowsPerSecond
+        let endSeconds = Double(part.windows.upperBound) / windowsPerSecond
+        reader.timeRange = CMTimeRange(
+            start: CMTime(seconds: max(0, startSeconds), preferredTimescale: 48_000),
+            end: CMTime(seconds: endSeconds, preferredTimescale: 48_000)
+        )
         guard reader.startReading() else { throw reader.error ?? SilenceDetectionError.noAudio }
         defer { reader.cancelReading() }
+        let total = part.windows.count
+        let firstSample = part.windows.lowerBound * windowSamples
+        var sums = [Double](repeating: 0, count: total)
+        var counts = [Int32](repeating: 0, count: total)
+        var samples: [Float] = []
         var reported = 0.0
-        var windows: [SilenceWindow] = []
-        var sum = 0.0
-        var count = 0
-        var windowStart = 0.0
         while let sample = output.copyNextSampleBuffer() {
             try Task.checkCancellation()
             guard let buffer = CMSampleBufferGetDataBuffer(sample) else { continue }
-            let length = CMBlockBufferGetDataLength(buffer)
-            var values = [Float](repeating: 0, count: length / MemoryLayout<Float>.size)
-            let copied = values.withUnsafeMutableBytes {
-                CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: length, destination: $0.baseAddress!)
+            let sampleCount = CMBlockBufferGetDataLength(buffer) / MemoryLayout<Float>.size
+            let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            guard sampleCount > 0, time.isFinite else { continue }
+            if samples.count < sampleCount { samples = [Float](repeating: 0, count: sampleCount) }
+            let copied = samples.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(buffer, atOffset: 0, dataLength: sampleCount * MemoryLayout<Float>.size,
+                                           destination: $0.baseAddress!)
             }
             guard copied == kCMBlockBufferNoErr else { throw SilenceDetectionError.noAudio }
-            let sampleTime = CMSampleBufferGetPresentationTimeStamp(sample).seconds
-            if let totalSeconds, let onProgress = request.onProgress {
-                let fraction = min(1, max(0, (sampleTime + Double(values.count) / 16_000) / totalSeconds))
-                if fraction - reported >= 0.01 {
-                    reported = fraction
-                    onProgress(fraction)
+            var position = Int((time * 16_000).rounded()) - firstSample
+            samples.withUnsafeBufferPointer { values in
+                var index = 0
+                if position < 0 {
+                    index = min(sampleCount, -position)
+                    position += index
+                }
+                while index < sampleCount {
+                    let window = position / windowSamples
+                    guard window < total else { break }
+                    let taken = min(windowSamples - position % windowSamples, sampleCount - index)
+                    var squares: Float = 0
+                    vDSP_svesq(values.baseAddress! + index, 1, &squares, vDSP_Length(taken))
+                    sums[window] += Double(squares)
+                    counts[window] += Int32(taken)
+                    index += taken
+                    position += taken
                 }
             }
-            for (index, value) in values.enumerated() {
-                let time = sampleTime + Double(index) / 16_000 + request.sourceOffset
-                if count == 0 { windowStart = time }
-                sum += Double(value) * Double(value)
-                count += 1
-                if count == 320 {
-                    windows.append(.init(start: windowStart, end: time + 1 / 16_000,
-                                         decibels: 10 * log10(max(1e-12, sum / Double(count)))))
-                    sum = 0
-                    count = 0
-                }
+            let fraction = min(1, max(0, Double(position) / Double(total * windowSamples)))
+            if fraction - reported >= 0.02 {
+                reported = fraction
+                part.onProgress(fraction)
             }
         }
         if reader.status == .failed { throw reader.error ?? SilenceDetectionError.noAudio }
-        if count > 0 { windows.append(.init(start: windowStart, end: windowStart + Double(count) / 16_000, decibels: 10 * log10(max(1e-12, sum / Double(count))))) }
-        return windows
+        part.onProgress(1)
+        return gridWindows(.init(part: part, sums: sums, counts: counts))
+    }
+
+    /// How far a scan read in several parts is, as one fraction.
+    private final class ScanProgress: @unchecked Sendable {
+        struct Setup {
+            let parts: Int
+            let report: (@Sendable (Double) -> Void)?
+        }
+
+        struct Step {
+            let part: Int
+            let fraction: Double
+        }
+
+        private let lock = NSLock()
+        private var fractions: [Double]
+        private var reported = 0.0
+        private let report: (@Sendable (Double) -> Void)?
+
+        init(_ setup: Setup) {
+            fractions = [Double](repeating: 0, count: setup.parts)
+            report = setup.report
+        }
+
+        func update(_ step: Step) {
+            guard let report else { return }
+            lock.lock()
+            fractions[step.part] = step.fraction
+            let total = fractions.reduce(0, +) / Double(fractions.count)
+            let isNews = total - reported >= 0.01
+            if isNews { reported = total }
+            lock.unlock()
+            if isNews { report(total) }
+        }
     }
 
     static func combinedWindows(_ tracks: [[SilenceWindow]]) -> [SilenceWindow] {
@@ -302,9 +562,11 @@ enum SilenceDetectionError: LocalizedError {
 actor SilenceWindowCache {
     typealias Configuration = DiskCacheConfiguration
 
-    struct Key {
+    struct Key: Sendable {
         let file: MediaFileFingerprint
         let sourceOffset: Double
+
+        var id: String { "\(file.cacheKey)-\(sourceOffset.bitPattern)" }
     }
 
     struct SaveRequest {
@@ -363,17 +625,104 @@ actor SilenceWindowCache {
     }
 
     private func fileURL(_ key: Key) -> URL {
-        configuration.directory.appendingPathComponent("\(key.file.cacheKey)-\(key.sourceOffset.bitPattern).brsw")
+        configuration.directory.appendingPathComponent("\(key.id).brsw")
+    }
+}
+
+/// Audio scans in progress. A second request for the same file joins the scan already reading it, so the editor
+/// picks up the scan started when the recording stopped instead of reading the sound twice.
+actor SilenceWindowScans {
+    struct Scan {
+        let request: SilenceDetectionRequest
+        let key: SilenceWindowCache.Key
+    }
+
+    private struct Report {
+        let id: String
+        let fraction: Double
+    }
+
+    static let shared = SilenceWindowScans()
+
+    private var running: [String: Task<[SilenceWindow], Error>] = [:]
+    private var observers: [String: [@Sendable (Double) -> Void]] = [:]
+
+    func windows(_ scan: Scan) async throws -> [SilenceWindow] {
+        let id = scan.key.id
+        if let onProgress = scan.request.onProgress { observers[id, default: []].append(onProgress) }
+        let task = running[id] ?? start(scan)
+        return try await task.value
+    }
+
+    private func start(_ scan: Scan) -> Task<[SilenceWindow], Error> {
+        let id = scan.key.id
+        let key = scan.key
+        var request = scan.request
+        request.onProgress = { [weak self] fraction in
+            Task { await self?.report(.init(id: id, fraction: fraction)) }
+        }
+        let task = Task.detached(priority: .userInitiated) { [request] in
+            if let cached = await SilenceWindowCache.shared.load(key) { return cached }
+            let computed = try await SilenceDetection.windows(request)
+            await SilenceWindowCache.shared.save(.init(key: key, windows: computed))
+            return computed
+        }
+        running[id] = task
+        Task {
+            _ = try? await task.value
+            finish(id)
+        }
+        return task
+    }
+
+    private func report(_ report: Report) {
+        for observer in observers[report.id] ?? [] { observer(report.fraction) }
+    }
+
+    private func finish(_ id: String) {
+        running[id] = nil
+        observers[id] = nil
+    }
+}
+
+/// One track silence is measured on, placed on the take's timeline.
+struct SilenceAudioSource: Equatable, Sendable {
+    let url: URL
+    let role: String
+    let offset: Double
+}
+
+extension RecordingProject {
+    /// The microphone and Mac audio, or the recording's own sound when neither was recorded.
+    var silenceAudioSources: [SilenceAudioSource] {
+        let audio = sources.filter { ["microphone", "systemAudio"].contains($0.role) && $0.exists }
+        let fallback = sources.first { ["screen", "camera"].contains($0.role) && $0.exists }
+        return (audio.isEmpty ? fallback.map { [$0] } ?? [] : audio).map {
+            .init(url: URL(fileURLWithPath: $0.path), role: $0.role,
+                  offset: sourceOffset(forRole: $0.role) - timelineTrimOffsetSeconds)
+        }
     }
 }
 
 extension SilenceDetection {
     static func cachedWindows(_ request: SilenceDetectionRequest) async throws -> [SilenceWindow] {
         guard let file = MediaFileFingerprint(url: request.audioURL) else { return try await windows(request) }
-        let key = SilenceWindowCache.Key(file: file, sourceOffset: request.sourceOffset)
-        if let cached = await SilenceWindowCache.shared.load(key) { return cached }
-        let computed = try await windows(request)
-        await SilenceWindowCache.shared.save(.init(key: key, windows: computed))
-        return computed
+        return try await SilenceWindowScans.shared.windows(.init(
+            request: request, key: .init(file: file, sourceOffset: request.sourceOffset)
+        ))
+    }
+
+    /// Reads a new take's sound in the background, so its silences are found by the time the editor shows it.
+    /// Only the file and its offset decide what is read; the cut settings are applied later, in the editor.
+    static func prewarm(_ project: RecordingProject) {
+        let settings = SilenceRemovalSettings.standard
+        for source in project.silenceAudioSources {
+            Task.detached(priority: .userInitiated) {
+                _ = try? await cachedWindows(.init(
+                    audioURL: source.url, takeDuration: 0, sourceOffset: source.offset,
+                    minimumSilence: settings.minimumDuration, thresholdDB: settings.threshold, previousCuts: []
+                ))
+            }
+        }
     }
 }

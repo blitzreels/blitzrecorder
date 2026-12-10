@@ -181,7 +181,10 @@ final class DirectMovieWriter: @unchecked Sendable {
                 return
             }
         }
-        if dropped > 0 { movieWriterLog.error("Dropped \(dropped, privacy: .public) audio buffers") }
+        if dropped > 0 {
+            movieWriterLog.error("Dropped \(dropped, privacy: .public) audio buffers")
+            CaptureLog.note("Movie writer: \(dropped) audio buffers dropped")
+        }
     }
 
     func pause() {

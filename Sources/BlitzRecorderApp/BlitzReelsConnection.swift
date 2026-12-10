@@ -293,6 +293,11 @@ final class BlitzReelsConnection {
         account?.workspaces.first { $0.id == selectedWorkspaceID }
     }
 
+    var receiptDestination: BlitzReelsReceiptDestination? {
+        guard let workspace = selectedWorkspace, let account else { return nil }
+        return .init(organizationID: workspace.id, userID: account.user.id, origin: client.origin.absoluteString)
+    }
+
     func selectWorkspace(_ id: String) {
         guard account?.workspaces.contains(where: { $0.id == id }) == true else { return }
         selectedWorkspaceID = id

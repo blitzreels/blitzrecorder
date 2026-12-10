@@ -44,6 +44,7 @@ struct EditorTimelineView: View {
     @Binding var showsSourceTracks: Bool
     let silence: SilenceEditingSession
     let onOpenSilence: () -> Void
+    let onOpenMistakes: () -> Void
     let onChangePlacedItem: (EditorPlacedItemEditing.Change) -> Void
     let onRemovePlacedItem: (EditorPlacedItem.ID) -> Void
     /// The camera lanes' switches in a project made from several cameras; nil for a recorded take.
@@ -66,6 +67,8 @@ struct EditorTimelineView: View {
     @State var clipTrim = EditorClipTrimSession()
     @State var zoomFitDuration: Double = 0
     @State var snapGuideTime: Double?
+    @State var rangeDragSnap: EditorTimelineRangeDragSnap?
+    @GestureState var isDraggingRange = false
 
     let gutterWidth: CGFloat = 210
     let rulerHeight: CGFloat = 30

@@ -110,7 +110,11 @@ final class BonjourCompanionAdvertiserAdapter: CompanionConnectionAdvertising {
             JSONFrameConnectionAdapter(connection: JSONFrameConnection(connection: $0))
         }
     ) {
-        advertiser = BonjourServiceAdvertiser(serviceName: serviceName, serviceType: serviceType)
+        advertiser = BonjourServiceAdvertiser(
+            serviceName: serviceName,
+            serviceType: serviceType,
+            preferredPort: RemoteCameraConstants.defaultControlPort
+        )
         self.frameConnectionFactory = frameConnectionFactory
         advertiser.onStateChanged = { [weak self] state in
             Task { @MainActor in

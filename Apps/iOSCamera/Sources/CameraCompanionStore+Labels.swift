@@ -37,7 +37,8 @@ extension CameraCompanionStore {
             warning: hasCompletedPairing || !isTakeInProgress
                 ? camera.captureWarning
                 : "Mac not connected. Recording continues on this iPhone.",
-            waitingClipCount: pendingRecordingCount
+            waitingClipCount: pendingRecordingCount,
+            studioHUD: hasCompletedPairing ? studioHUD : nil
         )
     }
 

@@ -177,16 +177,16 @@ final class RecordingLifecycleTests: XCTestCase {
         let edits = TimelineEdits(cuts: [.init(start: 0.1, end: 0.2, kind: .manual, source: .user)],
             textOverlays: [.init(start: 0, end: 1, text: "Title", frame: TextOverlay.defaultFrame(for: .title), style: .title)], zoom: .empty)
         let uncutDuration = controller.outputDuration
-        await controller.load(.init(project: original, baseSettings: settings, previewCuts: edits.enabledCuts))
+        await controller.refresh(.init(project: original, baseSettings: settings, previewCuts: edits.enabledCuts, preservesPreviewSceneOverride: false))
         XCTAssertTrue(controller.isReady, controller.loadError ?? "")
         XCTAssertEqual(controller.outputDuration, uncutDuration - 0.1, accuracy: 0.01)
         XCTAssertEqual(try store.loadRecordingProject(at: take.projectURL).edits, .empty)
-        await controller.load(.init(project: original, baseSettings: settings, previewCuts: []))
+        await controller.refresh(.init(project: original, baseSettings: settings, previewCuts: [], preservesPreviewSceneOverride: false))
         XCTAssertEqual(controller.outputDuration, uncutDuration, accuracy: 0.01)
         let edited = try store.updateProjectTimelineEdits(.init(projectURL: take.projectURL, edits: edits, baseSettings: settings))
         XCTAssertEqual(edited.edits, edits)
-        XCTAssertFalse(controller.refreshSceneTimeline(.init(project: edited, baseSettings: settings, preservesPreviewSceneOverride: false)))
-        await controller.load(project: edited, baseSettings: settings)
+        await controller.refresh(.init(project: edited, baseSettings: settings, previewCuts: nil, preservesPreviewSceneOverride: false))
+        XCTAssertEqual(controller.outputDuration, uncutDuration - 0.1, accuracy: 0.01)
         XCTAssertTrue(controller.isReady, controller.loadError ?? "")
         let playback = try await Merger.editorPlaybackComposition(take: take, settings: settings,
             sceneEvents: store.sceneEvents(from: edited), cuts: edits.enabledCuts)
@@ -199,6 +199,44 @@ final class RecordingLifecycleTests: XCTestCase {
         XCTAssertEqual(duration.seconds, playback.duration.seconds, accuracy: 0.05)
         let restored = try store.restoreProjectSceneTimeline(.init(projectURL: take.projectURL, snapshot: original, baseSettings: settings))
         XCTAssertEqual(restored.edits, .empty)
+    }
+
+    @MainActor
+    func testVoiceCleanupRefreshPreservesVideoPlayerPlayheadAndPreviewCuts() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        settings.enabledSources = [.screen, .microphone]
+        let store = TakeFileStore()
+        let take = try store.createTake(settings: settings)
+        try writeTestMovie(url: take.screenURL, codec: .h264,
+                           color: (blue: 255, green: 0, red: 0, alpha: 255), frameCount: 45)
+        try writeSilentAudioFile(url: take.audioURL)
+        try store.writeRecordingProject(for: take, settings: settings,
+                                        sceneEvents: [.init(time: 0, scene: RecordingScene(settings: settings))],
+                                        finalVideoURL: nil)
+        let project = try store.loadRecordingProject(at: take.projectURL)
+        let controller = EditorPlaybackController()
+        defer { controller.teardown() }
+        let previewCuts = [TimelineCut(start: 0.1, end: 0.2, kind: .silence, source: .user)]
+        await controller.refresh(.init(project: project, baseSettings: settings, previewCuts: previewCuts,
+                                       preservesPreviewSceneOverride: false))
+        let scene = try XCTUnwrap(controller.scene(at: 0))
+        let player = try XCTUnwrap(controller.videoPlayer(for: .screen, scene: scene))
+        let duration = controller.outputDuration
+        controller.scrub(to: 0.3)
+        controller.endScrub()
+        var edits = project.edits
+        edits.voiceCleanup.isEnabled = true
+        let edited = try store.updateProjectTimelineEdits(.init(projectURL: take.projectURL, edits: edits,
+                                                                baseSettings: settings))
+        await controller.refresh(.init(project: edited, baseSettings: settings, previewCuts: previewCuts,
+                                       preservesPreviewSceneOverride: false))
+        XCTAssertTrue(controller.isReady, controller.loadError ?? "")
+        XCTAssertNotNil(controller.heardMicrophoneURL)
+        XCTAssertTrue(player === controller.videoPlayer(for: .screen, scene: scene))
+        XCTAssertEqual(controller.currentTime, 0.3, accuracy: 0.01)
+        XCTAssertEqual(controller.outputDuration, duration, accuracy: 0.01)
+        XCTAssertTrue(edited.edits.cuts.isEmpty)
     }
 
     func testRecorderWindowCanOnlyCloseWhileIdle() {
@@ -827,13 +865,12 @@ final class RecordingLifecycleTests: XCTestCase {
             scene.screenCornerRadius = livePreviewScene.screenCornerRadius
             scene.screenShadowEnabled = livePreviewScene.screenShadowEnabled
         }
-        let canvasRefreshed = controller.refreshSceneTimeline(EditorPlaybackSceneTimelineUpdate(
+        await controller.refresh(.init(
             project: canvasProject,
-            baseSettings: settings,
+            baseSettings: settings, previewCuts: nil,
             preservesPreviewSceneOverride: true
         ))
 
-        XCTAssertTrue(canvasRefreshed)
         XCTAssertTrue(initialPlayer === controller.videoPlayer(for: .screen, scene: RecordingScene(settings: RecordingSettings())))
         XCTAssertEqual(controller.scene(at: 0)?.canvasPadding, 0.1)
         XCTAssertEqual(controller.scene(at: 0)?.screenCornerRadius, 0.12)

@@ -53,11 +53,31 @@ enum LocalCameraSessionConfiguration {
 
     @discardableResult
     static func restoreBestFormat(_ request: LocalCameraDeviceConfigurationRequest) -> Bool {
-        let wanted = bestFormat(.init(device: request.device, fps: request.fps, sizeLimit: request.sizeLimit))
-        guard let wanted, wanted != request.device.activeFormat else { return false }
+        guard needsFormatConfiguration(request) else { return false }
         guard holdBestFormat(request) else { return false }
         request.device.unlockForConfiguration()
         return true
+    }
+
+    static func needsFormatConfiguration(_ request: LocalCameraDeviceConfigurationRequest) -> Bool {
+        guard let wanted = bestFormat(.init(
+            device: request.device, fps: request.fps, sizeLimit: request.sizeLimit
+        )) else { return false }
+        if wanted != request.device.activeFormat { return true }
+        guard let duration = frameDuration(.init(format: wanted, fps: request.fps)) else { return false }
+        let currentMin = request.device.activeVideoMinFrameDuration
+        guard currentMin.isNumeric else { return false }
+        if shouldForceFrameDuration(for: request.device) {
+            return abs(currentMin.seconds - duration.seconds) > 0.002
+        }
+        if request.device.isContinuityCamera {
+            return continuityFrameDurationNeedsUpdate(
+                currentMin: currentMin,
+                targetDuration: duration,
+                fps: request.fps
+            )
+        }
+        return false
     }
 
     static func bestFormat(_ request: LocalCameraBestFormatRequest) -> AVCaptureDevice.Format? {
@@ -70,7 +90,9 @@ enum LocalCameraSessionConfiguration {
             format.videoSupportedFrameRateRanges.contains { $0.maxFrameRate + 0.5 >= Double(request.fps) }
         }
         let candidates = reachingRate.isEmpty ? pool : reachingRate
-        return candidates.min { cameraFormatSortKey($0) < cameraFormatSortKey($1) }
+        return candidates.min {
+            cameraFormatSortKey($0, targetFPS: request.fps) < cameraFormatSortKey($1, targetFPS: request.fps)
+        }
     }
 
     private static func applyPreset(_ request: LocalCameraBestFormatRequest, to session: AVCaptureSession) {
@@ -115,10 +137,51 @@ enum LocalCameraSessionConfiguration {
         if let format = bestFormat(bestRequest) {
             request.device.activeFormat = format
         }
-        guard shouldForceFrameDuration(for: request.device),
-              let duration = frameDuration(.init(format: request.device.activeFormat, fps: request.fps)) else { return }
-        request.device.activeVideoMinFrameDuration = duration
-        request.device.activeVideoMaxFrameDuration = duration
+        guard let duration = frameDuration(.init(format: request.device.activeFormat, fps: request.fps)) else { return }
+        if shouldForceFrameDuration(for: request.device) {
+            request.device.activeVideoMinFrameDuration = duration
+            request.device.activeVideoMaxFrameDuration = duration
+            return
+        }
+        guard request.device.isContinuityCamera,
+              continuityFrameDurationNeedsUpdate(
+                currentMin: request.device.activeVideoMinFrameDuration,
+                targetDuration: duration,
+                fps: request.fps
+              ) else { return }
+        applyContinuityFrameDurationCap(device: request.device, targetDuration: duration)
+    }
+
+    /// Continuity Camera can run up to 60 fps on its own; cap its minimum frame duration when filming below 60 fps
+    /// (and release the cap if switching up to 60 fps), while keeping its max frame duration wide enough for low light.
+    private static func applyContinuityFrameDurationCap(device: AVCaptureDevice, targetDuration: CMTime) {
+        let currentMax = device.activeVideoMaxFrameDuration
+        if currentMax.isNumeric, CMTimeCompare(currentMax, targetDuration) < 0 {
+            let matchingMax = device.activeFormat.videoSupportedFrameRateRanges
+                .first {
+                    CMTimeCompare($0.minFrameDuration, targetDuration) <= 0
+                        && CMTimeCompare(targetDuration, $0.maxFrameDuration) <= 0
+                }?
+                .maxFrameDuration
+            device.activeVideoMaxFrameDuration = matchingMax ?? targetDuration
+        }
+        device.activeVideoMinFrameDuration = targetDuration
+    }
+
+    static func continuityFrameDurationNeedsUpdate(
+        currentMin: CMTime,
+        targetDuration: CMTime,
+        fps: Int
+    ) -> Bool {
+        guard targetDuration.isNumeric else { return false }
+        if fps < 60 {
+            // Cap the frame rate so Continuity Camera cannot burst at 60 fps during a 24/30 fps take.
+            guard currentMin.isNumeric else { return true }
+            return targetDuration.seconds - currentMin.seconds > 0.002
+        }
+        // At 60 fps, do not throttle; only lift an earlier slower cap.
+        guard currentMin.isNumeric else { return false }
+        return currentMin.seconds - targetDuration.seconds > 0.002
     }
 
     private struct FrameDurationRequest {
@@ -130,9 +193,13 @@ enum LocalCameraSessionConfiguration {
         let wanted = Double(request.fps)
         let ranges = request.format.videoSupportedFrameRateRanges
         if let match = ranges.first(where: { $0.minFrameRate - 0.5 <= wanted && $0.maxFrameRate + 0.5 >= wanted }) {
-            return match.maxFrameRate - match.minFrameRate < 0.5
-                ? match.minFrameDuration
-                : CMTime(value: 1, timescale: CMTimeScale(request.fps))
+            if match.maxFrameRate - match.minFrameRate < 0.5 {
+                return match.minFrameDuration
+            }
+            let requested = CMTime(value: 1, timescale: CMTimeScale(max(1, request.fps)))
+            if CMTimeCompare(requested, match.minFrameDuration) < 0 { return match.minFrameDuration }
+            if CMTimeCompare(requested, match.maxFrameDuration) > 0 { return match.maxFrameDuration }
+            return requested
         }
         let slower = ranges.filter { $0.maxFrameRate < wanted }.max { $0.maxFrameRate < $1.maxFrameRate }
         return (slower ?? ranges.min { $0.minFrameRate < $1.minFrameRate })?.minFrameDuration
@@ -154,18 +221,40 @@ enum LocalCameraSessionConfiguration {
         return "\(priority)-\(device.localizedName)"
     }
 
-    static func cameraFormatSortKey(_ format: AVCaptureDevice.Format) -> String {
+    static func cameraFormatSortKey(_ format: AVCaptureDevice.Format, targetFPS: Int = 30) -> String {
         let dimensions = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-        let width = max(1, Int(dimensions.width))
-        let height = max(1, Int(dimensions.height))
-        let aspect = Double(width) / Double(height)
+        let maxRate = format.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0
+        return cameraFormatSortKey(
+            width: Int(dimensions.width),
+            height: Int(dimensions.height),
+            maxFrameRate: maxRate,
+            targetFPS: targetFPS
+        )
+    }
+
+    static func cameraFormatSortKey(
+        width: Int,
+        height: Int,
+        maxFrameRate: Double,
+        targetFPS: Int
+    ) -> String {
+        let safeWidth = max(1, width)
+        let safeHeight = max(1, height)
+        let aspect = Double(safeWidth) / Double(safeHeight)
         let aspectPenalty = Int((abs(aspect - Double(SceneLayout.cameraAspectRatio)) * 10_000).rounded())
-        let areaRank = 10_000_000 - min(9_999_999, width * height)
-        return String(format: "%06d-%08d", aspectPenalty, areaRank)
+        let areaRank = 10_000_000 - min(9_999_999, safeWidth * safeHeight)
+        let wanted = Double(targetFPS)
+        let ratePenalty: Int
+        if maxFrameRate + 0.5 >= wanted {
+            ratePenalty = min(999_999, max(0, Int(((maxFrameRate - wanted) * 100).rounded())))
+        } else {
+            ratePenalty = 500_000 + min(499_999, max(0, Int(((wanted - maxFrameRate) * 100).rounded())))
+        }
+        return String(format: "%06d-%08d-%06d", aspectPenalty, areaRank, ratePenalty)
     }
 
     /// USB cameras often default to 25 fps; ask for the take's rate when the format offers it. Continuity Camera
-    /// manages its own frame rate.
+    /// uses a ceiling on `activeVideoMinFrameDuration` instead so auto-exposure can still slow down in low light.
     private static func shouldForceFrameDuration(for device: AVCaptureDevice) -> Bool {
         device.deviceType == .builtInWideAngleCamera || (device.deviceType == .external && !device.isContinuityCamera)
     }

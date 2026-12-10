@@ -12,7 +12,7 @@ struct EditorInspectorTabBar: View {
     let configuration: Configuration
 
     private var tabs: [EditorInspectorTab] {
-        (configuration.showsCameras ? [.cameras] : []) + [.layout, .color, .silence, .captions, .text, .zoom, .privacy, .audio, .exports, .blitzReels]
+        (configuration.showsCameras ? [.cameras] : []) + [.layout, .color, .silence, .mistakes, .captions, .text, .zoom, .privacy, .audio, .exports, .blitzReels]
     }
 
     var body: some View {
@@ -28,6 +28,7 @@ struct EditorInspectorTabBar: View {
                 case .cameras: "Pick which camera is on screen and whose sound plays"
                 case .layout: "Scene layout and canvas"
                 case .color: "Grade each camera"
+                case .mistakes: "Lines said twice, filler words and sounds without words"
                 case .exports: "Save a file, share a link, and see earlier exports"
                 case .blitzReels: BlitzReelsPitch.tagline
                 default: $0.rawValue

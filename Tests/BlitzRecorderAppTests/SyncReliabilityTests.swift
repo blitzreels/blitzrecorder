@@ -46,6 +46,48 @@ final class SyncReliabilityTests: XCTestCase {
         XCTAssertEqual(detector.correctionSeconds, 0)
     }
 
+    /// Repeated temporary latency spikes (such as a choppy 60 fps camera stream) must not ratchet correction upward.
+    func testOscillatingLatencyBurstsDoNotRatchetCorrection() {
+        var detector = CaptureClockSlipDetector()
+        // Short 60 fps bursts (20 frames = 0.33 s) oscillating between +0.02 s and +0.20 s latency.
+        for cycle in 0..<20 {
+            let base = Double(cycle) * 1.0
+            for index in 0..<20 {
+                let presentation = base + Double(index) / 60.0
+                let lag = cycle.isMultiple(of: 2) ? 0.02 : 0.20
+                _ = detector.observe(observation(presentation: presentation, arrival: presentation + lag))
+            }
+        }
+        XCTAssertEqual(detector.correctionSeconds, 0, accuracy: 0.001)
+
+        // Even sustained 1 s latency spikes that later return to normal stay bounded to a single spike, never ratcheting.
+        var sustained = CaptureClockSlipDetector()
+        for cycle in 0..<10 {
+            let base = Double(cycle) * 2.0
+            for index in 0..<60 {
+                let presentation = base + Double(index) / 30.0
+                let lag = index < 30 ? 0.02 : 0.22
+                _ = sustained.observe(observation(presentation: presentation, arrival: presentation + lag))
+            }
+        }
+        XCTAssertLessThanOrEqual(sustained.correctionSeconds, 0.21)
+    }
+
+    /// Two real permanent stalls are each corrected once and sum to the full offset.
+    func testMultipleRealStallsAreEachCorrectedOnce() {
+        var detector = CaptureClockSlipDetector()
+        var slips: [CaptureClockSlipDetector.Slip] = []
+        for frame in 0..<300 {
+            let presentation = Double(frame) / Self.fps
+            let shift = frame >= 200 ? 1.0 : (frame >= 100 ? 0.5 : 0.0)
+            if let slip = detector.observe(observation(presentation: presentation, arrival: presentation + 0.02 + shift)) {
+                slips.append(slip)
+            }
+        }
+        XCTAssertEqual(slips.count, 2)
+        XCTAssertEqual(detector.correctionSeconds, 1.0, accuracy: 0.001)
+    }
+
     private func observation(presentation: Double, arrival: Double) -> CaptureClockSlipDetector.Observation {
         .init(
             presentationTime: CMTime(seconds: 1_000 + presentation, preferredTimescale: 1_000_000_000),

@@ -303,7 +303,11 @@ final class TakeRecordingRuntime {
         cursorTracker.stop()
         switch mode {
         case .liveCompositor:
-            _ = try? await liveCompositedRecorder.stop()
+            do {
+                _ = try await liveCompositedRecorder.stop()
+            } catch {
+                CaptureLog.failure(.init(what: "Stopping the recording on quit", error: error))
+            }
         case .captureRun(let captureRun):
             _ = await captureRun.stop()
         case .idle:

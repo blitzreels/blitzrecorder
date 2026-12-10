@@ -29,6 +29,7 @@ struct EditorInspector: View {
     var textSelection: Binding<UUID?>
     var zoomSelection: Binding<UUID?>
     var outputs: EditorOutputsPane
+    let blitzReelsExport: BlitzReelsHandoffPanel.Export
     /// The Cameras tab's cameras and actions; nil for a recorded take.
     var cameras: EditorCamerasInspector.Configuration?
 
@@ -77,6 +78,14 @@ struct EditorInspector: View {
                 EditorPrivacyInspector(configuration: .init(vm: vm, playback: playback, session: privacy))
             case .silence:
                 SilenceInspectorPane(session: silence)
+            case .mistakes:
+                MistakesInspectorPane(configuration: .init(
+                    session: silence, selection: $selection,
+                    generateTranscript: {
+                        guard let project else { return }
+                        vm.transcriptionController.retry(.project(URL(fileURLWithPath: project.projectPath)))
+                    }
+                ))
             case .exports:
                 outputs
 
@@ -105,7 +114,7 @@ struct EditorInspector: View {
                     BlitzReelsHandoffPanel(
                         project: project, settings: vm.settings,
                         offer: BlitzReelsPitch.offer(for: EditorTimelineProjection(.init(duration: playback.duration, cuts: project.edits.cuts))),
-                        openExport: { inspectorTab = .exports }
+                        export: blitzReelsExport
                     )
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .background(BlitzUI.panelBackground)

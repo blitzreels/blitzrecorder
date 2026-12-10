@@ -80,6 +80,7 @@ extension EditorTimelineView {
 
     func cancelTimelineDrag() {
         _ = clipTrim.finish()
+        endRangeDrag()
     }
 
     func previewClipTrim(_ translationWidth: CGFloat) {

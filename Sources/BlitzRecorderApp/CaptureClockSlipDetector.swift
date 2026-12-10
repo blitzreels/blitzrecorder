@@ -8,6 +8,8 @@ import CoreMedia
 /// the previous frame across the hole, so the timeline stays real.
 struct CaptureClockSlipDetector {
     static let windowFrames = 15
+    static let minimumWindowSeconds = 0.45
+    static let maximumWindowFrames = 120
     static let toleratedSlipSeconds = 0.05
 
     struct Observation {
@@ -21,25 +23,47 @@ struct CaptureClockSlipDetector {
         let presentationSeconds: Double
     }
 
+    private struct Sample {
+        let arrivalSeconds: Double
+        let rawLagSeconds: Double
+    }
+
     private(set) var correctionSeconds = 0.0
     private var baselineLag: Double?
-    private var recentLags: [Double] = []
+    private var recentSamples: [Sample] = []
 
     mutating func observe(_ observation: Observation) -> Slip? {
         guard observation.presentationTime.isNumeric, observation.arrivalTime.isNumeric else { return nil }
-        let presentation = observation.presentationTime.seconds + correctionSeconds
-        recentLags.append(observation.arrivalTime.seconds - presentation)
-        if recentLags.count > Self.windowFrames { recentLags.removeFirst() }
-        guard recentLags.count == Self.windowFrames, let lowest = recentLags.min() else { return nil }
-        guard let baselineLag, lowest >= baselineLag else {
-            baselineLag = lowest
+        let arrival = observation.arrivalTime.seconds
+        let rawPresentation = observation.presentationTime.seconds
+        recentSamples.append(Sample(arrivalSeconds: arrival, rawLagSeconds: arrival - rawPresentation))
+        while recentSamples.count > Self.maximumWindowFrames {
+            recentSamples.removeFirst()
+        }
+        while recentSamples.count > Self.windowFrames,
+              recentSamples.count >= 2,
+              arrival - recentSamples[1].arrivalSeconds >= Self.minimumWindowSeconds {
+            recentSamples.removeFirst()
+        }
+        guard recentSamples.count >= Self.windowFrames,
+              let oldest = recentSamples.first,
+              arrival - oldest.arrivalSeconds >= Self.minimumWindowSeconds,
+              let lowest = recentSamples.map(\.rawLagSeconds).min() else { return nil }
+        guard let baselineLag else {
+            self.baselineLag = lowest
             return nil
         }
-        let slip = lowest - baselineLag
+        if lowest < baselineLag {
+            if correctionSeconds == 0 {
+                self.baselineLag = lowest
+            }
+            return nil
+        }
+        let slip = lowest - (baselineLag + correctionSeconds)
         guard slip > Self.toleratedSlipSeconds else { return nil }
         correctionSeconds += slip
-        recentLags.removeAll()
-        return Slip(seconds: slip, presentationSeconds: presentation + slip)
+        recentSamples.removeAll()
+        return Slip(seconds: slip, presentationSeconds: rawPresentation + correctionSeconds)
     }
 
     struct Correction {

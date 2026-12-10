@@ -92,10 +92,25 @@ extension RecorderViewModel {
         }
     }
 
-    /// After Stop, the new recording opens in the library, ready to edit or export.
-    private func showNewRecordingInLibrary() {
-        guard let project = lastExportedProject else { return }
-        showInLibrary(projectID: project.id)
+    /// After Stop, the new recording opens in the editor or in the library, as chosen in Settings. Either way
+    /// its silences are found in the background. A take that cannot be opened stays on the recorder.
+    private func presentNewRecording() {
+        guard let project = lastExportedProject else {
+            studioMode = .record
+            return
+        }
+        SilenceDetection.prewarm(project)
+        guard AfterRecordingPreference().destination == .editor else {
+            studioMode = .record
+            showInLibrary(projectID: project.id)
+            return
+        }
+        if hasSeparateEditorWindow, let entry = currentEditorHistoryEntry, onRouteEditorProject?(entry) == true {
+            studioMode = .record
+            return
+        }
+        studioMode = .edit
+        onProjectOpened?()
     }
 
     func applyPostRecordingProjectOutput(_ output: PostRecordingProjectOutput) {
@@ -108,8 +123,7 @@ extension RecorderViewModel {
         refreshLastExportedProject()
         transcriptionController.enqueueProject(output.projectURL)
         clearEditorHistory()
-        studioMode = .record
-        showNewRecordingInLibrary()
+        presentNewRecording()
     }
 
     func applyRecoveryOutput(_ output: RecordingRecoveryOutput) {
@@ -148,6 +162,8 @@ extension RecorderViewModel {
             cameraIncomingSize = nil
             cameraUsablePictureSize = nil
             cameraDeliveryShortfall = nil
+            cameraFrameHealthIssue = nil
+            continuityEffectsSummary = nil
         }
         settings = coordinator.settings
         let sceneID = coordinator.selectedSceneIDForCurrentLayout()

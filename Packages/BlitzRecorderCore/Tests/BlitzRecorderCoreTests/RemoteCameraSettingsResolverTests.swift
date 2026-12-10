@@ -134,6 +134,50 @@ final class RemoteCameraSettingsResolverTests: XCTestCase {
         XCTAssertEqual(resolved.frameRate, 30)
     }
 
+    func testRemoteCameraSettingsResolverAllowsTenBitHEVCWithAppleLog() {
+        let format = RemoteCameraFormat(
+            id: "3840x2160",
+            width: 3840,
+            height: 2160,
+            frameRates: [30, 60],
+            colorModes: [.standard, .appleLog, .appleLog2],
+            colorModeFrameRates: [.standard: [30, 60], .appleLog: [30, 60], .appleLog2: [30, 60]],
+            supportsStabilization: true,
+            supportsHDR: true
+        )
+        let profiles = [
+            RemoteCameraCaptureProfile(id: .automatic),
+            RemoteCameraCaptureProfile(
+                id: .highEfficiency,
+                supportedFormatIDs: ["3840x2160"],
+                supportedFormatFrameRates: ["3840x2160": [30, 60]]
+            ),
+            RemoteCameraCaptureProfile(
+                id: .proRes422,
+                supportedFormatIDs: ["3840x2160"],
+                supportedFormatFrameRates: ["3840x2160": [30]]
+            )
+        ]
+
+        let resolvedHEVC = RemoteCameraSettingsResolver.normalized(
+            RemoteCameraSettings(
+                formatID: "3840x2160",
+                frameRate: 60,
+                captureProfileID: .highEfficiency,
+                colorMode: .appleLog
+            ),
+            capabilities: .fixture {
+                $0.supportedFormats = [format]
+                $0.supportedCaptureProfiles = profiles
+            },
+            preferredFrameRate: 30
+        )
+
+        XCTAssertEqual(resolvedHEVC.captureProfileID, .highEfficiency)
+        XCTAssertEqual(resolvedHEVC.colorMode, .appleLog)
+        XCTAssertEqual(resolvedHEVC.frameRate, 60)
+    }
+
     func testRemoteCameraSettingsResolverUsesLensSpecificFormats() {
         let capabilities = RemoteCameraCapabilities.fixture {
             $0.supportedLenses = [.wide, .telephoto]

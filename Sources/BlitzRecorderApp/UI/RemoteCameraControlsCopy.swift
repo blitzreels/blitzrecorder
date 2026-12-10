@@ -18,9 +18,9 @@ enum RemoteCameraControlsCopy {
         case .standard:
             return "The normal iPhone video color pipeline."
         case .appleLog:
-            return "Flat Apple Log ProRes for grading. Preview LUT is not applied yet."
+            return "Flat 10-bit Apple Log (HEVC or ProRes) for color grading. Pair with a Look in the Color tab."
         case .appleLog2:
-            return "Apple Log 2 ProRes for newer iPhones. Preview LUT is not applied yet."
+            return "10-bit Apple Log 2 (HEVC or ProRes) for newer iPhones. Pair with a Look in the Color tab."
         }
     }
 

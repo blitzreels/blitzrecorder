@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
     private var terminationTask: Task<Void, Never>?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppSession.begin()
+        SystemProblemReports.shared.start()
         TitlebarDoubleClick.install()
         coordinator.recorderUISharing.start(includesRecorderUI: coordinator.settings.includesRecorderUI)
         launchIfNeeded()
@@ -91,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
             NSWorkspace.shared.open(link)
         }
         coordinator.onStateChanged = { [weak self] state in
+            AppSession.setRecording(state != .idle)
             self?.coordinator.transcription.isCaptureActive = state != .idle
             self?.updateController.installationBlockedReason = state != .idle
                 ? "Finish recording before restarting."
@@ -187,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard terminationTask == nil else { return .terminateLater }
+        guard confirmsQuit() else { return .terminateCancel }
         coordinator.permissionGate.stopRequestingPermissions()
         windowController?.cancelPendingPermissionRequests()
         terminationTask = Task { [weak self, weak sender] in
@@ -198,9 +202,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
             await mcpServer.stop()
             // Editor changes are written behind the editor; quitting waits for the last ones to reach disk.
             await Task.detached { ProjectSaveQueue.shared.waitUntilIdle() }.value
+            AppSession.end()
             sender?.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+
+    private struct QuitWarning {
+        let title: String
+        let detail: String
+        let stayTitle: String
+        let quitTitle: String
+    }
+
+    /// Quit reaches the app from the menu, the Dock, an update, a script or a shutdown, and none of them should end
+    /// a take or an export by accident. A take that is being saved needs no question: quitting waits for it.
+    private var quitWarning: QuitWarning? {
+        if coordinator.state.endsOnQuit {
+            return QuitWarning(title: "You are recording.", detail: "Quitting stops the recording and saves it.",
+                               stayTitle: "Keep Recording", quitTitle: "Stop and Quit")
+        }
+        if coordinator.isExporting {
+            return QuitWarning(title: "A video is exporting.", detail: "Quitting stops the export.",
+                               stayTitle: "Keep Exporting", quitTitle: "Stop and Quit")
+        }
+        return nil
+    }
+
+    private func confirmsQuit() -> Bool {
+        guard let warning = quitWarning else { return true }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = warning.title
+        alert.informativeText = warning.detail
+        alert.addButton(withTitle: warning.stayTitle)
+        alert.addButton(withTitle: warning.quitTitle)
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

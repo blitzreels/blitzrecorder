@@ -325,7 +325,7 @@ final class CompanionConnectionSession {
             handleHello(.init(protocolVersion: protocolVersion, macIdentity: macIdentity, macName: macName))
         case .pair(let shortCode, let macIdentity, let proof):
             handlePair(shortCode: shortCode, macIdentity: macIdentity, proof: proof)
-        case .requestCapabilities, .applySettings, .prepare, .start, .stop, .requestTransfer:
+        case .requestCapabilities, .applySettings, .updateStudioHUD, .prepare, .start, .stop, .requestTransfer:
             guard isCommandAllowed() else { return }
             onCommand?(command)
         case .transferAck, .cancel:

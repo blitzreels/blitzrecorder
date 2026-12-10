@@ -49,6 +49,10 @@ struct RemoteCameraControlsPane: View {
             colorModePicker(capabilities: capabilities)
             cinematicControls(capabilities: capabilities)
         }
+
+        remoteSection("Teleprompter") {
+            IPhoneTeleprompterSection(vm: vm)
+        }
     }
 
     @ViewBuilder

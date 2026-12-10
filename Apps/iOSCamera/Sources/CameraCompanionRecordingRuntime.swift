@@ -70,7 +70,7 @@ final class CameraCompanionRecordingRuntime {
         case .cancel:
             cancelActiveTransfer(reason: "Mac cancelled remote camera command")
             cancelActiveRecording(reason: "Mac cancelled remote camera command")
-        case .hello, .pair, .requestCapabilities, .applySettings:
+        case .hello, .pair, .requestCapabilities, .applySettings, .updateStudioHUD:
             break
         }
     }

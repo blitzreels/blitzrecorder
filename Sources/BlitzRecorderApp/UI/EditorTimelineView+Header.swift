@@ -95,9 +95,16 @@ extension EditorTimelineView {
             } else if selection != nil {
                 Text("Item selected · Return to delete · Esc to clear")
             } else {
-                Text("Drag to select · Return to delete · ⌘Z to undo")
+                Text("Drag to select, edges stick to clips · ⌘ drag for a free range · Return to delete")
             }
             Spacer(minLength: 0)
+            if !silence.mistakes.isEmpty {
+                Button(silence.mistakes.count == 1 ? "1 mistake found" : "\(silence.mistakes.count) mistakes found",
+                       action: onOpenMistakes)
+                    .blitzButton(.quiet)
+                    .controlSize(.mini)
+                    .help("Open Mistakes to review and cut them")
+            }
             Text("\(clipLayout.clips.count) clips")
         }
         .font(BlitzType.caption)

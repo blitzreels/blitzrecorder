@@ -62,7 +62,12 @@ final class RecorderCoordinator {
     var isSwitchingScreenSource: Bool { capture.screenReconfiguration.pickerTransactionTask != nil }
 
     var onStateChanged: ((RecordingState) -> Void)? {
-        didSet { capture.onStateChanged = onStateChanged }
+        didSet {
+            capture.onStateChanged = { [weak self] state in
+                self?.onStateChanged?(state)
+                self?.syncRemoteCameraStudioHUD(force: true)
+            }
+        }
     }
     var onMessage: ((String) -> Void)? {
         didSet {
@@ -126,8 +131,52 @@ final class RecorderCoordinator {
         didSet { capture.cameraRecorder.setThumbnailHandler(onLocalCameraThumbnailSampleBuffer) }
     }
 
+    private let defaults: UserDefaults
+    private enum TeleprompterPreferenceKey {
+        static let enabled = "remoteCamera.teleprompter.enabled"
+        static let text = "remoteCamera.teleprompter.text"
+        static let size = "remoteCamera.teleprompter.size"
+    }
+
     /// BlitzRecorder Camera composes every camera frame itself, so Live needs them all.
-    var keepsCameraFramesForLiveOutput = false
+    var keepsCameraFramesForLiveOutput = false {
+        didSet {
+            if oldValue != keepsCameraFramesForLiveOutput {
+                syncRemoteCameraStudioHUD(force: true)
+            }
+        }
+    }
+
+    var isRemoteCameraTeleprompterEnabled: Bool = false {
+        didSet {
+            guard oldValue != isRemoteCameraTeleprompterEnabled else { return }
+            defaults.set(isRemoteCameraTeleprompterEnabled, forKey: TeleprompterPreferenceKey.enabled)
+            syncRemoteCameraStudioHUD(force: true)
+        }
+    }
+
+    var remoteCameraTeleprompterText: String = "" {
+        didSet {
+            guard oldValue != remoteCameraTeleprompterText else { return }
+            defaults.set(remoteCameraTeleprompterText, forKey: TeleprompterPreferenceKey.text)
+            syncRemoteCameraStudioHUD(force: true)
+        }
+    }
+
+    var remoteCameraTeleprompterSize: RemoteCameraTeleprompterSize = .regular {
+        didSet {
+            guard oldValue != remoteCameraTeleprompterSize else { return }
+            defaults.set(remoteCameraTeleprompterSize.rawValue, forKey: TeleprompterPreferenceKey.size)
+            syncRemoteCameraStudioHUD(force: true)
+        }
+    }
+
+    private var effectiveRemoteCameraTeleprompterText: String? {
+        guard isRemoteCameraTeleprompterEnabled else { return nil }
+        let trimmed = remoteCameraTeleprompterText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : remoteCameraTeleprompterText
+    }
+    private var latestMicrophoneLevel: Double = 0
 
     var cameraPreviewNeedsEveryFrame: Bool {
         settings.sceneLayout.cameraMask == .popout || !settings.cameraGrade.isNeutral || keepsCameraFramesForLiveOutput
@@ -147,13 +196,26 @@ final class RecorderCoordinator {
     var onRemoteCameraPreviewReset: ((String) -> Void)?
     var onRemoteCameraPairingCodeRequested: ((String) -> String?)?
     var onAudioLevel: ((CaptureSource, Float) -> Void)? {
-        didSet { capture.onAudioLevel = onAudioLevel }
+        didSet {
+            capture.onAudioLevel = { [weak self] source, level in
+                self?.onAudioLevel?(source, level)
+                if source == .microphone {
+                    self?.noteMicrophoneLevelForRemoteHUD(Double(level))
+                }
+            }
+        }
     }
 
     init(accessController: AccessController, defaults: UserDefaults? = nil) {
         self.accessController = accessController
+        let resolvedDefaults = defaults ?? .standard
+        self.defaults = resolvedDefaults
+        self.isRemoteCameraTeleprompterEnabled = resolvedDefaults.bool(forKey: TeleprompterPreferenceKey.enabled)
+        self.remoteCameraTeleprompterText = resolvedDefaults.string(forKey: TeleprompterPreferenceKey.text) ?? ""
+        self.remoteCameraTeleprompterSize = resolvedDefaults.string(forKey: TeleprompterPreferenceKey.size)
+            .flatMap(RemoteCameraTeleprompterSize.init(rawValue:)) ?? .regular
         permissionGate = PermissionGate()
-        let recents = ScreenSourcePickerRecents(defaults: defaults ?? .standard)
+        let recents = ScreenSourcePickerRecents(defaults: resolvedDefaults)
         studio = RecorderStudioConfiguration(defaults: defaults)
         capture = RecorderCaptureRuntime(studio: studio, permissionGate: permissionGate, recents: recents)
         bindStudioCallbacks()
@@ -167,7 +229,11 @@ final class RecorderCoordinator {
         }
         remoteCamera.onCameraConfigurationChanged = { [weak self] in
             self?.capture.refitCameraInsetToCurrentCamera()
+            self?.syncRemoteCameraStudioHUD(force: true)
             self?.onCameraConfigurationChanged?()
+        }
+        remoteCamera.onStudioAction = { [weak self] action in
+            self?.handleRemoteCameraStudioAction(action)
         }
         remoteCamera.onPreviewFrame = { [weak self] image in
             self?.onRemoteCameraPreviewFrame?(image)
@@ -192,8 +258,65 @@ final class RecorderCoordinator {
         }
     }
 
+    func localCameraFrameHealthIssue() -> LocalCameraFrameHealthIssue? {
+        capture.cameraRecorder.currentFrameHealthIssue()
+    }
+
+    func noteMicrophoneLevelForRemoteHUD(_ level: Double) {
+        latestMicrophoneLevel = min(1, max(0, level))
+        syncRemoteCameraStudioHUD(force: false)
+    }
+
+    func syncRemoteCameraStudioHUD(force: Bool) {
+        guard isRemoteCameraSelected else { return }
+        let isRecording = state == .recording || state == .paused
+        let isMicMuted = !settings.enabledSources.contains(.microphone)
+        let micLevel = isMicMuted ? 0 : latestMicrophoneLevel
+        let hud = RemoteCameraStudioHUD(
+            isRecording: isRecording,
+            isPaused: state == .paused,
+            micLevel: micLevel,
+            isMicMuted: isMicMuted,
+            isMicClipping: !isMicMuted && micLevel >= 0.94,
+            cropRect: remoteCameraNormalizedCropRect(),
+            teleprompterText: effectiveRemoteCameraTeleprompterText,
+            teleprompterSize: effectiveRemoteCameraTeleprompterText == nil ? nil : remoteCameraTeleprompterSize,
+            highQualityMonitor: keepsCameraFramesForLiveOutput || remoteCamera.isUSBCompanionAttached
+        )
+        remoteCamera.sendStudioHUD(hud, force: force)
+    }
+
+    private func remoteCameraNormalizedCropRect() -> RemoteCameraNormalizedRect? {
+        let visibleW = max(0.25, min(1, 1 - Double(settings.cameraCropAmount.x)))
+        let visibleH = max(0.25, min(1, 1 - Double(settings.cameraCropAmount.y)))
+        guard visibleW < 0.99 || visibleH < 0.99 else { return nil }
+        let marginX = 1 - visibleW
+        let marginY = 1 - visibleH
+        let x = marginX * (0.5 + 0.5 * max(-1, min(1, Double(settings.cameraCropPosition.x))))
+        let y = marginY * (0.5 + 0.5 * max(-1, min(1, Double(settings.cameraCropPosition.y))))
+        return RemoteCameraNormalizedRect(x: x, y: y, width: visibleW, height: visibleH)
+    }
+
+    private func handleRemoteCameraStudioAction(_ action: RemoteCameraStudioAction) {
+        switch action {
+        case .markMoment:
+            guard state == .recording || state == .paused else { return }
+            LiveCallSession.shared.mark()
+            onMessage?("Moment marked from iPhone.")
+        case .togglePause:
+            if state == .recording {
+                pause()
+                syncRemoteCameraStudioHUD(force: true)
+            } else if state == .paused {
+                resume()
+                syncRemoteCameraStudioHUD(force: true)
+            }
+        }
+    }
+
     func persistSettings(saveSceneSnapshot: Bool = true) {
         studio.persist(saveSceneSnapshot: saveSceneSnapshot)
+        syncRemoteCameraStudioHUD(force: false)
     }
 
     #if DEBUG

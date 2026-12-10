@@ -77,6 +77,7 @@ final class AudioSampleFileWriter: @unchecked Sendable {
             audioWriterLog.error(
                 "Dropped \(self.backlog.droppedCount, privacy: .public) audio buffers for \(self.url.lastPathComponent, privacy: .public)"
             )
+            CaptureLog.noteOnce("\(url.lastPathComponent): \(backlog.droppedCount) audio buffers dropped")
         }
     }
 

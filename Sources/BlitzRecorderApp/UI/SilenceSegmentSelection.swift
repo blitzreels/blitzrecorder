@@ -9,6 +9,12 @@ struct SilenceSegmentSelection: Equatable {
         anchor = range
     }
 
+    /// Several ranges selected together. The first one is the anchor.
+    init?(ranges: [EditorTimeRange]) {
+        guard let anchor = ranges.first else { return nil }
+        self.init(Contents(ranges: ranges, anchor: anchor))
+    }
+
     private struct Contents {
         let ranges: [EditorTimeRange]
         let anchor: EditorTimeRange

@@ -56,6 +56,22 @@ final class RemoteCameraMessagesTests: XCTestCase {
         try assertCodableRoundTrip(RemoteCameraCommand.transferAck(takeID: UUID(), receivedByteCount: 524_288))
     }
 
+    func testStudioHUDAndActionRoundTrip() throws {
+        try assertCodableRoundTrip(RemoteCameraCommand.updateStudioHUD(RemoteCameraStudioHUD(
+            isRecording: true,
+            isPaused: false,
+            micLevel: 0.65,
+            isMicMuted: false,
+            isMicClipping: false,
+            cropRect: RemoteCameraNormalizedRect(x: 0.1, y: 0.15, width: 0.8, height: 0.7),
+            teleprompterText: "1. Intro\n2. Live demo",
+            teleprompterSize: .large,
+            highQualityMonitor: true
+        )))
+        try assertCodableRoundTrip(RemoteCameraEvent.studioAction(.markMoment))
+        try assertCodableRoundTrip(RemoteCameraEvent.studioAction(.togglePause))
+    }
+
     func testPairingChallengeEventRoundTrip() throws {
         try assertCodableRoundTrip(RemoteCameraEvent.pairingChallenge(RemoteCameraPairingChallenge(
             deviceID: UUID(),

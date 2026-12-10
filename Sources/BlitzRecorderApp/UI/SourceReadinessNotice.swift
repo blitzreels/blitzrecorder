@@ -111,6 +111,9 @@ extension RecorderViewModel {
         if let notice = SourceReadinessNotice.resolve(.init(source: source, blockers: recordingReadiness.blockers)) {
             return notice
         }
+        if source == .camera, !isRemoteCameraSelected, let health = cameraFrameHealthIssue {
+            return .init(title: health.title, detail: health.detail, action: nil, isWaiting: false, severity: .warning)
+        }
         if source == .camera, !isRemoteCameraSelected, let shortfall = cameraDeliveryShortfall {
             return .init(title: shortfall.title, detail: shortfall.detail, action: nil, isWaiting: false, severity: .warning)
         }
@@ -175,6 +178,8 @@ extension RecorderViewModel {
         cameraUsablePictureSize = size
         guard let size, let device = LocalCameraSessionConfiguration.selectedCamera(settings: settings) else {
             cameraDeliveryShortfall = nil
+            cameraFrameHealthIssue = nil
+            continuityEffectsSummary = nil
             return
         }
         let shortfall = LocalCameraDelivery.shortfall(.init(
@@ -184,5 +189,9 @@ extension RecorderViewModel {
             fps: settings.framesPerSecond
         ))
         if shortfall != cameraDeliveryShortfall { cameraDeliveryShortfall = shortfall }
+        let healthIssue = coordinator.localCameraFrameHealthIssue()
+        if healthIssue != cameraFrameHealthIssue { cameraFrameHealthIssue = healthIssue }
+        let effects = ContinuityCameraEffectsSnapshot.current(for: device)?.summary
+        if effects != continuityEffectsSummary { continuityEffectsSummary = effects }
     }
 }

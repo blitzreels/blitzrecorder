@@ -107,6 +107,62 @@ final class BlitzReelsHandoffTests: XCTestCase {
         XCTAssertEqual(BlitzReelsExportFiles.files(project).map(\.path), [paths[3], paths[1], paths[0]])
     }
 
+    func testOneExportHasIndependentReceiptsForEachWorkspaceAccountAndOrigin() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("export.mov")
+        try Data([1]).write(to: file)
+        let store = BlitzReelsReceipts.Store(takeDirectoryPath: directory.path)
+        let a = BlitzReelsReceiptDestination(organizationID: "a", userID: "one", origin: "https://example.test")
+        let b = BlitzReelsReceiptDestination(organizationID: "b", userID: a.userID, origin: a.origin)
+        let otherUser = BlitzReelsReceiptDestination(organizationID: "a", userID: "two", origin: a.origin)
+        let otherOrigin = BlitzReelsReceiptDestination(organizationID: "a", userID: "one", origin: "https://other.test")
+        let destinations = [a, b, otherUser, otherOrigin]
+        for (index, destination) in destinations.enumerated() {
+            XCTAssertNil(try store.read().latest(.init(destination: destination, match: .completedExport(file))))
+            var record = BlitzReelsHandoffRecord(
+                fingerprint: "same-bytes", organizationID: destination.organizationID, userID: destination.userID,
+                origin: destination.origin, storageKey: "key", idempotencyKey: "retry-\(index)", fileName: "export.mp4",
+                uploaded: true, sourcePath: file.path
+            )
+            try store.save(record)
+            let pending = try store.read()
+            XCTAssertNil(pending.latest(.init(destination: destination, match: .completedExport(file))))
+            XCTAssertEqual(pending.latest(.init(destination: destination, match: .fingerprint("same-bytes")))?.idempotencyKey,
+                           "retry-\(index)")
+            record.assetID = "asset-\(index)"
+            record.sentAt = Date()
+            try store.save(record)
+        }
+        let history = try store.read()
+        for (index, destination) in destinations.enumerated() {
+            XCTAssertEqual(history.latest(.init(destination: destination, match: .completedExport(file)))?.assetID,
+                           "asset-\(index)")
+            XCTAssertEqual(history.latest(.init(destination: destination, match: .fingerprint("same-bytes")))?.assetID,
+                           "asset-\(index)")
+        }
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(10)], ofItemAtPath: file.path)
+        XCTAssertNil(history.latest(.init(destination: a, match: .completedExport(file))))
+    }
+
+    func testLegacyReceiptMatchesMOVByNameOnlyInItsOriginalDestination() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let legacy = """
+        [{"fingerprint":"bytes","organizationID":"a","userID":"one","origin":"local","storageKey":"k",
+          "idempotencyKey":"retry","fileName":"talk.mp4","uploaded":true,"assetID":"legacy"}]
+        """
+        try Data(legacy.utf8).write(to: directory.appendingPathComponent("blitzreels-exports.json"))
+        let history = try BlitzReelsReceipts.Store(takeDirectoryPath: directory.path).read()
+        let destination = BlitzReelsReceiptDestination(organizationID: "a", userID: "one", origin: "local")
+        let match = BlitzReelsReceipts.Match.completedExport(directory.appendingPathComponent("talk.mov"))
+        XCTAssertEqual(history.latest(.init(destination: destination, match: match))?.assetID, "legacy")
+        XCTAssertNil(history.latest(.init(destination: .init(organizationID: "b", userID: "one", origin: "local"),
+                                          match: match)))
+    }
+
     func testReceiptIdentityChangesWhenExportBytesChange() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

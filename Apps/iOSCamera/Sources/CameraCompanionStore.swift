@@ -17,6 +17,7 @@ final class CameraCompanionStore {
         didSet { refreshEnergyPolicy() }
     }
     var activeSettings = RemoteCameraSettings()
+    var studioHUD: RemoteCameraStudioHUD?
     var statusMessage = "Waiting for Mac"
     var elapsedSeconds: Int = 0
     var freeStorageLabel = "Checking space"
@@ -369,6 +370,16 @@ final class CameraCompanionStore {
         recordingRuntime.stopFromPhone()
     }
 
+    func markMomentFromPhone() {
+        guard isPairedWithMac else { return }
+        send(.studioAction(.markMoment))
+    }
+
+    func togglePauseFromPhone() {
+        guard isPairedWithMac else { return }
+        send(.studioAction(.togglePause))
+    }
+
     func retryPendingImport(_ recording: CameraPendingRecording) {
         switch pendingImportLibrary.retryRequest(for: recording, isPairedWithMac: isPairedWithMac) {
         case .success(let request):
@@ -487,6 +498,10 @@ final class CameraCompanionStore {
                 await self.applyRemoteSettings(settings)
                 self.sendTelemetry()
             }
+        case .updateStudioHUD(let hud):
+            guard isCommandAllowed() else { return }
+            studioHUD = hud
+            camera.setHighQualityMonitorPreferred(hud.highQualityMonitor)
         case .prepare, .start, .stop, .requestTransfer:
             guard isCommandAllowed() else { return }
             recordingRuntime.handle(command)

@@ -238,6 +238,8 @@ final class RemoteCameraControlClient {
             report("Remote iPhone failed: \(reason)")
         case .goingToSleep:
             report("Remote iPhone is going to sleep.")
+        case .studioAction:
+            break
         }
         onChanged?()
     }

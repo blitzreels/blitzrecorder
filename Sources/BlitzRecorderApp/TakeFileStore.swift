@@ -55,6 +55,7 @@ struct TakeFileStore {
 
     static func logLibraryIndexFailure(_ error: Error) {
         libraryLog.error("Could not update the library index: \(error.localizedDescription, privacy: .public)")
+        CaptureLog.failure(.init(what: "Updating the project list", error: error))
     }
 
     func loadProjectHistory(settings: RecordingSettings) -> RecordingProjectHistory {
@@ -68,7 +69,9 @@ struct TakeFileStore {
             guard access.hasSecurityScopedAccess else { continue }
             let root = location.url.standardizedFileURL.resolvingSymlinksInPath()
             let rootIsTemporary = Self.isTemporary(root.path)
-            let local = (try? loadLocalProjectHistory(settings: librarySettings)) ?? rebuiltProjectHistory(settings: librarySettings)
+            let local = Result { try loadLocalProjectHistory(settings: librarySettings) }
+                .noted(as: "Reading the project list of \(root.lastPathComponent)")
+                ?? rebuiltProjectHistory(settings: librarySettings)
             entries += local.entries.filter {
                 let owner = URL(fileURLWithPath: $0.takeDirectoryPath).deletingLastPathComponent().deletingLastPathComponent()
                     .standardizedFileURL.resolvingSymlinksInPath()
@@ -108,6 +111,7 @@ struct TakeFileStore {
             return rebuilt
         } catch {
             libraryLog.error("Library index unreadable: \(error.localizedDescription, privacy: .public)")
+            CaptureLog.failure(.init(what: "Reading the project list at \(url.path)", error: error))
             throw RecorderError.outputDirectoryUnavailable(
                 "BlitzRecorder could not read its project list at \(url.path). Nothing was changed. Check that the drive is connected, then try again."
             )
@@ -130,6 +134,7 @@ struct TakeFileStore {
             libraryLog.error(
                 "Library index damaged, kept as \(backup.lastPathComponent, privacy: .public); rebuilt \(rebuilt.entries.count) projects"
             )
+            CaptureLog.note("Project list damaged, kept as \(backup.lastPathComponent); rebuilt \(rebuilt.entries.count) projects")
             try writeProjectHistory(.init(history: rebuilt, settings: settings))
             return rebuilt
         }
@@ -141,6 +146,7 @@ struct TakeFileStore {
             try writeProjectHistory(request)
         } catch {
             libraryLog.error("Could not save the repaired library index: \(error.localizedDescription, privacy: .public)")
+            CaptureLog.failure(.init(what: "Saving the repaired project list", error: error))
         }
     }
 
@@ -170,7 +176,10 @@ struct TakeFileStore {
                 && !FileManager.default.fileExists(atPath: TakeRecoveryFiles.recoveredMarker(takeDirectory: $0).path)
         }.compactMap { folder in
             let projectURL = folder.appendingPathComponent("project.blitzrecorder.json")
-            guard let project = try? loadRecordingProject(at: projectURL), !listedIDs.contains(project.id) else { return nil }
+            guard FileManager.default.fileExists(atPath: projectURL.path),
+                  let project = Result(catching: { try loadRecordingProject(at: projectURL) })
+                      .noted(as: "Reading the project in \(folder.lastPathComponent)"),
+                  !listedIDs.contains(project.id) else { return nil }
             let savedFolder = URL(fileURLWithPath: project.takeDirectoryPath).standardizedFileURL.resolvingSymlinksInPath()
             let isInPlace = savedFolder == folder.standardizedFileURL.resolvingSymlinksInPath()
             return RecordingProjectHistory.Entry(

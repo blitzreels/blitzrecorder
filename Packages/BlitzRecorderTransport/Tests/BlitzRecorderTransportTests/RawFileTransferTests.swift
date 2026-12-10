@@ -1,4 +1,4 @@
-import BlitzRecorderTransport
+@testable import BlitzRecorderTransport
 import Foundation
 import Network
 import XCTest
@@ -103,4 +103,17 @@ final class RawFileTransferTests: XCTestCase {
         print("Raw transfer loopback: \(Int(rate)) MB/s")
         XCTAssertGreaterThan(rate, 50)
     }
+
+    #if os(macOS)
+    func testUSBMuxPacketHeaderRoundTrip() throws {
+        let payload = Data("<plist/>".utf8)
+        let packet = USBMuxClient.encodePacket(payload: payload, tag: 42)
+        let header = try XCTUnwrap(USBMuxClient.decodeHeader(packet.prefix(16)))
+        XCTAssertEqual(header.length, 16 + payload.count)
+        XCTAssertEqual(header.version, 1)
+        XCTAssertEqual(header.type, 8)
+        XCTAssertEqual(header.tag, 42)
+        XCTAssertEqual(packet.dropFirst(16), payload)
+    }
+    #endif
 }

@@ -29,8 +29,8 @@ final class EditorSceneCacheTests: XCTestCase {
         edits.textOverlays[0].text = "Changed title"
         project = try store.updateProjectTimelineEdits(.init(
             projectURL: fixture.take.projectURL, edits: edits, baseSettings: fixture.settings))
-        XCTAssertTrue(controller.refreshSceneTimeline(.init(project: project, baseSettings: fixture.settings,
-                                                            preservesPreviewSceneOverride: false)))
+        await controller.refresh(.init(project: project, baseSettings: fixture.settings,
+                                             previewCuts: nil, preservesPreviewSceneOverride: false))
         view.refresh()
         XCTAssertFalse(image === title.contents as AnyObject?)
         controller.scrub(to: 2)
@@ -87,8 +87,8 @@ final class EditorSceneCacheTests: XCTestCase {
 
         let edited = try store.updateProjectScene(at: fixture.take.projectURL, eventIndex: 1,
                                                  baseSettings: settings) { $0.canvasPadding = 0.15 }
-        XCTAssertTrue(controller.refreshSceneTimeline(.init(project: edited, baseSettings: settings,
-                                                            preservesPreviewSceneOverride: false)))
+        await controller.refresh(.init(project: edited, baseSettings: settings,
+                                             previewCuts: nil, preservesPreviewSceneOverride: false))
         XCTAssertTrue(player === controller.videoPlayer(for: .screen, scene: RecordingScene(settings: RecordingSettings())))
         XCTAssertEqual(controller.scene(at: 1.5)?.canvasPadding, 0.15)
         controller.applyEditorState(.init(hiddenVideoSources: [SceneLayerKind.camera.rawValue], mutedAudioSources: [],

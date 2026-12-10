@@ -85,6 +85,11 @@ final class RemoteIPhoneCameraSession {
     var onPreviewSampleBuffer: ((CMSampleBuffer, Int, Int) -> Void)?
     var onPreviewReset: ((String) -> Void)?
     var onPairingCodeRequested: ((String) -> String?)?
+    var onStudioAction: ((RemoteCameraStudioAction) -> Void)?
+    private var lastStudioHUDSentAt = Date.distantPast
+    private var lastStudioHUD: RemoteCameraStudioHUD?
+    private var cachedUSBDeviceAttached = false
+    private var lastUSBDeviceCheckAt = Date.distantPast
 
     init(
         readSettings: @escaping () -> RecordingSettings,
@@ -119,6 +124,48 @@ final class RemoteIPhoneCameraSession {
 
     func isRemoteCameraSelected() -> Bool {
         RemoteCameraProviderID.isRemote(readSettings().selectedCameraID)
+    }
+
+    var isUSBCompanionAttached: Bool {
+        let now = Date()
+        if now.timeIntervalSince(lastUSBDeviceCheckAt) >= 5 {
+            lastUSBDeviceCheckAt = now
+            Task.detached(priority: .utility) { [weak self] in
+                let attached = USBMuxClient.hasAttachedUSBDevice
+                await MainActor.run {
+                    self?.cachedUSBDeviceAttached = attached
+                }
+            }
+        }
+        return cachedUSBDeviceAttached
+    }
+
+    /// Streams the Mac's studio HUD state (live mic meter, pause tally, scene crop guide, teleprompter, and
+    /// live-output monitor quality) to the paired iPhone, rate-limiting continuous audio-level ticks.
+    func sendStudioHUD(_ hud: RemoteCameraStudioHUD, force: Bool = false) {
+        guard let serviceID = selectedRemoteServiceID(),
+              controlClient.connectedServiceID == serviceID,
+              sessionState.connectionStates[serviceID] == .connected else {
+            return
+        }
+        let now = Date()
+        let structuralChange = lastStudioHUD.map { prev in
+            prev.isRecording != hud.isRecording
+                || prev.isPaused != hud.isPaused
+                || prev.isMicMuted != hud.isMicMuted
+                || prev.isMicClipping != hud.isMicClipping
+                || prev.cropRect != hud.cropRect
+                || prev.teleprompterText != hud.teleprompterText
+                || prev.teleprompterSize != hud.teleprompterSize
+                || prev.highQualityMonitor != hud.highQualityMonitor
+        } ?? true
+        if !force && !structuralChange {
+            guard now.timeIntervalSince(lastStudioHUDSentAt) >= 0.12 else { return }
+            if let prev = lastStudioHUD, abs(prev.micLevel - hud.micLevel) < 0.03 { return }
+        }
+        lastStudioHUD = hud
+        lastStudioHUDSentAt = now
+        controlClient.send(.updateStudioHUD(hud))
     }
 
     func selectCamera(id: String?) {

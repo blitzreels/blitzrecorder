@@ -1,31 +1,12 @@
 import Foundation
 
-struct EditorPlaybackLoadRequest {
+struct EditorPlaybackRefresh {
     let project: RecordingProject
     let baseSettings: RecordingSettings
     let previewCuts: [TimelineCut]?
-}
+    let preservesPreviewSceneOverride: Bool
 
-enum EditorProjectRefreshKind: Equatable {
-    case fullPlayback
-    case sceneTimeline
-}
-
-struct EditorProjectRefreshRequest {
-    let hasActivePlayback: Bool
-    let isSameProject: Bool
-    let hasSameMedia: Bool
-}
-
-enum EditorProjectRefreshPolicy {
-    static func kind(for request: EditorProjectRefreshRequest) -> EditorProjectRefreshKind {
-        guard request.hasActivePlayback,
-              request.isSameProject,
-              request.hasSameMedia else {
-            return .fullPlayback
-        }
-        return .sceneTimeline
-    }
+    var cuts: [TimelineCut] { previewCuts ?? project.edits.enabledCuts }
 }
 
 enum EditorPlaybackClockSelection {
@@ -117,12 +98,6 @@ enum EditorPlaybackRate: Float, CaseIterable, Equatable {
 }
 
 
-struct EditorPlaybackSceneTimelineUpdate {
-    let project: RecordingProject
-    let baseSettings: RecordingSettings
-    let preservesPreviewSceneOverride: Bool
-}
-
 struct EditorPlaybackMediaSignature: Equatable {
     let version: Int
     let id: UUID
@@ -137,7 +112,8 @@ struct EditorPlaybackMediaSignature: Equatable {
     let cameraAngles: [CameraAngleRecord]
     let programAudioRole: String?
 
-    init(project: RecordingProject) {
+    init(_ request: EditorPlaybackRefresh) {
+        let project = request.project
         version = project.version
         id = project.id
         projectPath = project.projectPath
@@ -147,20 +123,15 @@ struct EditorPlaybackMediaSignature: Equatable {
         sourceTimelineOffsetSeconds = project.sourceTimelineOffsetSeconds
         settings = project.settings
         sources = project.sources
-        cuts = project.edits.enabledCuts
+        cuts = request.cuts
         cameraAngles = project.cameraAngles
         programAudioRole = project.programAudioRole
     }
 }
 
 extension EditorPlaybackController {
-    struct AudioReload {
-        let project: RecordingProject
-        let baseSettings: RecordingSettings
-    }
-
     struct AudioReloadWork {
-        let request: AudioReload
+        let request: EditorPlaybackRefresh
         let settings: RecordingSettings
         let outputFormat: OutputVideoFormat
         let timeMap: TimelineTimeMap

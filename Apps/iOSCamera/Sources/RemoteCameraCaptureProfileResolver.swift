@@ -58,12 +58,23 @@ enum RemoteCameraCaptureProfileResolver {
         requiresCinematic: Bool = false
     ) -> AVCaptureDevice.Format? {
         let candidates = profileID == .proRes422 ? proResCaptureFormats(for: device) : device.formats
-        return candidates.first { format in
+        let matching = candidates.filter { format in
             Self.formatID(for: format) == formatID
                 && (!requiresCinematic || Self.formatSupportsCinematicVideoCapture(format))
                 && Self.format(format, supports: colorMode)
                 && format.supportsFrameRate(frameRate)
         }
+        if colorMode != .standard, profileID != .proRes422,
+           let tenBit = matching.first(where: Self.isTenBitCaptureFormat) {
+            return tenBit
+        }
+        return matching.first
+    }
+
+    private static func isTenBitCaptureFormat(_ format: AVCaptureDevice.Format) -> Bool {
+        let subType = format.formatDescription.mediaSubType.rawValue
+        return subType == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+            || subType == kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange
     }
 
     static func preferredCinematicCaptureFormat(

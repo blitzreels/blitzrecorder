@@ -59,11 +59,13 @@ final class VirtualCameraSink {
         let copyStatus = CMIOStreamCopyBufferQueue(stream, { _, _, _ in }, nil, &unmanagedQueue)
         guard copyStatus == noErr, let queue = unmanagedQueue?.takeRetainedValue() else {
             virtualCameraLog.error("sink queue unavailable status=\(copyStatus)")
+            CaptureLog.noteOnce("Virtual camera: its frame queue is unavailable (status \(copyStatus))")
             return nil
         }
         let startStatus = CMIODeviceStartStream(device, stream)
         guard startStatus == noErr else {
             virtualCameraLog.error("sink start failed status=\(startStatus)")
+            CaptureLog.noteOnce("Virtual camera: it could not start (status \(startStatus))")
             return nil
         }
         deviceID = device

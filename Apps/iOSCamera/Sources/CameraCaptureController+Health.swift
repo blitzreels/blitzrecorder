@@ -74,13 +74,20 @@ extension CameraCaptureController {
         case .critical, .shutdown:
             return .minimal
         default:
-            return .normal
+            return .highQuality
         }
     }
 
     private func applySystemPressureState(_ state: AVCaptureDevice.SystemPressureState?) {
         setSystemPressureWarning(state.flatMap(Self.systemPressureWarning(for:)))
-        systemPressurePreviewLoadProfile = state.map(Self.monitorPreviewLoadProfile(for:)) ?? .normal
+        systemPressurePreviewLoadProfile = state.map(Self.monitorPreviewLoadProfile(for:)) ?? .highQuality
+        applyMonitorPreviewLoadProfile()
+    }
+
+    func setHighQualityMonitorPreferred(_ preferred: Bool) {
+        let desired: CameraMonitorPreviewLoadProfile = preferred ? .highQuality : .normal
+        guard preferredMonitorPreviewLoadProfile != desired else { return }
+        preferredMonitorPreviewLoadProfile = desired
         applyMonitorPreviewLoadProfile()
     }
 
@@ -88,19 +95,19 @@ extension CameraCaptureController {
         if health.isTransferActive {
             networkPreviewLoadProfile = .minimal
         } else if health.isWaitingForFirstFrame {
-            networkPreviewLoadProfile = .normal
+            networkPreviewLoadProfile = .highQuality
         } else if health.isStale {
             networkPreviewLoadProfile = .minimal
         } else if health.isDroppingFrames {
             networkPreviewLoadProfile = .reduced
         } else if health.isHealthy {
-            networkPreviewLoadProfile = .normal
+            networkPreviewLoadProfile = .highQuality
         }
         applyMonitorPreviewLoadProfile()
     }
 
     private func applyMonitorPreviewLoadProfile() {
-        let profile = max(systemPressurePreviewLoadProfile, networkPreviewLoadProfile)
+        let profile = max(preferredMonitorPreviewLoadProfile, max(systemPressurePreviewLoadProfile, networkPreviewLoadProfile))
         previewQueue.async {
             self.previewDelegate.setLoadProfile(profile)
         }

@@ -6,24 +6,6 @@ import Observation
 struct BlitzReelsUploadInit: Decodable { let upload_url: URL; let storage_key: String }
 struct BlitzReelsUploadResult: Decodable { let id: String; let processing_status: String }
 
-struct BlitzReelsHandoffRecord: Codable {
-    let fingerprint: String
-    let organizationID: String
-    let userID: String
-    let origin: String
-    let storageKey: String
-    let idempotencyKey: String
-    let fileName: String
-    var uploaded: Bool
-    var assetID: String?
-    /// Bytes sent, which differ from the export's size when a MOV went up as an MP4.
-    var uploadedBytes: Int64?
-    /// The export this upload came from, so its row can say it is in BlitzReels without hashing it again.
-    var sourcePath: String? = nil
-    /// When BlitzReels saved it. An export rewritten after this is a new file.
-    var sentAt: Date? = nil
-}
-
 /// The step a connection or a send is at, so every BlitzReels surface shows the same state.
 enum BlitzReelsHandoffPhase: Equatable {
     case idle, connecting, disconnecting, preparing, uploading, saving, sent, cancelled
@@ -37,6 +19,25 @@ struct BlitzReelsSendRequest {
     let fileURL: URL
     let project: RecordingProject
     let settings: RecordingSettings
+}
+
+struct BlitzReelsOriginalLayersRequest {
+    let project: RecordingProject
+    let settings: RecordingSettings
+    let framingPreset: BlitzReelsHandoffFramingPreset
+    let autoLookID: String?
+
+    init(
+        project: RecordingProject,
+        settings: RecordingSettings,
+        framingPreset: BlitzReelsHandoffFramingPreset = .asEdited,
+        autoLookID: String? = nil
+    ) {
+        self.project = project
+        self.settings = settings
+        self.framingPreset = framingPreset
+        self.autoLookID = autoLookID
+    }
 }
 
 enum BlitzReelsExportFiles {
@@ -77,32 +78,6 @@ enum BlitzReelsExportFiles {
         }
     }
 
-    static func receipts(takeDirectoryPath: String) -> [BlitzReelsHandoffRecord] {
-        let url = URL(fileURLWithPath: takeDirectoryPath).appendingPathComponent("blitzreels-exports.json")
-        return (try? JSONDecoder().decode([BlitzReelsHandoffRecord].self, from: Data(contentsOf: url))) ?? []
-    }
-
-    struct SentLookup {
-        let fileURL: URL
-        let receipts: [BlitzReelsHandoffRecord]
-    }
-
-    /// The upload that put this export in BlitzReels, if any. Receipts written before the path was kept are
-    /// matched by name, and an export rewritten after it was sent no longer counts.
-    static func sent(_ lookup: SentLookup) -> BlitzReelsHandoffRecord? {
-        let path = lookup.fileURL.path
-        let stem = lookup.fileURL.deletingPathExtension().lastPathComponent
-        let modified = (try? lookup.fileURL.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        return lookup.receipts.last { record in
-            guard record.assetID != nil else { return false }
-            let sameFile = record.sourcePath.map { $0 == path }
-                ?? (URL(fileURLWithPath: record.fileName).deletingPathExtension().lastPathComponent == stem)
-            guard sameFile else { return false }
-            guard let sentAt = record.sentAt, let modified else { return true }
-            return modified <= sentAt.addingTimeInterval(1)
-        }
-    }
-
     static func fingerprint(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
@@ -128,7 +103,11 @@ final class BlitzReelsHandoffController {
     private(set) var progress: Double?
     /// Size of the file being uploaded, known while `phase` is `.uploading`.
     private(set) var uploadByteCount: Int64?
-    private(set) var createURL: URL?
+    private var completedUpload: (destination: BlitzReelsReceiptDestination, url: URL)?
+    var createURL: URL? {
+        guard let completedUpload, completedUpload.destination == connection.receiptDestination else { return nil }
+        return completedUpload.url
+    }
     private(set) var upgradeURL: URL?
     private(set) var setupURL: URL?
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -136,7 +115,7 @@ final class BlitzReelsHandoffController {
     func selectExport(_ request: BlitzReelsSendRequest) {
         guard !isWorking else { return }
         if projectID != request.project.id || selectedExportURL != request.fileURL {
-            createURL = nil
+            completedUpload = nil
             status = ""
             phase = .idle
         }
@@ -149,7 +128,7 @@ final class BlitzReelsHandoffController {
     func selectWorkspace(_ id: String) {
         guard !isWorking else { return }
         connection.selectWorkspace(id)
-        createURL = nil
+        completedUpload = nil
         status = ""
         phase = .idle
     }
@@ -193,7 +172,7 @@ final class BlitzReelsHandoffController {
         perform {
             self.status = "Disconnecting…"
             try await self.connection.disconnect()
-            self.createURL = nil
+            self.completedUpload = nil
             self.status = "Disconnected from BlitzReels."
             self.phase = .idle
         }
@@ -233,10 +212,22 @@ final class BlitzReelsHandoffController {
     func send(_ request: BlitzReelsSendRequest) {
         guard !isWorking else { return }
         selectExport(request)
-        createURL = nil
+        completedUpload = nil
         status = "Preparing \(request.fileURL.lastPathComponent)…"
         phase = .preparing
         perform { try await self.upload(request) }
+    }
+
+    /// Uploads the project's original video & audio source tracks directly (passthrough-repackaged, zero re-encode)
+    /// and creates a multi-layer BlitzReels project preserving all local cuts, scenes, crops, and transcript.
+    func sendOriginalLayers(_ request: BlitzReelsOriginalLayersRequest) {
+        guard !isWorking else { return }
+        projectID = request.project.id
+        selectedExportURL = nil
+        completedUpload = nil
+        status = "Preparing original layers…"
+        phase = .preparing
+        perform { try await self.uploadOriginalLayers(request) }
     }
 
     private static let maximumUploadBytes: Int64 = 5 * 1024 * 1024 * 1024
@@ -253,39 +244,38 @@ final class BlitzReelsHandoffController {
         let sourceSize = Int64(try request.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         guard sourceSize > 0 && sourceSize <= Self.maximumUploadBytes else { throw BlitzReelsHandoffError.fileSize }
         let chosenWorkspace = connection.selectedWorkspaceID
+        let chosenUser = connection.account?.user.id
         try await connection.reload()
         guard let workspace = connection.selectedWorkspace,
-              let userID = connection.account?.user.id,
-              chosenWorkspace == workspace.id else { throw BlitzReelsHandoffError.workspaceAccess }
+              let destination = connection.receiptDestination,
+              chosenWorkspace == destination.organizationID,
+              chosenUser == nil || chosenUser == destination.userID else { throw BlitzReelsHandoffError.workspaceAccess }
         status = "Preparing \(request.fileURL.lastPathComponent)…"
         let hashTask = Task.detached { try BlitzReelsExportFiles.fingerprint(request.fileURL) }
         let fingerprint = try await withTaskCancellationHandler { try await hashTask.value } onCancel: { hashTask.cancel() }
         try Task.checkCancellation()
-        let receiptURL = URL(fileURLWithPath: request.project.takeDirectoryPath).appendingPathComponent("blitzreels-exports.json")
-        var receipts = (try? JSONDecoder().decode([BlitzReelsHandoffRecord].self, from: Data(contentsOf: receiptURL))) ?? []
-        let origin = connection.client.origin.absoluteString
-        var receipt = receipts.first {
-            $0.fingerprint == fingerprint && $0.organizationID == workspace.id && $0.userID == userID && $0.origin == origin
-        }
+        let store = BlitzReelsReceipts.Store(takeDirectoryPath: request.project.takeDirectoryPath)
+        let history = try store.read()
+        var receipt = history.latest(.init(destination: destination, match: .fingerprint(fingerprint)))
 
         func save(_ saved: BlitzReelsHandoffRecord) throws {
             var record = saved
             record.sourcePath = request.fileURL.path
             if record.assetID != nil, record.sentAt == nil { record.sentAt = Date() }
-            receipts.removeAll {
-                $0.fingerprint == fingerprint && $0.organizationID == workspace.id && $0.userID == userID && $0.origin == origin
-            }
-            receipts.append(record)
-            try JSONEncoder().encode(receipts).write(to: receiptURL, options: .atomic)
+            try store.save(record)
         }
 
-        if let id = receipt?.assetID {
+        if var confirmed = receipt, let id = confirmed.assetID {
             do {
                 let _: BlitzReelsUploadResult = try await connection.send(.init(
                     path: "api/blitzrecorder/media/\(id)?organization_id=\(workspace.id)", method: "GET", key: nil, body: nil
                 ))
-                if receipt?.sourcePath != request.fileURL.path { try save(receipt!) }
-                finish(.init(assetID: id, organizationID: workspace.id))
+                let displayed = history.latest(.init(destination: destination, match: .completedExport(request.fileURL)))
+                if confirmed.sourcePath != request.fileURL.path || displayed?.assetID != id {
+                    confirmed.sentAt = Date()
+                    try save(confirmed)
+                }
+                finish(.init(assetID: id, destination: destination))
                 return
             } catch BlitzReelsHandoffError.missingAsset {
                 receipt = nil
@@ -313,7 +303,7 @@ final class BlitzReelsHandoffController {
                 || (upload.upload_url.hasLocalDevelopmentHost && connection.client.origin.hasLocalDevelopmentHost) else {
                 throw BlitzReelsHandoffError.invalidResponse
             }
-            receipt = .init(fingerprint: fingerprint, organizationID: workspace.id, userID: userID, origin: origin,
+            receipt = .init(fingerprint: fingerprint, organizationID: workspace.id, userID: destination.userID, origin: destination.origin,
                             storageKey: upload.storage_key, idempotencyKey: identity, fileName: name, uploaded: false,
                             assetID: nil, uploadedBytes: size)
             try save(receipt!)
@@ -349,12 +339,286 @@ final class BlitzReelsHandoffController {
         receipt!.assetID = result.id
         try save(receipt!)
         try Task.checkCancellation()
-        finish(.init(assetID: result.id, organizationID: workspace.id))
+        finish(.init(assetID: result.id, destination: destination))
     }
 
-    private func finish(_ request: BlitzReelsHTTPClient.CreateURLRequest) {
-        let url = connection.client.createURL(request)
-        createURL = url
+    private func uploadOriginalLayers(_ request: BlitzReelsOriginalLayersRequest) async throws {
+        let store = TakeFileStore()
+        let resolvedSettings = store.recordingSettings(
+            from: request.project,
+            baseSettings: request.settings,
+            outputFormat: .mp4
+        )
+        let sceneEvents = store.sceneEvents(from: request.project)
+        let take = store.recordingTake(from: request.project, settings: resolvedSettings, outputFormat: .mp4)
+        let tracks = BlitzReelsProjectPackageBuilder.originalSourceFiles(
+            for: request.project,
+            settings: resolvedSettings,
+            sceneEvents: sceneEvents
+        )
+        guard tracks.contains(where: \.isVideo) else {
+            throw BlitzReelsHandoffError.exportRequired
+        }
+
+        let chosenWorkspace = connection.selectedWorkspaceID
+        let chosenUser = connection.account?.user.id
+        try await connection.reload()
+        guard let workspace = connection.selectedWorkspace,
+              let destination = connection.receiptDestination,
+              chosenWorkspace == destination.organizationID,
+              chosenUser == nil || chosenUser == destination.userID else {
+            throw BlitzReelsHandoffError.workspaceAccess
+        }
+
+        let videoSources = try await Merger.availableVideoSources(.init(
+            take: take,
+            settings: resolvedSettings,
+            sceneEvents: sceneEvents,
+            loadsAllCameraAngles: false
+        ))
+        let sourceInputs = FinalExportPlanning.applyingTimelineTrim(.init(
+            sources: videoSources.map(\.planningInput),
+            offset: take.timelineTrimOffset
+        ))
+        let exportPlan = try FinalExportPlanning.plan(
+            settings: resolvedSettings,
+            sceneEvents: sceneEvents,
+            sources: sourceInputs,
+            cuts: request.project.edits.enabledCuts
+        )
+
+        var audioInputs: [BlitzReelsAudioTrackInput] = []
+        for track in tracks where !track.isVideo {
+            let asset = AVURLAsset(url: track.url)
+            let duration = (try? await asset.load(.duration).seconds) ?? 0
+            guard duration.isFinite, duration > 0 else { continue }
+            let offset = request.project.sourceTimelineOffsetSeconds[track.role] ?? 0
+            let volume = track.role == "systemAudio" ? resolvedSettings.systemAudioGain : resolvedSettings.microphoneGain
+            audioInputs.append(.init(
+                role: track.role,
+                url: track.url,
+                sourceOffsetSeconds: offset,
+                durationSeconds: duration,
+                volume: volume
+            ))
+        }
+
+        let receiptStore = BlitzReelsReceipts.Store(takeDirectoryPath: request.project.takeDirectoryPath)
+        var assetIDsByRole: [String: String] = [:]
+        var fingerprints: [String] = []
+        let totalTracks = Double(tracks.count)
+
+        for (index, track) in tracks.enumerated() {
+            try Task.checkCancellation()
+            status = "Uploading \(track.role) (\(index + 1)/\(tracks.count))…"
+            let assetID = try await uploadSingleSourceTrack(
+                track: track,
+                workspace: workspace,
+                destination: destination,
+                receiptStore: receiptStore,
+                progressRange: (Double(index) / totalTracks)...(Double(index + 1) / totalTracks)
+            )
+            assetIDsByRole[track.role] = assetID
+            fingerprints.append("\(track.role)=\(assetID)")
+        }
+
+        phase = .saving
+        status = "Building multi-layer project in BlitzReels…"
+
+        let transcriptStore = TranscriptArtifactStore()
+        let transcriptURL = transcriptStore.locations(for: request.project).jsonURL
+        let transcript = FileManager.default.fileExists(atPath: transcriptURL.path)
+            ? (try? transcriptStore.load(from: transcriptURL))
+            : nil
+
+        let manifest = BlitzReelsProjectPackageBuilder.compile(.init(
+            organizationID: workspace.id,
+            project: request.project,
+            settings: resolvedSettings,
+            exportPlan: exportPlan,
+            assetIDsByRole: assetIDsByRole,
+            audioTracks: audioInputs,
+            transcript: transcript,
+            framingPreset: request.framingPreset,
+            autoLookID: request.autoLookID
+        ))
+
+        let encoded = try JSONEncoder().encode(manifest)
+        let bodyObject = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        let presetSuffix = [
+            request.framingPreset == .asEdited ? nil : request.framingPreset.rawValue,
+            request.autoLookID.map { "look-\($0)" }
+        ].compactMap { $0 }.joined(separator: "-")
+        let suffixToken = presetSuffix.isEmpty ? "" : "-\(presetSuffix)"
+        let handoffKey = "recorder-layers-\(request.project.id.uuidString)-r\(request.project.editRevision)\(suffixToken)-\(SHA256.hash(data: Data(fingerprints.sorted().joined(separator: "|").utf8)).prefix(8).map { String(format: "%02x", $0) }.joined())"
+
+        let response: BlitzReelsProjectHandoffResponse = try await connection.send(.init(
+            path: "api/blitzrecorder/projects/handoff",
+            method: "POST",
+            key: nil,
+            body: bodyObject,
+            idempotencyKey: handoffKey
+        ))
+
+        guard let projectURL = URL(string: response.project_url) else {
+            throw BlitzReelsHandoffError.invalidResponse
+        }
+        try? receiptStore.save(.init(
+            fingerprint: "project-handoff:\(handoffKey)",
+            organizationID: destination.organizationID,
+            userID: destination.userID,
+            origin: destination.origin,
+            storageKey: "projects/\(response.project_id)",
+            idempotencyKey: handoffKey,
+            fileName: request.project.displayTitle,
+            uploaded: true,
+            assetID: nil,
+            projectID: response.project_id,
+            projectURL: response.project_url,
+            lookID: request.autoLookID,
+            uploadedBytes: nil,
+            sourcePath: request.project.takeDirectoryPath,
+            sentAt: Date()
+        ))
+        completedUpload = (destination, projectURL)
+        phase = .sent
+        status = "Multi-layer project created in BlitzReels."
+        NSWorkspace.shared.open(projectURL)
+    }
+
+    private func uploadSingleSourceTrack(
+        track: BlitzReelsOriginalTrackFile,
+        workspace: BlitzReelsWorkspace,
+        destination: BlitzReelsReceiptDestination,
+        receiptStore: BlitzReelsReceipts.Store,
+        progressRange: ClosedRange<Double>
+    ) async throws -> String {
+        let sourceSize = Int64(try track.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard sourceSize > 0 && sourceSize <= Self.maximumUploadBytes else { throw BlitzReelsHandoffError.fileSize }
+
+        let hashTask = Task.detached { try BlitzReelsExportFiles.fingerprint(track.url) }
+        let fingerprint = try await withTaskCancellationHandler { try await hashTask.value } onCancel: { hashTask.cancel() }
+        try Task.checkCancellation()
+
+        let history = try receiptStore.read()
+        var receipt = history.latest(.init(destination: destination, match: .fingerprint(fingerprint)))
+
+        func save(_ saved: BlitzReelsHandoffRecord) throws {
+            var record = saved
+            record.sourcePath = track.url.path
+            if record.assetID != nil, record.sentAt == nil { record.sentAt = Date() }
+            try receiptStore.save(record)
+        }
+
+        if let confirmed = receipt, let id = confirmed.assetID {
+            do {
+                let _: BlitzReelsUploadResult = try await connection.send(.init(
+                    path: "api/blitzrecorder/media/\(id)?organization_id=\(workspace.id)",
+                    method: "GET",
+                    key: nil,
+                    body: nil
+                ))
+                progress = progressRange.upperBound
+                return id
+            } catch BlitzReelsHandoffError.missingAsset {
+                receipt = nil
+            }
+        }
+
+        let targetExtension = track.isVideo ? "mp4" : "m4a"
+        let stem = String(track.url.deletingPathExtension().lastPathComponent.prefix(180))
+        let name = receipt?.fileName ?? "\(stem).\(targetExtension)"
+        let identity = receipt?.idempotencyKey ?? "recorder-src-\(UUID().uuidString)"
+
+        if receipt?.uploaded != true {
+            var uploadURL = track.url
+            if track.isVideo && track.url.pathExtension.lowercased() != "mp4" {
+                status = "Repackaging \(track.role) as MP4 (lossless)…"
+                uploadURL = try await BlitzReelsExportFiles.repackagedAsMP4(track.url)
+            }
+            defer { if uploadURL != track.url { try? FileManager.default.removeItem(at: uploadURL) } }
+
+            let size = Int64(try uploadURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            guard size > 0 && size <= Self.maximumUploadBytes else { throw BlitzReelsHandoffError.fileSize }
+
+            let upload: BlitzReelsUploadInit = try await connection.send(.init(
+                path: "api/blitzrecorder/media/upload/init",
+                method: "POST",
+                key: nil,
+                body: [
+                    "organization_id": workspace.id,
+                    "file_name": name,
+                    "content_type": track.contentType,
+                    "file_size_bytes": size
+                ],
+                idempotencyKey: identity
+            ))
+            guard upload.upload_url.scheme == "https"
+                || (upload.upload_url.hasLocalDevelopmentHost && connection.client.origin.hasLocalDevelopmentHost) else {
+                throw BlitzReelsHandoffError.invalidResponse
+            }
+
+            receipt = .init(
+                fingerprint: fingerprint,
+                organizationID: workspace.id,
+                userID: destination.userID,
+                origin: destination.origin,
+                storageKey: upload.storage_key,
+                idempotencyKey: identity,
+                fileName: name,
+                uploaded: false,
+                assetID: nil,
+                uploadedBytes: size
+            )
+            try save(receipt!)
+
+            uploadByteCount = size
+            phase = .uploading
+            var put = URLRequest(url: upload.upload_url)
+            put.httpMethod = "PUT"
+            put.timeoutInterval = 3600
+            put.setValue(track.contentType, forHTTPHeaderField: "Content-Type")
+            let span = progressRange.upperBound - progressRange.lowerBound
+            let delegate = BlitzReelsUploadProgress { [weak self] fraction in
+                Task { @MainActor in
+                    guard let self, self.phase == .uploading else { return }
+                    self.progress = progressRange.lowerBound + fraction * span
+                }
+            }
+            let (data, response) = try await connection.client.session.upload(for: put, fromFile: uploadURL, delegate: delegate)
+            try BlitzReelsHTTPClient.validate(.init(data: data, response: response))
+            receipt!.uploaded = true
+            try save(receipt!)
+        }
+
+        try Task.checkCancellation()
+        let result: BlitzReelsUploadResult = try await connection.send(.init(
+            path: "api/blitzrecorder/media/upload/finalize",
+            method: "POST",
+            key: nil,
+            body: [
+                "organization_id": workspace.id,
+                "storage_key": receipt!.storageKey,
+                "file_name": name,
+                "content_type": track.contentType,
+                "file_size_bytes": receipt!.uploadedBytes ?? sourceSize
+            ],
+            idempotencyKey: identity
+        ))
+        receipt!.assetID = result.id
+        try save(receipt!)
+        progress = progressRange.upperBound
+        return result.id
+    }
+
+    private struct CompletedAsset {
+        let assetID: String
+        let destination: BlitzReelsReceiptDestination
+    }
+
+    private func finish(_ asset: CompletedAsset) {
+        let url = connection.client.createURL(.init(assetID: asset.assetID, organizationID: asset.destination.organizationID))
+        completedUpload = (asset.destination, url)
         phase = .sent
         status = "Uploaded. Choose captions and optional B-roll in BlitzReels."
         NSWorkspace.shared.open(url)

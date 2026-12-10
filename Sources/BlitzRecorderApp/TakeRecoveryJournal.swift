@@ -146,19 +146,20 @@ final class TakeRecoveryJournal: @unchecked Sendable {
             guard descriptor >= 0, let json = try? Self.encoder.encode(entry) else { return }
             // The leading newline closes off a line left unfinished by a failed write.
             let line = Data("\n".utf8) + json + Data("\n".utf8)
-            let wrote = line.withUnsafeBytes { bytes -> Bool in
+            let failure = line.withUnsafeBytes { bytes -> Int32? in
                 var offset = 0
                 while offset < bytes.count {
                     let count = write(descriptor, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
-                    guard count > 0 else { return false }
+                    guard count > 0 else { return errno }
                     offset += count
                 }
-                return true
+                return nil
             }
-            if wrote {
-                DurableFile.flush(descriptor: descriptor)
+            if let failure {
+                CaptureLog.failure(.init(what: "Writing the recovery journal",
+                                         error: POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)))
             } else {
-                NSLog("Recovery journal could not be written: %d", errno)
+                DurableFile.flush(descriptor: descriptor)
             }
         }
     }

@@ -48,6 +48,8 @@ struct EditorView: View {
     @AppStorage("blitzReels.shortFormNudgeDismissedProjects") var dismissedShortFormNudges = ""
     @State var exportDestination: EditorExportDestination = .file
     @State var preparesHostedExport = false
+    /// The running export was started from the BlitzReels tab and is sent there when it finishes.
+    @State var sendsExportToBlitzReels = false
     @State var showsExportResult = false
     @State var shareOutcome: EditorOutputResult?
     @State var aspectRatioLockedKinds: Set<SceneLayerKind> = [.screen, .camera, .secondCamera]
@@ -101,6 +103,7 @@ struct EditorView: View {
                     textSelection: placedSelection(.text),
                     zoomSelection: placedSelection(.zoom),
                     outputs: outputsPane,
+                    blitzReelsExport: blitzReelsExport,
                     cameras: multicam.map { program in
                         EditorCamerasInspector.Configuration(
                             program: program, playback: playback, soundSwitch: vm.editorSoundSwitch,
@@ -164,6 +167,7 @@ struct EditorView: View {
                 showsSourceTracks: $showsSourceTracks,
                 silence: silence,
                 onOpenSilence: openSilenceInspector,
+                onOpenMistakes: { inspectorTab = .mistakes },
                 onChangePlacedItem: changePlacedItem,
                 onRemovePlacedItem: removePlacedItem,
                 multicam: multicam.map { program in
@@ -202,13 +206,14 @@ struct EditorView: View {
         }
         .task(id: "\(project?.id.uuidString ?? "-")|\(String(describing: BlitzReelsHandoffController.shared.phase))") {
             guard let project else { return }
-            let sent = BlitzReelsExportFiles.receipts(takeDirectoryPath: project.takeDirectoryPath).contains { $0.assetID != nil }
+            let sent = (try? BlitzReelsReceipts.Store(takeDirectoryPath: project.takeDirectoryPath).read().hasCompletedUpload) == true
             projectInBlitzReels = sent ? project.id : nil
         }
+        .task(id: assets) { await library.loadAssets(assets) }
         .task(id: vm.lastExportedSourceTakeURL) {
             vm.refreshLastExportedProject()
             reloadTask?.cancel()
-            let task = Task { await reloadProject() }
+            let task = Task { await refreshProject(preservesPreviewSceneOverride: false) }
             reloadTask = task
             await task.value
         }
@@ -407,7 +412,7 @@ struct EditorView: View {
         }
     }
 
-    func reloadProject() async {
+    func refreshProject(preservesPreviewSceneOverride: Bool) async {
         guard !Task.isCancelled else { return }
         guard let project = vm.editorProject else {
             assets = []
@@ -419,41 +424,19 @@ struct EditorView: View {
             privacy.select(nil)
             additionalExportLayouts = []
             inspectorTab = project.isMulticam ? .cameras : .silence
+            SilenceDetection.prewarm(project)
         }
         EditorCursorTrackCache.shared.prepare(directory: project.takeDirectoryPath)
         privacy.configure(.init(vm: vm, playback: playback))
         sceneEvents = TakeFileStore().sceneEvents(from: project)
         applyEditorState(project)
         assets = EditorAsset.assets(project: project, finalVideoURL: vm.lastExportedURL)
-        async let media: Void = library.loadAssets(assets)
-        await playback.load(project: project, baseSettings: vm.settings)
-        guard !Task.isCancelled else { return }
-        silence.prepare(.init(vm: vm, playback: playback, project: project))
-        await media
-    }
-
-    func refreshProject(preservesPreviewSceneOverride: Bool) async {
-        guard !Task.isCancelled else { return }
-        guard let project = vm.editorProject else {
-            await reloadProject()
-            return
-        }
-        sceneEvents = TakeFileStore().sceneEvents(from: project)
-        applyEditorState(project)
-        assets = EditorAsset.assets(project: project, finalVideoURL: vm.lastExportedURL)
-
-        let refreshed = playback.refreshSceneTimeline(EditorPlaybackSceneTimelineUpdate(
-            project: project,
-            baseSettings: vm.settings,
+        await playback.refresh(.init(
+            project: project, baseSettings: vm.settings, previewCuts: silence.previewCuts(for: project),
             preservesPreviewSceneOverride: preservesPreviewSceneOverride
         ))
-        if !refreshed {
-            await reloadProject()
-        } else {
-            playback.applyEditorState(project.playbackEditorState)
-            silence.prepare(.init(vm: vm, playback: playback, project: project))
-            await playback.reloadAudioIfNeeded(.init(project: project, baseSettings: vm.settings))
-        }
+        guard !Task.isCancelled else { return }
+        silence.prepare(.init(vm: vm, playback: playback, project: project))
     }
 
     func fillWindow() {

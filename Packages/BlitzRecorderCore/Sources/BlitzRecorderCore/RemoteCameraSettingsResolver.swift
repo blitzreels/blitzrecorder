@@ -24,11 +24,21 @@ public enum RemoteCameraSettingsResolver {
             remoteSettings.captureProfileID = preferredCinematicCaptureProfile(from: supportedProfiles)
             remoteSettings.colorMode = .standard
         }
-        if remoteSettings.colorMode != .standard,
-           let proResProfile = supportedProfiles.first(where: { $0.id == .proRes422 && $0.isAvailable }) {
-            remoteSettings.captureProfileID = proResProfile.id
-        } else if remoteSettings.colorMode != .standard {
-            remoteSettings.colorMode = .standard
+        if remoteSettings.colorMode != .standard {
+            let requestedSupportsLog = remoteSettings.captureProfileID == .proRes422
+                || remoteSettings.captureProfileID == .highEfficiency
+            let requestedAvailable = supportedProfiles.contains {
+                $0.id == remoteSettings.captureProfileID && $0.isAvailable
+            }
+            if requestedSupportsLog && requestedAvailable {
+                // Keep the user's chosen Log profile: both 10-bit HEVC and ProRes support Apple Log / Log 2.
+            } else if let hevcProfile = supportedProfiles.first(where: { $0.id == .highEfficiency && $0.isAvailable }) {
+                remoteSettings.captureProfileID = hevcProfile.id
+            } else if let proResProfile = supportedProfiles.first(where: { $0.id == .proRes422 && $0.isAvailable }) {
+                remoteSettings.captureProfileID = proResProfile.id
+            } else {
+                remoteSettings.colorMode = .standard
+            }
         }
         let selectableFormats = formats(
             lensCapabilities?.supportedFormats ?? [],

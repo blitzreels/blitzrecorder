@@ -42,16 +42,16 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         let folder: URL
     }
 
-    private var asrManager: AsrManager?
-    private var whisperManager: WhisperKit?
-    private var loadedWhisperModel: TranscriptionSpeechModel?
+    var asrManager: AsrManager?
+    var whisperManager: WhisperKit?
+    var loadedWhisperModel: TranscriptionSpeechModel?
     private var microphoneDiarizers: [TranscriptionSpeakerCount: OfflineDiarizerManager] = [:]
     private var systemDiarizer: OfflineDiarizerManager?
     private var speechDetector: VadManager?
     private var constrainedDiarizers: [Int: OfflineDiarizerManager] = [:]
-    private let workGate = TranscriptionWorkGate()
-    private let modelStore = LocalTranscriptionModelStore()
-    private let audioPreparer = TranscriptionAudioPreparer()
+    let workGate = TranscriptionWorkGate()
+    let modelStore = LocalTranscriptionModelStore()
+    let audioPreparer = TranscriptionAudioPreparer()
     private let artifactStore = TranscriptArtifactStore()
 
     func downloadModels(_ request: DownloadRequest) async throws {

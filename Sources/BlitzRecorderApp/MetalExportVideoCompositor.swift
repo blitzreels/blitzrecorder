@@ -260,7 +260,7 @@ private final class MetalExportRendererPool: @unchecked Sendable {
     init() {
         let count = max(2, min(4, ProcessInfo.processInfo.activeProcessorCount / 3))
         semaphore = DispatchSemaphore(value: count)
-        let popoutMasks = CameraPopoutMaskCache()
+        let popoutMasks = CameraPopoutMaskCache(detail: .fine)
         renderers = (0..<count).map { _ in LiveCompositorRenderer(popoutMasks: popoutMasks) }
     }
 

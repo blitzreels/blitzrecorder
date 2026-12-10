@@ -79,6 +79,18 @@ struct AboutSettingsPage: View {
                     .settingsRow()
                     SettingsRowDivider()
                     BlitzAdaptiveRow() {
+                        SettingsRowLabel(.init(
+                            title: "Logs",
+                            detail: "What happened during recordings and exports. Attach them when you ask for help."
+                        ))
+                        Button("Show in Finder") {
+                            CaptureLog.reveal()
+                        }
+                        .blitzButton(.secondary)
+                    }
+                    .settingsRow()
+                    SettingsRowDivider()
+                    BlitzAdaptiveRow() {
                         SettingsRowLabel(.init(title: "Open source", detail: "Available under the AGPLv3 license."))
                         Link("Source Code", destination: URL(string: "https://github.com/blitzreels/blitzrecorder")!)
                             .blitzButton(.secondary)

@@ -175,11 +175,79 @@ extension RemoteCameraSettings {
     }
 }
 
+public struct RemoteCameraNormalizedRect: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public enum RemoteCameraTeleprompterSize: String, Codable, CaseIterable, Equatable, Sendable {
+    case compact
+    case regular
+    case large
+
+    public var displayName: String {
+        switch self {
+        case .compact: return "Small"
+        case .regular: return "Medium"
+        case .large: return "Large"
+        }
+    }
+}
+
+public struct RemoteCameraStudioHUD: Codable, Equatable, Sendable {
+    public var isRecording: Bool
+    public var isPaused: Bool
+    public var micLevel: Double
+    public var isMicMuted: Bool
+    public var isMicClipping: Bool
+    public var cropRect: RemoteCameraNormalizedRect?
+    public var teleprompterText: String?
+    public var teleprompterSize: RemoteCameraTeleprompterSize?
+    public var highQualityMonitor: Bool
+
+    public init(
+        isRecording: Bool = false,
+        isPaused: Bool = false,
+        micLevel: Double = 0,
+        isMicMuted: Bool = false,
+        isMicClipping: Bool = false,
+        cropRect: RemoteCameraNormalizedRect? = nil,
+        teleprompterText: String? = nil,
+        teleprompterSize: RemoteCameraTeleprompterSize? = nil,
+        highQualityMonitor: Bool = false
+    ) {
+        self.isRecording = isRecording
+        self.isPaused = isPaused
+        self.micLevel = min(1, max(0, micLevel))
+        self.isMicMuted = isMicMuted
+        self.isMicClipping = isMicClipping
+        self.cropRect = cropRect
+        self.teleprompterText = teleprompterText
+        self.teleprompterSize = teleprompterSize
+        self.highQualityMonitor = highQualityMonitor
+    }
+}
+
+public enum RemoteCameraStudioAction: String, Codable, Equatable, Sendable {
+    case markMoment
+    case togglePause
+}
+
 public enum RemoteCameraCommand: Codable, Equatable, Sendable {
     case hello(protocolVersion: Int, macIdentity: RemoteCameraMacIdentity, macName: String?)
     case pair(shortCode: String, macIdentity: RemoteCameraMacIdentity, proof: RemoteCameraPairingProof)
     case requestCapabilities
     case applySettings(RemoteCameraSettings)
+    case updateStudioHUD(RemoteCameraStudioHUD)
     case prepare(RemoteCameraTimeline)
     case start(RemoteCameraTimeline)
     case stop(RemoteCameraTimeline)
@@ -344,4 +412,6 @@ public enum RemoteCameraEvent: Codable, Equatable, Sendable {
     case failed(takeID: UUID?, reason: String)
     /// The iPhone is locking or leaving the app; it will stop answering until it is opened again.
     case goingToSleep
+    /// A studio control tapped on the iPhone companion screen (e.g. Mark Moment, Pause/Resume).
+    case studioAction(RemoteCameraStudioAction)
 }

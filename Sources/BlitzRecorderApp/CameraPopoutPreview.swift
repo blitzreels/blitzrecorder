@@ -13,7 +13,7 @@ final class CameraPopoutPreview: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "blitzrecorder.camera-popout", qos: .userInitiated)
-    private let renderer = CameraPopoutRenderer(masks: CameraPopoutMaskCache())
+    private let renderer = CameraPopoutRenderer(masks: CameraPopoutMaskCache(detail: .live))
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let pictures = IOSurfacePictureRenderer()
 

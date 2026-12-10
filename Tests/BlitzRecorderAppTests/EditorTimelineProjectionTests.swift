@@ -25,6 +25,49 @@ final class EditorTimelineProjectionTests: XCTestCase {
             ])
     }
 
+    func testBothDragDirectionsDeleteTheWholeClipBetweenCuts() throws {
+        var edits = TimelineEdits.empty
+        edits.cuts = [
+            .init(start: 5, end: 8, kind: .silence, source: .automatic),
+            .init(start: 10, end: 11, kind: .silence, source: .automatic)
+        ]
+        let projection = EditorTimelineProjection(.init(duration: 14, cuts: edits.cuts))
+        let targets = EditorTimelineSnapTargets([5, 7])
+        for (anchor, head) in [(503, 698), (698, 503)] {
+            let drag = try XCTUnwrap(EditorTimelineRangeDrag.resolve(.init(
+                anchorX: CGFloat(anchor), headX: CGFloat(head), pixelsPerSecond: 100,
+                projection: projection, targets: targets
+            )))
+            XCTAssertEqual(drag.range, .init(start: 8, end: 10))
+            let saved = try XCTUnwrap(EditorTimeRange.removing(.init(
+                range: drag.range, edits: edits, takeDuration: 14
+            )))
+            let clips = EditorClipSpine.layout(.init(edits: saved, duration: 14)).clips
+            XCTAssertEqual(clips.map(\.range), [.init(start: 0, end: 5), .init(start: 11, end: 14)])
+        }
+        let free = EditorTimelineRangeDrag.resolve(.init(
+            anchorX: 503, headX: 698, pixelsPerSecond: 100, projection: projection, targets: nil
+        ))
+        XCTAssertEqual(free?.range, .init(start: 8.03, end: 9.98))
+        XCTAssertEqual(projection.takeRange(.init(start: 4, end: 6)), .init(start: 4, end: 9))
+        XCTAssertEqual(projection.takeRange(.init(start: 5, end: 5)), .init(start: 8, end: 8))
+    }
+
+    func testRangeAtFractionalJoinOnLongTimelineUsesTheCorrectSide() throws {
+        let cuts = (0..<4096).map { index in
+            TimelineCut(start: Double(index) + 0.125, end: Double(index) + 0.375, kind: .manual, source: .user)
+        }
+        let projection = EditorTimelineProjection(.init(duration: 4096, cuts: cuts))
+        let join = try XCTUnwrap(projection.fragments.last).start
+        let tick = 1.0 / Double(TimelineTimeMap.timescale)
+        let before = try XCTUnwrap(projection.takeRange(.init(start: join, end: join - tick)))
+        let after = try XCTUnwrap(projection.takeRange(.init(start: join, end: join + tick)))
+        XCTAssertEqual(before.end, 4095.125)
+        XCTAssertEqual(after.start, 4095.375)
+        XCTAssertEqual(before.duration, tick, accuracy: 1e-9)
+        XCTAssertEqual(after.duration, tick, accuracy: 1e-9)
+    }
+
     func testMappedWaveformDoesNotIncludeDeletedPeaks() {
         let waveform = EditorAudioWaveform(.init(peaks: [0.2, 0.2, 1, 1, 0.4, 0.4]))
         let projection = EditorTimelineProjection(

@@ -29,6 +29,17 @@ final class SilenceEditingSession {
     private var detectedTranscriptItems: [EditorTranscriptItem] = []
     private(set) var transcriptItems: [EditorTranscriptItem] = []
     private(set) var nonDialogueRanges: [EditorTimeRange] = []
+    private var detectedMistakes: [Mistake] = []
+    /// Slips that are still in the recording.
+    private(set) var mistakes: [Mistake] = []
+    /// Several people talk in this recording, so no mistakes were looked for.
+    private(set) var mistakesAreForConversation = false
+    private(set) var isDeepScanningMistakes = false
+    private(set) var deepScanMessage: String?
+    private var deepScanTask: Task<Void, Never>?
+    private let deepRetakeEngine = LocalTranscriptionEngine()
+    /// The recording as it stands, to place a mistake on the edited timeline.
+    private(set) var keptProjection = EditorTimelineProjection(.init(duration: 0, cuts: []))
     private(set) var windows: [SilenceWindow] = []
     private(set) var loading = false
     private(set) var scanProgress: Double?
@@ -43,6 +54,7 @@ final class SilenceEditingSession {
     @ObservationIgnored private var analysisTask: Task<Void, Never>?
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var calculationTask: Task<Void, Never>?
+    @ObservationIgnored private var mistakeTask: Task<Void, Never>?
     @ObservationIgnored private var sourceURL: URL?
     @ObservationIgnored private var sourceOffset = 0.0
     @ObservationIgnored private var generation = 0
@@ -106,8 +118,7 @@ final class SilenceEditingSession {
                 refreshTranscriptCuts()
                 updateMetrics()
                 if !usesSavedSilenceCuts { recalculate() }
-            } else if skipSilence {
-                updatePreview()
+                if skipSilence && usesSavedSilenceCuts { updatePreview() }
             }
             return
         }
@@ -125,18 +136,14 @@ final class SilenceEditingSession {
         error = nil
         skipSilence = false
         updateMetrics()
-        let audioSources = request.project.sources.filter {
-            ["microphone", "systemAudio"].contains($0.role) && $0.exists
-        }
-        audioSourcePaths = Set(audioSources.map(\.path))
-        let fallback = request.project.sources.first { ["screen", "camera"].contains($0.role) && $0.exists }
-        let sources = audioSources.isEmpty ? fallback.map { [$0] } ?? [] : audioSources
+        let sources = request.project.silenceAudioSources
+        audioSourcePaths = Set(sources.filter { ["microphone", "systemAudio"].contains($0.role) }.map(\.url.path))
         guard let source = sources.first else {
             error = SilenceDetectionError.noAudio.localizedDescription
             return
         }
-        sourceURL = URL(fileURLWithPath: source.path)
-        sourceOffset = request.project.sourceOffset(forRole: source.role) - request.project.timelineTrimOffsetSeconds
+        sourceURL = source.url
+        sourceOffset = source.offset
         sourceName =
             sources.count > 1
             ? "Mic + Mac audio"
@@ -147,9 +154,7 @@ final class SilenceEditingSession {
         let currentGeneration = generation
         let configs = sources.enumerated().map { index, source in
             var config = SilenceDetectionRequest(
-                audioURL: URL(fileURLWithPath: source.path), takeDuration: duration,
-                sourceOffset: request.project.sourceOffset(forRole: source.role)
-                    - request.project.timelineTrimOffsetSeconds,
+                audioURL: source.url, takeDuration: duration, sourceOffset: source.offset,
                 minimumSilence: minimumDuration, thresholdDB: threshold, previousCuts: cuts)
             let count = Double(sources.count)
             config.onProgress = { [weak self] fraction in
@@ -162,7 +167,7 @@ final class SilenceEditingSession {
         }
         analysisTask = Task {
             do {
-                let task = Task.detached(priority: .utility) {
+                let task = Task.detached(priority: .userInitiated) {
                     var tracks: [[SilenceWindow]] = []
                     for config in configs { tracks.append(try await SilenceDetection.cachedWindows(config)) }
                     return SilenceDetection.combinedWindows(tracks)
@@ -425,6 +430,7 @@ final class SilenceEditingSession {
     func setTranscript(_ transcript: RecordingTranscript?) {
         guard self.transcript != transcript else { return }
         self.transcript = transcript
+        findMistakes(transcript)
         refreshTranscriptCuts()
         updateMetrics()
         if minimumAudio > 0, !usesSavedSilenceCuts || baseCuts != request?.vm.lastExportedProject?.edits.cuts {
@@ -470,8 +476,133 @@ final class SilenceEditingSession {
         }
     }
 
+    /// Read off the main thread: a long transcript takes tens of milliseconds to compare.
+    private func findMistakes(_ transcript: RecordingTranscript?) {
+        mistakeTask?.cancel()
+        deepScanTask?.cancel()
+        isDeepScanningMistakes = false
+        deepScanMessage = nil
+        detectedMistakes = []
+        mistakesAreForConversation = false
+        guard let transcript else { return }
+        mistakeTask = Task {
+            let found = await Task.detached(priority: .userInitiated) {
+                MistakeDetection.find(.init(transcript: transcript))
+            }.value
+            guard !Task.isCancelled, self.transcript?.id == transcript.id else { return }
+            detectedMistakes = found.mistakes
+            mistakesAreForConversation = found.isConversation
+            updateMetrics()
+        }
+    }
+
+    /// Runs an isolated, zero-context chunked audio scan to surface Whisper-collapsed retakes in the Mistakes pane.
+    func runDeepRetakeScan() {
+        guard !isDeepScanningMistakes,
+              !mistakesAreForConversation,
+              let request,
+              let project = request.vm.lastExportedProject else { return }
+        deepScanTask?.cancel()
+        isDeepScanningMistakes = true
+        deepScanMessage = "Scanning speech pieces for hidden retakes…"
+        let projectURL = URL(fileURLWithPath: project.projectPath)
+        let projectID = project.id
+        let engine = deepRetakeEngine
+        deepScanTask = Task {
+            do {
+                let profiles = (try? await SpeakerVoiceStore.shared.profiles()) ?? []
+                let scan = try await engine.scanCollapsedRetakes(.init(
+                    source: .project(projectURL),
+                    language: .automatic,
+                    preferredModel: nil,
+                    vocabularyTerms: profiles.map(\.name)
+                ))
+                guard !Task.isCancelled,
+                      self.request?.vm.lastExportedProject?.id == projectID else { return }
+                let beforeCount = detectedMistakes.filter { $0.kind == .retake }.count
+                detectedMistakes = ChunkedRetakeDetector.merge(
+                    transcriptMistakes: detectedMistakes,
+                    chunkedRetakes: scan.retakes
+                )
+                let afterCount = detectedMistakes.filter { $0.kind == .retake }.count
+                let added = max(0, afterCount - beforeCount)
+                deepScanMessage = added == 0
+                    ? "Scanned \(scan.piecesScanned) speech pieces · no extra retakes."
+                    : "Scanned \(scan.piecesScanned) speech pieces · found \(added) more \(added == 1 ? "retake" : "retakes")."
+                isDeepScanningMistakes = false
+                updateMetrics()
+            } catch is CancellationError {
+                isDeepScanningMistakes = false
+                deepScanMessage = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                isDeepScanningMistakes = false
+                deepScanMessage = error.localizedDescription
+            }
+        }
+    }
+
+    var hasTranscript: Bool { transcript != nil }
+
+    /// A sound without words only counts once the audio is read and at least 0.3 seconds of it are louder than
+    /// the quiet level. A stretch the transcript heard as a voice but that is quiet is a pause, not a mistake.
+    private func isAudible(_ mistake: Mistake) -> Bool {
+        var lower = 0
+        var upper = windows.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if windows[middle].end > mistake.start { upper = middle } else { lower = middle + 1 }
+        }
+        var loud = 0.0
+        for window in windows[lower...] {
+            guard window.start < mistake.end else { break }
+            if window.decibels > threshold { loud += min(window.end, mistake.end) - max(window.start, mistake.start) }
+            if loud >= 0.3 { return true }
+        }
+        return false
+    }
+
+    var canRemoveMistakes: Bool { active && request?.playback.isReady == true }
+
+    private func ranges(of mistakes: [Mistake]) -> [EditorTimeRange] {
+        mistakes.map { .init(start: $0.start, end: $0.end) }
+    }
+
+    /// These mistakes as one timeline selection, with the playhead on the first so it can be heard.
+    func review(_ mistakes: [Mistake]) -> SilenceSegmentSelection? {
+        guard let request, let selection = SilenceSegmentSelection(ranges: ranges(of: mistakes)) else { return nil }
+        request.playback.pauseForEditing()
+        request.playback.seek(to: selection.bounds.start)
+        return selection
+    }
+
+    @discardableResult
+    func remove(_ mistakes: [Mistake]) -> Bool {
+        guard canRemoveMistakes, !mistakes.isEmpty, let request, let project = request.vm.lastExportedProject else {
+            return false
+        }
+        guard let edits = EditorTimeRange.removingTogether(.init(
+            ranges: ranges(of: mistakes), kind: .manual, edits: project.edits, takeDuration: duration)) else {
+            error = "Keep at least 0.1 seconds of the recording."
+            return false
+        }
+        request.playback.pauseForEditing()
+        guard request.vm.applyTimelineEdits(.init(edits: edits, actionName: "Remove Mistakes")) else {
+            error = request.vm.detailMessage
+            return false
+        }
+        baseCuts = edits.cuts
+        updateMetrics()
+        return true
+    }
+
     private func updateMetrics() {
         let saved = request?.vm.lastExportedProject?.edits ?? .empty
+        keptProjection = EditorTimelineProjection(.init(duration: duration, cuts: saved.cuts))
+        mistakes = detectedMistakes.filter {
+            $0.end <= duration && keptProjection.displayTime($0.end) - keptProjection.displayTime($0.start) > 0.05
+                && ($0.kind != .sound || isAudible($0))
+        }
         let proposal = SilenceCutProposal(.init(
             duration: duration, baseCuts: baseCuts, transcriptCuts: transcriptCuts, saved: saved,
             suggestsPauses: suggestsPauses
@@ -501,6 +632,17 @@ final class SilenceEditingSession {
         previousIntensity = max(1, value.intensity)
     }
 
+    func previewCuts(for project: RecordingProject) -> [TimelineCut]? {
+        guard active, skipSilence, let previous = request?.project,
+              previous.projectPath == project.projectPath,
+              previous.timelineTrimOffsetSeconds == project.timelineTrimOffsetSeconds,
+              previous.edits.cuts == project.edits.cuts,
+              previous.edits.silenceSettings == project.edits.silenceSettings,
+              previous.edits.silenceOverrides == project.edits.silenceOverrides,
+              metrics.outputDuration >= 0.1 else { return nil }
+        return cuts.filter(\.isEnabled)
+    }
+
     func updatePreview() {
         guard active, let request, !loading else { return }
         previewTask?.cancel()
@@ -516,8 +658,10 @@ final class SilenceEditingSession {
         preparingPreview = true
         previewTask = Task {
             guard !Task.isCancelled else { return }
-            await request.playback.load(
-                .init(project: project, baseSettings: request.vm.settings, previewCuts: previewCuts))
+            await request.playback.refresh(.init(
+                project: project, baseSettings: request.vm.settings, previewCuts: previewCuts,
+                preservesPreviewSceneOverride: false
+            ))
             guard !Task.isCancelled else { return }
             preparingPreview = false
             if let loadError = request.playback.loadError { error = loadError }

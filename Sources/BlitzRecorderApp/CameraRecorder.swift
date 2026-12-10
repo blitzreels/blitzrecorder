@@ -34,6 +34,9 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private static let loggedFrameHoleSeconds = 0.25
     private var previewFormatRecovery: CameraPreviewFormatRecovery?
     private var latestDelivery: CameraDeliverySnapshot?
+    private var frameHealthMonitor = LocalCameraFrameHealthMonitor()
+    private var latestFrameHealthIssue: LocalCameraFrameHealthIssue?
+    private var hasReportedFrameHealthWarningForTake = false
     private var lastDeliveryTime = -TimeInterval.infinity
     private var thumbnailHandler: ThumbnailHandler?
     private var lastThumbnailTime = -TimeInterval.infinity
@@ -139,6 +142,9 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             lastForwardedPresentationTime = nil
             clockSlip = CaptureClockSlipDetector()
             lastCapturedPresentationTime = nil
+            frameHealthMonitor.reset()
+            latestFrameHealthIssue = nil
+            hasReportedFrameHealthWarningForTake = false
             startSessionIfNeededOnQueue()
         }
 
@@ -192,6 +198,7 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         from connection: AVCaptureConnection
     ) {
         let sampleBuffer = keptAtCaptureTime(capturedBuffer)
+        observeFrameHealthOnQueue(capturedBuffer)
         restorePreviewFormatIfNeeded(sampleBuffer)
         noteDelivery(sampleBuffer)
         offerThumbnail(sampleBuffer)
@@ -360,11 +367,35 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let recovery = CameraPreviewFormatRecovery.Request(
             now: now,
             sourceSize: CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer)),
-            expectedSize: CGSize(width: Int(dimensions.width), height: Int(dimensions.height))
+            expectedSize: CGSize(width: Int(dimensions.width), height: Int(dimensions.height)),
+            needsFormatRestore: LocalCameraSessionConfiguration.needsFormatConfiguration(request)
         )
         guard previewFormatRecovery?.shouldRestore(recovery) == true else { return }
         LocalCameraSessionConfiguration.restoreBestFormat(request)
         lastDeliveryTime = -TimeInterval.infinity
+    }
+
+    private func observeFrameHealthOnQueue(_ sampleBuffer: CMSampleBuffer) {
+        guard let device = configuredDevice else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let issue = frameHealthMonitor.recordFrame(
+            at: now,
+            context: .init(
+                cameraName: device.localizedName,
+                isContinuityCamera: device.isContinuityCamera,
+                expectedFPS: configuredFPS ?? RecordingSettings().framesPerSecond
+            )
+        )
+        latestFrameHealthIssue = issue
+        if let issue,
+           pendingRecording != nil,
+           !hasReportedFrameHealthWarningForTake,
+           let handler = deliveryWarningHandler {
+            hasReportedFrameHealthWarningForTake = true
+            let warning = issue.recordingWarning
+            CaptureLog.note("Camera frame health: \(warning)")
+            Task { @MainActor in handler(warning) }
+        }
     }
 
     private func noteDelivery(_ sample: CMSampleBuffer) {
@@ -380,11 +411,13 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             pictureSize: CameraFrameLetterboxDetector.normalizationPlan(.init(pixelBuffer: buffer))?.outputSize ?? source,
             activeFormatSize: CGSize(width: Int(active.width), height: Int(active.height)),
             requestedFPS: configuredFPS ?? 30,
-            sampleTime: now
+            sampleTime: now,
+            frameHealthIssue: latestFrameHealthIssue
         )
     }
 
     func deliverySnapshot() -> CameraDeliverySnapshot? { queue.sync { latestDelivery } }
+    func currentFrameHealthIssue() -> LocalCameraFrameHealthIssue? { queue.sync { latestFrameHealthIssue } }
 
     #if DEBUG
     func probeDelivery(settings: RecordingSettings) async throws -> CameraDeliverySnapshot? {
@@ -470,6 +503,8 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         configuredDeviceID = selectedDeviceID
         configuredDevice = device
         configuredFPS = settings.framesPerSecond
+        frameHealthMonitor.reset()
+        latestFrameHealthIssue = nil
     }
 
     private func startSessionIfNeededOnQueue() {
@@ -483,12 +518,12 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         guard blackFrameGenerator == nil,
               let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
               let pendingRecording else { return }
-        blackFrameGenerator = try? CameraBlackFrameGenerator(.init(
+        blackFrameGenerator = Result { try CameraBlackFrameGenerator(.init(
             width: CVPixelBufferGetWidth(pixelBuffer),
             height: CVPixelBufferGetHeight(pixelBuffer),
             pixelFormat: CVPixelBufferGetPixelFormatType(pixelBuffer),
             framesPerSecond: pendingRecording.settings.framesPerSecond
-        ))
+        )) }.noted(as: "Preparing the frames that fill a camera gap")
     }
 
     private func appendBlackFrameOnQueue() {

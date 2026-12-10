@@ -60,7 +60,77 @@ struct CameraPopoutStyle: Equatable {
     }
 }
 
-/// The last person mask Vision made, kept so a frame that looks the same can use it instead of running Vision again.
+/// How the person is cut out, for each place the cut is shown.
+enum CameraPopoutDetail: Sendable {
+    /// A smooth outline from Vision's `.balanced` model, about 10 ms a frame on an M4 Max: live cameras and playback.
+    case live
+    /// Follows curls and fingers with the `.accurate` model, about 30 ms a frame on an M4 Max: every frame of an
+    /// export.
+    case fine
+    /// The `.fine` cut of one frame on its own: a frame the editor is stopped on has no neighbours to follow.
+    case still
+
+    fileprivate var quality: VNGeneratePersonSegmentationRequest.QualityLevel {
+        switch self {
+        case .live: .balanced
+        case .fine, .still: .accurate
+        }
+    }
+
+    /// The models work at 512 × 384 and 2016 × 1512, so a larger input only costs rendering time.
+    fileprivate var inputMaxDimension: CGFloat {
+        switch self {
+        case .live: 1_024
+        case .fine, .still: 2_016
+        }
+    }
+
+    /// Mask values between which the cut goes from clear to solid. A band high in the mask keeps the edge a few
+    /// pixels wide and leaves out what Vision is unsure of: the room around the hair, a lamp beside it.
+    fileprivate var edge: ClosedRange<CGFloat> {
+        switch self {
+        case .live: 0.62...0.92
+        case .fine, .still: 0.7...0.96
+        }
+    }
+
+    /// Blur of the mask before it is firmed, in pixels of a 1080-line picture. Without it the outline is a pixel
+    /// sharper and visibly restless from one frame to the next.
+    fileprivate var softening: CGFloat {
+        switch self {
+        case .live: 1
+        case .fine, .still: 1.5
+        }
+    }
+
+    /// Share of this frame's mask and of the masks Vision made just before it, newest first. One Vision mask
+    /// places the outline a pixel off, differently on every frame. On a talking-head take about 20 pixels of
+    /// the outline flickered on each frame of a calm stretch and 170 while the person moved; with these shares
+    /// none and 40, as steady as the soft cut this replaced.
+    fileprivate var frameShares: [CGFloat] {
+        switch self {
+        case .live, .fine: [0.4, 0.3, 0.2, 0.1]
+        case .still: [1]
+        }
+    }
+
+    /// Mean brightness change on a 64 × 48 picture of the visible camera at which an earlier mask no longer
+    /// counts: the person has moved too far for it, and the cut would trail them.
+    fileprivate static let earlierMaskLimit: Float = 0.016
+
+    /// Mean brightness change on a 64 × 48 picture of the visible camera under which the last mask is used again.
+    /// On a talking-head take, masks reused under it were as close to a fresh one as two fresh masks of
+    /// neighbouring frames. At 0.006 nine frames in ten reused a mask that trailed the head.
+    fileprivate var maximumThumbnailDifference: Float {
+        switch self {
+        case .live: 0.001
+        case .fine, .still: 0.0007
+        }
+    }
+}
+
+/// The person masks Vision made last, newest first. A frame that looks the same as the newest uses it instead of
+/// running Vision again, and each frame's cut leans on the masks before it so the outline does not flicker.
 /// Renderers that work on the same video (the export's pool) share one.
 final class CameraPopoutMaskCache: @unchecked Sendable {
     fileprivate struct Entry {
@@ -74,34 +144,74 @@ final class CameraPopoutMaskCache: @unchecked Sendable {
         let thumbnail: [Float]
     }
 
-    /// Mean brightness change on a 64 × 48 picture of the visible camera. On a talking-head take, masks reused
-    /// under it differed from a fresh one by 0.3 % on average, as much as two fresh masks of neighbouring frames.
-    private static let maximumThumbnailDifference: Float = 0.006
+    fileprivate struct SharedMask {
+        let mask: CVPixelBuffer
+        let share: CGFloat
+    }
 
+    fileprivate struct ShareRequest {
+        let match: MatchRequest
+        let mask: CVPixelBuffer
+    }
+
+    let detail: CameraPopoutDetail
     private let lock = NSLock()
-    private var latest: Entry?
+    private var recent: [Entry] = []
+
+    init(detail: CameraPopoutDetail) {
+        self.detail = detail
+    }
 
     fileprivate func mask(_ request: MatchRequest) -> CVPixelBuffer? {
         lock.lock()
         defer { lock.unlock() }
-        guard let latest, latest.region == request.region,
-              latest.thumbnail.count == request.thumbnail.count, !request.thumbnail.isEmpty else { return nil }
-        let difference = zip(latest.thumbnail, request.thumbnail).reduce(Float(0)) { $0 + abs($1.0 - $1.1) }
-            / Float(request.thumbnail.count)
-        return difference < Self.maximumThumbnailDifference ? latest.mask : nil
+        guard let latest = recent.first, let difference = Self.difference(.init(entry: latest, match: request)) else {
+            return nil
+        }
+        return difference < detail.maximumThumbnailDifference ? latest.mask : nil
     }
 
     fileprivate func store(_ entry: Entry) {
         lock.lock()
-        latest = entry
+        recent = [entry] + recent.filter { $0.region == entry.region }.prefix(detail.frameShares.count - 1)
         lock.unlock()
+    }
+
+    /// The frame's own mask and the earlier ones it leans on, with shares that add up to one. An earlier mask
+    /// counts less the more the picture has changed since.
+    fileprivate func shares(_ request: ShareRequest) -> [SharedMask] {
+        lock.lock()
+        defer { lock.unlock() }
+        let weights = detail.frameShares
+        var result = [SharedMask(mask: request.mask, share: weights[0])]
+        for (weight, entry) in zip(weights.dropFirst(), recent.filter { $0.mask !== request.mask }) {
+            guard let difference = Self.difference(.init(entry: entry, match: request.match)) else { continue }
+            let closeness = CGFloat(max(0, 1 - difference / CameraPopoutDetail.earlierMaskLimit))
+            if closeness > 0 { result.append(.init(mask: entry.mask, share: weight * closeness)) }
+        }
+        let total = result.reduce(CGFloat(0)) { $0 + $1.share }
+        return result.map { .init(mask: $0.mask, share: $0.share / total) }
+    }
+
+    private struct DifferenceRequest {
+        let entry: Entry
+        let match: MatchRequest
+    }
+
+    private static func difference(_ request: DifferenceRequest) -> Float? {
+        let earlier = request.entry.thumbnail, current = request.match.thumbnail
+        guard request.entry.region == request.match.region, earlier.count == current.count, !current.isEmpty else {
+            return nil
+        }
+        return zip(earlier, current).reduce(Float(0)) { $0 + abs($1.0 - $1.1) } / Float(current.count)
     }
 }
 
 /// Cuts the person out of the camera picture so their head can rise above the panel.
-/// Vision only sees the part of the camera that is on screen: at `.balanced` that is as sharp as `.accurate`
-/// on the whole frame and several times faster. A frame that looks like the last one Vision saw reuses its mask,
-/// refined against the new frame's own edges.
+/// Vision only sees the part of the camera that is on screen. Its mask is soft and reaches into the room, so the
+/// cut is firmed to a few pixels and its outer pixels are repainted from the person's own colours: a soft
+/// mask left a dark rim of the room on a light page. A frame that looks like the last one Vision saw reuses
+/// its mask.
 final class CameraPopoutRenderer: @unchecked Sendable {
     struct Request {
         let image: CIImage
@@ -119,9 +229,11 @@ final class CameraPopoutRenderer: @unchecked Sendable {
         let region: CGRect
     }
 
-    /// The segmentation model works at 512 × 384, so a larger input only costs rendering time.
-    private static let segmentationInputMaxDimension: CGFloat = 1_024
     private static let thumbnailSize = CGSize(width: 64, height: 48)
+    /// Radii are tuned on a visible camera picture 1080 pixels high and follow its size from there.
+    private static func unit(visibleHeight: CGFloat) -> CGFloat {
+        max(0.5, visibleHeight / 1_080)
+    }
     /// Vision crashes when person segmentation requests run at the same time (a race in its detector lookup),
     /// and the Neural Engine runs them one after another anyway.
     private static let segmentationLock = NSLock()
@@ -153,14 +265,75 @@ final class CameraPopoutRenderer: @unchecked Sendable {
         guard let input = segmentationInput(guide) else { return nil }
         let match = CameraPopoutMaskCache.MatchRequest(region: region, thumbnail: thumbnail(input))
         guard let buffer = masks.mask(match) ?? segmentedMask(.init(input: input, match: match)) else { return nil }
-        let upsample = CIFilter.edgePreserveUpsample()
-        upsample.inputImage = guide
-        upsample.smallImage = CIImage(cvPixelBuffer: buffer)
-        upsample.spatialSigma = 3
-        upsample.lumaSigma = 0.15
-        return upsample.outputImage?
+        let small = Self.mixed(masks.shares(.init(match: match, mask: buffer)))
+        guard let soft = softMask(.init(small: small, guide: guide)) else { return nil }
+        return Self.firm(.init(mask: soft, edge: masks.detail.edge))
             .cropped(to: guide.extent)
             .transformed(by: .init(translationX: region.minX, y: region.minY))
+    }
+
+    /// Each mask carries its share as opacity, so adding them gives their weighted mean.
+    private static func mixed(_ masks: [CameraPopoutMaskCache.SharedMask]) -> CIImage {
+        let images = masks.map { shared in
+            CIImage(cvPixelBuffer: shared.mask, options: [.colorSpace: NSNull()])
+                .applyingFilter("CIColorMatrix", parameters: [
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: shared.share)
+                ])
+        }
+        return images.dropFirst().reduce(images[0]) { sum, image in
+            image.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: sum])
+        }
+    }
+
+    private struct SoftMaskRequest {
+        let small: CIImage
+        let guide: CIImage
+    }
+
+    /// Vision's mask at the size of the picture. The `.balanced` mask is coarser than the picture, so it is
+    /// enlarged along the picture's own edges. The `.accurate` mask is finer than the picture and is resized as
+    /// it is.
+    private func softMask(_ request: SoftMaskRequest) -> CIImage? {
+        let guide = request.guide
+        let enlarged: CIImage?
+        switch masks.detail {
+        case .live:
+            let upsample = CIFilter.edgePreserveUpsample()
+            upsample.inputImage = guide
+            upsample.smallImage = request.small
+            upsample.spatialSigma = 3
+            upsample.lumaSigma = 0.15
+            enlarged = upsample.outputImage
+        case .fine, .still:
+            let small = request.small.extent
+            guard small.width > 0, small.height > 0 else { return nil }
+            enlarged = request.small.samplingLinear()
+                .transformed(by: .init(scaleX: guide.extent.width / small.width,
+                                       y: guide.extent.height / small.height))
+        }
+        return enlarged?.cropped(to: guide.extent)
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: masks.detail.softening * Self.unit(visibleHeight: guide.extent.height))
+            .cropped(to: guide.extent)
+    }
+
+    private struct FirmRequest {
+        let mask: CIImage
+        let edge: ClosedRange<CGFloat>
+    }
+
+    private static func firm(_ request: FirmRequest) -> CIImage {
+        let gain = 1 / (request.edge.upperBound - request.edge.lowerBound)
+        let offset = -request.edge.lowerBound * gain
+        return request.mask.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: gain, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: gain, w: 0),
+            "inputBiasVector": CIVector(x: offset, y: offset, z: offset, w: 0)
+        ]).applyingFilter("CIColorClamp", parameters: [
+            "inputMinComponents": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputMaxComponents": CIVector(x: 1, y: 1, z: 1, w: 1)
+        ])
     }
 
     private struct SegmentationRequest {
@@ -171,7 +344,7 @@ final class CameraPopoutRenderer: @unchecked Sendable {
     /// The picture Vision reads, drawn here rather than inside Vision so renderers draw in parallel and the lock
     /// only covers the model itself.
     private func segmentationInput(_ guide: CIImage) -> CVPixelBuffer? {
-        let scale = min(1, Self.segmentationInputMaxDimension / max(guide.extent.width, guide.extent.height))
+        let scale = min(1, masks.detail.inputMaxDimension / max(guide.extent.width, guide.extent.height))
         let scaled = guide.transformed(by: .init(scaleX: scale, y: scale))
         let width = Int(scaled.extent.width.rounded(.down)), height = Int(scaled.extent.height.rounded(.down))
         guard width > 0, height > 0 else { return nil }
@@ -187,7 +360,7 @@ final class CameraPopoutRenderer: @unchecked Sendable {
     /// Runs Vision, unless a frame that looks the same finished while this one waited its turn.
     private func segmentedMask(_ request: SegmentationRequest) -> CVPixelBuffer? {
         let segmentation = VNGeneratePersonSegmentationRequest()
-        segmentation.qualityLevel = .balanced
+        segmentation.qualityLevel = masks.detail.quality
         segmentation.outputPixelFormat = kCVPixelFormatType_OneComponent8
         let handler = VNImageRequestHandler(cvPixelBuffer: request.input, options: [:])
         Self.segmentationLock.lock()
@@ -245,9 +418,56 @@ final class CameraPopoutRenderer: @unchecked Sendable {
             .applyingFilter("CIMaximumCompositing", parameters: [
                 kCIInputBackgroundImageKey: request.personMask.cropped(to: headZone).composited(over: black)
             ])
-        return request.image.applyingFilter("CIBlendWithMask", parameters: [
+        let picture = edgeColours(.init(
+            image: request.image,
+            personMask: request.personMask,
+            zone: upper,
+            unit: unit(visibleHeight: style.target.height * scale)
+        )).composited(over: request.image)
+        return picture.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: CIImage(color: .clear).cropped(to: source),
             kCIInputMaskImageKey: mask
         ]).cropped(to: source)
+    }
+
+    private struct EdgeColourRequest {
+        let image: CIImage
+        let personMask: CIImage
+        let zone: CGRect
+        let unit: CGFloat
+    }
+
+    /// The outermost pixels of the person are mixed with the room behind them. Above the panel they are repainted
+    /// with the person's colours from a few pixels further in, so no rim of the room sits on the page behind.
+    /// A faint copy of the picture keeps the average defined where the person is far away.
+    private static func edgeColours(_ request: EdgeColourRequest) -> CIImage {
+        let source = request.image.extent
+        let zone = request.zone.intersection(source)
+        guard !zone.isNull, !zone.isEmpty else { return CIImage.empty() }
+        let inset = 3 * request.unit
+        let reach = 5 * request.unit
+        let working = zone.insetBy(dx: -(inset + 4 * reach), dy: -(inset + 4 * reach)).intersection(source)
+        let core = request.personMask.cropped(to: working)
+            .composited(over: CIImage(color: .black).cropped(to: working))
+            .applyingFilter("CIMorphologyMinimum", parameters: [kCIInputRadiusKey: inset])
+            .cropped(to: working)
+        let picture = request.image.cropped(to: working)
+        let inside = picture.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: CIImage(color: .clear).cropped(to: working),
+            kCIInputMaskImageKey: core
+        ])
+        let faint = picture.applyingFilter("CIColorMatrix", parameters: [
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.02)
+        ])
+        let spread = inside.composited(over: faint)
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: reach)
+            .cropped(to: zone)
+            .unpremultiplyingAlpha()
+            .settingAlphaOne(in: zone)
+        return picture.applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: spread,
+            kCIInputMaskImageKey: core
+        ]).cropped(to: zone)
     }
 }

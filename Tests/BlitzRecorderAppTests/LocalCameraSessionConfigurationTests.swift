@@ -1,5 +1,6 @@
 @testable import BlitzRecorderApp
 import AVFoundation
+import CoreMedia
 import XCTest
 
 final class LocalCameraSessionConfigurationTests: XCTestCase {
@@ -13,5 +14,84 @@ final class LocalCameraSessionConfigurationTests: XCTestCase {
         )
 
         XCTAssertEqual(selected?.uniqueID, systemDefault.uniqueID)
+    }
+
+    func testFormatSortKeyPrefers30FpsOver60FpsWhenRecordingBelow60Fps() {
+        for targetFPS in [24, 30] {
+            let key30 = LocalCameraSessionConfiguration.cameraFormatSortKey(
+                width: 1920, height: 1080, maxFrameRate: 30, targetFPS: targetFPS
+            )
+            let key60 = LocalCameraSessionConfiguration.cameraFormatSortKey(
+                width: 1920, height: 1080, maxFrameRate: 60, targetFPS: targetFPS
+            )
+            XCTAssertLessThan(key30, key60, "Expected 30 fps format to beat 60 fps format for \(targetFPS) fps take")
+        }
+    }
+
+    func testFormatSortKeyPrefers60FpsWhenRecordingAt60Fps() {
+        let key30 = LocalCameraSessionConfiguration.cameraFormatSortKey(
+            width: 1920, height: 1080, maxFrameRate: 30, targetFPS: 60
+        )
+        let key60 = LocalCameraSessionConfiguration.cameraFormatSortKey(
+            width: 1920, height: 1080, maxFrameRate: 60, targetFPS: 60
+        )
+        XCTAssertLessThan(key60, key30)
+    }
+
+    func testContinuityFrameDurationCapAppliesOnlyBelow60FpsAndLiftsAt60Fps() {
+        let fps60 = CMTime(value: 1, timescale: 60)
+        let fps30 = CMTime(value: 1, timescale: 30)
+        let fps24 = CMTime(value: 1, timescale: 24)
+
+        XCTAssertTrue(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: fps60, targetDuration: fps30, fps: 30
+        ))
+        XCTAssertFalse(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: fps30, targetDuration: fps30, fps: 30
+        ))
+        XCTAssertTrue(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: fps30, targetDuration: fps24, fps: 24
+        ))
+        XCTAssertFalse(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: fps60, targetDuration: fps60, fps: 60
+        ))
+        XCTAssertFalse(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: .invalid, targetDuration: fps60, fps: 60
+        ))
+        XCTAssertTrue(LocalCameraSessionConfiguration.continuityFrameDurationNeedsUpdate(
+            currentMin: fps30, targetDuration: fps60, fps: 60
+        ))
+    }
+
+    func testFrameHealthMonitorFlagsDroppedFramesAndStallsOnContinuityCamera() {
+        var healthy = LocalCameraFrameHealthMonitor()
+        let context = LocalCameraFrameHealthMonitor.Context(
+            cameraName: "iPhone Camera",
+            isContinuityCamera: true,
+            expectedFPS: 30
+        )
+        for index in 0..<120 {
+            let issue = healthy.recordFrame(at: Double(index) / 30.0, context: context)
+            XCTAssertNil(issue)
+        }
+
+        var choppy = LocalCameraFrameHealthMonitor()
+        var detected: LocalCameraFrameHealthIssue?
+        var t = 0.0
+        for cycle in 0..<5 {
+            for _ in 0..<10 {
+                t += 1.0 / 60.0
+                if let issue = choppy.recordFrame(at: t, context: context) {
+                    detected = issue
+                }
+            }
+            t += 0.55
+            if let issue = choppy.recordFrame(at: t, context: context), cycle >= 2 {
+                detected = issue
+            }
+        }
+        XCTAssertNotNil(detected)
+        XCTAssertTrue(detected?.isContinuityCamera == true)
+        XCTAssertTrue(detected?.recordingWarning.contains("BlitzRecorder Camera") == true)
     }
 }

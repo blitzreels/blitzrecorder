@@ -76,6 +76,7 @@ final class BlitzRecorderMCPServer {
     private(set) var isEnabled: Bool
     private(set) var status: BlitzRecorderMCPServerStatus
     private(set) var connectionTestStatus = BlitzRecorderMCPConnectionTestStatus.notRun
+    static private(set) var latestObservedClientName: String?
     private(set) var lastClientHandshake: MCPClientHandshake?
 
     init(coordinator: RecorderCoordinator) {
@@ -130,6 +131,7 @@ final class BlitzRecorderMCPServer {
             guard LoopbackMCPHTTPServer.isAddressInUse(error) else {
                 status = .failed(error.localizedDescription)
                 mcpLog.error("BlitzRecorder MCP failed to start: \(error.localizedDescription, privacy: .public)")
+                CaptureLog.failure(.init(what: "Starting the MCP server", error: error))
                 return
             }
             if status != .portInUse {
@@ -167,7 +169,9 @@ final class BlitzRecorderMCPServer {
            let parameters = message["params"] as? [String: Any],
            let client = parameters["clientInfo"] as? [String: Any],
            let name = client["name"] as? String, name != "blitzrecorder-settings" {
-            lastClientHandshake = MCPClientHandshake(name: String(name.prefix(100)), date: Date())
+            let clientName = String(name.prefix(100))
+            lastClientHandshake = MCPClientHandshake(name: clientName, date: Date())
+            Self.latestObservedClientName = clientName
         }
         await server.stop()
         return response

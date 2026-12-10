@@ -83,7 +83,8 @@ struct InterruptedTakeRecovery {
         let journalURL = TakeRecoveryFiles.journal(takeDirectory: folder)
         guard fileManager.fileExists(atPath: journalURL.path),
               !fileManager.fileExists(atPath: TakeRecoveryFiles.recoveredMarker(takeDirectory: folder).path),
-              let journal = try? TakeRecoveryJournalContents(url: journalURL),
+              let journal = Result(catching: { try TakeRecoveryJournalContents(url: journalURL) })
+                  .noted(as: "Reading the recovery journal of \(folder.lastPathComponent)"),
               let lock = TakeRecoveryLock(.init(journalURL: journalURL, ownerProcessID: journal.processID)) else {
             return nil
         }

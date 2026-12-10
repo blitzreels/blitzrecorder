@@ -39,6 +39,11 @@ final class RecorderViewModel {
     var cameraIncomingSize: CGSize?
     var cameraUsablePictureSize: CGSize?
     var cameraDeliveryShortfall: LocalCameraDeliveryShortfall?
+    var cameraFrameHealthIssue: LocalCameraFrameHealthIssue?
+    var continuityEffectsSummary: String?
+    var isRemoteCameraTeleprompterEnabled: Bool = false
+    var remoteCameraTeleprompterText: String = ""
+    var remoteCameraTeleprompterSize: RemoteCameraTeleprompterSize = .regular
     var screenWindowFitMessage: String?
     var showsScreenSourcePicker = false
     var isLivePreviewEnabled = LivePreviewPreference().isEnabled
@@ -318,6 +323,9 @@ final class RecorderViewModel {
         self.accessController = coordinator.accessController
         self.previewStage = previewStage
         self.settings = coordinator.settings
+        self.isRemoteCameraTeleprompterEnabled = coordinator.isRemoteCameraTeleprompterEnabled
+        self.remoteCameraTeleprompterText = coordinator.remoteCameraTeleprompterText
+        self.remoteCameraTeleprompterSize = coordinator.remoteCameraTeleprompterSize
         self.inspectorSelection = RecorderInspectorSelection.initial(settings: coordinator.settings)
         self.screenSource.targetWindowZoom = coordinator.settings.screenWindowZoom
         previewStage.sceneID = coordinator.selectedSceneIDForCurrentLayout()

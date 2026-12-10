@@ -129,6 +129,8 @@ extension RemoteIPhoneCameraSession {
                 onMessage?("Remote iPhone stopped recording: \(reason)")
             }
             onCameraConfigurationChanged?()
+        case .studioAction(let action):
+            onStudioAction?(action)
         }
     }
 

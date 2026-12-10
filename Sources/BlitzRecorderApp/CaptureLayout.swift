@@ -10,6 +10,11 @@ enum RecordingState: Equatable {
     var allowsWindowClose: Bool {
         self == .idle
     }
+
+    /// A take that quitting would cut short. A take being saved is not one: quitting waits for the save.
+    var endsOnQuit: Bool {
+        self == .starting || self == .recording || self == .paused
+    }
 }
 
 enum CaptureLayout: String, CaseIterable {

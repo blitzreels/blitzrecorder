@@ -35,8 +35,14 @@ extension EditorView {
     private func copyActions(_ project: RecordingProject) -> some View {
         let exportedVideos = ProjectAIPrompt.exportedVideos(.init(
             records: project.exports, finalVideoPath: project.finalVideoPath))
-        return HStack(spacing: 2) {
-            ProjectAIPromptButton(context: .init(
+        let latestBlitzReels = (try? BlitzReelsReceipts.Store(takeDirectoryPath: project.takeDirectoryPath).read())?
+            .latestProjectHandoff
+            .flatMap { record -> ProjectAIPrompt.BlitzReelsReference? in
+                guard let id = record.projectID, let url = record.projectURL else { return nil }
+                return .init(projectId: id, projectUrl: url, lookId: record.lookID)
+            }
+        return ProjectAIMenu(
+            context: .init(
                 projectId: project.id,
                 title: project.displayTitle,
                 recordedAt: project.createdAt,
@@ -44,14 +50,13 @@ extension EditorView {
                 previewQuality: nil,
                 sources: project.sources.filter(\.exists).map(\.role).sorted(),
                 projectFolder: project.takeDirectoryPath,
-                exportedVideos: exportedVideos
-            ), emphasis: .quiet)
-            .controlSize(.large)
-            BlitzInlineActions(entries: ProjectCopyActions.entries(.init(
-                projectFolder: project.takeDirectoryPath, exportedVideos: exportedVideos)))
-                .controlSize(.large)
-                .fixedSize()
-        }
+                exportedVideos: exportedVideos,
+                blitzReels: latestBlitzReels
+            ),
+            includeCopyPaths: true,
+            style: .toolbar
+        )
+        .fixedSize()
     }
 
     func sourceResolution(for project: RecordingProject) -> OutputResolution {
@@ -260,7 +265,47 @@ extension EditorView {
     }
 
     func exportVideo(to destination: EditorExportDestination) {
+        sendsExportToBlitzReels = false
+        let projectPath = project?.projectPath
+        runExport(.init(destination: destination) { urls in
+            guard destination == .link, let url = urls.first else { return }
+            HostedVideoShareController.shared.select(.init(fileURL: url, projectPath: projectPath))
+            HostedVideoShareController.shared.start()
+            if vm.lastExportedProject?.projectPath == projectPath {
+                preparesHostedExport = false
+            }
+        })
+    }
+
+    /// Exports with the file settings, then sends the result to BlitzReels without another click.
+    func exportAndSendToBlitzReels() {
+        guard !vm.isExporting, !vm.exports.isExportingVariants, let projectPath = project?.projectPath else { return }
+        sendsExportToBlitzReels = true
+        runExport(.init(destination: .file) { urls in
+            sendsExportToBlitzReels = false
+            guard let url = urls.first, let current = vm.lastExportedProject,
+                  current.projectPath == projectPath else { return }
+            BlitzReelsHandoffController.shared.send(.init(fileURL: url, project: current, settings: vm.settings))
+            inspectorTab = .blitzReels
+        })
+    }
+
+    var blitzReelsExport: BlitzReelsHandoffPanel.Export {
+        let isExporting = vm.isExporting || vm.exports.isExportingVariants
+        return .init(
+            state: !isExporting ? .idle : sendsExportToBlitzReels ? .exporting(exportFraction) : .busy,
+            start: exportAndSendToBlitzReels
+        )
+    }
+
+    private struct ExportRun {
+        let destination: EditorExportDestination
+        let completion: ([URL]) -> Void
+    }
+
+    private func runExport(_ run: ExportRun) {
         guard !vm.exports.isExportingVariants else { return }
+        let destination = run.destination
         let profile = exportRecipe(for: destination).profile
         let request = EditorExportRequest(
             outputFormat: destination == .link ? .mp4 : profile.videoQuality.resolvedOutputFormat(selectedFormat),
@@ -270,18 +315,18 @@ extension EditorView {
             backgroundMusic: backgroundMusic,
             playbackRate: selectedExportPlaybackRate.value
         )
-        let sharesExport = destination == .link
-        let projectPath = project?.projectPath
         shareOutcome = nil
         showsExportResult = true
-        vm.exportOutputVariants(.init(export: request, layouts: exportLayouts(for: destination), onCompletion: { urls in
-            guard sharesExport, let url = urls.first else { return }
-            HostedVideoShareController.shared.select(.init(fileURL: url, projectPath: projectPath))
-            HostedVideoShareController.shared.start()
-            if vm.lastExportedProject?.projectPath == projectPath {
-                preparesHostedExport = false
-            }
-        }))
+        vm.exportOutputVariants(.init(
+            export: request, layouts: exportLayouts(for: destination), onCompletion: run.completion
+        ))
+    }
+
+    /// How far the running export is, across every format it writes.
+    var exportFraction: Double {
+        guard vm.exports.isExportingVariants else { return vm.exports.exportProgress }
+        return (Double(max(0, vm.exports.variantExportIndex - 1)) + vm.exports.exportProgress)
+            / Double(max(1, vm.exports.variantExportTotal))
     }
 
     func applyExportPreset(_ request: EditorExportPresetRequest) {
@@ -307,7 +352,7 @@ extension EditorView {
                 title: "Exporting format \(vm.exports.variantExportIndex) of \(vm.exports.variantExportTotal)",
                 percentage: vm.exportProgressLabel,
                 detail: nil,
-                value: (Double(max(0, vm.exports.variantExportIndex - 1)) + vm.exports.exportProgress) / Double(max(1, vm.exports.variantExportTotal))
+                value: exportFraction
             ))
         }
         if vm.isExporting {
@@ -315,7 +360,7 @@ extension EditorView {
                 title: "Exporting video",
                 percentage: vm.exportProgressLabel,
                 detail: nil,
-                value: vm.exports.exportProgress
+                value: exportFraction
             ))
         }
         if let error = vm.exports.lastExportError { return .failed(error) }
