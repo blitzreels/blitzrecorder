@@ -611,23 +611,6 @@ void CaptureSession::cameraMain(std::wstring path) {
     HRESULT hr = static_cast<HRESULT>(comHr);
     VideoSink sink;
     bool sinkOpen = false;
-    struct CursorRecSample {
-        double time;
-        double x;
-        double y;
-        bool clicked;
-    };
-    std::vector<CursorRecSample> cursorSamples;
-    bool prevLeftDown = false;
-    RECT captureBounds{};
-    if (window && IsWindow(window)) {
-        GetWindowRect(window, &captureBounds);
-    } else {
-        captureBounds.left = 0;
-        captureBounds.top = 0;
-        captureBounds.right = areaPickerW > 0 ? static_cast<LONG>(areaPickerW) : GetSystemMetrics(SM_CXSCREEN);
-        captureBounds.bottom = areaPickerH > 0 ? static_cast<LONG>(areaPickerH) : GetSystemMetrics(SM_CYSCREEN);
-    }
     auto signal = [&](HRESULT value) {
         std::lock_guard<std::mutex> lock(readyMu_);
         if (cameraReady_) {

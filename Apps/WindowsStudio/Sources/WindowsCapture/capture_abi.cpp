@@ -31,7 +31,7 @@ public:
             br::RoInit ro;
             ro.init();
             WgcCapturer wgc;
-            DxgiDuplicator dxgi;
+            DesktopDuplicator dxgi;
             bool useWgc = false;
             if (hwnd) {
                 useWgc = SUCCEEDED(wgc.openWindow(reinterpret_cast<HWND>(hwnd)));

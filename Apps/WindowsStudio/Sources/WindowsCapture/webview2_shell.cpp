@@ -955,7 +955,7 @@ void handleWebMessage(const std::string& msg) {
                 monitorIdx = t.monitorIndex;
                 hwndTarget = t.hwnd;
                 if (t.area) {
-                    if (!pickCaptureArea(gWv.hwnd, &monitorIdx, &cropX, &cropY, &cropW, &cropH)) {
+                    if (!pickCaptureArea(gWv.hwnd, monitorIdx, cropX, cropY, cropW, cropH)) {
                         postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Area selection cancelled\"}");
                         return;
                     }
@@ -963,7 +963,7 @@ void handleWebMessage(const std::string& msg) {
             }
 
             if (mic) br::primeMicrophoneConsent();
-            br::primeGraphicsCaptureConsent(monitorIdx);
+            br::primeGraphicsCaptureConsent(monitorIdx, hwndTarget);
 
             char takeDir[1024] = {};
             if (!gWv.prepare || gWv.prepare(

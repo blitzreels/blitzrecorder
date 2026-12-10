@@ -392,8 +392,8 @@ struct BurnCaptionCue {
 
 bool parseSrtTimestampHns(const std::string& ts, std::int64_t& outHns) {
     int hh = 0, mm = 0, ss = 0, ms = 0;
-    if (std::sscanf(ts.c_str(), "%d:%d:%d,%d", &hh, &mm, &ss, &ms) != 4
-        && std::sscanf(ts.c_str(), "%d:%d:%d.%d", &hh, &mm, &ss, &ms) != 4) {
+    if (sscanf_s(ts.c_str(), "%d:%d:%d,%d", &hh, &mm, &ss, &ms) != 4
+        && sscanf_s(ts.c_str(), "%d:%d:%d.%d", &hh, &mm, &ss, &ms) != 4) {
         return false;
     }
     const std::int64_t totalMs = ((static_cast<std::int64_t>(hh) * 3600

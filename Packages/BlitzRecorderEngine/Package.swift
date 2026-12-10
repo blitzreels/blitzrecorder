@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "BlitzRecorderEngine",
+    platforms: [.macOS(.v13), .iOS(.v16)],
     products: [
         .library(name: "BlitzRecorderEngine", targets: ["BlitzRecorderEngine"])
     ],
