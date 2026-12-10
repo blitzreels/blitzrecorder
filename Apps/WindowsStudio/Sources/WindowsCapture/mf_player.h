@@ -25,6 +25,19 @@ int playerTick(
     int64_t* takeHns,
     int* ended
 );
+int playerSetStyle(const br_scene_style* style);
+int playerSetRanges(const br_kept_range* ranges, int rangeCount);
+int playerSeek(int64_t takeHns);
+int64_t playerDurationHns();
+int playerRecomposeFrame(
+    unsigned char* bgra,
+    unsigned int maxBytes,
+    unsigned int* width,
+    unsigned int* height
+);
+int computeAudioPeaks(const char* audioPath, float* outPeaks, int bucketCount);
+int computeAudioRmsDb(const char* audioPath, float* outDb, int maxFrames, int* outCount);
+int exportAudioWav16k(const char* audioPath, const char* wavPath);
 int playerClose();
 int playerSetPaused(int paused);
 

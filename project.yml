@@ -11,6 +11,8 @@ packages:
     path: Packages/BlitzRecorderCore
   BlitzRecorderDomain:
     path: Packages/BlitzRecorderDomain
+  BlitzRecorderEngine:
+    path: Packages/BlitzRecorderEngine
   BlitzRecorderTransport:
     path: Packages/BlitzRecorderTransport
   BlitzRecorderDesign:
@@ -83,6 +85,8 @@ targets:
         product: BlitzRecorderDesign
       - package: BlitzRecorderDomain
         product: BlitzRecorderDomain
+      - package: BlitzRecorderEngine
+        product: BlitzRecorderEngine
       - package: BlitzRecorderTransport
         product: BlitzRecorderTransport
       - package: MCPSwiftSDK

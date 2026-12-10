@@ -3,15 +3,162 @@
 #include "windows_capture.h"
 #include "capture_common.h"
 #include "capture_session.h"
+#include "compose_export.h"
+#include "dxgi_duplicator.h"
+#include "mf_camera.h"
+#include "wgc_capturer.h"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 
+class LivePreviewSession {
+public:
+    ~LivePreviewSession() { stop(); }
+
+    int start(int monitorIndex, void* hwnd, bool includeCamera) {
+        stop();
+        running_.store(true);
+        wantCamera_ = includeCamera;
+        screenThread_ = std::thread([this, monitorIndex, hwnd]() {
+            br::RoInit ro;
+            ro.init();
+            WgcCapturer wgc;
+            DxgiDuplicator dxgi;
+            bool useWgc = false;
+            if (hwnd) {
+                useWgc = SUCCEEDED(wgc.openWindow(reinterpret_cast<HWND>(hwnd)));
+            } else {
+                useWgc = SUCCEEDED(wgc.open(monitorIndex));
+                if (!useWgc) {
+                    dxgi.open(monitorIndex);
+                }
+            }
+            std::vector<std::uint8_t> frame;
+            while (running_.load()) {
+                UINT w = 0, h = 0;
+                HRESULT hr = useWgc
+                    ? wgc.acquireBGRA(60, frame, w, h)
+                    : dxgi.acquireBGRA(60, frame, w, h);
+                if (SUCCEEDED(hr) && hr != S_FALSE && w >= 2 && h >= 2 && frame.size() >= static_cast<size_t>(w) * h * 4) {
+                    std::lock_guard<std::mutex> lock(frameMu_);
+                    screenBuf_ = frame;
+                    screenW_ = w;
+                    screenH_ = h;
+                } else {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                }
+            }
+            wgc.close();
+            dxgi.close();
+        });
+        if (includeCamera) {
+            cameraThread_ = std::thread([this]() {
+                br::ComInit com;
+                com.init(COINIT_MULTITHREADED);
+                if (FAILED(camera_.open())) {
+                    return;
+                }
+                std::vector<std::uint8_t> frame;
+                while (running_.load()) {
+                    UINT w = 0, h = 0;
+                    HRESULT hr = camera_.readBGRA(frame, w, h);
+                    if (SUCCEEDED(hr) && w >= 2 && h >= 2 && frame.size() >= static_cast<size_t>(w) * h * 4) {
+                        std::lock_guard<std::mutex> lock(frameMu_);
+                        camBuf_ = frame;
+                        camW_ = w;
+                        camH_ = h;
+                    } else {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+                    }
+                }
+                camera_.close();
+            });
+        }
+        return 0;
+    }
+
+    void stop() {
+        running_.store(false);
+        camera_.abort();
+        if (screenThread_.joinable()) screenThread_.join();
+        if (cameraThread_.joinable()) cameraThread_.join();
+        std::lock_guard<std::mutex> lock(frameMu_);
+        screenBuf_.clear();
+        camBuf_.clear();
+        screenW_ = 0;
+        screenH_ = 0;
+        camW_ = 0;
+        camH_ = 0;
+    }
+
+    int copyComposed(
+        const br_scene_style* style,
+        unsigned char* bgra,
+        unsigned int maxBytes,
+        unsigned int* width,
+        unsigned int* height
+    ) {
+        if (!style || !bgra) return 1;
+        std::vector<std::uint8_t> scr;
+        std::vector<std::uint8_t> cam;
+        UINT sw = 0, sh = 0, cw = 0, ch = 0;
+        {
+            std::lock_guard<std::mutex> lock(frameMu_);
+            if (screenBuf_.empty() && camBuf_.empty()) return 1;
+            scr = screenBuf_;
+            sw = screenW_;
+            sh = screenH_;
+            if (wantCamera_ && !camBuf_.empty()) {
+                cam = camBuf_;
+                cw = camW_;
+                ch = camH_;
+            }
+        }
+        unsigned outW = 0, outH = 0;
+        const int rc = composeStyledBGRA(
+            scr.empty() ? nullptr : scr.data(),
+            sw,
+            sh,
+            cam.empty() ? nullptr : cam.data(),
+            cw,
+            ch,
+            style,
+            bgra,
+            maxBytes,
+            &outW,
+            &outH
+        );
+        if (width) *width = outW;
+        if (height) *height = outH;
+        return rc;
+    }
+
+private:
+    std::atomic<bool> running_{false};
+    bool wantCamera_ = false;
+    std::thread screenThread_;
+    std::thread cameraThread_;
+    CameraReader camera_;
+    std::mutex frameMu_;
+    std::vector<std::uint8_t> screenBuf_;
+    UINT screenW_ = 0;
+    UINT screenH_ = 0;
+    std::vector<std::uint8_t> camBuf_;
+    UINT camW_ = 0;
+    UINT camH_ = 0;
+};
+
 std::mutex gSessionMu;
 std::unique_ptr<CaptureSession> gSession;
+std::unique_ptr<LivePreviewSession> gPreview;
 std::string gTakeDir;
 bool gStarting = false;
 bool gWantMic = false;
@@ -30,6 +177,9 @@ int br_capture_start(
     int crop_width,
     int crop_height
 ) {
+    // Release live pre-record preview before opening exclusive webcam/capture handles.
+    br_preview_stop();
+
     {
         std::lock_guard<std::mutex> lock(gSessionMu);
         if (gSession || gStarting) {
@@ -73,6 +223,9 @@ int br_capture_stop(void) {
     std::unique_ptr<CaptureSession> session;
     std::string takeDir;
     bool wantMic = false;
+    // Release live pre-record preview before opening exclusive webcam/capture handles.
+    br_preview_stop();
+
     {
         std::lock_guard<std::mutex> lock(gSessionMu);
         session = std::move(gSession);
@@ -117,6 +270,51 @@ int br_capture_copy_preview(
         return 1;
     }
     return gSession->copyPreview(bgra, max_bytes, width, height);
+}
+
+int br_preview_start(int monitor_index, void* hwnd, int include_camera) {
+    std::unique_ptr<LivePreviewSession> oldPreview;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMu);
+        if (gSession || gStarting) {
+            return 1;
+        }
+        oldPreview = std::move(gPreview);
+    }
+    oldPreview.reset();
+
+    auto next = std::make_unique<LivePreviewSession>();
+    next->start(monitor_index, hwnd, include_camera != 0);
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    if (gSession || gStarting) {
+        return 1;
+    }
+    gPreview = std::move(next);
+    return 0;
+}
+
+int br_preview_stop(void) {
+    std::unique_ptr<LivePreviewSession> oldPreview;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMu);
+        oldPreview = std::move(gPreview);
+    }
+    oldPreview.reset();
+    return 0;
+}
+
+int br_preview_copy_composed(
+    const br_scene_style* style,
+    unsigned char* bgra,
+    unsigned int max_bytes,
+    unsigned int* width,
+    unsigned int* height
+) {
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    if (!gPreview) {
+        return 1;
+    }
+    return gPreview->copyComposed(style, bgra, max_bytes, width, height);
 }
 
 int br_capture_alive(void) {

@@ -13,6 +13,17 @@ $ErrorActionPreference = "Stop"
 
 $PackageRoot = (Resolve-Path $PackageRoot).Path
 
+if (-not $NativeOnly) {
+    $fetchWv2 = Join-Path $PSScriptRoot "fetch-webview2.ps1"
+    if (Test-Path $fetchWv2) {
+        try {
+            & $fetchWv2 -OutputDir (Join-Path $PackageRoot "build-native\webview2")
+        } catch {
+            Write-Host "WebView2 SDK fetch skipped (falling back to WinUI/Win32 shell): $_"
+        }
+    }
+}
+
 $arch = "x64"
 if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") {
     $arch = "ARM64"

@@ -1,8 +1,8 @@
 import Foundation
 
-struct TranscriptionQuality: Codable, Equatable, Sendable {
-    struct Issue: Codable, Equatable, Sendable, Identifiable {
-        enum Kind: String, Codable, Sendable {
+public struct TranscriptionQuality: Codable, Equatable, Sendable {
+    public struct Issue: Codable, Equatable, Sendable, Identifiable {
+        public enum Kind: String, Codable, Sendable {
             case uncertainSpeaker
             case unsupportedSpeech
             case languageMismatch
@@ -13,13 +13,19 @@ struct TranscriptionQuality: Codable, Equatable, Sendable {
             case unstableSpeaker
         }
 
-        let kind: Kind
-        let startTime: Double
-        let endTime: Double
+        public let kind: Kind
+        public let startTime: Double
+        public let endTime: Double
 
-        var id: String { "\(kind.rawValue)-\(startTime)-\(endTime)" }
+        public init(kind: Kind, startTime: Double, endTime: Double) {
+            self.kind = kind
+            self.startTime = startTime
+            self.endTime = endTime
+        }
 
-        var label: String {
+        public var id: String { "\(kind.rawValue)-\(startTime)-\(endTime)" }
+
+        public var label: String {
             switch kind {
             case .uncertainSpeaker: "Speaker needs review"
             case .unsupportedSpeech: "Speech could not be confirmed"
@@ -33,19 +39,31 @@ struct TranscriptionQuality: Codable, Equatable, Sendable {
         }
     }
 
-    let pipelineVersion: Int
-    let model: String
-    let languages: [String]
-    let issues: [Issue]
+    public let pipelineVersion: Int
+    public let model: String
+    public let languages: [String]
+    public let issues: [Issue]
 
-    var needsReview: Bool { !issues.isEmpty }
-
-    struct RecognitionReview {
-        let issues: [Issue]
-        let words: [TranscriptWord]
+    public init(pipelineVersion: Int, model: String, languages: [String], issues: [Issue]) {
+        self.pipelineVersion = pipelineVersion
+        self.model = model
+        self.languages = languages
+        self.issues = issues
     }
 
-    static func confirmedRecognitionIssues(_ request: RecognitionReview) -> [Issue] {
+    public var needsReview: Bool { !issues.isEmpty }
+
+    public struct RecognitionReview: Sendable {
+        public let issues: [Issue]
+        public let words: [TranscriptWord]
+
+        public init(issues: [Issue], words: [TranscriptWord]) {
+            self.issues = issues
+            self.words = words
+        }
+    }
+
+    public static func confirmedRecognitionIssues(_ request: RecognitionReview) -> [Issue] {
         request.issues.filter { issue in
             let heard = request.words.filter { $0.startTime < issue.endTime + 0.3 && $0.endTime > issue.startTime - 0.3 }
             switch issue.kind {
@@ -60,13 +78,23 @@ struct TranscriptionQuality: Codable, Equatable, Sendable {
         }
     }
 
-    struct SpeakerRequest {
-        let transcript: RecordingTranscript
-        let expectedCount: Int?
-        let speechBySource: [TranscriptWord.Source: [RecordingTranscript.SpeechRange]]
+    public struct SpeakerRequest: Sendable {
+        public let transcript: RecordingTranscript
+        public let expectedCount: Int?
+        public let speechBySource: [TranscriptWord.Source: [RecordingTranscript.SpeechRange]]
+
+        public init(
+            transcript: RecordingTranscript,
+            expectedCount: Int?,
+            speechBySource: [TranscriptWord.Source: [RecordingTranscript.SpeechRange]]
+        ) {
+            self.transcript = transcript
+            self.expectedCount = expectedCount
+            self.speechBySource = speechBySource
+        }
     }
 
-    static func speakerIssues(_ request: SpeakerRequest) -> [Issue] {
+    public static func speakerIssues(_ request: SpeakerRequest) -> [Issue] {
         let transcript = request.transcript
         var issues = transcript.segments.filter {
             $0.speakerID == RecordingTranscript.Speaker.unassignedID && $0.text.split(separator: " ").count >= 3

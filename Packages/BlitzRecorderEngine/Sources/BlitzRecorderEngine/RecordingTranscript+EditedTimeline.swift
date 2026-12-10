@@ -1,6 +1,7 @@
+import BlitzRecorderDomain
 import Foundation
 
-extension RecordingTranscript {
+public extension RecordingTranscript {
     func mappedToEditedTimeline(_ timeMap: TimelineTimeMap) -> RecordingTranscript {
         guard timeMap.hasCuts else { return self }
 

@@ -36,6 +36,7 @@ let windowsCaptureSkip = [
     "wgc_capturer.cpp",
     "win32_shell.cpp",
     "studio_dialogs.cpp",
+    "webview2_shell.cpp",
     "windows_capture.cpp",
     "winui_shell.cpp",
     "studio_run.cpp",
@@ -60,12 +61,26 @@ let nativeLinkExe: [LinkerSetting] = [
         "-Xlinker", "/INCLUDE:br_capture_start",
         "-Xlinker", "/INCLUDE:br_capture_stop",
         "-Xlinker", "/INCLUDE:br_capture_alive",
+        "-Xlinker", "/INCLUDE:br_preview_start",
+        "-Xlinker", "/INCLUDE:br_preview_stop",
+        "-Xlinker", "/INCLUDE:br_preview_copy_composed",
         "-Xlinker", "/INCLUDE:br_capture_last_error",
         "-Xlinker", "/INCLUDE:br_set_last_error",
         "-Xlinker", "/INCLUDE:br_studio_run",
+        "-Xlinker", "/INCLUDE:br_studio_set_bridge_handler",
         "-Xlinker", "/INCLUDE:br_export_composed_fixture",
         "-Xlinker", "/INCLUDE:br_compose_take",
+        "-Xlinker", "/INCLUDE:br_compose_take_styled",
+        "-Xlinker", "/INCLUDE:br_compose_take_styled_captioned",
         "-Xlinker", "/INCLUDE:br_player_open_take",
+        "-Xlinker", "/INCLUDE:br_player_set_style",
+        "-Xlinker", "/INCLUDE:br_player_set_ranges",
+        "-Xlinker", "/INCLUDE:br_player_seek",
+        "-Xlinker", "/INCLUDE:br_player_duration_hns",
+        "-Xlinker", "/INCLUDE:br_player_recompose_frame",
+        "-Xlinker", "/INCLUDE:br_take_audio_peaks",
+        "-Xlinker", "/INCLUDE:br_take_audio_rms_db",
+        "-Xlinker", "/INCLUDE:br_export_wav_16k",
         "-Xlinker", "/INCLUDE:br_player_tick",
         "-Xlinker", "/INCLUDE:br_player_close",
         "-Xlinker", "/INCLUDE:br_player_set_paused",
@@ -92,6 +107,8 @@ let windowsLibs: [LinkerSetting] = [
     .linkedLibrary("d3d11", .when(platforms: [.windows])),
     .linkedLibrary("dxgi", .when(platforms: [.windows])),
     .linkedLibrary("d3dcompiler", .when(platforms: [.windows])),
+    .linkedLibrary("d2d1", .when(platforms: [.windows])),
+    .linkedLibrary("dwrite", .when(platforms: [.windows])),
     .linkedLibrary("mf", .when(platforms: [.windows])),
     .linkedLibrary("mfplat", .when(platforms: [.windows])),
     .linkedLibrary("mfreadwrite", .when(platforms: [.windows])),
@@ -107,6 +124,7 @@ let windowsLibs: [LinkerSetting] = [
     .linkedLibrary("shcore", .when(platforms: [.windows])),
     .linkedLibrary("shell32", .when(platforms: [.windows])),
     .linkedLibrary("mmdevapi", .when(platforms: [.windows])),
+    .linkedLibrary("windowscodecs", .when(platforms: [.windows])),
     .linkedLibrary("windowsapp", .when(platforms: [.windows])),
     .linkedLibrary("runtimeobject", .when(platforms: [.windows]))
 ]
@@ -117,7 +135,8 @@ let package = Package(
         .executable(name: "BlitzRecorderWindows", targets: ["BlitzRecorderWindows"])
     ],
     dependencies: [
-        .package(path: "../../Packages/BlitzRecorderDomain")
+        .package(path: "../../Packages/BlitzRecorderDomain"),
+        .package(path: "../../Packages/BlitzRecorderEngine")
     ],
     targets: [
         .target(
@@ -140,7 +159,8 @@ let package = Package(
             name: "BlitzRecorderWindows",
             dependencies: [
                 "WindowsCapture",
-                .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain")
+                .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
+                .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")
             ],
             linkerSettings: nativeLinkExe + windowsLibs
         )

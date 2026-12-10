@@ -13,6 +13,41 @@ typedef struct br_kept_range {
     int64_t take_end_hns;
 } br_kept_range;
 
+typedef struct br_scene_style {
+    int canvas_width;
+    int canvas_height;
+    int background_style;         /* 0=black, 1=obsidian, 2=darkSlate, 3=midnight, 4=emeraldMesh */
+    int screen_enabled;
+    int camera_enabled;
+    int camera_shape;             /* 0=roundedRect, 1=circle */
+    int shadow_enabled;
+    double screen_x;              /* normalized [0..1], upper-left origin */
+    double screen_y;
+    double screen_w;
+    double screen_h;
+    double camera_x;              /* normalized [0..1], upper-left origin */
+    double camera_y;
+    double camera_w;
+    double camera_h;
+    double screen_corner_radius;  /* pixels */
+    double camera_corner_radius;  /* pixels */
+    double zoom_scale;            /* 1.0 = no zoom, up to 2.5 */
+    double zoom_center_x;         /* normalized [0..1] */
+    double zoom_center_y;         /* normalized [0..1] */
+    double cam_exposure;          /* EV [-1.5..+1.5] */
+    double cam_contrast;          /* [-0.5..+0.5] */
+    double cam_saturation;        /* [-1.0..+1.0] */
+    double cam_warmth;            /* [-1.0..+1.0] */
+} br_scene_style;
+
+typedef struct br_caption_burn_options {
+    int enabled;
+    int style;                    /* 0=outline, 1=background */
+    int size;                     /* 0=small, 1=medium, 2=large */
+    int position;                 /* 0=bottom, 1=top */
+    const char* srt_path;         /* UTF-8 path to output-timeline captions.srt */
+} br_caption_burn_options;
+
 /* Create take directory sidecars in Swift, then start capture into that folder.
  *
  * Writes:
@@ -53,6 +88,17 @@ int br_capture_copy_preview(
     unsigned int* height
 );
 
+/* Pre-record live Studio preview (WGC/DXGI screen + optional MF webcam composed via D3D11). */
+int br_preview_start(int monitor_index, void* hwnd, int include_camera);
+int br_preview_stop(void);
+int br_preview_copy_composed(
+    const br_scene_style* style,
+    unsigned char* bgra,
+    unsigned int max_bytes,
+    unsigned int* width,
+    unsigned int* height
+);
+
 const char* br_capture_last_error(void);
 void br_set_last_error(const char* message);
 
@@ -82,6 +128,23 @@ int br_compose_take(
     double camera_height
 );
 
+/* Decode screen.mp4 (+ optional camera.mp4) and write styled D3D11 composed export.mp4. */
+int br_compose_take_styled(
+    const char* screen_path,
+    const char* camera_path,
+    const char* export_path,
+    const br_scene_style* style
+);
+
+/* Styled D3D11 composed export with optional Direct2D/DirectWrite burned-in captions from SRT. */
+int br_compose_take_styled_captioned(
+    const char* screen_path,
+    const char* camera_path,
+    const char* export_path,
+    const br_scene_style* style,
+    const br_caption_burn_options* captions
+);
+
 int br_player_open(const char* video_path, const br_kept_range* ranges, int range_count);
 int br_player_open_take(
     const char* screen_path,
@@ -95,6 +158,19 @@ int br_player_open_take(
     double camera_width,
     double camera_height
 );
+int br_player_set_style(const br_scene_style* style);
+int br_player_set_ranges(const br_kept_range* ranges, int range_count);
+int br_player_seek(int64_t take_hns);
+int64_t br_player_duration_hns(void);
+int br_player_recompose_frame(
+    unsigned char* bgra,
+    unsigned int max_bytes,
+    unsigned int* width,
+    unsigned int* height
+);
+int br_take_audio_peaks(const char* audio_path, float* out_peaks, int bucket_count);
+int br_take_audio_rms_db(const char* audio_path, float* out_db, int max_frames, int* out_count);
+int br_export_wav_16k(const char* audio_path, const char* wav_path);
 int br_player_tick(
     unsigned char* bgra,
     unsigned int max_bytes,
@@ -118,6 +194,17 @@ typedef int (*br_prepare_take_fn)(
     int out_dir_cap,
     void* ctx
 );
+
+/* In-process JSON-RPC callback implemented in Swift (`StudioBridge.handleJSON`). */
+typedef int (*br_bridge_fn)(
+    const char* request_json,
+    char* out_json,
+    int out_cap,
+    void* ctx
+);
+
+void br_studio_set_bridge_handler(br_bridge_fn handler, void* ctx);
+int br_studio_invoke_bridge(const char* request_json, char* out_json, int out_cap);
 
 /* Blocking Win32 studio window. Returns 0 after WM_QUIT, non-zero if the window could not be created. */
 int br_studio_run(

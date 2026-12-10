@@ -1,0 +1,1521 @@
+#if defined(_WIN32)
+
+#include "webview2_shell.h"
+
+#include "capture_common.h"
+#include "monitor_list.h"
+#include "studio_dialogs.h"
+#include "wgc_capturer.h"
+#include "windows_capture.h"
+
+#include <windows.h>
+#include <dwmapi.h>
+#include <objbase.h>
+#include <shellapi.h>
+#include <wincodec.h>
+#include <wrl.h>
+
+#if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+#include <WebView2.h>
+#endif
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+#if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
+
+constexpr UINT_PTR kFrameTimerId = 101;
+constexpr UINT kFrameIntervalMs = 33;
+constexpr int kHotkeyRecordId = 9001;
+constexpr UINT kWmExportDone = WM_APP + 42;
+constexpr UINT kWmTranscribeDone = WM_APP + 43;
+constexpr size_t kMaxFrameBytes = 7680ull * 4320ull * 4ull;
+
+using CreateCoreWebView2EnvironmentWithOptionsFn = HRESULT(STDAPICALLTYPE*)(
+    PCWSTR browserExecutableFolder,
+    PCWSTR userDataFolder,
+    ICoreWebView2EnvironmentOptions* environmentOptions,
+    ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler* environmentCreatedHandler
+);
+
+struct ExportResult {
+    std::string requestId;
+    bool ok = false;
+    std::string outputPath;
+    std::string encoder;
+    std::string error;
+};
+
+struct TranscribeResult {
+    std::string requestId;
+    std::string replyJson;
+};
+
+struct WebViewStudioState {
+    std::string outputRoot;
+    int monitor = 0;
+    br_prepare_take_fn prepare = nullptr;
+    void* ctx = nullptr;
+    HWND hwnd = nullptr;
+    ComPtr<ICoreWebView2Controller> controller;
+    ComPtr<ICoreWebView2> webview;
+    ComPtr<IWICImagingFactory> wicFactory;
+    std::vector<br::CaptureTarget> targets;
+    bool recording = false;
+    bool previewActive = false;
+    bool playbackOpen = false;
+    bool playing = false;
+    bool playbackEnded = false;
+    std::string lastTake;
+    std::string activeTakeDir;
+    std::string activeScreenPath;
+    std::string activeCameraPath;
+    std::string activeMicPath;
+    std::string activeSysPath;
+    br_scene_style style{};
+    std::vector<unsigned char> frameBuf;
+    std::atomic<bool> exporting{false};
+    std::mutex exportMu;
+    ExportResult lastExport;
+    std::atomic<bool> transcribing{false};
+    std::mutex transcribeMu;
+    TranscribeResult lastTranscribe;
+};
+
+WebViewStudioState gWv;
+
+br_scene_style defaultStudioStyle() {
+    br_scene_style s{};
+    s.canvas_width = 1920;
+    s.canvas_height = 1080;
+    s.background_style = 1;  // obsidian
+    s.screen_enabled = 1;
+    s.camera_enabled = 1;
+    s.camera_shape = 0;
+    s.shadow_enabled = 1;
+    s.screen_x = 0.04;
+    s.screen_y = 0.04;
+    s.screen_w = 0.92;
+    s.screen_h = 0.92;
+    s.camera_x = 0.69;
+    s.camera_y = 0.63;
+    s.camera_w = 0.25;
+    s.camera_h = 0.29;
+    s.screen_corner_radius = 18.0;
+    s.camera_corner_radius = 18.0;
+    s.zoom_scale = 1.0;
+    s.zoom_center_x = 0.5;
+    s.zoom_center_y = 0.5;
+    s.cam_exposure = 0.0;
+    s.cam_contrast = 0.0;
+    s.cam_saturation = 0.0;
+    s.cam_warmth = 0.0;
+    return s;
+}
+
+std::string jsonEscape(const std::string& input) {
+    std::string out;
+    out.reserve(input.size() + 8);
+    for (unsigned char ch : input) {
+        switch (ch) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (ch < 0x20) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\u%04x", ch);
+                    out += buf;
+                } else {
+                    out.push_back(static_cast<char>(ch));
+                }
+        }
+    }
+    return out;
+}
+
+std::string extractJsonStringField(const std::string& json, const char* key) {
+    std::string needle = std::string("\"") + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return {};
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return {};
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    if (pos >= json.size() || json[pos] != '"') return {};
+    ++pos;
+    std::string value;
+    while (pos < json.size()) {
+        char c = json[pos++];
+        if (c == '\\' && pos < json.size()) {
+            char next = json[pos++];
+            if (next == 'n') value.push_back('\n');
+            else if (next == 'r') value.push_back('\r');
+            else if (next == 't') value.push_back('\t');
+            else value.push_back(next);
+            continue;
+        }
+        if (c == '"') break;
+        value.push_back(c);
+    }
+    return value;
+}
+
+int extractJsonIntField(const std::string& json, const char* key, int fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    try {
+        return std::stoi(json.substr(pos));
+    } catch (...) {
+        return fallback;
+    }
+}
+
+double extractJsonDoubleField(const std::string& json, const char* key, double fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    char* end = nullptr;
+    const double val = std::strtod(json.c_str() + pos, &end);
+    if (end == json.c_str() + pos) return fallback;
+    return val;
+}
+
+bool extractJsonBoolField(const std::string& json, const char* key, bool fallback) {
+    std::string needle = std::string("\"") + key + "\"";
+    auto pos = json.find(needle);
+    if (pos == std::string::npos) return fallback;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return fallback;
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
+    if (json.compare(pos, 4, "true") == 0) return true;
+    if (json.compare(pos, 5, "false") == 0) return false;
+    return fallback;
+}
+
+br_scene_style parseStyleFromJson(const std::string& json, const br_scene_style& fallback) {
+    br_scene_style s = fallback;
+    s.canvas_width = extractJsonIntField(json, "canvasWidth", s.canvas_width);
+    s.canvas_height = extractJsonIntField(json, "canvasHeight", s.canvas_height);
+    s.background_style = extractJsonIntField(json, "backgroundStyle", s.background_style);
+    s.screen_enabled = extractJsonBoolField(json, "screenEnabled", s.screen_enabled != 0) ? 1 : 0;
+    s.camera_enabled = extractJsonBoolField(json, "cameraEnabled", s.camera_enabled != 0) ? 1 : 0;
+    s.camera_shape = extractJsonIntField(json, "cameraShape", s.camera_shape);
+    s.shadow_enabled = extractJsonBoolField(json, "shadowEnabled", s.shadow_enabled != 0) ? 1 : 0;
+    s.screen_x = extractJsonDoubleField(json, "screenX", s.screen_x);
+    s.screen_y = extractJsonDoubleField(json, "screenY", s.screen_y);
+    s.screen_w = extractJsonDoubleField(json, "screenW", s.screen_w);
+    s.screen_h = extractJsonDoubleField(json, "screenH", s.screen_h);
+    s.camera_x = extractJsonDoubleField(json, "cameraX", s.camera_x);
+    s.camera_y = extractJsonDoubleField(json, "cameraY", s.camera_y);
+    s.camera_w = extractJsonDoubleField(json, "cameraW", s.camera_w);
+    s.camera_h = extractJsonDoubleField(json, "cameraH", s.camera_h);
+    s.screen_corner_radius = extractJsonDoubleField(json, "screenCornerRadius", s.screen_corner_radius);
+    s.camera_corner_radius = extractJsonDoubleField(json, "cameraCornerRadius", s.camera_corner_radius);
+    s.zoom_scale = extractJsonDoubleField(json, "zoomScale", s.zoom_scale);
+    s.zoom_center_x = extractJsonDoubleField(json, "zoomCenterX", s.zoom_center_x);
+    s.zoom_center_y = extractJsonDoubleField(json, "zoomCenterY", s.zoom_center_y);
+    s.cam_exposure = extractJsonDoubleField(json, "camExposure", s.cam_exposure);
+    s.cam_contrast = extractJsonDoubleField(json, "camContrast", s.cam_contrast);
+    s.cam_saturation = extractJsonDoubleField(json, "camSaturation", s.cam_saturation);
+    s.cam_warmth = extractJsonDoubleField(json, "camWarmth", s.cam_warmth);
+    return s;
+}
+
+void postJsonToUi(const std::string& json) {
+    if (!gWv.webview) return;
+    std::wstring wide = br::utf8ToWide(json);
+    gWv.webview->PostWebMessageAsJson(wide.c_str());
+}
+
+std::string base64Encode(const unsigned char* data, size_t len) {
+    static constexpr char kTable[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((len + 2) / 3) * 4);
+    size_t i = 0;
+    while (i + 3 <= len) {
+        const unsigned int v = (static_cast<unsigned int>(data[i]) << 16)
+            | (static_cast<unsigned int>(data[i + 1]) << 8)
+            | static_cast<unsigned int>(data[i + 2]);
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back(kTable[(v >> 6) & 0x3F]);
+        out.push_back(kTable[v & 0x3F]);
+        i += 3;
+    }
+    if (i < len) {
+        const unsigned int b0 = data[i];
+        const unsigned int b1 = (i + 1 < len) ? data[i + 1] : 0u;
+        const unsigned int v = (b0 << 16) | (b1 << 8);
+        out.push_back(kTable[(v >> 18) & 0x3F]);
+        out.push_back(kTable[(v >> 12) & 0x3F]);
+        out.push_back((i + 1 < len) ? kTable[(v >> 6) & 0x3F] : '=');
+        out.push_back('=');
+    }
+    return out;
+}
+
+bool encodeBgraToJpegDataUrl(
+    const unsigned char* bgra,
+    UINT srcW,
+    UINT srcH,
+    UINT maxDim,
+    std::string& outDataUrl
+) {
+    if (!bgra || srcW < 2 || srcH < 2) return false;
+    if (!gWv.wicFactory) {
+        HRESULT hr = CoCreateInstance(
+            CLSID_WICImagingFactory,
+            nullptr,
+            CLSCTX_INPROC_SERVER,
+            IID_PPV_ARGS(&gWv.wicFactory)
+        );
+        if (FAILED(hr) || !gWv.wicFactory) return false;
+    }
+
+    ComPtr<IWICBitmap> bitmap;
+    HRESULT hr = gWv.wicFactory->CreateBitmapFromMemory(
+        srcW,
+        srcH,
+        GUID_WICPixelFormat32bppBGRA,
+        srcW * 4,
+        srcW * srcH * 4,
+        const_cast<BYTE*>(bgra),
+        &bitmap
+    );
+    if (FAILED(hr) || !bitmap) return false;
+
+    ComPtr<IWICBitmapSource> source = bitmap;
+    UINT dstW = srcW;
+    UINT dstH = srcH;
+    if (srcW > maxDim || srcH > maxDim) {
+        const double scale = (std::min)(
+            static_cast<double>(maxDim) / static_cast<double>(srcW),
+            static_cast<double>(maxDim) / static_cast<double>(srcH)
+        );
+        dstW = (std::max)(2u, static_cast<UINT>(srcW * scale) & ~1u);
+        dstH = (std::max)(2u, static_cast<UINT>(srcH * scale) & ~1u);
+        ComPtr<IWICBitmapScaler> scaler;
+        if (SUCCEEDED(gWv.wicFactory->CreateBitmapScaler(&scaler)) && scaler) {
+            if (SUCCEEDED(scaler->Initialize(
+                    bitmap.Get(),
+                    dstW,
+                    dstH,
+                    WICBitmapInterpolationModeLinear))) {
+                source = scaler;
+            }
+        }
+    }
+
+    ComPtr<IStream> memStream;
+    hr = CreateStreamOnHGlobal(nullptr, TRUE, &memStream);
+    if (FAILED(hr) || !memStream) return false;
+
+    ComPtr<IWICBitmapEncoder> encoder;
+    hr = gWv.wicFactory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder);
+    if (FAILED(hr) || !encoder) return false;
+
+    hr = encoder->Initialize(memStream.Get(), WICBitmapEncoderNoCache);
+    if (FAILED(hr)) return false;
+
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> props;
+    hr = encoder->CreateNewFrame(&frame, &props);
+    if (FAILED(hr) || !frame) return false;
+
+    if (props) {
+        PROPBAG2 opt{};
+        opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+        VARIANT val;
+        VariantInit(&val);
+        val.vt = VT_R4;
+        val.fltVal = 0.78f;
+        props->Write(1, &opt, &val);
+    }
+
+    hr = frame->Initialize(props.Get());
+    if (FAILED(hr)) return false;
+    hr = frame->SetSize(dstW, dstH);
+    if (FAILED(hr)) return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+    frame->SetPixelFormat(&fmt);
+    hr = frame->WriteSource(source.Get(), nullptr);
+    if (FAILED(hr)) return false;
+    hr = frame->Commit();
+    if (FAILED(hr)) return false;
+    hr = encoder->Commit();
+    if (FAILED(hr)) return false;
+
+    STATSTG stat{};
+    hr = memStream->Stat(&stat, STATFLAG_NONAME);
+    if (FAILED(hr) || stat.cbSize.QuadPart == 0) return false;
+    HGLOBAL hMem = nullptr;
+    hr = GetHGlobalFromStream(memStream.Get(), &hMem);
+    if (FAILED(hr) || !hMem) return false;
+    const void* locked = GlobalLock(hMem);
+    if (!locked) return false;
+    const size_t byteLen = static_cast<size_t>(stat.cbSize.QuadPart);
+    outDataUrl = "data:image/jpeg;base64," + base64Encode(static_cast<const unsigned char*>(locked), byteLen);
+    GlobalUnlock(hMem);
+    return true;
+}
+
+void pushFrameToUi(
+    const unsigned char* bgra,
+    UINT w,
+    UINT h,
+    const char* mode,
+    double timeSec
+) {
+    std::string dataUrl;
+    if (!encodeBgraToJpegDataUrl(bgra, w, h, 960u, dataUrl)) return;
+    char head[192];
+    std::snprintf(
+        head,
+        sizeof(head),
+        "{\"event\":\"frame\",\"mode\":\"%s\",\"width\":%u,\"height\":%u,\"timeSec\":%.3f,\"dataUrl\":\"",
+        mode,
+        w,
+        h,
+        timeSec
+    );
+    std::string msg;
+    msg.reserve(std::strlen(head) + dataUrl.size() + 4);
+    msg += head;
+    msg += dataUrl;
+    msg += "\"}";
+    postJsonToUi(msg);
+}
+
+void updateFrameTimer() {
+    if (!gWv.hwnd) return;
+    const bool needTimer = gWv.recording || gWv.previewActive || (gWv.playbackOpen && gWv.playing);
+    if (needTimer) {
+        SetTimer(gWv.hwnd, kFrameTimerId, kFrameIntervalMs, nullptr);
+    } else {
+        KillTimer(gWv.hwnd, kFrameTimerId);
+    }
+}
+
+void pumpLiveOrPlaybackFrame() {
+    if (gWv.recording) {
+        if (!br_capture_alive()) {
+            gWv.recording = false;
+            updateFrameTimer();
+            postJsonToUi("{\"event\":\"captureStopped\"}");
+            return;
+        }
+        if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+            gWv.frameBuf.resize(1920u * 1080u * 4u);
+        }
+        unsigned int w = 0, h = 0;
+        int rc = br_capture_copy_preview(
+            gWv.frameBuf.data(),
+            static_cast<unsigned int>(gWv.frameBuf.size()),
+            &w,
+            &h
+        );
+        if (rc != 0 && w >= 2 && h >= 2) {
+            const size_t needed = static_cast<size_t>(w) * h * 4;
+            if (needed <= kMaxFrameBytes) {
+                gWv.frameBuf.resize(needed);
+                rc = br_capture_copy_preview(
+                    gWv.frameBuf.data(),
+                    static_cast<unsigned int>(gWv.frameBuf.size()),
+                    &w,
+                    &h
+                );
+            }
+        }
+        if (rc == 0 && w >= 2 && h >= 2) {
+            pushFrameToUi(gWv.frameBuf.data(), w, h, "capture", 0.0);
+        }
+        return;
+    }
+
+    if (gWv.previewActive && !gWv.playbackOpen) {
+        if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+            gWv.frameBuf.resize(1920u * 1080u * 4u);
+        }
+        unsigned int w = 0, h = 0;
+        int rc = br_preview_copy_composed(
+            &gWv.style,
+            gWv.frameBuf.data(),
+            static_cast<unsigned int>(gWv.frameBuf.size()),
+            &w,
+            &h
+        );
+        if (rc != 0 && w >= 2 && h >= 2) {
+            const size_t needed = static_cast<size_t>(w) * h * 4;
+            if (needed <= kMaxFrameBytes) {
+                gWv.frameBuf.resize(needed);
+                rc = br_preview_copy_composed(
+                    &gWv.style,
+                    gWv.frameBuf.data(),
+                    static_cast<unsigned int>(gWv.frameBuf.size()),
+                    &w,
+                    &h
+                );
+            }
+        }
+        if (rc == 0 && w >= 2 && h >= 2) {
+            pushFrameToUi(gWv.frameBuf.data(), w, h, "preview", 0.0);
+        }
+        return;
+    }
+
+    if (gWv.playbackOpen && gWv.playing) {
+        if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+            gWv.frameBuf.resize(1920u * 1080u * 4u);
+        }
+        unsigned int w = 0, h = 0;
+        int64_t takeHns = 0;
+        int ended = 0;
+        int rc = br_player_tick(
+            gWv.frameBuf.data(),
+            static_cast<unsigned int>(gWv.frameBuf.size()),
+            &w,
+            &h,
+            &takeHns,
+            &ended
+        );
+        if (rc != 0 && !ended && w >= 2 && h >= 2) {
+            const size_t needed = static_cast<size_t>(w) * h * 4;
+            if (needed <= kMaxFrameBytes) {
+                gWv.frameBuf.resize(needed);
+                rc = br_player_tick(
+                    gWv.frameBuf.data(),
+                    static_cast<unsigned int>(gWv.frameBuf.size()),
+                    &w,
+                    &h,
+                    &takeHns,
+                    &ended
+                );
+            }
+        }
+        if (ended) {
+            gWv.playing = false;
+            gWv.playbackEnded = true;
+            br_player_set_paused(1);
+            updateFrameTimer();
+            postJsonToUi("{\"event\":\"playbackState\",\"playing\":false,\"ended\":true}");
+            return;
+        }
+        if (rc == 0 && w >= 2 && h >= 2) {
+            const double sec = static_cast<double>(takeHns) / 10000000.0;
+            pushFrameToUi(gWv.frameBuf.data(), w, h, "playback", sec);
+        }
+    }
+}
+
+bool openTakeIntoPlayer(const std::string& dir, unsigned int& outW, unsigned int& outH) {
+    outW = 0;
+    outH = 0;
+    gWv.playing = false;
+    gWv.playbackEnded = false;
+    updateFrameTimer();
+
+    std::string screen = br::joinUtf8Path(dir, "screen.mp4");
+    if (!br::fileExistsUtf8(screen.c_str())) {
+        std::string mov = br::joinUtf8Path(dir, "screen.mov");
+        screen = br::fileExistsUtf8(mov.c_str()) ? mov : "";
+    }
+    std::string cam = br::joinUtf8Path(dir, "camera.mp4");
+    if (!br::fileExistsUtf8(cam.c_str())) {
+        std::string mov = br::joinUtf8Path(dir, "camera.mov");
+        cam = br::fileExistsUtf8(mov.c_str()) ? mov : "";
+    }
+    std::string mic = br::joinUtf8Path(dir, "audio.m4a");
+    if (!br::fileExistsUtf8(mic.c_str())) mic.clear();
+    std::string sys = br::joinUtf8Path(dir, "system-audio.m4a");
+    if (!br::fileExistsUtf8(sys.c_str())) sys.clear();
+
+    if (screen.empty()) {
+        br::setLastError("Take has no playable screen video");
+        return false;
+    }
+
+    std::vector<br_kept_range> ranges;
+    br::readKeptRangesHNS(dir.c_str(), ranges);
+
+    const int rc = br_player_open_take(
+        screen.c_str(),
+        cam.empty() ? nullptr : cam.c_str(),
+        mic.empty() ? nullptr : mic.c_str(),
+        sys.empty() ? nullptr : sys.c_str(),
+        ranges.empty() ? nullptr : ranges.data(),
+        static_cast<int>(ranges.size()),
+        gWv.style.camera_x,
+        gWv.style.camera_y,
+        gWv.style.camera_w,
+        gWv.style.camera_h
+    );
+    if (rc != 0) {
+        gWv.playbackOpen = false;
+        return false;
+    }
+    gWv.playbackOpen = true;
+    gWv.activeTakeDir = dir;
+    gWv.activeScreenPath = screen;
+    gWv.activeCameraPath = cam;
+    gWv.activeMicPath = mic;
+    gWv.activeSysPath = sys;
+
+    br_player_set_style(&gWv.style);
+    br_player_set_paused(1);
+
+    // Tick one poster frame so the Studio canvas renders immediately at t=0.
+    if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+        gWv.frameBuf.resize(1920u * 1080u * 4u);
+    }
+    int64_t takeHns = 0;
+    int ended = 0;
+    int tickRc = br_player_tick(
+        gWv.frameBuf.data(),
+        static_cast<unsigned int>(gWv.frameBuf.size()),
+        &outW,
+        &outH,
+        &takeHns,
+        &ended
+    );
+    if (tickRc != 0 && !ended && outW >= 2 && outH >= 2) {
+        const size_t needed = static_cast<size_t>(outW) * outH * 4;
+        if (needed <= kMaxFrameBytes) {
+            gWv.frameBuf.resize(needed);
+            tickRc = br_player_tick(
+                gWv.frameBuf.data(),
+                static_cast<unsigned int>(gWv.frameBuf.size()),
+                &outW,
+                &outH,
+                &takeHns,
+                &ended
+            );
+        }
+    }
+    if (tickRc == 0 && outW >= 2 && outH >= 2) {
+        pushFrameToUi(gWv.frameBuf.data(), outW, outH, "playback", static_cast<double>(takeHns) / 10000000.0);
+    }
+    return true;
+}
+
+void recomposePausedFrameIfOpen() {
+    if (!gWv.playbackOpen || gWv.playing) return;
+    unsigned int w = 0, h = 0;
+    if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+        gWv.frameBuf.resize(1920u * 1080u * 4u);
+    }
+    int rc = br_player_recompose_frame(
+        gWv.frameBuf.data(),
+        static_cast<unsigned int>(gWv.frameBuf.size()),
+        &w,
+        &h
+    );
+    if (rc != 0 && w >= 2 && h >= 2) {
+        const size_t needed = static_cast<size_t>(w) * h * 4;
+        if (needed <= kMaxFrameBytes) {
+            gWv.frameBuf.resize(needed);
+            rc = br_player_recompose_frame(
+                gWv.frameBuf.data(),
+                static_cast<unsigned int>(gWv.frameBuf.size()),
+                &w,
+                &h
+            );
+        }
+    }
+    if (rc == 0 && w >= 2 && h >= 2) {
+        pushFrameToUi(gWv.frameBuf.data(), w, h, "playback", 0.0);
+    }
+}
+
+std::string buildTargetsJson() {
+    gWv.targets = br::listCaptureTargets(gWv.hwnd);
+    std::string out = "[";
+    for (size_t i = 0; i < gWv.targets.size(); ++i) {
+        if (i > 0) out += ",";
+        const auto& t = gWv.targets[i];
+        out += "{\"index\":" + std::to_string(i)
+            + ",\"label\":\"" + jsonEscape(t.label)
+            + "\",\"monitorIndex\":" + std::to_string(t.monitorIndex)
+            + ",\"isWindow\":" + (t.hwnd ? "true" : "false")
+            + ",\"isArea\":" + (t.area ? "true" : "false") + "}";
+    }
+    out += "]";
+    return out;
+}
+
+std::wstring findWhisperExe() {
+    wchar_t exePath[MAX_PATH] = {};
+    std::vector<std::filesystem::path> candidates;
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        auto dir = std::filesystem::path(exePath).parent_path();
+        candidates.push_back(dir / L"whisper-cli.exe");
+        candidates.push_back(dir / L"whisper" / L"whisper-cli.exe");
+    }
+    wchar_t localApp[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
+        auto base = std::filesystem::path(localApp) / L"BlitzRecorder" / L"whisper";
+        candidates.push_back(base / L"whisper-cli.exe");
+    }
+    for (const auto& c : candidates) {
+        if (std::filesystem::exists(c)) return c.wstring();
+    }
+    wchar_t found[MAX_PATH] = {};
+    if (SearchPathW(nullptr, L"whisper-cli.exe", nullptr, MAX_PATH, found, nullptr) > 0) {
+        return std::wstring(found);
+    }
+    return {};
+}
+
+std::wstring findWhisperModel() {
+    static const wchar_t* kModels[] = {
+        L"ggml-base.en.bin",
+        L"ggml-base.bin",
+        L"ggml-small.en.bin",
+        L"ggml-small.bin",
+        L"ggml-tiny.en.bin",
+        L"ggml-tiny.bin"
+    };
+    std::vector<std::filesystem::path> roots;
+    wchar_t exePath[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
+        auto dir = std::filesystem::path(exePath).parent_path();
+        roots.push_back(dir / L"models");
+        roots.push_back(dir);
+    }
+    wchar_t localApp[MAX_PATH] = {};
+    if (GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH) > 0) {
+        roots.push_back(std::filesystem::path(localApp) / L"BlitzRecorder" / L"models");
+    }
+    for (const auto& r : roots) {
+        for (const wchar_t* name : kModels) {
+            auto candidate = r / name;
+            if (std::filesystem::exists(candidate)) return candidate.wstring();
+        }
+    }
+    return {};
+}
+
+void handleWebMessage(const std::string& msg) {
+    const std::string reqId = extractJsonStringField(msg, "requestId");
+    const std::string nativeCmd = extractJsonStringField(msg, "nativeCommand");
+
+    if (!nativeCmd.empty()) {
+        if (nativeCmd == "getInit") {
+            std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
+                + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
+                + "\",\"recording\":" + (gWv.recording ? "true" : "false")
+                + ",\"lastTake\":\"" + jsonEscape(gWv.lastTake)
+                + "\",\"targets\":" + buildTargetsJson() + "}}";
+            postJsonToUi(reply);
+            return;
+        }
+        if (nativeCmd == "listTargets") {
+            std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
+                + "\",\"ok\":true,\"payload\":{\"targets\":" + buildTargetsJson() + "}}";
+            postJsonToUi(reply);
+            return;
+        }
+        if (nativeCmd == "setSceneStyle") {
+            gWv.style = parseStyleFromJson(msg, gWv.style);
+            br_player_set_style(&gWv.style);
+            recomposePausedFrameIfOpen();
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"updated\":true}}");
+            return;
+        }
+        if (nativeCmd == "startPreview") {
+            if (gWv.recording || gWv.playbackOpen) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Busy\"}");
+                return;
+            }
+            const int targetIdx = extractJsonIntField(msg, "targetIndex", 0);
+            const bool cam = extractJsonBoolField(msg, "camera", false);
+            int monitorIdx = gWv.monitor;
+            void* hwndTarget = nullptr;
+            if (targetIdx >= 0 && static_cast<size_t>(targetIdx) < gWv.targets.size()) {
+                const auto& t = gWv.targets[static_cast<size_t>(targetIdx)];
+                monitorIdx = t.monitorIndex;
+                hwndTarget = t.hwnd;
+            }
+            if (br_preview_start(monitorIdx, hwndTarget, cam ? 1 : 0) == 0) {
+                gWv.previewActive = true;
+                updateFrameTimer();
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"previewing\":true}}");
+            } else {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Preview unavailable\"}");
+            }
+            return;
+        }
+        if (nativeCmd == "stopPreview") {
+            gWv.previewActive = false;
+            br_preview_stop();
+            updateFrameTimer();
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"previewing\":false}}");
+            return;
+        }
+        if (nativeCmd == "openTakePlayback") {
+            if (gWv.previewActive) {
+                gWv.previewActive = false;
+                br_preview_stop();
+            }
+            std::string dir = extractJsonStringField(msg, "directory");
+            if (dir.empty()) dir = gWv.lastTake;
+            gWv.style = parseStyleFromJson(msg, gWv.style);
+            unsigned int w = 0, h = 0;
+            if (!openTakeIntoPlayer(dir, w, h)) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
+                return;
+            }
+            const double durSec = static_cast<double>(br_player_duration_hns()) / 10000000.0;
+            std::string peaksJson = "[]";
+            const std::string& audioSrc = !gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath;
+            if (!audioSrc.empty()) {
+                constexpr int kBuckets = 160;
+                float peaks[kBuckets] = {};
+                if (br_take_audio_peaks(audioSrc.c_str(), peaks, kBuckets) == 0) {
+                    peaksJson = "[";
+                    char numBuf[24];
+                    for (int i = 0; i < kBuckets; ++i) {
+                        if (i > 0) peaksJson += ",";
+                        std::snprintf(numBuf, sizeof(numBuf), "%.3f", peaks[i]);
+                        peaksJson += numBuf;
+                    }
+                    peaksJson += "]";
+                }
+            }
+            char durBuf[32];
+            std::snprintf(durBuf, sizeof(durBuf), "%.3f", durSec);
+            postJsonToUi(
+                "{\"requestId\":\"" + jsonEscape(reqId)
+                + "\",\"ok\":true,\"payload\":{\"opened\":true,\"width\":" + std::to_string(w)
+                + ",\"height\":" + std::to_string(h)
+                + ",\"durationSec\":" + durBuf
+                + ",\"hasCamera\":" + (!gWv.activeCameraPath.empty() ? "true" : "false")
+                + ",\"hasAudio\":" + (!audioSrc.empty() ? "true" : "false")
+                + ",\"peaks\":" + peaksJson + "}}"
+            );
+            return;
+        }
+        if (nativeCmd == "seekTake") {
+            if (!gWv.playbackOpen) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take open\"}");
+                return;
+            }
+            const double sec = extractJsonDoubleField(msg, "timeSec", 0.0);
+            const int64_t targetHns = static_cast<int64_t>((std::max)(0.0, sec) * 10000000.0);
+            if (br_player_seek(targetHns) != 0) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Seek failed\"}");
+                return;
+            }
+            gWv.playbackEnded = false;
+            if (!gWv.playing) {
+                // Decode and push the exact target frame immediately while paused.
+                if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
+                    gWv.frameBuf.resize(1920u * 1080u * 4u);
+                }
+                unsigned int w = 0, h = 0;
+                int64_t takeHns = targetHns;
+                int ended = 0;
+                int tickRc = br_player_tick(
+                    gWv.frameBuf.data(),
+                    static_cast<unsigned int>(gWv.frameBuf.size()),
+                    &w,
+                    &h,
+                    &takeHns,
+                    &ended
+                );
+                if (tickRc != 0 && !ended && w >= 2 && h >= 2) {
+                    const size_t needed = static_cast<size_t>(w) * h * 4;
+                    if (needed <= kMaxFrameBytes) {
+                        gWv.frameBuf.resize(needed);
+                        tickRc = br_player_tick(
+                            gWv.frameBuf.data(),
+                            static_cast<unsigned int>(gWv.frameBuf.size()),
+                            &w,
+                            &h,
+                            &takeHns,
+                            &ended
+                        );
+                    }
+                }
+                if (tickRc == 0 && w >= 2 && h >= 2) {
+                    pushFrameToUi(gWv.frameBuf.data(), w, h, "playback", static_cast<double>(takeHns) / 10000000.0);
+                }
+            }
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"seeked\":true}}");
+            return;
+        }
+        if (nativeCmd == "reloadKeptRanges") {
+            std::string dir = extractJsonStringField(msg, "directory");
+            if (dir.empty()) dir = gWv.activeTakeDir;
+            std::vector<br_kept_range> ranges;
+            if (!dir.empty()) {
+                br::readKeptRangesHNS(dir.c_str(), ranges);
+            }
+            br_player_set_ranges(
+                ranges.empty() ? nullptr : ranges.data(),
+                static_cast<int>(ranges.size())
+            );
+            postJsonToUi(
+                "{\"requestId\":\"" + jsonEscape(reqId)
+                + "\",\"ok\":true,\"payload\":{\"rangeCount\":" + std::to_string(ranges.size()) + "}}"
+            );
+            return;
+        }
+        if (nativeCmd == "playPause") {
+            if (!gWv.playbackOpen && !gWv.activeTakeDir.empty()) {
+                unsigned int w = 0, h = 0;
+                openTakeIntoPlayer(gWv.activeTakeDir, w, h);
+            }
+            if (!gWv.playbackOpen) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take open for playback\"}");
+                return;
+            }
+            if (gWv.playbackEnded && !gWv.activeTakeDir.empty()) {
+                unsigned int w = 0, h = 0;
+                openTakeIntoPlayer(gWv.activeTakeDir, w, h);
+            }
+            gWv.playing = !gWv.playing;
+            br_player_set_paused(gWv.playing ? 0 : 1);
+            updateFrameTimer();
+            postJsonToUi(
+                "{\"requestId\":\"" + jsonEscape(reqId)
+                + "\",\"ok\":true,\"payload\":{\"playing\":" + (gWv.playing ? "true" : "false") + "}}"
+            );
+            return;
+        }
+        if (nativeCmd == "closePlayback") {
+            gWv.playing = false;
+            gWv.playbackOpen = false;
+            gWv.playbackEnded = false;
+            br_player_close();
+            updateFrameTimer();
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"closed\":true}}");
+            return;
+        }
+        if (nativeCmd == "revealInExplorer") {
+            std::string target = extractJsonStringField(msg, "path");
+            if (target.empty()) target = gWv.activeTakeDir.empty() ? gWv.outputRoot : gWv.activeTakeDir;
+            if (!target.empty()) {
+                std::wstring wide = br::utf8ToWide(target);
+                ShellExecuteW(gWv.hwnd, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"opened\":true}}");
+            return;
+        }
+        if (nativeCmd == "startRecording") {
+            if (gWv.recording) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Already recording\"}");
+                return;
+            }
+            if (gWv.previewActive) {
+                gWv.previewActive = false;
+                br_preview_stop();
+            }
+            if (gWv.playbackOpen) {
+                gWv.playing = false;
+                gWv.playbackOpen = false;
+                br_player_close();
+            }
+            const int targetIdx = extractJsonIntField(msg, "targetIndex", 0);
+            const bool sys = extractJsonBoolField(msg, "systemAudio", true);
+            const bool mic = extractJsonBoolField(msg, "mic", true);
+            const bool cam = extractJsonBoolField(msg, "camera", false);
+
+            int monitorIdx = gWv.monitor;
+            void* hwndTarget = nullptr;
+            int cropX = 0, cropY = 0, cropW = 0, cropH = 0;
+            if (targetIdx >= 0 && static_cast<size_t>(targetIdx) < gWv.targets.size()) {
+                const auto& t = gWv.targets[static_cast<size_t>(targetIdx)];
+                monitorIdx = t.monitorIndex;
+                hwndTarget = t.hwnd;
+                if (t.area) {
+                    if (!pickCaptureArea(gWv.hwnd, &monitorIdx, &cropX, &cropY, &cropW, &cropH)) {
+                        postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Area selection cancelled\"}");
+                        return;
+                    }
+                }
+            }
+
+            if (mic) br::primeMicrophoneConsent();
+            br::primeGraphicsCaptureConsent(monitorIdx);
+
+            char takeDir[1024] = {};
+            if (!gWv.prepare || gWv.prepare(
+                    gWv.outputRoot.c_str(),
+                    mic ? 1 : 0,
+                    sys ? 1 : 0,
+                    cam ? 1 : 0,
+                    takeDir,
+                    static_cast<int>(sizeof(takeDir)),
+                    gWv.ctx) != 0) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
+                return;
+            }
+
+            int rc = br_capture_start(
+                takeDir,
+                monitorIdx,
+                sys ? 1 : 0,
+                mic ? 1 : 0,
+                cam ? 1 : 0,
+                hwndTarget,
+                cropX,
+                cropY,
+                cropW,
+                cropH
+            );
+            if (rc != 0) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
+                return;
+            }
+            gWv.recording = true;
+            gWv.lastTake = takeDir;
+            updateFrameTimer();
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":true,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
+            return;
+        }
+        if (nativeCmd == "stopRecording") {
+            int rc = br_capture_stop();
+            gWv.recording = false;
+            updateFrameTimer();
+            if (rc != 0) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
+                return;
+            }
+            postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":false,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
+            return;
+        }
+        if (nativeCmd == "detectSilence") {
+            std::string dir = extractJsonStringField(msg, "directory");
+            if (dir.empty()) dir = !gWv.activeTakeDir.empty() ? gWv.activeTakeDir : gWv.lastTake;
+            if (dir.empty()) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
+                return;
+            }
+            std::string audioSrc = br::joinUtf8Path(dir, "audio.m4a");
+            if (!br::fileExistsUtf8(audioSrc.c_str())) {
+                audioSrc = br::joinUtf8Path(dir, "system-audio.m4a");
+            }
+            if (!br::fileExistsUtf8(audioSrc.c_str())) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Take has no audio track for silence detection\"}");
+                return;
+            }
+            constexpr int kMaxRmsFrames = 72000;  // up to 1 hour at 50ms windows
+            std::vector<float> rmsDb(kMaxRmsFrames, -90.0f);
+            int frameCount = 0;
+            if (br_take_audio_rms_db(audioSrc.c_str(), rmsDb.data(), kMaxRmsFrames, &frameCount) != 0 || frameCount <= 0) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Could not decode audio loudness\"}");
+                return;
+            }
+            const double thresh = extractJsonDoubleField(msg, "thresholdDb", -42.0);
+            const double minDur = extractJsonDoubleField(msg, "minimumDuration", 0.5);
+            std::string req;
+            req.reserve(static_cast<size_t>(frameCount) * 7 + 256);
+            char head[256];
+            std::snprintf(
+                head,
+                sizeof(head),
+                "{\"command\":\"detectSilenceCuts\",\"directory\":\"%s\",\"frameDuration\":0.05,\"thresholdDb\":%.2f,\"minimumDuration\":%.2f,\"rmsDb\":[",
+                jsonEscape(dir).c_str(),
+                thresh,
+                minDur
+            );
+            req += head;
+            char numBuf[24];
+            for (int i = 0; i < frameCount; ++i) {
+                if (i > 0) req += ",";
+                std::snprintf(numBuf, sizeof(numBuf), "%.1f", rmsDb[static_cast<size_t>(i)]);
+                req += numBuf;
+            }
+            req += "]}";
+            std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
+            br_studio_invoke_bridge(req.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
+
+            std::vector<br_kept_range> ranges;
+            br::readKeptRangesHNS(dir.c_str(), ranges);
+            br_player_set_ranges(ranges.empty() ? nullptr : ranges.data(), static_cast<int>(ranges.size()));
+
+            std::string swiftReply(replyBuf.data());
+            if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
+                swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
+            }
+            postJsonToUi(swiftReply);
+            return;
+        }
+        if (nativeCmd == "transcribeTake") {
+            if (gWv.transcribing.exchange(true)) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Transcription already in progress\"}");
+                return;
+            }
+            std::string dir = extractJsonStringField(msg, "directory");
+            if (dir.empty()) dir = !gWv.activeTakeDir.empty() ? gWv.activeTakeDir : gWv.lastTake;
+            if (dir.empty()) {
+                gWv.transcribing.store(false);
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
+                return;
+            }
+            std::wstring whisperExe = findWhisperExe();
+            std::wstring modelPath = findWhisperModel();
+            if (whisperExe.empty() || modelPath.empty()) {
+                gWv.transcribing.store(false);
+                postJsonToUi(
+                    "{\"requestId\":\"" + jsonEscape(reqId)
+                    + "\",\"ok\":false,\"error\":\"Local Whisper not installed yet. Run Scripts/windows/fetch-whisper.ps1 to install whisper-cli.exe and ggml-base.en.bin under %LOCALAPPDATA%\\\\BlitzRecorder.\"}"
+                );
+                return;
+            }
+            const double durSec = static_cast<double>(br_player_duration_hns()) / 10000000.0;
+            const HWND targetHwnd = gWv.hwnd;
+            std::thread([dir, whisperExe, modelPath, durSec, reqId, targetHwnd]() {
+                auto finishWith = [&](const std::string& json) {
+                    {
+                        std::lock_guard<std::mutex> lock(gWv.transcribeMu);
+                        gWv.lastTranscribe.requestId = reqId;
+                        gWv.lastTranscribe.replyJson = json;
+                    }
+                    gWv.transcribing.store(false);
+                    if (targetHwnd && IsWindow(targetHwnd)) {
+                        PostMessageW(targetHwnd, kWmTranscribeDone, 0, 0);
+                    }
+                };
+
+                std::string audioSrc = br::joinUtf8Path(dir, "audio.m4a");
+                if (!br::fileExistsUtf8(audioSrc.c_str())) {
+                    audioSrc = br::joinUtf8Path(dir, "system-audio.m4a");
+                }
+                if (!br::fileExistsUtf8(audioSrc.c_str())) {
+                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Take has no audio track to transcribe\"}");
+                    return;
+                }
+
+                const std::string wavPath = br::joinUtf8Path(dir, ".whisper-input.wav");
+                const std::string outPrefix = br::joinUtf8Path(dir, ".whisper-out");
+                const std::string outJson = outPrefix + ".json";
+                if (br_export_wav_16k(audioSrc.c_str(), wavPath.c_str()) != 0) {
+                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
+                    return;
+                }
+
+                std::wstring cmd = L"\"" + whisperExe + L"\" -m \"" + modelPath
+                    + L"\" -f \"" + br::utf8ToWide(wavPath)
+                    + L"\" -ojf -of \"" + br::utf8ToWide(outPrefix) + L"\"";
+                std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+                cmdBuf.push_back(L'\0');
+
+                STARTUPINFOW si{};
+                si.cb = sizeof(si);
+                PROCESS_INFORMATION pi{};
+                BOOL ok = CreateProcessW(
+                    nullptr,
+                    cmdBuf.data(),
+                    nullptr,
+                    nullptr,
+                    FALSE,
+                    CREATE_NO_WINDOW,
+                    nullptr,
+                    nullptr,
+                    &si,
+                    &pi
+                );
+                if (!ok) {
+                    std::filesystem::remove(br::utf8ToWide(wavPath));
+                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Failed to launch whisper-cli.exe\"}");
+                    return;
+                }
+                WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
+                DWORD exitCode = 1;
+                GetExitCodeProcess(pi.hProcess, &exitCode);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                std::filesystem::remove(br::utf8ToWide(wavPath));
+
+                if (exitCode != 0 || !br::fileExistsUtf8(outJson.c_str())) {
+                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"whisper-cli.exe failed to produce transcript JSON\"}");
+                    return;
+                }
+
+                char durStr[32];
+                std::snprintf(durStr, sizeof(durStr), "%.3f", durSec);
+                std::string bridgeReq = "{\"command\":\"importWhisperJson\",\"directory\":\"" + jsonEscape(dir)
+                    + "\",\"whisperJsonPath\":\"" + jsonEscape(outJson)
+                    + "\",\"duration\":" + durStr + "}";
+                std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
+                br_studio_invoke_bridge(bridgeReq.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
+                std::filesystem::remove(br::utf8ToWide(outJson));
+
+                std::string swiftReply(replyBuf.data());
+                if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
+                    swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
+                }
+                finishWith(swiftReply);
+            }).detach();
+            return;
+        }
+        if (nativeCmd == "exportTake") {
+            if (gWv.exporting.exchange(true)) {
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Export already in progress\"}");
+                return;
+            }
+            std::string dir = extractJsonStringField(msg, "directory");
+            if (dir.empty()) dir = !gWv.activeTakeDir.empty() ? gWv.activeTakeDir : gWv.lastTake;
+            if (dir.empty()) {
+                gWv.exporting.store(false);
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
+                return;
+            }
+            const br_scene_style exportStyle = parseStyleFromJson(msg, gWv.style);
+            const bool burnCaptions = extractJsonBoolField(msg, "burnCaptions", false);
+            const int capStyle = extractJsonIntField(msg, "captionStyle", 0);
+            const int capSize = extractJsonIntField(msg, "captionSize", 1);
+            const int capPos = extractJsonIntField(msg, "captionPosition", 0);
+            const HWND targetHwnd = gWv.hwnd;
+            std::thread([dir, exportStyle, burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
+                std::string screen = br::joinUtf8Path(dir, "screen.mp4");
+                if (!br::fileExistsUtf8(screen.c_str())) {
+                    std::string mov = br::joinUtf8Path(dir, "screen.mov");
+                    screen = br::fileExistsUtf8(mov.c_str()) ? mov : "";
+                }
+                std::string cam = br::joinUtf8Path(dir, "camera.mp4");
+                if (!br::fileExistsUtf8(cam.c_str())) {
+                    std::string mov = br::joinUtf8Path(dir, "camera.mov");
+                    cam = br::fileExistsUtf8(mov.c_str()) ? mov : "";
+                }
+                std::string out = br::joinUtf8Path(dir, "export.mp4");
+                std::string srt = br::joinUtf8Path(dir, "captions.srt");
+                br_caption_burn_options capOpts{};
+                capOpts.enabled = (burnCaptions && br::fileExistsUtf8(srt.c_str())) ? 1 : 0;
+                capOpts.style = capStyle;
+                capOpts.size = capSize;
+                capOpts.position = capPos;
+                capOpts.srt_path = capOpts.enabled ? srt.c_str() : nullptr;
+
+                const int rc = br_compose_take_styled_captioned(
+                    screen.empty() ? nullptr : screen.c_str(),
+                    cam.empty() ? nullptr : cam.c_str(),
+                    out.c_str(),
+                    &exportStyle,
+                    capOpts.enabled ? &capOpts : nullptr
+                );
+                {
+                    std::lock_guard<std::mutex> lock(gWv.exportMu);
+                    gWv.lastExport.requestId = reqId;
+                    gWv.lastExport.ok = (rc == 0);
+                    gWv.lastExport.outputPath = out;
+                    gWv.lastExport.encoder = br_last_video_encoder();
+                    gWv.lastExport.error = (rc == 0) ? "" : br_capture_last_error();
+                }
+                gWv.exporting.store(false);
+                if (targetHwnd && IsWindow(targetHwnd)) {
+                    PostMessageW(targetHwnd, kWmExportDone, 0, 0);
+                }
+            }).detach();
+            return;
+        }
+        postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Unknown native command\"}");
+        return;
+    }
+
+    // Forward all domain/engine JSON-RPC commands directly to in-process Swift `StudioBridge.handleJSON`.
+    std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
+    br_studio_invoke_bridge(msg.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
+    std::string swiftReply(replyBuf.data());
+    if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
+        swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
+    }
+    postJsonToUi(swiftReply);
+}
+
+void resizeWebView() {
+    if (!gWv.controller || !gWv.hwnd) return;
+    RECT bounds{};
+    GetClientRect(gWv.hwnd, &bounds);
+    gWv.controller->put_Bounds(bounds);
+}
+
+LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+        case WM_SIZE:
+            resizeWebView();
+            return 0;
+        case WM_HOTKEY:
+            if (static_cast<int>(wp) == kHotkeyRecordId) {
+                postJsonToUi("{\"event\":\"hotkey\",\"action\":\"toggleRecord\"}");
+                return 0;
+            }
+            return 0;
+        case WM_TIMER:
+            if (wp == kFrameTimerId) {
+                pumpLiveOrPlaybackFrame();
+                return 0;
+            }
+            return 0;
+        case kWmExportDone: {
+            ExportResult res;
+            {
+                std::lock_guard<std::mutex> lock(gWv.exportMu);
+                res = gWv.lastExport;
+            }
+            if (res.ok) {
+                postJsonToUi(
+                    "{\"requestId\":\"" + jsonEscape(res.requestId)
+                    + "\",\"ok\":true,\"payload\":{\"outputPath\":\"" + jsonEscape(res.outputPath)
+                    + "\",\"encoder\":\"" + jsonEscape(res.encoder) + "\"}}"
+                );
+            } else {
+                postJsonToUi(
+                    "{\"requestId\":\"" + jsonEscape(res.requestId)
+                    + "\",\"ok\":false,\"error\":\"" + jsonEscape(res.error) + "\"}"
+                );
+            }
+            return 0;
+        }
+        case kWmTranscribeDone: {
+            TranscribeResult res;
+            {
+                std::lock_guard<std::mutex> lock(gWv.transcribeMu);
+                res = gWv.lastTranscribe;
+            }
+            if (!res.replyJson.empty()) {
+                postJsonToUi(res.replyJson);
+            }
+            return 0;
+        }
+        case WM_CLOSE:
+            UnregisterHotKey(hwnd, kHotkeyRecordId);
+            KillTimer(hwnd, kFrameTimerId);
+            if (gWv.previewActive) {
+                br_preview_stop();
+                gWv.previewActive = false;
+            }
+            if (gWv.recording) {
+                br_capture_stop();
+                gWv.recording = false;
+            }
+            if (gWv.previewActive) {
+                gWv.previewActive = false;
+                br_preview_stop();
+            }
+            if (gWv.playbackOpen) {
+                br_player_close();
+                gWv.playbackOpen = false;
+                gWv.playing = false;
+            }
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            gWv.wicFactory.Reset();
+            gWv.webview.Reset();
+            gWv.controller.Reset();
+            PostQuitMessage(0);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+std::wstring locateUiHtmlUri() {
+    wchar_t exePath[MAX_PATH] = {};
+    if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) == 0) return {};
+    std::filesystem::path dir = std::filesystem::path(exePath).parent_path();
+    std::filesystem::path candidate = dir / L"ui" / L"studio.html";
+    if (!std::filesystem::exists(candidate)) {
+        return {};
+    }
+    std::wstring pathStr = candidate.wstring();
+    std::replace(pathStr.begin(), pathStr.end(), L'\\', L'/');
+    return L"file:///" + pathStr;
+}
+
+#endif  // BR_HAS_WEBVIEW2
+
+}  // namespace
+
+int runWebView2Studio(
+    const char* outputRoot,
+    int initialMonitor,
+    br_prepare_take_fn prepare,
+    void* ctx
+) {
+#if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+    std::wstring uiUri = locateUiHtmlUri();
+    if (uiUri.empty()) {
+        br::setLastError("WebView2 UI asset ui/studio.html not staged");
+        return 1;
+    }
+
+    HMODULE loader = LoadLibraryW(L"WebView2Loader.dll");
+    if (!loader) {
+        br::setLastError("WebView2Loader.dll not found next to BlitzRecorderWindows.exe");
+        return 1;
+    }
+    auto createEnv = reinterpret_cast<CreateCoreWebView2EnvironmentWithOptionsFn>(
+        GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions")
+    );
+    if (!createEnv) {
+        FreeLibrary(loader);
+        br::setLastError("WebView2Loader.dll missing CreateCoreWebView2EnvironmentWithOptions");
+        return 1;
+    }
+
+    HRESULT comHr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool didCoInit = SUCCEEDED(comHr);
+
+    gWv.outputRoot = outputRoot ? outputRoot : "";
+    gWv.monitor = initialMonitor;
+    gWv.prepare = prepare;
+    gWv.ctx = ctx;
+    gWv.recording = false;
+    gWv.playbackOpen = false;
+    gWv.playing = false;
+    gWv.playbackEnded = false;
+    gWv.style = defaultStudioStyle();
+    gWv.exporting.store(false);
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = webViewWndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = CreateSolidBrush(RGB(14, 14, 16));
+    wc.lpszClassName = L"BlitzRecorderWebView2Window";
+    RegisterClassExW(&wc);
+
+    HWND hwnd = CreateWindowExW(
+        0,
+        wc.lpszClassName,
+        L"BlitzRecorder",
+        WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        1380,
+        860,
+        nullptr,
+        nullptr,
+        wc.hInstance,
+        nullptr
+    );
+    if (!hwnd) {
+        if (didCoInit) CoUninitialize();
+        FreeLibrary(loader);
+        br::setLastError("CreateWindowExW failed for WebView2 studio");
+        return 1;
+    }
+    gWv.hwnd = hwnd;
+
+    // Enable Windows 11 dark titlebar to match BlitzRecorder's obsidian #0E0E10 chrome.
+    BOOL darkMode = TRUE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
+    br::excludeWindowFromCapture(hwnd);
+    RegisterHotKey(hwnd, kHotkeyRecordId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'R');
+
+    bool envReady = false;
+    bool envFailed = false;
+    HRESULT hr = createEnv(
+        nullptr,
+        nullptr,
+        nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+            [&](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
+                if (FAILED(result) || !env) {
+                    envFailed = true;
+                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    return S_OK;
+                }
+                return env->CreateCoreWebView2Controller(
+                    hwnd,
+                    Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+                        [&](HRESULT ctrlHr, ICoreWebView2Controller* controller) -> HRESULT {
+                            if (FAILED(ctrlHr) || !controller) {
+                                envFailed = true;
+                                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                                return S_OK;
+                            }
+                            gWv.controller = controller;
+                            gWv.controller->get_CoreWebView2(&gWv.webview);
+                            resizeWebView();
+
+                            if (gWv.webview) {
+                                EventRegistrationToken token{};
+                                gWv.webview->add_WebMessageReceived(
+                                    Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                                        [](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                            LPWSTR raw = nullptr;
+                                            if (SUCCEEDED(args->get_WebMessageAsJson(&raw)) && raw) {
+                                                std::string utf8 = br::wideToUtf8(raw);
+                                                CoTaskMemFree(raw);
+                                                handleWebMessage(utf8);
+                                            }
+                                            return S_OK;
+                                        }
+                                    ).Get(),
+                                    &token
+                                );
+                                gWv.webview->Navigate(uiUri.c_str());
+                            }
+                            envReady = true;
+                            ShowWindow(hwnd, SW_SHOW);
+                            UpdateWindow(hwnd);
+                            return S_OK;
+                        }
+                    ).Get()
+                );
+            }
+        ).Get()
+    );
+
+    if (FAILED(hr)) {
+        DestroyWindow(hwnd);
+        if (didCoInit) CoUninitialize();
+        FreeLibrary(loader);
+        br::setLastError("CreateCoreWebView2EnvironmentWithOptions failed", hr);
+        return 1;
+    }
+
+    MSG message{};
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    if (didCoInit) CoUninitialize();
+    FreeLibrary(loader);
+    return (envReady && !envFailed) ? 0 : 1;
+#else
+    (void)outputRoot;
+    (void)initialMonitor;
+    (void)prepare;
+    (void)ctx;
+    br::setLastError("WebView2 SDK not present at build time");
+    return 1;
+#endif
+}
+
+#else
+[[maybe_unused]] static int br_windows_capture_tu_webview2 = 0;
+#endif

@@ -7,6 +7,7 @@ let directDistribution = ProcessInfo.processInfo.environment["DIRECT_DISTRIBUTIO
 var packageDependencies: [Package.Dependency] = [
     .package(path: "Packages/BlitzRecorderCore"),
     .package(path: "Packages/BlitzRecorderDomain"),
+    .package(path: "Packages/BlitzRecorderEngine"),
     .package(path: "Packages/BlitzRecorderTransport"),
     .package(path: "Packages/BlitzRecorderDesign"),
     .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
@@ -21,6 +22,7 @@ var packageDependencies: [Package.Dependency] = [
 var appDependencies: [Target.Dependency] = [
     .product(name: "BlitzRecorderCore", package: "BlitzRecorderCore"),
     .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
+    .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine"),
     .product(name: "BlitzRecorderTransport", package: "BlitzRecorderTransport"),
     .product(name: "BlitzRecorderDesign", package: "BlitzRecorderDesign"),
     .product(name: "MCP", package: "swift-sdk"),

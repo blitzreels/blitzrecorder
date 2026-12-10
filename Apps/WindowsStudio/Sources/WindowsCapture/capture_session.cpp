@@ -13,7 +13,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 #include <avrt.h>
@@ -351,6 +353,23 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     }
     VideoSink sink;
     bool sinkOpen = false;
+    struct CursorRecSample {
+        double time;
+        double x;
+        double y;
+        bool clicked;
+    };
+    std::vector<CursorRecSample> cursorSamples;
+    bool prevLeftDown = false;
+    RECT captureBounds{};
+    if (window && IsWindow(window)) {
+        GetWindowRect(window, &captureBounds);
+    } else {
+        captureBounds.left = 0;
+        captureBounds.top = 0;
+        captureBounds.right = areaPickerW > 0 ? static_cast<LONG>(areaPickerW) : GetSystemMetrics(SM_CXSCREEN);
+        captureBounds.bottom = areaPickerH > 0 ? static_cast<LONG>(areaPickerH) : GetSystemMetrics(SM_CYSCREEN);
+    }
 
     auto signalVideo = [&](HRESULT value) {
         std::lock_guard<std::mutex> lock(readyMu_);
@@ -530,6 +549,23 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
             continue;
         }
         publishPreview(pixels == bgra.data() ? bgra : fitted, width, height);
+        {
+            POINT pt{};
+            if (GetCursorPos(&pt)) {
+                if (window && IsWindow(window)) {
+                    GetWindowRect(window, &captureBounds);
+                }
+                const double bw = static_cast<double>((std::max)(1L, captureBounds.right - captureBounds.left));
+                const double bh = static_cast<double>((std::max)(1L, captureBounds.bottom - captureBounds.top));
+                const double nx = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.x - captureBounds.left) / bw));
+                const double ny = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.y - captureBounds.top) / bh));
+                const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+                const bool clicked = leftDown && !prevLeftDown;
+                prevLeftDown = leftDown;
+                const double sec = static_cast<double>(now - origin) / 10'000'000.0;
+                cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked});
+            }
+        }
         if (!gotFrame) {
             gotFrame = true;
             signalVideo(S_OK);
@@ -540,6 +576,28 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     }
     if (sinkOpen) {
         sink.finalize();
+    }
+    if (!cursorSamples.empty()) {
+        std::ofstream out(br::joinPath(directory, L"cursor-track.json"), std::ios::binary | std::ios::trunc);
+        if (out.is_open()) {
+            out << "{\"version\":2,\"samples\":[";
+            char row[160];
+            for (size_t i = 0; i < cursorSamples.size(); ++i) {
+                const auto& s = cursorSamples[i];
+                if (i > 0) out << ",";
+                std::snprintf(
+                    row,
+                    sizeof(row),
+                    "{\"time\":%.4f,\"x\":%.4f,\"y\":%.4f,\"clicked\":%s,\"visible\":true,\"rendered\":false,\"segment\":0}",
+                    s.time,
+                    s.x,
+                    s.y,
+                    s.clicked ? "true" : "false"
+                );
+                out << row;
+            }
+            out << "]}";
+        }
     }
     videoLooping_ = false;
     if (mmcss) {
@@ -553,6 +611,23 @@ void CaptureSession::cameraMain(std::wstring path) {
     HRESULT hr = static_cast<HRESULT>(comHr);
     VideoSink sink;
     bool sinkOpen = false;
+    struct CursorRecSample {
+        double time;
+        double x;
+        double y;
+        bool clicked;
+    };
+    std::vector<CursorRecSample> cursorSamples;
+    bool prevLeftDown = false;
+    RECT captureBounds{};
+    if (window && IsWindow(window)) {
+        GetWindowRect(window, &captureBounds);
+    } else {
+        captureBounds.left = 0;
+        captureBounds.top = 0;
+        captureBounds.right = areaPickerW > 0 ? static_cast<LONG>(areaPickerW) : GetSystemMetrics(SM_CXSCREEN);
+        captureBounds.bottom = areaPickerH > 0 ? static_cast<LONG>(areaPickerH) : GetSystemMetrics(SM_CYSCREEN);
+    }
     auto signal = [&](HRESULT value) {
         std::lock_guard<std::mutex> lock(readyMu_);
         if (cameraReady_) {

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -17,14 +18,22 @@
 
 #include <d3d11.h>
 #include <d3dcompiler.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <dxgi.h>
 #include <objbase.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
 
+#include <fstream>
+#include <sstream>
+
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "d2d1.lib")
+#pragma comment(lib, "dwrite.lib")
 
 namespace {
 
@@ -33,21 +42,226 @@ struct Vertex {
     float u, v;
 };
 
+struct alignas(16) SceneCBData {
+    float canvasSize[4];    // width, height, 1/width, 1/height
+    float screenRect[4];    // x, y, w, h (pixels, upper-left origin)
+    float cameraRect[4];    // x, y, w, h (pixels, upper-left origin)
+    float screenParams[4];  // srcW, srcH, cornerRadiusPx, enabled (0/1)
+    float cameraParams[4];  // srcW, srcH, cornerRadiusPx, enabled (0/1)
+    float styleFlags[4];    // bgStyle (0..4), cameraShape (0=rect,1=circle), shadowEnabled, borderEnabled
+    float zoomParams[4];    // zoomScale (>=1), zoomCenterX, zoomCenterY, 0
+    float camGrade[4];      // exposure EV, contrast, saturation, warmth
+};
+
+static_assert(sizeof(SceneCBData) % 16 == 0, "SceneCBData must be 16-byte aligned");
+
 const char* kShader = R"(
-Texture2D tex : register(t0);
+cbuffer SceneCB : register(b0) {
+    float4 canvasSize;
+    float4 screenRect;
+    float4 cameraRect;
+    float4 screenParams;
+    float4 cameraParams;
+    float4 styleFlags;
+    float4 zoomParams;
+    float4 camGrade;
+};
+
+Texture2D screenTex : register(t0);
+Texture2D cameraTex : register(t1);
 SamplerState samp : register(s0);
+
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
 struct VSOut { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };
+
 VSOut vs_main(VSIn input) {
     VSOut o;
-    o.pos = float4(input.pos, 1);
+    o.pos = float4(input.pos, 1.0);
     o.uv = input.uv;
     return o;
 }
+
+float sdRoundedBox(float2 p, float2 center, float2 halfSize, float radius) {
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    float2 q = abs(p - center) - (halfSize - float2(r, r));
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float sdCircle(float2 p, float2 center, float radius) {
+    return length(p - center) - radius;
+}
+
+float2 coverUv(float2 uv, float boxW, float boxH, float srcW, float srcH) {
+    float boxAspect = max(0.001, boxW / max(1.0, boxH));
+    float srcAspect = max(0.001, srcW / max(1.0, srcH));
+    float2 outUv = uv;
+    if (srcAspect > boxAspect) {
+        float scale = boxAspect / srcAspect;
+        outUv.x = (uv.x - 0.5) * scale + 0.5;
+    } else {
+        float scale = srcAspect / boxAspect;
+        outUv.y = (uv.y - 0.5) * scale + 0.5;
+    }
+    return saturate(outUv);
+}
+
+float3 evalBackground(float2 uv, float bgStyle) {
+    if (bgStyle < 0.5) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    if (bgStyle < 1.5) {
+        // Obsidian neutral dark (#111115 -> #09090B)
+        float3 topC = float3(0.068, 0.068, 0.082);
+        float3 botC = float3(0.035, 0.035, 0.043);
+        float3 c = lerp(topC, botC, uv.y);
+        float radial = saturate(1.0 - length((uv - float2(0.5, 0.25)) * float2(1.2, 1.6)));
+        return c + float3(0.018, 0.018, 0.022) * radial * radial;
+    }
+    if (bgStyle < 2.5) {
+        // Dark Slate
+        float3 topC = float3(0.095, 0.112, 0.145);
+        float3 botC = float3(0.047, 0.055, 0.075);
+        return lerp(topC, botC, uv.y);
+    }
+    if (bgStyle < 3.5) {
+        // Midnight Blue
+        float3 topC = float3(0.055, 0.090, 0.165);
+        float3 botC = float3(0.028, 0.043, 0.078);
+        float glow = saturate(1.0 - length((uv - float2(0.75, 0.2)) * 1.4));
+        return lerp(topC, botC, uv.y) + float3(0.03, 0.06, 0.12) * glow * glow;
+    }
+    // Emerald Mesh (subtle studio mint ambient over neutral obsidian)
+    float3 baseC = lerp(float3(0.045, 0.055, 0.055), float3(0.031, 0.035, 0.039), uv.y);
+    float g1 = saturate(1.0 - length((uv - float2(0.18, 0.22)) * 1.45));
+    float g2 = saturate(1.0 - length((uv - float2(0.84, 0.78)) * 1.55));
+    baseC += float3(0.015, 0.140, 0.095) * (g1 * g1 * 0.65);
+    baseC += float3(0.012, 0.085, 0.110) * (g2 * g2 * 0.55);
+    return baseC;
+}
+
 float4 ps_main(VSOut input) : SV_TARGET {
-    return tex.Sample(samp, input.uv);
+    float2 p = input.uv * canvasSize.xy;
+    float3 color = evalBackground(input.uv, styleFlags.x);
+    float shadowOn = styleFlags.z;
+    float borderOn = styleFlags.w;
+
+    // Layer 1: Screen
+    if (screenParams.w > 0.5 && screenRect.z > 1.0 && screenRect.w > 1.0) {
+        float2 halfS = screenRect.zw * 0.5;
+        float2 centerS = screenRect.xy + halfS;
+        float radiusS = max(0.0, screenParams.z);
+
+        if (shadowOn > 0.5) {
+            float dSh = sdRoundedBox(p - float2(0.0, 14.0), centerS, halfS, radiusS);
+            float tSh = saturate(1.0 - smoothstep(-2.0, 30.0, dSh));
+            color = lerp(color, float3(0.0, 0.0, 0.0), 0.52 * tSh * tSh);
+        }
+
+        float dS = sdRoundedBox(p, centerS, halfS, radiusS);
+        float maskS = 1.0 - smoothstep(-0.75, 0.75, dS);
+        if (maskS > 0.001) {
+            float2 localUv = (p - screenRect.xy) / screenRect.zw;
+            float2 sampledUv = coverUv(localUv, screenRect.z, screenRect.w, screenParams.x, screenParams.y);
+            float zScale = max(1.0, zoomParams.x);
+            if (zScale > 1.001) {
+                float2 zCenter = clamp(zoomParams.yz, float2(0.0, 0.0), float2(1.0, 1.0));
+                float2 halfSpan = float2(0.5 / zScale, 0.5 / zScale);
+                float2 clampedCenter = clamp(zCenter, halfSpan, float2(1.0, 1.0) - halfSpan);
+                sampledUv = saturate((sampledUv - 0.5) / zScale + clampedCenter);
+            }
+            float3 texColor = screenTex.Sample(samp, sampledUv).rgb;
+            if (borderOn > 0.5 && radiusS > 0.5) {
+                float rim = smoothstep(-1.6, -0.4, dS) * (1.0 - smoothstep(-0.4, 0.6, dS));
+                texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.11 * rim);
+            }
+            color = lerp(color, texColor, maskS);
+        }
+    }
+
+    // Layer 2: Camera
+    if (cameraParams.w > 0.5 && cameraRect.z > 1.0 && cameraRect.w > 1.0) {
+        float2 halfC = cameraRect.zw * 0.5;
+        float2 centerC = cameraRect.xy + halfC;
+        bool isCircle = styleFlags.y > 0.5;
+        float radiusC = max(0.0, cameraParams.z);
+        float circleR = min(halfC.x, halfC.y);
+
+        if (shadowOn > 0.5) {
+            float dSh = isCircle
+                ? sdCircle(p - float2(0.0, 10.0), centerC, circleR)
+                : sdRoundedBox(p - float2(0.0, 10.0), centerC, halfC, radiusC);
+            float tSh = saturate(1.0 - smoothstep(-2.0, 24.0, dSh));
+            color = lerp(color, float3(0.0, 0.0, 0.0), 0.56 * tSh * tSh);
+        }
+
+        float dC = isCircle
+            ? sdCircle(p, centerC, circleR)
+            : sdRoundedBox(p, centerC, halfC, radiusC);
+        float maskC = 1.0 - smoothstep(-0.75, 0.75, dC);
+        if (maskC > 0.001) {
+            float2 boxOrigin = isCircle ? (centerC - float2(circleR, circleR)) : cameraRect.xy;
+            float2 boxSize = isCircle ? float2(circleR * 2.0, circleR * 2.0) : cameraRect.zw;
+            float2 localUv = (p - boxOrigin) / boxSize;
+            float2 sampledUv = coverUv(localUv, boxSize.x, boxSize.y, cameraParams.x, cameraParams.y);
+            float3 texColor = cameraTex.Sample(samp, sampledUv).rgb;
+            // Camera Color Grade (exposure EV, warmth, contrast, saturation)
+            if (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001) {
+                texColor *= exp2(camGrade.x);
+                texColor.r *= (1.0 + camGrade.w * 0.14);
+                texColor.b *= (1.0 - camGrade.w * 0.14);
+                texColor = (texColor - 0.5) * (1.0 + camGrade.y * 0.5) + 0.5;
+                float luma = dot(texColor, float3(0.2126, 0.7152, 0.0722));
+                texColor = lerp(float3(luma, luma, luma), texColor, max(0.0, 1.0 + camGrade.z));
+                texColor = saturate(texColor);
+            }
+            if (borderOn > 0.5 && (radiusC > 0.5 || isCircle)) {
+                float rim = smoothstep(-1.8, -0.5, dC) * (1.0 - smoothstep(-0.5, 0.6, dC));
+                texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.16 * rim);
+            }
+            color = lerp(color, texColor, maskC);
+        }
+    }
+
+    return float4(color, 1.0);
 }
 )";
+
+br_scene_style makeLegacyStyle(
+    UINT canvasW,
+    UINT canvasH,
+    bool hasCamera,
+    double cameraX,
+    double cameraY,
+    double cameraWidth,
+    double cameraHeight
+) {
+    br_scene_style style{};
+    style.canvas_width = static_cast<int>(canvasW);
+    style.canvas_height = static_cast<int>(canvasH);
+    style.background_style = 0;
+    style.screen_enabled = 1;
+    style.camera_enabled = hasCamera ? 1 : 0;
+    style.camera_shape = 0;
+    style.shadow_enabled = 0;
+    style.screen_x = 0.0;
+    style.screen_y = 0.0;
+    style.screen_w = 1.0;
+    style.screen_h = 1.0;
+    style.camera_x = cameraX;
+    style.camera_y = cameraY;
+    style.camera_w = cameraWidth;
+    style.camera_h = cameraHeight;
+    style.screen_corner_radius = 0.0;
+    style.camera_corner_radius = 0.0;
+    style.zoom_scale = 1.0;
+    style.zoom_center_x = 0.5;
+    style.zoom_center_y = 0.5;
+    style.cam_exposure = 0.0;
+    style.cam_contrast = 0.0;
+    style.cam_saturation = 0.0;
+    style.cam_warmth = 0.0;
+    return style;
+}
 
 void fillBars(std::uint8_t* bgra, UINT width, UINT height, int frame) {
     const UINT bar = (std::max)(1u, width / 8);
@@ -170,6 +384,70 @@ HRESULT createTexture(
     return device->CreateTexture2D(&desc, nullptr, texture);
 }
 
+struct BurnCaptionCue {
+    std::int64_t startHns = 0;
+    std::int64_t endHns = 0;
+    std::wstring text;
+};
+
+bool parseSrtTimestampHns(const std::string& ts, std::int64_t& outHns) {
+    int hh = 0, mm = 0, ss = 0, ms = 0;
+    if (std::sscanf(ts.c_str(), "%d:%d:%d,%d", &hh, &mm, &ss, &ms) != 4
+        && std::sscanf(ts.c_str(), "%d:%d:%d.%d", &hh, &mm, &ss, &ms) != 4) {
+        return false;
+    }
+    const std::int64_t totalMs = ((static_cast<std::int64_t>(hh) * 3600
+        + static_cast<std::int64_t>(mm) * 60
+        + static_cast<std::int64_t>(ss)) * 1000) + ms;
+    outHns = (std::max)(std::int64_t{0}, totalMs) * 10'000;
+    return true;
+}
+
+std::vector<BurnCaptionCue> parseSrtFile(const char* srtPath) {
+    std::vector<BurnCaptionCue> cues;
+    if (!srtPath || !srtPath[0]) return cues;
+    std::ifstream in(br::utf8ToWide(srtPath), std::ios::binary);
+    if (!in.is_open()) return cues;
+    std::string line;
+    auto trimCr = [](std::string& s) {
+        if (!s.empty() && s.back() == '\r') s.pop_back();
+    };
+    while (std::getline(in, line)) {
+        trimCr(line);
+        const auto arrow = line.find("-->");
+        if (arrow == std::string::npos) continue;
+        std::string left = line.substr(0, arrow);
+        std::string right = line.substr(arrow + 3);
+        while (!left.empty() && left.back() == ' ') left.pop_back();
+        while (!right.empty() && right.front() == ' ') right.erase(right.begin());
+        std::int64_t startHns = 0;
+        std::int64_t endHns = 0;
+        if (!parseSrtTimestampHns(left, startHns) || !parseSrtTimestampHns(right, endHns) || endHns <= startHns) {
+            continue;
+        }
+        std::string text;
+        while (std::getline(in, line)) {
+            trimCr(line);
+            if (line.empty()) break;
+            if (!text.empty()) text.push_back('\n');
+            text += line;
+        }
+        if (!text.empty()) {
+            cues.push_back(BurnCaptionCue{startHns, endHns, br::utf8ToWide(text)});
+        }
+    }
+    return cues;
+}
+
+const std::wstring* activeCaptionAt(const std::vector<BurnCaptionCue>& cues, std::int64_t timeHns) {
+    for (const auto& cue : cues) {
+        if (timeHns >= cue.startHns && timeHns < cue.endHns) {
+            return &cue.text;
+        }
+    }
+    return nullptr;
+}
+
 struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -177,6 +455,7 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
     Microsoft::WRL::ComPtr<ID3D11InputLayout> inputLayout;
     Microsoft::WRL::ComPtr<ID3D11Buffer> vb;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> cb;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> screenTex;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> cameraTex;
@@ -185,22 +464,42 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> screenSRV;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cameraSRV;
+    Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory;
+    Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
+    Microsoft::WRL::ComPtr<ID2D1RenderTarget> d2dRT;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> whiteBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> blackBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pillBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> rimBrush;
     UINT width = 0;
     UINT height = 0;
+    UINT screenW = 0;
+    UINT screenH = 0;
     UINT camW = 0;
     UINT camH = 0;
+    std::vector<std::uint8_t> blackScreen;
     std::vector<std::uint8_t> blackCam;
 
-    bool matches(UINT canvasW, UINT canvasH, UINT cameraW, UINT cameraH) const {
+    bool matches(UINT canvasW, UINT canvasH, UINT srcScreenW, UINT srcScreenH, UINT cameraW, UINT cameraH) const {
         return device && width == canvasW && height == canvasH
+            && screenW == (std::max)(2u, srcScreenW) && screenH == (std::max)(2u, srcScreenH)
             && camW == (std::max)(2u, cameraW) && camH == (std::max)(2u, cameraH);
     }
 
+    bool matches(UINT canvasW, UINT canvasH, UINT cameraW, UINT cameraH) const {
+        return matches(canvasW, canvasH, canvasW, canvasH, cameraW, cameraH);
+    }
+
     HRESULT init(UINT canvasW, UINT canvasH, UINT cameraW, UINT cameraH) {
+        return init(canvasW, canvasH, canvasW, canvasH, cameraW, cameraH);
+    }
+
+    HRESULT init(UINT canvasW, UINT canvasH, UINT srcScreenW, UINT srcScreenH, UINT cameraW, UINT cameraH) {
         vs.Reset();
         ps.Reset();
         inputLayout.Reset();
         vb.Reset();
+        cb.Reset();
         sampler.Reset();
         screenTex.Reset();
         cameraTex.Reset();
@@ -209,12 +508,22 @@ struct GpuComposer {
         rtv.Reset();
         screenSRV.Reset();
         cameraSRV.Reset();
+        whiteBrush.Reset();
+        blackBrush.Reset();
+        pillBrush.Reset();
+        rimBrush.Reset();
+        d2dRT.Reset();
+        dwriteFactory.Reset();
+        d2dFactory.Reset();
         context.Reset();
         device.Reset();
-        width = canvasW;
-        height = canvasH;
+        width = (std::max)(2u, canvasW & ~1u);
+        height = (std::max)(2u, canvasH & ~1u);
+        screenW = (std::max)(2u, srcScreenW);
+        screenH = (std::max)(2u, srcScreenH);
         camW = (std::max)(2u, cameraW);
         camH = (std::max)(2u, cameraH);
+        blackScreen.assign(static_cast<size_t>(screenW) * screenH * 4, 0);
         blackCam.assign(static_cast<size_t>(camW) * camH * 4, 0);
         HRESULT hr = createDevice(device.ReleaseAndGetAddressOf(), context.ReleaseAndGetAddressOf());
         if (FAILED(hr)) {
@@ -277,12 +586,28 @@ struct GpuComposer {
         if (FAILED(hr)) {
             return hr;
         }
+        Vertex fullscreenQuad[4] = {
+            {-1.0f,  1.0f, 0.0f, 0.0f, 0.0f},
+            { 1.0f,  1.0f, 0.0f, 1.0f, 0.0f},
+            {-1.0f, -1.0f, 0.0f, 0.0f, 1.0f},
+            { 1.0f, -1.0f, 0.0f, 1.0f, 1.0f}
+        };
         D3D11_BUFFER_DESC vbDesc{};
-        vbDesc.ByteWidth = sizeof(Vertex) * 8;
-        vbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        vbDesc.ByteWidth = sizeof(fullscreenQuad);
+        vbDesc.Usage = D3D11_USAGE_IMMUTABLE;
         vbDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
-        vbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-        hr = device->CreateBuffer(&vbDesc, nullptr, &vb);
+        D3D11_SUBRESOURCE_DATA vbInit{};
+        vbInit.pSysMem = fullscreenQuad;
+        hr = device->CreateBuffer(&vbDesc, &vbInit, &vb);
+        if (FAILED(hr)) {
+            return hr;
+        }
+        D3D11_BUFFER_DESC cbDesc{};
+        cbDesc.ByteWidth = sizeof(SceneCBData);
+        cbDesc.Usage = D3D11_USAGE_DYNAMIC;
+        cbDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        cbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+        hr = device->CreateBuffer(&cbDesc, nullptr, &cb);
         if (FAILED(hr)) {
             return hr;
         }
@@ -295,7 +620,7 @@ struct GpuComposer {
         if (FAILED(hr)) {
             return hr;
         }
-        hr = createTexture(device.Get(), width, height, D3D11_BIND_RENDER_TARGET, &screenTex);
+        hr = createTexture(device.Get(), screenW, screenH, static_cast<D3D11_BIND_FLAG>(0), &screenTex);
         if (FAILED(hr)) {
             return hr;
         }
@@ -327,19 +652,136 @@ struct GpuComposer {
         return device->CreateShaderResourceView(cameraTex.Get(), nullptr, &cameraSRV);
     }
 
-    HRESULT compose(
+    void ensureD2DCaptions() {
+        if (d2dRT || !outputTex) return;
+        if (!d2dFactory) {
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory.ReleaseAndGetAddressOf());
+        }
+        if (!dwriteFactory) {
+            DWriteCreateFactory(
+                DWRITE_FACTORY_TYPE_SHARED,
+                __uuidof(IDWriteFactory),
+                reinterpret_cast<IUnknown**>(dwriteFactory.ReleaseAndGetAddressOf())
+            );
+        }
+        if (!d2dFactory || !dwriteFactory) return;
+        Microsoft::WRL::ComPtr<IDXGISurface> surface;
+        if (FAILED(outputTex.As(&surface)) || !surface) return;
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            96.0f,
+            96.0f
+        );
+        if (FAILED(d2dFactory->CreateDxgiSurfaceRenderTarget(surface.Get(), &props, &d2dRT)) || !d2dRT) {
+            return;
+        }
+        d2dRT->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &whiteBrush);
+        d2dRT->CreateSolidColorBrush(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.92f), &blackBrush);
+        d2dRT->CreateSolidColorBrush(D2D1::ColorF(0.047f, 0.047f, 0.058f, 0.84f), &pillBrush);
+        d2dRT->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f), &rimBrush);
+    }
+
+    void drawCaptionOverlay(const std::wstring& text, int styleMode, int sizeMode, int positionMode) {
+        if (text.empty()) return;
+        ensureD2DCaptions();
+        if (!d2dRT || !dwriteFactory || !whiteBrush || !blackBrush) return;
+
+        const float fraction = (sizeMode == 0) ? 0.04f : ((sizeMode == 2) ? 0.065f : 0.05f);
+        const float fontSize = (std::max)(16.0f, static_cast<float>(height) * fraction);
+        const float maxW = static_cast<float>(width) * 0.84f;
+        const float maxH = static_cast<float>(height) * 0.30f;
+
+        Microsoft::WRL::ComPtr<IDWriteTextFormat> format;
+        if (FAILED(dwriteFactory->CreateTextFormat(
+                L"Segoe UI",
+                nullptr,
+                DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                fontSize,
+                L"en-us",
+                &format)) || !format) {
+            return;
+        }
+        format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+
+        Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+        if (FAILED(dwriteFactory->CreateTextLayout(
+                text.c_str(),
+                static_cast<UINT32>(text.size()),
+                format.Get(),
+                maxW,
+                maxH,
+                &layout)) || !layout) {
+            return;
+        }
+        DWRITE_TEXT_METRICS metrics{};
+        if (FAILED(layout->GetMetrics(&metrics))) return;
+
+        const float padX = fontSize * 0.45f;
+        const float padY = fontSize * 0.24f;
+        const float boxW = (std::min)(maxW, metrics.widthIncludingTrailingWhitespace) + padX * 2.0f;
+        const float boxH = metrics.height + padY * 2.0f;
+        const float originX = (static_cast<float>(width) - maxW) * 0.5f;
+        const float pillX = (static_cast<float>(width) - boxW) * 0.5f;
+        const float pillY = (positionMode == 1)
+            ? static_cast<float>(height) * 0.07f
+            : static_cast<float>(height) * 0.92f - boxH;
+        const float textY = pillY + padY;
+
+        d2dRT->BeginDraw();
+        if (styleMode == 1 && pillBrush) {
+            D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(
+                D2D1::RectF(pillX, pillY, pillX + boxW, pillY + boxH),
+                fontSize * 0.28f,
+                fontSize * 0.28f
+            );
+            d2dRT->FillRoundedRectangle(rr, pillBrush.Get());
+            if (rimBrush) {
+                d2dRT->DrawRoundedRectangle(rr, rimBrush.Get(), 1.25f);
+            }
+            d2dRT->DrawTextLayout(D2D1::Point2F(originX, textY), layout.Get(), whiteBrush.Get());
+        } else {
+            const float stroke = (std::max)(1.5f, fontSize * 0.055f);
+            const float offsets[8][2] = {
+                {-stroke, 0.0f}, {stroke, 0.0f}, {0.0f, -stroke}, {0.0f, stroke},
+                {-stroke * 0.7f, -stroke * 0.7f}, {stroke * 0.7f, -stroke * 0.7f},
+                {-stroke * 0.7f, stroke * 0.7f}, {stroke * 0.7f, stroke * 0.7f}
+            };
+            d2dRT->DrawTextLayout(D2D1::Point2F(originX, textY + stroke * 1.4f), layout.Get(), blackBrush.Get());
+            for (const auto& off : offsets) {
+                d2dRT->DrawTextLayout(D2D1::Point2F(originX + off[0], textY + off[1]), layout.Get(), blackBrush.Get());
+            }
+            d2dRT->DrawTextLayout(D2D1::Point2F(originX, textY), layout.Get(), whiteBrush.Get());
+        }
+        d2dRT->EndDraw();
+    }
+
+    HRESULT composeStyled(
         const std::uint8_t* screen,
         const std::uint8_t* camera,
-        float camX,
-        float camY,
-        float camNormW,
-        float camNormH,
-        std::vector<std::uint8_t>& bgra
+        const br_scene_style& style,
+        bool enableBorders,
+        std::vector<std::uint8_t>& bgra,
+        const std::wstring* captionText = nullptr,
+        int captionStyle = 0,
+        int captionSize = 1,
+        int captionPosition = 0
     ) {
-        if (!device || !context || !screen) {
+        if (!device || !context) {
             return E_FAIL;
         }
-        context->UpdateSubresource(screenTex.Get(), 0, nullptr, screen, width * 4, 0);
+        context->UpdateSubresource(
+            screenTex.Get(),
+            0,
+            nullptr,
+            screen ? screen : blackScreen.data(),
+            screenW * 4,
+            0
+        );
         context->UpdateSubresource(
             cameraTex.Get(),
             0,
@@ -349,25 +791,60 @@ struct GpuComposer {
             0
         );
 
-        const float left = camX * 2.0f - 1.0f;
-        const float right = (camX + camNormW) * 2.0f - 1.0f;
-        const float top = 1.0f - camY * 2.0f;
-        const float bottom = 1.0f - (camY + camNormH) * 2.0f;
-        Vertex verts[] = {
-            {-1, 1, 0, 0, 0}, {1, 1, 0, 1, 0}, {-1, -1, 0, 0, 1}, {1, -1, 0, 1, 1},
-            {left, top, 0, 0, 0}, {right, top, 0, 1, 0}, {left, bottom, 0, 0, 1}, {right, bottom, 0, 1, 1}
-        };
-        D3D11_MAPPED_SUBRESOURCE mappedVb{};
-        HRESULT hr = context->Map(vb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedVb);
+        SceneCBData cbData{};
+        const float fw = static_cast<float>(width);
+        const float fh = static_cast<float>(height);
+        cbData.canvasSize[0] = fw;
+        cbData.canvasSize[1] = fh;
+        cbData.canvasSize[2] = 1.0f / fw;
+        cbData.canvasSize[3] = 1.0f / fh;
+
+        cbData.screenRect[0] = static_cast<float>(style.screen_x) * fw;
+        cbData.screenRect[1] = static_cast<float>(style.screen_y) * fh;
+        cbData.screenRect[2] = static_cast<float>(style.screen_w) * fw;
+        cbData.screenRect[3] = static_cast<float>(style.screen_h) * fh;
+
+        cbData.cameraRect[0] = static_cast<float>(style.camera_x) * fw;
+        cbData.cameraRect[1] = static_cast<float>(style.camera_y) * fh;
+        cbData.cameraRect[2] = static_cast<float>(style.camera_w) * fw;
+        cbData.cameraRect[3] = static_cast<float>(style.camera_h) * fh;
+
+        cbData.screenParams[0] = static_cast<float>(screenW);
+        cbData.screenParams[1] = static_cast<float>(screenH);
+        cbData.screenParams[2] = static_cast<float>((std::max)(0.0, style.screen_corner_radius));
+        cbData.screenParams[3] = (screen && style.screen_enabled != 0) ? 1.0f : 0.0f;
+
+        cbData.cameraParams[0] = static_cast<float>(camW);
+        cbData.cameraParams[1] = static_cast<float>(camH);
+        cbData.cameraParams[2] = static_cast<float>((std::max)(0.0, style.camera_corner_radius));
+        cbData.cameraParams[3] = (camera && style.camera_enabled != 0) ? 1.0f : 0.0f;
+
+        cbData.styleFlags[0] = static_cast<float>(style.background_style);
+        cbData.styleFlags[1] = style.camera_shape != 0 ? 1.0f : 0.0f;
+        cbData.styleFlags[2] = style.shadow_enabled != 0 ? 1.0f : 0.0f;
+        cbData.styleFlags[3] = enableBorders ? 1.0f : 0.0f;
+
+        cbData.zoomParams[0] = static_cast<float>((std::max)(1.0, style.zoom_scale));
+        cbData.zoomParams[1] = static_cast<float>(style.zoom_center_x > 0.0 || style.zoom_center_y > 0.0 ? style.zoom_center_x : 0.5);
+        cbData.zoomParams[2] = static_cast<float>(style.zoom_center_x > 0.0 || style.zoom_center_y > 0.0 ? style.zoom_center_y : 0.5);
+        cbData.zoomParams[3] = 0.0f;
+
+        cbData.camGrade[0] = static_cast<float>(style.cam_exposure);
+        cbData.camGrade[1] = static_cast<float>(style.cam_contrast);
+        cbData.camGrade[2] = static_cast<float>(style.cam_saturation);
+        cbData.camGrade[3] = static_cast<float>(style.cam_warmth);
+
+        D3D11_MAPPED_SUBRESOURCE mappedCb{};
+        HRESULT hr = context->Map(cb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mappedCb);
         if (FAILED(hr)) {
             return hr;
         }
-        std::memcpy(mappedVb.pData, verts, sizeof(verts));
-        context->Unmap(vb.Get(), 0);
+        std::memcpy(mappedCb.pData, &cbData, sizeof(cbData));
+        context->Unmap(cb.Get(), 0);
 
         D3D11_VIEWPORT viewport{};
-        viewport.Width = static_cast<float>(width);
-        viewport.Height = static_cast<float>(height);
+        viewport.Width = fw;
+        viewport.Height = fh;
         viewport.MaxDepth = 1.0f;
         context->OMSetRenderTargets(1, rtv.GetAddressOf(), nullptr);
         context->RSSetViewports(1, &viewport);
@@ -378,16 +855,19 @@ struct GpuComposer {
         context->IASetVertexBuffers(0, 1, vb.GetAddressOf(), &stride, &offset);
         context->VSSetShader(vs.Get(), nullptr, 0);
         context->PSSetShader(ps.Get(), nullptr, 0);
+        context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        context->PSSetShaderResources(0, 1, screenSRV.GetAddressOf());
+        ID3D11ShaderResourceView* srvs[2] = {screenSRV.Get(), cameraSRV.Get()};
+        context->PSSetShaderResources(0, 2, srvs);
         context->Draw(4, 0);
-        if (camera) {
-            context->PSSetShaderResources(0, 1, cameraSRV.GetAddressOf());
-            context->Draw(4, 4);
-        }
-        ID3D11ShaderResourceView* none = nullptr;
-        context->PSSetShaderResources(0, 1, &none);
+
+        ID3D11ShaderResourceView* nulls[2] = {nullptr, nullptr};
+        context->PSSetShaderResources(0, 2, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
+
+        if (captionText && !captionText->empty()) {
+            drawCaptionOverlay(*captionText, captionStyle, captionSize, captionPosition);
+        }
 
         context->CopyResource(staging.Get(), outputTex.Get());
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -405,6 +885,27 @@ struct GpuComposer {
         }
         context->Unmap(staging.Get(), 0);
         return S_OK;
+    }
+
+    HRESULT compose(
+        const std::uint8_t* screen,
+        const std::uint8_t* camera,
+        float camX,
+        float camY,
+        float camNormW,
+        float camNormH,
+        std::vector<std::uint8_t>& bgra
+    ) {
+        const br_scene_style style = makeLegacyStyle(
+            width,
+            height,
+            camera != nullptr,
+            camX,
+            camY,
+            camNormW,
+            camNormH
+        );
+        return composeStyled(screen, camera, style, false, bgra);
     }
 };
 
@@ -969,6 +1470,251 @@ int composeTakeFiles(
         writePcmAt(sink, mixed, pcmOffset, left, outTime);
     }
     return FAILED(sink.finalize()) ? 1 : 0;
+}
+
+int composeTakeFilesStyled(
+    const char* screenPath,
+    const char* cameraPath,
+    const char* exportPath,
+    const br_scene_style* style
+) {
+    return composeTakeFilesStyledCaptioned(screenPath, cameraPath, exportPath, style, nullptr);
+}
+
+int composeTakeFilesStyledCaptioned(
+    const char* screenPath,
+    const char* cameraPath,
+    const char* exportPath,
+    const br_scene_style* style,
+    const br_caption_burn_options* captions
+) {
+    if (!style) {
+        return composeTakeFiles(screenPath, cameraPath, exportPath, 0.68, 0.64, 0.28, 0.31);
+    }
+    if (!exportPath || !exportPath[0] || ((!screenPath || !screenPath[0]) && (!cameraPath || !cameraPath[0]))) {
+        br::setLastError("compose styled take paths are empty");
+        return 1;
+    }
+    br::setLastError("");
+    br::ensureCom();
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
+        br::setLastError("MFStartup failed for styled compose", hr);
+        return 1;
+    }
+
+    Microsoft::WRL::ComPtr<IMFSourceReader> screen;
+    UINT screenW = 0;
+    UINT screenH = 0;
+    bool hasScreen = screenPath && screenPath[0] && br::fileExistsUtf8(screenPath);
+    if (hasScreen) {
+        hr = openRGBReader(br::utf8ToWide(screenPath), &screen, screenW, screenH);
+        if (FAILED(hr) || !screen) {
+            hasScreen = false;
+            screen.Reset();
+        }
+    }
+
+    Microsoft::WRL::ComPtr<IMFSourceReader> camera;
+    UINT camW = 0;
+    UINT camH = 0;
+    bool hasCamera = cameraPath && cameraPath[0] && br::fileExistsUtf8(cameraPath);
+    if (hasCamera) {
+        hr = openRGBReader(br::utf8ToWide(cameraPath), &camera, camW, camH);
+        if (FAILED(hr) || !camera) {
+            hasCamera = false;
+            camera.Reset();
+        }
+    }
+    if (!hasScreen && !hasCamera) {
+        br::setLastError("no readable screen.mp4 or camera.mp4 for styled compose");
+        return 1;
+    }
+
+    const UINT outW = style->canvas_width >= 2
+        ? (static_cast<UINT>(style->canvas_width) & ~1u)
+        : (hasScreen ? screenW : camW);
+    const UINT outH = style->canvas_height >= 2
+        ? (static_cast<UINT>(style->canvas_height) & ~1u)
+        : (hasScreen ? screenH : camH);
+
+    VideoSink sink;
+    const std::string takeDir = parentUtf8(hasScreen ? screenPath : cameraPath);
+    const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
+    const std::string systemAudio = br::joinUtf8Path(takeDir, "system-audio.m4a");
+    const bool wantAudio = br::fileExistsUtf8(mic.c_str()) || br::fileExistsUtf8(systemAudio.c_str());
+    std::vector<br_kept_range> ranges;
+    br::readKeptRangesHNS(takeDir.c_str(), ranges);
+    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, 30, wantAudio);
+    if (FAILED(hr) && wantAudio) {
+        br::setLastError("AAC mux failed; export is video-only", hr);
+        hr = sink.open(br::utf8ToWide(exportPath), outW, outH, 30, false);
+    }
+    if (FAILED(hr)) {
+        return 1;
+    }
+
+    std::vector<std::int16_t> mixed;
+    if (sink.hasAudio()) {
+        loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed);
+    }
+    size_t pcmOffset = 0;
+    const UINT32 pcmPerFrame = 48000 / 30;
+
+    GpuComposer gpu;
+    bool useGpu = SUCCEEDED(gpu.init(
+        outW,
+        outH,
+        hasScreen ? screenW : 2u,
+        hasScreen ? screenH : 2u,
+        hasCamera ? camW : 2u,
+        hasCamera ? camH : 2u
+    ));
+
+    br_scene_style activeStyle = *style;
+    activeStyle.canvas_width = static_cast<int>(outW);
+    activeStyle.canvas_height = static_cast<int>(outH);
+
+    const std::int64_t duration = 10'000'000 / 30;
+    std::vector<BurnCaptionCue> captionCues;
+    const bool burnCaptions = captions && captions->enabled != 0 && captions->srt_path && captions->srt_path[0];
+    if (burnCaptions) {
+        captionCues = parseSrtFile(captions->srt_path);
+    }
+    const int capStyle = burnCaptions ? captions->style : 0;
+    const int capSize = burnCaptions ? captions->size : 1;
+    const int capPos = burnCaptions ? captions->position : 0;
+
+    std::vector<std::uint8_t> screenBGRA;
+    std::vector<std::uint8_t> cameraBGRA;
+    std::vector<std::uint8_t> composed;
+    std::int64_t outTime = 0;
+
+    for (;;) {
+        LONGLONG timestamp = 0;
+        bool primaryEnded = false;
+        if (hasScreen) {
+            hr = readBGRA(screen.Get(), screenW, screenH, screenBGRA, timestamp, primaryEnded);
+            if (primaryEnded || FAILED(hr)) {
+                break;
+            }
+            if (hasCamera) {
+                LONGLONG camTime = 0;
+                bool camEnded = false;
+                readBGRA(camera.Get(), camW, camH, cameraBGRA, camTime, camEnded);
+            }
+        } else {
+            hr = readBGRA(camera.Get(), camW, camH, cameraBGRA, timestamp, primaryEnded);
+            if (primaryEnded || FAILED(hr)) {
+                break;
+            }
+        }
+        if (!timestampKept(timestamp, ranges)) {
+            continue;
+        }
+        const std::uint8_t* scrPixels = hasScreen && !screenBGRA.empty() ? screenBGRA.data() : nullptr;
+        const std::uint8_t* camPixels = hasCamera && !cameraBGRA.empty() ? cameraBGRA.data() : nullptr;
+        const std::wstring* cueText = !captionCues.empty() ? activeCaptionAt(captionCues, outTime) : nullptr;
+        if (useGpu) {
+            if (FAILED(gpu.composeStyled(scrPixels, camPixels, activeStyle, true, composed, cueText, capStyle, capSize, capPos))) {
+                useGpu = false;
+            }
+        }
+        if (!useGpu) {
+            composed.assign(static_cast<size_t>(outW) * outH * 4, 0);
+            if (scrPixels && outW == screenW && outH == screenH) {
+                cpuComposeNormalized(
+                    scrPixels,
+                    screenW,
+                    screenH,
+                    camPixels,
+                    camW,
+                    camH,
+                    composed.data(),
+                    activeStyle.camera_x,
+                    activeStyle.camera_y,
+                    activeStyle.camera_w,
+                    activeStyle.camera_h
+                );
+            }
+        }
+        const HRESULT writeHr = sink.writeBGRA(composed.data(), outW * 4, outTime, duration);
+        if (FAILED(writeHr)) {
+            br::setLastError("H.264 styled compose write failed", writeHr);
+            return 1;
+        }
+        writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime);
+        outTime += duration;
+    }
+    if (sink.hasAudio() && pcmOffset < mixed.size()) {
+        const UINT32 left = static_cast<UINT32>((mixed.size() - pcmOffset) / 2);
+        writePcmAt(sink, mixed, pcmOffset, left, outTime);
+    }
+    return FAILED(sink.finalize()) ? 1 : 0;
+}
+
+int composeStyledBGRA(
+    const unsigned char* screen,
+    unsigned screenW,
+    unsigned screenH,
+    const unsigned char* camera,
+    unsigned camW,
+    unsigned camH,
+    const br_scene_style* style,
+    unsigned char* dest,
+    unsigned destBytes,
+    unsigned* outW,
+    unsigned* outH
+) {
+    if (!style || !dest || (!screen && !camera)) {
+        return 1;
+    }
+    const UINT canvasW = style->canvas_width >= 2
+        ? (static_cast<UINT>(style->canvas_width) & ~1u)
+        : (screen ? screenW : camW);
+    const UINT canvasH = style->canvas_height >= 2
+        ? (static_cast<UINT>(style->canvas_height) & ~1u)
+        : (screen ? screenH : camH);
+    if (outW) *outW = canvasW;
+    if (outH) *outH = canvasH;
+    const size_t needed = static_cast<size_t>(canvasW) * canvasH * 4;
+    if (destBytes < needed) {
+        return 1;
+    }
+    const UINT safeScrW = screen && screenW >= 2 ? screenW : 2u;
+    const UINT safeScrH = screen && screenH >= 2 ? screenH : 2u;
+    const UINT safeCamW = camera && camW >= 2 ? camW : 2u;
+    const UINT safeCamH = camera && camH >= 2 ? camH : 2u;
+
+    std::lock_guard<std::mutex> lock(gSharedComposerMu);
+    if (!gSharedComposer.matches(canvasW, canvasH, safeScrW, safeScrH, safeCamW, safeCamH)) {
+        if (FAILED(gSharedComposer.init(canvasW, canvasH, safeScrW, safeScrH, safeCamW, safeCamH))) {
+            if (screen && canvasW == screenW && canvasH == screenH) {
+                cpuComposeNormalized(
+                    screen,
+                    screenW,
+                    screenH,
+                    camera,
+                    camW,
+                    camH,
+                    dest,
+                    style->camera_x,
+                    style->camera_y,
+                    style->camera_w,
+                    style->camera_h
+                );
+                return 0;
+            }
+            return 1;
+        }
+    }
+    std::vector<std::uint8_t> composed;
+    if (SUCCEEDED(gSharedComposer.composeStyled(screen, camera, *style, true, composed))
+        && composed.size() >= needed) {
+        std::memcpy(dest, composed.data(), needed);
+        return 0;
+    }
+    return 1;
 }
 
 int composePipBGRA(

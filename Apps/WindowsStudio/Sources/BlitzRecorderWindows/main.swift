@@ -1,5 +1,6 @@
 import Foundation
 import BlitzRecorderDomain
+import BlitzRecorderEngine
 import WindowsCapture
 
 @main
@@ -18,18 +19,24 @@ enum BlitzRecorderWindows {
         var exportFixture: String?
         var exportTake: String?
         var playTake: String?
+        var bridge = false
     }
 
     static var options = Options()
 
     static func main() {
         #if os(Windows)
-        let cli = Set(["-h", "--help", "--headless", "--export-fixture", "--export", "--play"])
+        let cli = Set(["-h", "--help", "--headless", "--bridge", "--export-fixture", "--export", "--play"])
         if CommandLine.arguments.contains(where: { cli.contains($0) }) {
             br_attach_parent_console()
         }
         #endif
         guard parseArguments() else { return }
+
+        if options.bridge {
+            runBridge()
+            return
+        }
 
         if let directory = options.exportFixture {
             do {
@@ -51,6 +58,7 @@ enum BlitzRecorderWindows {
         }
 
         if !options.headless {
+            br_studio_set_bridge_handler(studioBridgeHandler, nil)
             let root = options.outputRoot
             let prepare: br_prepare_take_fn = prepareTake
             let code = root.withCString { pointer in
@@ -143,10 +151,25 @@ enum BlitzRecorderWindows {
                 index += 1
                 continue
             }
+            if argument == "--bridge" {
+                options.bridge = true
+                index += 1
+                continue
+            }
             FileHandle.standardError.write(Data("unknown argument: \(argument)\n".utf8))
             return false
         }
         return true
+    }
+
+    static func runBridge() {
+        while let line = readLine() {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            if trimmed == "quit" || trimmed == "exit" { return }
+            print(StudioBridge.handleJSON(trimmed))
+            fflush(stdout)
+        }
     }
 
     static func runConsole() {
@@ -437,4 +460,24 @@ func prepareTake(
         error.localizedDescription.withCString { br_set_last_error($0) }
         return 1
     }
+}
+
+func studioBridgeHandler(
+    _ requestJSON: UnsafePointer<CChar>?,
+    _ outJSON: UnsafeMutablePointer<CChar>?,
+    _ outCap: Int32,
+    _ ctx: UnsafeMutableRawPointer?
+) -> Int32 {
+    _ = ctx
+    guard let requestJSON, let outJSON, outCap > 1 else { return 1 }
+    let reply = StudioBridge.handleJSON(String(cString: requestJSON))
+    let bytes = Array(reply.utf8CString)
+    let count = min(Int(outCap), bytes.count)
+    for index in 0..<count {
+        outJSON[index] = bytes[index]
+    }
+    if count == Int(outCap) {
+        outJSON[Int(outCap) - 1] = 0
+    }
+    return 0
 }

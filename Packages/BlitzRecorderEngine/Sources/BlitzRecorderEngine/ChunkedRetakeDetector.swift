@@ -4,29 +4,40 @@ import Foundation
 /// Continuous Whisper decoding often smooths away repeated restarts ("et ils peuvent vraiment ... et ils peuvent
 /// vraiment bénéficier") into a single clean sentence. Splitting audio into pause-bounded speech pieces and decoding
 /// each piece independently with zero cross-chunk context exposes those collapsed retakes reliably.
-enum ChunkedRetakeDetector {
-    struct SpeechPiece: Equatable, Sendable {
-        let start: Double
-        let end: Double
+public enum ChunkedRetakeDetector {
+    public struct SpeechPiece: Equatable, Sendable {
+        public let start: Double
+        public let end: Double
 
-        var duration: Double { max(0, end - start) }
+        public init(start: Double, end: Double) {
+            self.start = start
+            self.end = end
+        }
+
+        public var duration: Double { max(0, end - start) }
     }
 
-    struct TranscribedPiece: Equatable, Sendable {
-        let start: Double
-        let end: Double
-        let text: String
+    public struct TranscribedPiece: Equatable, Sendable {
+        public let start: Double
+        public let end: Double
+        public let text: String
+
+        public init(start: Double, end: Double, text: String) {
+            self.start = start
+            self.end = end
+            self.text = text
+        }
     }
 
-    static let defaultSampleRate: Double = 16_000
-    static let hopSamples = 160 // 10 ms at 16 kHz
-    static let pauseSeconds = 0.10
-    static let minimumPieceSeconds = 1.0
-    static let minimumKeepDurationSeconds = 0.20
-    static let minimumSpeechFraction = 0.30
-    static let similarityThreshold = 0.75
-    static let maximumRestartGapSeconds = 20.0
-    static let leadInSeconds = 0.10
+    public static let defaultSampleRate: Double = 16_000
+    public static let hopSamples = 160 // 10 ms at 16 kHz
+    public static let pauseSeconds = 0.10
+    public static let minimumPieceSeconds = 1.0
+    public static let minimumKeepDurationSeconds = 0.20
+    public static let minimumSpeechFraction = 0.30
+    public static let similarityThreshold = 0.75
+    public static let maximumRestartGapSeconds = 20.0
+    public static let leadInSeconds = 0.10
 
     private static let hallucinationMarkers: [String] = [
         "sous-titrage",
@@ -40,7 +51,7 @@ enum ChunkedRetakeDetector {
     ]
 
     /// Splits 16 kHz mono audio samples into pause-bounded speech pieces matching `repeats.py`.
-    static func speechPieces(
+    public static func speechPieces(
         samples: [Float],
         sampleRate: Double = defaultSampleRate
     ) -> [SpeechPiece] {
@@ -117,7 +128,7 @@ enum ChunkedRetakeDetector {
         return pieces
     }
 
-    static func normalize(_ text: String) -> String {
+    public static func normalize(_ text: String) -> String {
         let folded = text.lowercased().decomposedStringWithCanonicalMapping
         var result = String()
         result.reserveCapacity(folded.count)
@@ -132,14 +143,14 @@ enum ChunkedRetakeDetector {
         return result.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    static func isHallucination(_ text: String) -> Bool {
+    public static func isHallucination(_ text: String) -> Bool {
         let lowered = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lowered.isEmpty else { return true }
         return hallucinationMarkers.contains { lowered.contains($0) }
     }
 
     /// Returns true when `current` restarts the tail (or full phrase) of `previous`.
-    static func isRestarted(previous: String, current: String) -> Bool {
+    public static func isRestarted(previous: String, current: String) -> Bool {
         let a = normalize(previous).split(separator: " ").map(String.init)
         let b = normalize(current).split(separator: " ").map(String.init)
         guard a.count >= 2, b.count >= a.count else { return false }
@@ -181,7 +192,7 @@ enum ChunkedRetakeDetector {
     }
 
     /// Detects retake cut ranges across independently transcribed speech pieces, chaining multi-try restarts.
-    static func detect(pieces: [TranscribedPiece]) -> [Mistake] {
+    public static func detect(pieces: [TranscribedPiece]) -> [Mistake] {
         let valid = pieces.filter { !isHallucination($0.text) }
         guard valid.count >= 2 else { return [] }
 
@@ -222,7 +233,7 @@ enum ChunkedRetakeDetector {
     }
 
     /// Merges chunked-audio retakes with transcript-based mistakes without duplicating overlapping retakes.
-    static func merge(transcriptMistakes: [Mistake], chunkedRetakes: [Mistake]) -> [Mistake] {
+    public static func merge(transcriptMistakes: [Mistake], chunkedRetakes: [Mistake]) -> [Mistake] {
         guard !chunkedRetakes.isEmpty else { return transcriptMistakes }
         let existingRetakes = transcriptMistakes.filter { $0.kind == .retake }
         let added = chunkedRetakes.filter { candidate in
@@ -241,7 +252,7 @@ enum ChunkedRetakeDetector {
     }
 
     /// Ratcliff/Obershelp similarity matching Python `difflib.SequenceMatcher.ratio()`.
-    static func sequenceSimilarity(_ lhs: String, _ rhs: String) -> Double {
+    public static func sequenceSimilarity(_ lhs: String, _ rhs: String) -> Double {
         let a = Array(lhs)
         let b = Array(rhs)
         let total = a.count + b.count

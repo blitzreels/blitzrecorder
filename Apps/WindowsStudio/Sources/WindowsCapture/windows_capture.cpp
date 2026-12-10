@@ -2,6 +2,9 @@
 
 #include "capture_common.h"
 
+#include <cstring>
+#include <mutex>
+
 #if defined(_WIN32)
 
 #include "compose_export.h"
@@ -26,6 +29,18 @@ int br_capture_copy_preview(unsigned char*, unsigned int, unsigned int*, unsigne
 
 int br_capture_alive(void) {
     return 0;
+}
+
+int br_preview_start(int, void*, int) {
+    return 1;
+}
+
+int br_preview_stop(void) {
+    return 0;
+}
+
+int br_preview_copy_composed(const br_scene_style*, unsigned char*, unsigned int, unsigned int*, unsigned int*) {
+    return 1;
 }
 #endif
 
@@ -73,6 +88,25 @@ int br_compose_take(
     );
 }
 
+int br_compose_take_styled(
+    const char* screen_path,
+    const char* camera_path,
+    const char* export_path,
+    const br_scene_style* style
+) {
+    return composeTakeFilesStyled(screen_path, camera_path, export_path, style);
+}
+
+int br_compose_take_styled_captioned(
+    const char* screen_path,
+    const char* camera_path,
+    const char* export_path,
+    const br_scene_style* style,
+    const br_caption_burn_options* captions
+) {
+    return composeTakeFilesStyledCaptioned(screen_path, camera_path, export_path, style, captions);
+}
+
 int br_player_open(const char* video_path, const br_kept_range* ranges, int range_count) {
     return playerOpen(video_path, ranges, range_count);
 }
@@ -101,6 +135,43 @@ int br_player_open_take(
         camera_width,
         camera_height
     );
+}
+
+int br_player_set_style(const br_scene_style* style) {
+    return playerSetStyle(style);
+}
+
+int br_player_set_ranges(const br_kept_range* ranges, int range_count) {
+    return playerSetRanges(ranges, range_count);
+}
+
+int br_player_seek(int64_t take_hns) {
+    return playerSeek(take_hns);
+}
+
+int64_t br_player_duration_hns(void) {
+    return playerDurationHns();
+}
+
+int br_player_recompose_frame(
+    unsigned char* bgra,
+    unsigned int max_bytes,
+    unsigned int* width,
+    unsigned int* height
+) {
+    return playerRecomposeFrame(bgra, max_bytes, width, height);
+}
+
+int br_take_audio_peaks(const char* audio_path, float* out_peaks, int bucket_count) {
+    return computeAudioPeaks(audio_path, out_peaks, bucket_count);
+}
+
+int br_take_audio_rms_db(const char* audio_path, float* out_db, int max_frames, int* out_count) {
+    return computeAudioRmsDb(audio_path, out_db, max_frames, out_count);
+}
+
+int br_export_wav_16k(const char* audio_path, const char* wav_path) {
+    return exportAudioWav16k(audio_path, wav_path);
 }
 
 int br_player_tick(
@@ -158,12 +229,40 @@ int br_capture_alive(void) {
     return 0;
 }
 
+int br_preview_start(int, void*, int) {
+    return 1;
+}
+
+int br_preview_stop(void) {
+    return 0;
+}
+
+int br_preview_copy_composed(const br_scene_style*, unsigned char*, unsigned int, unsigned int*, unsigned int*) {
+    return 1;
+}
+
 int br_export_composed_fixture(const char*, int, int, double, double, double, double, int, int) {
     br::setLastError("Windows compose export is only available on Windows");
     return 1;
 }
 
 int br_compose_take(const char*, const char*, const char*, double, double, double, double) {
+    br::setLastError("Windows compose export is only available on Windows");
+    return 1;
+}
+
+int br_compose_take_styled(const char*, const char*, const char*, const br_scene_style*) {
+    br::setLastError("Windows compose export is only available on Windows");
+    return 1;
+}
+
+int br_compose_take_styled_captioned(
+    const char*,
+    const char*,
+    const char*,
+    const br_scene_style*,
+    const br_caption_burn_options*
+) {
     br::setLastError("Windows compose export is only available on Windows");
     return 1;
 }
@@ -186,6 +285,39 @@ int br_player_open_take(
     double
 ) {
     br::setLastError("Windows playback is only available on Windows");
+    return 1;
+}
+
+int br_player_set_style(const br_scene_style*) {
+    return 0;
+}
+
+int br_player_set_ranges(const br_kept_range*, int) {
+    return 0;
+}
+
+int br_player_seek(int64_t) {
+    return 1;
+}
+
+int64_t br_player_duration_hns(void) {
+    return 0;
+}
+
+int br_player_recompose_frame(unsigned char*, unsigned int, unsigned int*, unsigned int*) {
+    return 1;
+}
+
+int br_take_audio_peaks(const char*, float*, int) {
+    return 1;
+}
+
+int br_take_audio_rms_db(const char*, float*, int, int* out_count) {
+    if (out_count) *out_count = 0;
+    return 1;
+}
+
+int br_export_wav_16k(const char*, const char*) {
     return 1;
 }
 
@@ -220,4 +352,34 @@ void br_set_last_error(const char* message) {
 
 const char* br_last_video_encoder(void) {
     return br::lastEncoderCStr();
+}
+
+namespace {
+std::mutex gBridgeMutex;
+br_bridge_fn gBridgeHandler = nullptr;
+void* gBridgeCtx = nullptr;
+}  // namespace
+
+void br_studio_set_bridge_handler(br_bridge_fn handler, void* ctx) {
+    std::lock_guard<std::mutex> lock(gBridgeMutex);
+    gBridgeHandler = handler;
+    gBridgeCtx = ctx;
+}
+
+int br_studio_invoke_bridge(const char* request_json, char* out_json, int out_cap) {
+    br_bridge_fn handler = nullptr;
+    void* ctx = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gBridgeMutex);
+        handler = gBridgeHandler;
+        ctx = gBridgeCtx;
+    }
+    if (!handler || !request_json || !out_json || out_cap <= 1) {
+        if (out_json && out_cap > 0) {
+            std::strncpy(out_json, "{\"ok\":false,\"error\":\"Swift StudioBridge not registered\"}", static_cast<size_t>(out_cap - 1));
+            out_json[out_cap - 1] = '\0';
+        }
+        return 1;
+    }
+    return handler(request_json, out_json, out_cap, ctx);
 }

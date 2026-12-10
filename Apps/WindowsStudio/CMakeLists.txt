@@ -47,6 +47,8 @@ target_link_libraries(WindowsCaptureNative
         d3d11
         dxgi
         d3dcompiler
+        d2d1
+        dwrite
         mf
         mfplat
         mfreadwrite
@@ -143,8 +145,17 @@ if(BR_BUILD_STUDIO_SHELL)
     set(_shell_sources
         Sources/WindowsCapture/studio_run.cpp
         Sources/WindowsCapture/studio_dialogs.cpp
+        Sources/WindowsCapture/webview2_shell.cpp
         Sources/WindowsCapture/win32_shell.cpp
     )
+    set(BR_WEBVIEW2_INCLUDE "${CMAKE_BINARY_DIR}/webview2/include")
+    set(BR_WEBVIEW2_OK OFF)
+    if(EXISTS "${BR_WEBVIEW2_INCLUDE}/WebView2.h")
+        set(BR_WEBVIEW2_OK ON)
+        message(STATUS "WebView2 SDK headers OK: ${BR_WEBVIEW2_INCLUDE}")
+    else()
+        message(STATUS "WebView2 SDK headers not found at ${BR_WEBVIEW2_INCLUDE}; building without WebView2")
+    endif()
     if(BR_WINUI_OK)
         message(STATUS "WinUI XAML Islands headers OK")
         list(APPEND _shell_sources Sources/WindowsCapture/winui_shell.cpp)
@@ -159,6 +170,7 @@ if(BR_BUILD_STUDIO_SHELL)
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/Sources/WindowsCapture
             ${CMAKE_CURRENT_SOURCE_DIR}/Sources/WindowsCapture/include
+            $<$<BOOL:${BR_WEBVIEW2_OK}>:${BR_WEBVIEW2_INCLUDE}>
     )
     target_compile_definitions(WindowsStudioShell
         PRIVATE
@@ -169,11 +181,13 @@ if(BR_BUILD_STUDIO_SHELL)
             _WIN32_WINNT=0x0A00
             NTDDI_VERSION=0x0A00000C
             BR_HAS_WINUI=$<BOOL:${BR_WINUI_OK}>
+            BR_HAS_WEBVIEW2=$<BOOL:${BR_WEBVIEW2_OK}>
     )
     target_compile_options(WindowsStudioShell PRIVATE ${BR_MSVC_CXX})
     target_link_libraries(WindowsStudioShell
         PUBLIC
             WindowsCaptureNative
+            dwmapi
             user32
             gdi32
             comctl32
@@ -182,6 +196,7 @@ if(BR_BUILD_STUDIO_SHELL)
             ole32
             oleaut32
             uuid
+            windowscodecs
             windowsapp
             runtimeobject
     )

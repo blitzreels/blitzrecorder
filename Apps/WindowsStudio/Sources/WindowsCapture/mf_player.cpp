@@ -8,7 +8,9 @@
 #include "compose_export.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -56,6 +58,9 @@ struct Player {
     double camW = 0.28;
     double camH = 0.28;
     bool hasCamera = false;
+    bool hasCustomStyle = false;
+    br_scene_style style{};
+    int64_t durationHns = 0;
     bool ended = false;
     bool audioPrimed = false;
     bool presentPending = false;
@@ -407,6 +412,22 @@ int playerOpenTake(
     if (FAILED(hr)) {
         return 1;
     }
+    gPlayer.durationHns = 0;
+    if (gPlayer.screen.reader) {
+        PROPVARIANT durVar;
+        PropVariantInit(&durVar);
+        if (SUCCEEDED(gPlayer.screen.reader->GetPresentationAttribute(
+                static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE),
+                MF_PD_DURATION,
+                &durVar))) {
+            if (durVar.vt == VT_UI8) {
+                gPlayer.durationHns = static_cast<int64_t>(durVar.uhVal.QuadPart);
+            } else if (durVar.vt == VT_I8) {
+                gPlayer.durationHns = durVar.hVal.QuadPart;
+            }
+            PropVariantClear(&durVar);
+        }
+    }
     gPlayer.hasCamera = SUCCEEDED(openVideo(cameraPath, gPlayer.camera)) && gPlayer.camera.reader;
     std::string warn;
     auto noteAudio = [&](const char* path, const char* label, AudioStream& stream) {
@@ -514,8 +535,12 @@ int playerTick(
         }
     }
 
-    const UINT w = gPlayer.screen.width;
-    const UINT h = gPlayer.screen.height;
+    const UINT w = (gPlayer.hasCustomStyle && gPlayer.style.canvas_width >= 2)
+        ? (static_cast<UINT>(gPlayer.style.canvas_width) & ~1u)
+        : gPlayer.screen.width;
+    const UINT h = (gPlayer.hasCustomStyle && gPlayer.style.canvas_height >= 2)
+        ? (static_cast<UINT>(gPlayer.style.canvas_height) & ~1u)
+        : gPlayer.screen.height;
     const size_t needed = static_cast<size_t>(w) * h * 4;
     if (width) {
         *width = w;
@@ -530,7 +555,26 @@ int playerTick(
         }
         return 1;
     }
-    if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty()) {
+    if (gPlayer.hasCustomStyle) {
+        unsigned outW = w;
+        unsigned outH = h;
+        const unsigned char* camPtr = (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty())
+            ? gPlayer.camera.lastFrame.data()
+            : nullptr;
+        composeStyledBGRA(
+            gPlayer.screen.lastFrame.data(),
+            gPlayer.screen.width,
+            gPlayer.screen.height,
+            camPtr,
+            gPlayer.camera.width,
+            gPlayer.camera.height,
+            &gPlayer.style,
+            bgra,
+            maxBytes,
+            &outW,
+            &outH
+        );
+    } else if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty()) {
         composePipBGRA(
             gPlayer.screen.lastFrame.data(),
             w,
@@ -562,6 +606,397 @@ int playerTick(
         *ended = 0;
     }
     return 0;
+}
+
+int playerSetStyle(const br_scene_style* style) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    if (!style) {
+        gPlayer.hasCustomStyle = false;
+        return 0;
+    }
+    gPlayer.style = *style;
+    gPlayer.hasCustomStyle = true;
+    gPlayer.camX = style->camera_x;
+    gPlayer.camY = style->camera_y;
+    gPlayer.camW = style->camera_w;
+    gPlayer.camH = style->camera_h;
+    return 0;
+}
+
+int playerRecomposeFrame(
+    unsigned char* bgra,
+    unsigned int maxBytes,
+    unsigned int* width,
+    unsigned int* height
+) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    if (gPlayer.screen.lastFrame.empty() && gPlayer.camera.lastFrame.empty()) {
+        return 1;
+    }
+    const UINT w = (gPlayer.hasCustomStyle && gPlayer.style.canvas_width >= 2)
+        ? (static_cast<UINT>(gPlayer.style.canvas_width) & ~1u)
+        : gPlayer.screen.width;
+    const UINT h = (gPlayer.hasCustomStyle && gPlayer.style.canvas_height >= 2)
+        ? (static_cast<UINT>(gPlayer.style.canvas_height) & ~1u)
+        : gPlayer.screen.height;
+    if (width) *width = w;
+    if (height) *height = h;
+    const size_t needed = static_cast<size_t>(w) * h * 4;
+    if (!bgra || maxBytes < needed) {
+        return 1;
+    }
+    if (gPlayer.hasCustomStyle) {
+        unsigned outW = w;
+        unsigned outH = h;
+        const unsigned char* scrPtr = !gPlayer.screen.lastFrame.empty() ? gPlayer.screen.lastFrame.data() : nullptr;
+        const unsigned char* camPtr = (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty())
+            ? gPlayer.camera.lastFrame.data()
+            : nullptr;
+        return composeStyledBGRA(
+            scrPtr,
+            gPlayer.screen.width,
+            gPlayer.screen.height,
+            camPtr,
+            gPlayer.camera.width,
+            gPlayer.camera.height,
+            &gPlayer.style,
+            bgra,
+            maxBytes,
+            &outW,
+            &outH
+        );
+    }
+    if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty() && !gPlayer.screen.lastFrame.empty()) {
+        return composePipBGRA(
+            gPlayer.screen.lastFrame.data(),
+            w,
+            h,
+            gPlayer.camera.lastFrame.data(),
+            gPlayer.camera.width,
+            gPlayer.camera.height,
+            bgra,
+            maxBytes,
+            gPlayer.camX,
+            gPlayer.camY,
+            gPlayer.camW,
+            gPlayer.camH
+        );
+    }
+    if (!gPlayer.screen.lastFrame.empty()) {
+        std::memcpy(bgra, gPlayer.screen.lastFrame.data(), needed);
+        return 0;
+    }
+    return 1;
+}
+
+int playerSetRanges(const br_kept_range* ranges, int rangeCount) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    gPlayer.ranges.clear();
+    gPlayer.rangeIndex = 0;
+    if (ranges && rangeCount > 0) {
+        gPlayer.ranges.assign(ranges, ranges + rangeCount);
+        const int64_t cur = gPlayer.screen.lastTime >= 0 ? gPlayer.screen.lastTime : 0;
+        while (gPlayer.rangeIndex < gPlayer.ranges.size()
+            && gPlayer.ranges[gPlayer.rangeIndex].take_end_hns <= cur) {
+            ++gPlayer.rangeIndex;
+        }
+        if (gPlayer.rangeIndex >= gPlayer.ranges.size()) {
+            gPlayer.rangeIndex = 0;
+        }
+    }
+    return 0;
+}
+
+int playerSeek(int64_t takeHns) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    if (!gPlayer.screen.reader) {
+        return 1;
+    }
+    int64_t target = (std::max)(int64_t{0}, takeHns);
+    if (gPlayer.durationHns > 0) {
+        target = (std::min)(target, gPlayer.durationHns);
+    }
+    gPlayer.rangeIndex = 0;
+    if (!gPlayer.ranges.empty()) {
+        while (gPlayer.rangeIndex < gPlayer.ranges.size()
+            && gPlayer.ranges[gPlayer.rangeIndex].take_end_hns <= target) {
+            ++gPlayer.rangeIndex;
+        }
+        if (gPlayer.rangeIndex >= gPlayer.ranges.size()) {
+            gPlayer.rangeIndex = gPlayer.ranges.size() - 1;
+            target = gPlayer.ranges.back().take_start_hns;
+        } else if (target < gPlayer.ranges[gPlayer.rangeIndex].take_start_hns) {
+            target = gPlayer.ranges[gPlayer.rangeIndex].take_start_hns;
+        }
+    }
+    applySeeks(gPlayer, target);
+    gPlayer.ended = false;
+    gPlayer.audioPrimed = false;
+    return 0;
+}
+
+int64_t playerDurationHns() {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    return gPlayer.durationHns;
+}
+
+int computeAudioPeaks(const char* audioPath, float* outPeaks, int bucketCount) {
+    if (!audioPath || !audioPath[0] || !outPeaks || bucketCount <= 0) {
+        return 1;
+    }
+    std::memset(outPeaks, 0, static_cast<size_t>(bucketCount) * sizeof(float));
+    br::ensureCom();
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
+        return 1;
+    }
+    AudioStream stream;
+    if (FAILED(openAudio(audioPath, stream)) || !stream.reader) {
+        return 1;
+    }
+    std::vector<float> blockMax;
+    blockMax.reserve(2048);
+    constexpr size_t kStepSamples = 4800;  // 50ms chunks at 48kHz stereo (2400 frames * 2)
+    float curPeak = 0.0f;
+    size_t curCount = 0;
+
+    for (;;) {
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        DWORD flags = 0;
+        hr = stream.reader->ReadSample(
+            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+            0,
+            nullptr,
+            &flags,
+            nullptr,
+            &sample
+        );
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
+            break;
+        }
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
+            continue;
+        }
+        BYTE* data = nullptr;
+        DWORD current = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &current)) || !data || current < 2) {
+            continue;
+        }
+        const auto* pcm = reinterpret_cast<const std::int16_t*>(data);
+        const size_t totalSamples = current / sizeof(std::int16_t);
+        for (size_t i = 0; i < totalSamples; ++i) {
+            const float mag = static_cast<float>(std::abs(static_cast<int>(pcm[i]))) / 32768.0f;
+            if (mag > curPeak) curPeak = mag;
+            if (++curCount >= kStepSamples) {
+                blockMax.push_back(curPeak);
+                curPeak = 0.0f;
+                curCount = 0;
+            }
+        }
+        buffer->Unlock();
+    }
+    if (curCount > 0) {
+        blockMax.push_back(curPeak);
+    }
+    if (blockMax.empty()) {
+        return 1;
+    }
+    float globalMax = 0.01f;
+    for (int b = 0; b < bucketCount; ++b) {
+        const size_t start = static_cast<size_t>(b) * blockMax.size() / static_cast<size_t>(bucketCount);
+        size_t end = static_cast<size_t>(b + 1) * blockMax.size() / static_cast<size_t>(bucketCount);
+        if (end <= start) end = (std::min)(blockMax.size(), start + 1);
+        float peak = 0.0f;
+        for (size_t i = start; i < end; ++i) {
+            if (blockMax[i] > peak) peak = blockMax[i];
+        }
+        outPeaks[b] = peak;
+        if (peak > globalMax) globalMax = peak;
+    }
+    for (int b = 0; b < bucketCount; ++b) {
+        outPeaks[b] = (std::min)(1.0f, outPeaks[b] / globalMax);
+    }
+    return 0;
+}
+
+int computeAudioRmsDb(const char* audioPath, float* outDb, int maxFrames, int* outCount) {
+    if (outCount) *outCount = 0;
+    if (!audioPath || !audioPath[0] || !outDb || maxFrames <= 0) {
+        return 1;
+    }
+    br::ensureCom();
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
+        return 1;
+    }
+    AudioStream stream;
+    if (FAILED(openAudio(audioPath, stream)) || !stream.reader) {
+        return 1;
+    }
+    // 50ms windows at 48kHz stereo = 2400 frames = 4800 int16 samples.
+    constexpr size_t kWindowSamples = 4800;
+    double sumSq = 0.0;
+    size_t count = 0;
+    int written = 0;
+
+    for (;;) {
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        DWORD flags = 0;
+        hr = stream.reader->ReadSample(
+            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+            0,
+            nullptr,
+            &flags,
+            nullptr,
+            &sample
+        );
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
+            break;
+        }
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) continue;
+        BYTE* data = nullptr;
+        DWORD current = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &current)) || !data || current < 2) continue;
+        const auto* pcm = reinterpret_cast<const std::int16_t*>(data);
+        const size_t n = current / sizeof(std::int16_t);
+        for (size_t i = 0; i < n && written < maxFrames; ++i) {
+            const double norm = static_cast<double>(pcm[i]) / 32768.0;
+            sumSq += norm * norm;
+            if (++count >= kWindowSamples) {
+                const double rms = std::sqrt(sumSq / static_cast<double>(count));
+                const float db = (rms > 1e-6) ? static_cast<float>(20.0 * std::log10(rms)) : -90.0f;
+                outDb[written++] = (std::max)(-90.0f, (std::min)(0.0f, db));
+                sumSq = 0.0;
+                count = 0;
+            }
+        }
+        buffer->Unlock();
+        if (written >= maxFrames) break;
+    }
+    if (count > 0 && written < maxFrames) {
+        const double rms = std::sqrt(sumSq / static_cast<double>(count));
+        const float db = (rms > 1e-6) ? static_cast<float>(20.0 * std::log10(rms)) : -90.0f;
+        outDb[written++] = (std::max)(-90.0f, (std::min)(0.0f, db));
+    }
+    if (outCount) *outCount = written;
+    return written > 0 ? 0 : 1;
+}
+
+int exportAudioWav16k(const char* audioPath, const char* wavPath) {
+    if (!audioPath || !audioPath[0] || !wavPath || !wavPath[0]) {
+        br::setLastError("WAV export paths are empty");
+        return 1;
+    }
+    br::ensureCom();
+    HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
+    if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
+        br::setLastError("MFStartup failed for WAV export", hr);
+        return 1;
+    }
+    IMFSourceReader* raw = nullptr;
+    hr = static_cast<HRESULT>(br::openMfSourceReader(
+        br::utf8ToWide(audioPath).c_str(),
+        nullptr,
+        reinterpret_cast<void**>(&raw)
+    ));
+    if (FAILED(hr) || !raw) {
+        br::setLastError("could not open audio track for transcription", hr);
+        return 1;
+    }
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    reader.Attach(raw);
+
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    hr = MFCreateMediaType(&type);
+    if (FAILED(hr)) return 1;
+    type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+    type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 1);
+    type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, 16000);
+    type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, 2);
+    type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 32000);
+    hr = reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, type.Get());
+    if (FAILED(hr)) {
+        br::setLastError("could not configure 16kHz mono PCM decoder", hr);
+        return 1;
+    }
+    reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), FALSE);
+    reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+
+    std::vector<std::uint8_t> pcmBytes;
+    for (;;) {
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        DWORD flags = 0;
+        hr = reader->ReadSample(
+            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+            0,
+            nullptr,
+            &flags,
+            nullptr,
+            &sample
+        );
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
+            break;
+        }
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) continue;
+        BYTE* data = nullptr;
+        DWORD current = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &current)) || !data || current == 0) continue;
+        pcmBytes.insert(pcmBytes.end(), data, data + current);
+        buffer->Unlock();
+    }
+    if (pcmBytes.empty()) {
+        br::setLastError("audio track contained no PCM samples");
+        return 1;
+    }
+
+    const std::wstring outWide = br::utf8ToWide(wavPath);
+    HANDLE file = CreateFileW(
+        outWide.c_str(),
+        GENERIC_WRITE,
+        0,
+        nullptr,
+        CREATE_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr
+    );
+    if (file == INVALID_HANDLE_VALUE) {
+        br::setLastError("could not create temporary WAV file");
+        return 1;
+    }
+
+    const std::uint32_t dataSize = static_cast<std::uint32_t>(pcmBytes.size());
+    const std::uint32_t riffSize = 36u + dataSize;
+    std::uint8_t header[44] = {};
+    std::memcpy(header + 0, "RIFF", 4);
+    std::memcpy(header + 4, &riffSize, 4);
+    std::memcpy(header + 8, "WAVEfmt ", 8);
+    const std::uint32_t fmtSize = 16;
+    const std::uint16_t audioFmt = 1;
+    const std::uint16_t channels = 1;
+    const std::uint32_t sampleRate = 16000;
+    const std::uint32_t byteRate = 32000;
+    const std::uint16_t blockAlign = 2;
+    const std::uint16_t bitsPerSample = 16;
+    std::memcpy(header + 16, &fmtSize, 4);
+    std::memcpy(header + 20, &audioFmt, 2);
+    std::memcpy(header + 22, &channels, 2);
+    std::memcpy(header + 24, &sampleRate, 4);
+    std::memcpy(header + 28, &byteRate, 4);
+    std::memcpy(header + 32, &blockAlign, 2);
+    std::memcpy(header + 34, &bitsPerSample, 2);
+    std::memcpy(header + 36, "data", 4);
+    std::memcpy(header + 40, &dataSize, 4);
+
+    DWORD written = 0;
+    const BOOL ok1 = WriteFile(file, header, sizeof(header), &written, nullptr);
+    const BOOL ok2 = ok1 ? WriteFile(file, pcmBytes.data(), dataSize, &written, nullptr) : FALSE;
+    CloseHandle(file);
+    return (ok1 && ok2) ? 0 : 1;
 }
 
 int playerClose() {

@@ -1,47 +1,47 @@
-import CoreGraphics
+import Foundation
 
-enum RecordingState: Equatable {
+public enum RecordingState: Equatable, Sendable {
     case idle
     case starting
     case recording
     case paused
     case finishing
 
-    var allowsWindowClose: Bool {
+    public var allowsWindowClose: Bool {
         self == .idle
     }
 
     /// A take that quitting would cut short. A take being saved is not one: quitting waits for the save.
-    var endsOnQuit: Bool {
+    public var endsOnQuit: Bool {
         self == .starting || self == .recording || self == .paused
     }
 }
 
-enum CaptureLayout: String, CaseIterable {
+public enum CaptureLayout: String, CaseIterable, Codable, Hashable, Sendable {
     case vertical = "Shorts 9:16"
     case horizontal = "YouTube 16:9"
     case square = "Square 1:1"
 
-    var aspectRatio: CGFloat {
+    public var aspectRatio: Double {
         switch self {
         case .vertical:
             return 9.0 / 16.0
         case .horizontal:
             return 16.0 / 9.0
         case .square:
-            return 1
+            return 1.0
         }
     }
 }
 
-enum CaptureSource: String, CaseIterable {
+public enum CaptureSource: String, CaseIterable, Codable, Hashable, Sendable {
     case screen = "Screen"
     case camera = "Camera"
     case systemAudio = "System Audio"
     case microphone = "Microphone"
 }
 
-enum SceneLayerKind: String, CaseIterable {
+public enum SceneLayerKind: String, CaseIterable, Codable, Hashable, Sendable {
     case screen = "Screen"
     case camera = "Camera"
     /// A second camera shown next to the first, in two-camera layouts only. Never saved in `layerOrder`:
@@ -49,26 +49,26 @@ enum SceneLayerKind: String, CaseIterable {
     case secondCamera = "Second Camera"
 
     /// The kinds a saved `layerOrder` lists.
-    static let persistedOrderKinds: [SceneLayerKind] = [.screen, .camera]
+    public static let persistedOrderKinds: [SceneLayerKind] = [.screen, .camera]
 
-    var isCamera: Bool { self != .screen }
+    public var isCamera: Bool { self != .screen }
 }
 
-struct VideoSafeZoneMargins: Equatable {
-    let top: CGFloat
-    let bottom: CGFloat
-    let left: CGFloat
-    let right: CGFloat
+public struct VideoSafeZoneMargins: Equatable, Sendable {
+    public let top: Double
+    public let bottom: Double
+    public let left: Double
+    public let right: Double
 
-    init(topPixels: CGFloat, bottomPixels: CGFloat, leftPixels: CGFloat, rightPixels: CGFloat) {
-        top = topPixels / 1920
-        bottom = bottomPixels / 1920
-        left = leftPixels / 1080
-        right = rightPixels / 1080
+    public init(topPixels: Double, bottomPixels: Double, leftPixels: Double, rightPixels: Double) {
+        top = topPixels / 1920.0
+        bottom = bottomPixels / 1920.0
+        left = leftPixels / 1080.0
+        right = rightPixels / 1080.0
     }
 }
 
-enum SocialVideoSafeZone: String, CaseIterable {
+public enum SocialVideoSafeZone: String, CaseIterable, Codable, Sendable {
     case none = "none"
     case tiktok = "tiktok"
     case instagramReels = "instagramReels"
@@ -76,42 +76,29 @@ enum SocialVideoSafeZone: String, CaseIterable {
     case youtubeShorts = "youtubeShorts"
     case crossPost = "crossPost"
 
-    var displayName: String {
+    public var displayName: String {
         switch self {
-        case .none:
-            return "None"
-        case .tiktok:
-            return "TikTok"
-        case .instagramReels:
-            return "Instagram Reels"
-        case .facebookReels:
-            return "Facebook Reels"
-        case .youtubeShorts:
-            return "YouTube Shorts"
-        case .crossPost:
-            return "Cross-post"
+        case .none: return "None"
+        case .tiktok: return "TikTok"
+        case .instagramReels: return "Instagram Reels"
+        case .facebookReels: return "Facebook Reels"
+        case .youtubeShorts: return "YouTube Shorts"
+        case .crossPost: return "Cross-post"
         }
     }
 
-
-    var subtitle: String {
+    public var subtitle: String {
         switch self {
-        case .none:
-            return "No safe-area overlay"
-        case .tiktok:
-            return "Side actions, bottom CTA"
-        case .instagramReels:
-            return "Right rail, caption space"
-        case .facebookReels:
-            return "Reels action column"
-        case .youtubeShorts:
-            return "Bottom CTA, right rail"
-        case .crossPost:
-            return "Strictest of all platforms"
+        case .none: return "No safe-area overlay"
+        case .tiktok: return "Side actions, bottom CTA"
+        case .instagramReels: return "Right rail, caption space"
+        case .facebookReels: return "Reels action column"
+        case .youtubeShorts: return "Bottom CTA, right rail"
+        case .crossPost: return "Strictest of all platforms"
         }
     }
 
-    var margins: VideoSafeZoneMargins? {
+    public var margins: VideoSafeZoneMargins? {
         switch self {
         case .none:
             return nil

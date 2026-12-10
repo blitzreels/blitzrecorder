@@ -1,22 +1,22 @@
 import Foundation
 
-enum RecordingTranscriptAssembler {
-    typealias WordSource = TranscriptWord.Source
+public enum RecordingTranscriptAssembler {
+    public typealias WordSource = TranscriptWord.Source
 
-    struct Request {
-        let mediaPath: String
-        let generatedAt: Date
-        let duration: TimeInterval
-        let confidence: Float
-        let text: String
-        let suggestedTitle: String?
-        let words: [TranscriptWord]
-        let wordSources: [WordSource]
-        let diarizedIntervals: [DiarizedInterval]
-        let sourceVoiceLinks: [String: String]
-        let preservesDetectedSpeakers: Bool
+    public struct Request: Sendable {
+        public let mediaPath: String
+        public let generatedAt: Date
+        public let duration: TimeInterval
+        public let confidence: Float
+        public let text: String
+        public let suggestedTitle: String?
+        public let words: [TranscriptWord]
+        public let wordSources: [WordSource]
+        public let diarizedIntervals: [DiarizedInterval]
+        public let sourceVoiceLinks: [String: String]
+        public let preservesDetectedSpeakers: Bool
 
-        init(
+        public init(
             mediaPath: String,
             generatedAt: Date,
             duration: TimeInterval,
@@ -43,11 +43,11 @@ enum RecordingTranscriptAssembler {
         }
     }
 
-    static let microphoneSpeakerID = "mic"
-    static let systemSpeakerPrefix = "sys-"
-    static let microphoneSpeakerPrefix = "mic-"
+    public static let microphoneSpeakerID = "mic"
+    public static let systemSpeakerPrefix = "sys-"
+    public static let microphoneSpeakerPrefix = "mic-"
 
-    static func assemble(_ request: Request) -> RecordingTranscript {
+    public static func assemble(_ request: Request) -> RecordingTranscript {
         let sources = request.wordSources.count == request.words.count
             ? request.wordSources
             : request.words.map { $0.source ?? .mixed }
@@ -210,7 +210,7 @@ enum RecordingTranscriptAssembler {
         let rawSpeakerID: String
     }
 
-    static func speakerVoice(_ intervals: [DiarizedInterval]) -> SpeakerVoice? {
+    public static func speakerVoice(_ intervals: [DiarizedInterval]) -> SpeakerVoice? {
         let valid = intervals.filter {
             $0.embedding.count == 256 && $0.embedding.allSatisfy(\.isFinite)
                 && $0.startTime.isFinite && $0.endTime.isFinite && $0.endTime > $0.startTime
@@ -230,7 +230,7 @@ enum RecordingTranscriptAssembler {
         return SpeakerVoice(embedding: sum.map { $0 / norm }, duration: duration)
     }
 
-    static func speakerID(
+    public static func speakerID(
         word: TranscriptWord,
         intervals: [DiarizedInterval]
     ) -> String {
@@ -267,7 +267,7 @@ enum RecordingTranscriptAssembler {
         return "undiarized"
     }
 
-    static func isMicrophoneSpeaker(_ speakerID: String) -> Bool {
+    public static func isMicrophoneSpeaker(_ speakerID: String) -> Bool {
         speakerID == microphoneSpeakerID || speakerID.hasPrefix(microphoneSpeakerPrefix)
     }
 

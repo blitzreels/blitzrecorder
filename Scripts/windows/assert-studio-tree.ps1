@@ -53,12 +53,15 @@ if (-not $NativeOnly) {
         "Sources/WindowsCapture/studio_run.cpp",
         "Sources/WindowsCapture/studio_dialogs.cpp",
         "Sources/WindowsCapture/studio_dialogs.h",
+        "Sources/WindowsCapture/webview2_shell.cpp",
+        "Sources/WindowsCapture/webview2_shell.h",
         "Sources/WindowsCapture/win32_shell.cpp",
         "Sources/WindowsCapture/win32_shell.h",
         "Sources/WindowsCapture/winui_shell.cpp",
         "Sources/WindowsCapture/winui_shell.h",
         "Sources/WindowsCapture/winrt_interop.h",
         "Sources/WindowsCapture/winrt_compat.h",
+        "ui/studio.html",
         "cmake/winui_probe.cpp"
     )
 }
@@ -93,6 +96,16 @@ if (-not $NativeOnly -and -not (Test-Path (Join-Path $PSScriptRoot "assert-insta
 }
 if (-not $NativeOnly -and -not (Test-Path (Join-Path $PSScriptRoot "sign-pe.ps1"))) {
     $missing += "Scripts/windows/sign-pe.ps1"
+}
+if (-not $NativeOnly -and -not (Test-Path (Join-Path $PSScriptRoot "fetch-webview2.ps1"))) {
+    $missing += "Scripts/windows/fetch-webview2.ps1"
+}
+if (-not $NativeOnly -and -not (Test-Path (Join-Path $PSScriptRoot "fetch-whisper.ps1"))) {
+    $missing += "Scripts/windows/fetch-whisper.ps1"
+}
+$engineBridge = Join-Path $PackageRoot "..\..\Packages\BlitzRecorderEngine\Sources\BlitzRecorderEngine\StudioBridge.swift"
+if (-not $NativeOnly -and -not (Test-Path $engineBridge)) {
+    $missing += "Packages/BlitzRecorderEngine/Sources/BlitzRecorderEngine/StudioBridge.swift"
 }
 if ($missing.Count -gt 0) {
     throw "Windows studio tree missing (commit the untracked Apps/WindowsStudio + Domain files): $($missing -join ', ')"

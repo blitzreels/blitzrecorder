@@ -1,18 +1,32 @@
 import Foundation
 
-extension RecordingTranscriptAssembler {
-    struct SpeakerReassignmentRequest {
-        let transcript: RecordingTranscript
-        let diarizedIntervals: [DiarizedInterval]
-        var recoveredSources: [WordSource]? = nil
-        var sourceVoiceLinks: [String: String] = [:]
-        var preservesDetectedSpeakers = false
+public extension RecordingTranscriptAssembler {
+    struct SpeakerReassignmentRequest: Sendable {
+        public let transcript: RecordingTranscript
+        public let diarizedIntervals: [DiarizedInterval]
+        public var recoveredSources: [WordSource]? = nil
+        public var sourceVoiceLinks: [String: String] = [:]
+        public var preservesDetectedSpeakers = false
+
+        public init(
+            transcript: RecordingTranscript,
+            diarizedIntervals: [DiarizedInterval],
+            recoveredSources: [WordSource]? = nil,
+            sourceVoiceLinks: [String: String] = [:],
+            preservesDetectedSpeakers: Bool = false
+        ) {
+            self.transcript = transcript
+            self.diarizedIntervals = diarizedIntervals
+            self.recoveredSources = recoveredSources
+            self.sourceVoiceLinks = sourceVoiceLinks
+            self.preservesDetectedSpeakers = preservesDetectedSpeakers
+        }
     }
 
-    enum SpeakerReassignmentError: LocalizedError, Equatable {
+    enum SpeakerReassignmentError: LocalizedError, Equatable, Sendable {
         case missingWordTimings
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .missingWordTimings:
                 return "This transcript has no word timings. Retranscribe it instead."
@@ -82,11 +96,23 @@ extension RecordingTranscriptAssembler {
         voiceClusterLabels(.init(intervals: intervals, words: []))
     }
 
-    struct VoiceClusteringRequest {
-        let intervals: [DiarizedInterval]
-        let words: [(TranscriptWord, WordSource)]
-        var sourceVoiceLinks: [String: String] = [:]
-        var preservesDetectedSpeakers = false
+    struct VoiceClusteringRequest: Sendable {
+        public let intervals: [DiarizedInterval]
+        public let words: [(TranscriptWord, WordSource)]
+        public var sourceVoiceLinks: [String: String] = [:]
+        public var preservesDetectedSpeakers = false
+
+        public init(
+            intervals: [DiarizedInterval],
+            words: [(TranscriptWord, WordSource)],
+            sourceVoiceLinks: [String: String] = [:],
+            preservesDetectedSpeakers: Bool = false
+        ) {
+            self.intervals = intervals
+            self.words = words
+            self.sourceVoiceLinks = sourceVoiceLinks
+            self.preservesDetectedSpeakers = preservesDetectedSpeakers
+        }
     }
 
     static func voiceClusterLabels(_ request: VoiceClusteringRequest) -> [String: String] {
@@ -317,9 +343,14 @@ extension RecordingTranscriptAssembler {
 
     }
 
-    struct WordSourceInferenceRequest {
-        let words: [TranscriptWord]
-        let intervals: [DiarizedInterval]
+    struct WordSourceInferenceRequest: Sendable {
+        public let words: [TranscriptWord]
+        public let intervals: [DiarizedInterval]
+
+        public init(words: [TranscriptWord], intervals: [DiarizedInterval]) {
+            self.words = words
+            self.intervals = intervals
+        }
     }
 
     static func inferredWordSources(

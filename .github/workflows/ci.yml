@@ -45,6 +45,7 @@ jobs:
           DIRECT_DISTRIBUTION=1 swift test --filter 'AppUpdate.*Tests'
           swift test --package-path Packages/BlitzRecorderCore
           swift test --package-path Packages/BlitzRecorderDomain
+          swift test --package-path Packages/BlitzRecorderEngine
           swift test --package-path Packages/BlitzRecorderTransport
           swift build --package-path Apps/WindowsStudio
 
@@ -136,8 +137,10 @@ jobs:
             Write-Host "cl missing here; build-studio.ps1 merges vcvars without wiping Swift PATH"
           }
 
-      - name: Domain Tests
-        run: swift test --package-path Packages/BlitzRecorderDomain
+      - name: Domain And Engine Tests
+        run: |
+          swift test --package-path Packages/BlitzRecorderDomain
+          swift test --package-path Packages/BlitzRecorderEngine
 
       - name: Build Windows Studio
         shell: pwsh

@@ -119,6 +119,16 @@ if (Test-Path $ico) {
     Copy-Item $ico (Join-Path $StageDir "BlitzRecorder.ico") -Force
 }
 
+$uiDir = Join-Path $PackageRoot "ui"
+if (Test-Path $uiDir) {
+    Copy-Item -Path $uiDir -Destination (Join-Path $StageDir "ui") -Recurse -Force
+}
+
+$wv2Dll = Join-Path $PackageRoot "build-native\webview2\bin\$vsArch\WebView2Loader.dll"
+if (Test-Path $wv2Dll) {
+    Copy-Item $wv2Dll (Join-Path $StageDir "WebView2Loader.dll") -Force
+}
+
 $system32 = Join-Path $env:SystemRoot "System32"
 $crtNames = @(
     "vcruntime140.dll",

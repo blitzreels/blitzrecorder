@@ -1,13 +1,13 @@
 import Foundation
 
 /// A part of a recording that looks like a slip: a line said again, a filler word, or a sound with no words.
-struct Mistake: Equatable, Identifiable, Sendable {
-    enum Kind: Int, CaseIterable, Sendable {
+public struct Mistake: Equatable, Identifiable, Sendable {
+    public enum Kind: Int, CaseIterable, Sendable {
         case retake
         case sound
         case filler
 
-        var title: String {
+        public var title: String {
             switch self {
             case .retake: "Repeated takes"
             case .sound: "Sounds without words"
@@ -15,7 +15,7 @@ struct Mistake: Equatable, Identifiable, Sendable {
             }
         }
 
-        var detail: String {
+        public var detail: String {
             switch self {
             case .retake: "A line said again. The last try is kept."
             case .sound: "A hum, a whistle or a breath where nothing was said."
@@ -24,27 +24,43 @@ struct Mistake: Equatable, Identifiable, Sendable {
         }
     }
 
-    let kind: Kind
-    let start: Double
-    let end: Double
+    public let kind: Kind
+    public let start: Double
+    public let end: Double
     /// The line that stays for a retake, the word for a filler, nothing for a sound.
-    let text: String
+    public let text: String
 
-    var id: String { "\(kind.rawValue)-\(Int((start * 600).rounded()))" }
-    var duration: Double { end - start }
+    public init(kind: Kind, start: Double, end: Double, text: String) {
+        self.kind = kind
+        self.start = start
+        self.end = end
+        self.text = text
+    }
+
+    public var id: String { "\(kind.rawValue)-\(Int((start * 600).rounded()))" }
+    public var duration: Double { end - start }
 }
 
 /// Finds slips from the transcript alone, so it runs in milliseconds and needs no pass over the audio.
-enum MistakeDetection {
-    struct Request: Sendable {
-        let transcript: RecordingTranscript
+public enum MistakeDetection {
+    public struct Request: Sendable {
+        public let transcript: RecordingTranscript
+
+        public init(transcript: RecordingTranscript) {
+            self.transcript = transcript
+        }
     }
 
-    struct Result: Equatable, Sendable {
-        let mistakes: [Mistake]
+    public struct Result: Equatable, Sendable {
+        public let mistakes: [Mistake]
         /// Several people talk, so nothing was looked for: in a conversation people repeat each other and hum
         /// along without it being a slip.
-        let isConversation: Bool
+        public let isConversation: Bool
+
+        public init(mistakes: [Mistake], isConversation: Bool) {
+            self.mistakes = mistakes
+            self.isConversation = isConversation
+        }
     }
 
     /// A new phrase starts after this long without a word.
@@ -62,7 +78,7 @@ enum MistakeDetection {
         "uh", "uhh", "um", "umm", "uhm", "er", "erm", "euh", "heu", "euhm", "hum", "hm", "hmm", "mm", "mmh", "mmm"
     ]
 
-    static func find(_ request: Request) -> Result {
+    public static func find(_ request: Request) -> Result {
         let transcript = request.transcript
         guard isOneVoice(transcript) else { return .init(mistakes: [], isConversation: true) }
         let own = (transcript.words ?? []).filter { $0.source != .systemAudio }

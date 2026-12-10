@@ -4,17 +4,22 @@ import Foundation
 /// once as you. Speech heard on the microphone whose words mostly repeat what the call said at the same moment is
 /// that echo. Only runs of several words in a row that the call did not say are kept from it: what is left
 /// between repeated words is misheard echo, not you. Your own replies do not repeat the call and are kept whole.
-enum LiveEchoFilter {
-    static let windowSeconds = 1.5
-    static let echoShare = 0.5
-    static let keptWords = 4
+public enum LiveEchoFilter {
+    public static let windowSeconds = 1.5
+    public static let echoShare = 0.5
+    public static let keptWords = 4
 
-    struct Request {
-        let microphone: [TranscriptWord]
-        let call: [TranscriptWord]
+    public struct Request: Sendable {
+        public let microphone: [TranscriptWord]
+        public let call: [TranscriptWord]
+
+        public init(microphone: [TranscriptWord], call: [TranscriptWord]) {
+            self.microphone = microphone
+            self.call = call
+        }
     }
 
-    static func filtered(_ request: Request) -> [TranscriptWord] {
+    public static func filtered(_ request: Request) -> [TranscriptWord] {
         let counted = request.microphone.filter { key($0.text).count >= 3 }
         guard !counted.isEmpty, !request.call.isEmpty else { return request.microphone }
         let echoed = request.microphone.map { word in
@@ -40,7 +45,7 @@ enum LiveEchoFilter {
         return kept
     }
 
-    static func key(_ text: String) -> String {
+    public static func key(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .filter { $0.isLetter || $0.isNumber }
     }

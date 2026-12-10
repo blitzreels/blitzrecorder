@@ -1,17 +1,27 @@
 import Foundation
 
-enum TranscriptSegmentBuilder {
-    struct SpeakerWord {
-        let word: TranscriptWord
-        let speakerID: String
+public enum TranscriptSegmentBuilder {
+    public struct SpeakerWord: Sendable {
+        public let word: TranscriptWord
+        public let speakerID: String
+
+        public init(word: TranscriptWord, speakerID: String) {
+            self.word = word
+            self.speakerID = speakerID
+        }
     }
 
-    struct SegmentRequest {
-        let speakerID: String
-        let words: [TranscriptWord]
+    public struct SegmentRequest: Sendable {
+        public let speakerID: String
+        public let words: [TranscriptWord]
+
+        public init(speakerID: String, words: [TranscriptWord]) {
+            self.speakerID = speakerID
+            self.words = words
+        }
     }
 
-    static func segments(
+    public static func segments(
         from words: [SpeakerWord]
     ) -> [RecordingTranscript.Segment] {
         guard let first = words.first else { return [] }
@@ -35,7 +45,7 @@ enum TranscriptSegmentBuilder {
         return result
     }
 
-    static func segment(_ request: SegmentRequest) -> RecordingTranscript.Segment {
+    public static func segment(_ request: SegmentRequest) -> RecordingTranscript.Segment {
         let confidence = request.words.isEmpty
             ? 0
             : request.words.reduce(Float.zero) { $0 + $1.confidence } / Float(request.words.count)
@@ -49,7 +59,7 @@ enum TranscriptSegmentBuilder {
         )
     }
 
-    static func coalesced(
+    public static func coalesced(
         _ segments: [RecordingTranscript.Segment]
     ) -> [RecordingTranscript.Segment] {
         var result: [RecordingTranscript.Segment] = []
@@ -73,7 +83,7 @@ enum TranscriptSegmentBuilder {
         return result
     }
 
-    static func joinedText(_ words: [String]) -> String {
+    public static func joinedText(_ words: [String]) -> String {
         words.reduce(into: "") { result, word in
             let trimmed = word.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
@@ -88,7 +98,7 @@ enum TranscriptSegmentBuilder {
         }
     }
 
-    static func endsSentence(_ text: String) -> Bool {
+    public static func endsSentence(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
             .last.map { ".!?".contains($0) } ?? false
     }

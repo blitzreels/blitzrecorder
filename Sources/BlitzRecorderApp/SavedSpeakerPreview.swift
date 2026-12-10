@@ -1,13 +1,5 @@
 import Foundation
 
-struct SavedSpeakerPreview: Codable, Equatable, Sendable {
-    let fileName: String
-    let sourceTitle: String
-    let sourceProjectID: UUID
-    let duration: Double
-    let text: String
-}
-
 extension SpeakerVoiceStore {
     struct RenameRequest: Sendable {
         let id: UUID
