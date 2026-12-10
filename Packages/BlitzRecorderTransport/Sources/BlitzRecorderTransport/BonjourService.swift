@@ -28,6 +28,27 @@ public struct DiscoveredBonjourService: Identifiable, Equatable, Sendable {
             && lhs.endpointDescription == rhs.endpointDescription
     }
 
+    public var isUSBDiscovered: Bool {
+        endpointDescription.hasPrefix("usb-c:")
+    }
+
+    public static func usbCompanion(
+        id: String,
+        name: String = "iPhone (USB-C)",
+        port: UInt16
+    ) -> DiscoveredBonjourService {
+        let endpoint = NWEndpoint.hostPort(
+            host: NWEndpoint.Host("127.0.0.1"),
+            port: NWEndpoint.Port(rawValue: port) ?? .any
+        )
+        return DiscoveredBonjourService(
+            id: id,
+            name: name,
+            endpointDescription: "usb-c:\(port)",
+            endpoint: endpoint
+        )
+    }
+
     public static func directTCP(host: String, port: UInt16, name: String? = nil) -> DiscoveredBonjourService {
         let normalizedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let endpoint = NWEndpoint.hostPort(

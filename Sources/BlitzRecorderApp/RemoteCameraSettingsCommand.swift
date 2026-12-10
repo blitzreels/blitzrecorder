@@ -6,6 +6,7 @@ enum RemoteCameraSettingsIntent: Equatable {
     case format(id: String?, frameRate: Int)
     case captureProfile(RemoteCameraCaptureProfileID)
     case colorMode(RemoteCameraColorMode)
+    case qualityPreset(formatID: String?, frameRate: Int, captureProfileID: RemoteCameraCaptureProfileID, colorMode: RemoteCameraColorMode)
     case cinematicVideoEnabled(Bool)
     case cinematicAperture(Double)
     case focusMode(RemoteCameraFocusMode)
@@ -58,14 +59,21 @@ enum RemoteCameraSettingsCommand {
                 )
             }
             remoteSettings.captureProfileID = profileID
-            if profileID != .proRes422 {
+            if profileID != .proRes422 && profileID != .highEfficiency {
                 remoteSettings.colorMode = .standard
             }
         case .colorMode(let colorMode):
             remoteSettings.colorMode = colorMode
-            if colorMode != .standard {
-                remoteSettings.captureProfileID = .proRes422
+            if colorMode != .standard && remoteSettings.captureProfileID != .proRes422 && remoteSettings.captureProfileID != .highEfficiency {
+                remoteSettings.captureProfileID = .highEfficiency
             }
+        case .qualityPreset(let formatID, let frameRate, let profileID, let colorMode):
+            remoteSettings.cinematicVideoEnabled = false
+            remoteSettings.cinematicAperture = nil
+            remoteSettings.captureProfileID = profileID
+            remoteSettings.colorMode = colorMode
+            remoteSettings.formatID = formatID
+            remoteSettings.frameRate = frameRate
         case .cinematicVideoEnabled(let enabled):
             remoteSettings.cinematicVideoEnabled = enabled
             if enabled {

@@ -97,6 +97,20 @@ extension RemoteIPhoneCameraSession {
         controlClient.send(.applySettings(remoteSettings(for: selectedServiceID)))
     }
 
+    /// Avoids re-sending `.applySettings` on take start when the iPhone already reports matching settings
+    /// and no debounced change is pending, saving ~350–450 ms of session reconfiguration lag per take.
+    func sendSettingsIfNeeded(serviceID: String?) {
+        guard let serviceID else { return }
+        if settingsSendTasks[serviceID] != nil {
+            sendSettings()
+            return
+        }
+        let desired = remoteSettings(for: serviceID)
+        if sessionState.telemetry[serviceID]?.activeSettings != desired {
+            controlClient.send(.applySettings(desired))
+        }
+    }
+
     func currentCameraSourceAspectRatio(fallback: CGFloat = SceneLayout.cameraAspectRatio) -> CGFloat {
         currentCameraSourceAspectRatio(settings: readSettings(), fallback: fallback)
     }
@@ -135,12 +149,25 @@ extension RemoteIPhoneCameraSession {
         sendImmediately: Bool = false
     ) {
         var settings = readSettings()
+        let previous = settings.remoteCameraSettingsByServiceID[selectedServiceID]
+            ?? sessionState.telemetry[selectedServiceID]?.activeSettings
+        let isSeamlessRearLensSwitch = previous.map { prev in
+            prev.lens != .frontWide && remoteSettings.lens != .frontWide
+                && prev.formatID == remoteSettings.formatID
+                && prev.frameRate == remoteSettings.frameRate
+                && prev.captureProfileID == remoteSettings.captureProfileID
+                && prev.colorMode == remoteSettings.colorMode
+                && prev.rotationDegrees == remoteSettings.rotationDegrees
+                && prev.cinematicVideoEnabled == remoteSettings.cinematicVideoEnabled
+        } ?? false
         settings.remoteCameraSettingsByServiceID[selectedServiceID] = remoteSettings
-        suppressPreview(serviceID: selectedServiceID, message: "Updating iPhone camera...")
+        if runtime.activeTakeID == nil && !isSeamlessRearLensSwitch {
+            suppressPreview(serviceID: selectedServiceID, message: "Updating iPhone camera...")
+        }
         refreshSelectedScenePresetLayoutIfNeeded(settings: &settings)
         saveSettings(settings)
         sessionState.updateTelemetrySettings(for: selectedServiceID, activeSettings: remoteSettings)
-        if sendImmediately {
+        if sendImmediately || isSeamlessRearLensSwitch {
             settingsSendTasks[selectedServiceID]?.cancel()
             settingsSendTasks[selectedServiceID] = nil
             controlClient.send(.applySettings(remoteSettings))
@@ -235,7 +262,24 @@ extension RemoteIPhoneCameraSession {
 
     func suppressPreview(serviceID: String, message: String) {
         previewSuppressedUntil[serviceID] = Date().addingTimeInterval(1.25)
+        monitorSampleBufferFactory.reset()
         onPreviewReset?(message)
+    }
+
+    func clearPreviewSuppressionIfMatching(serviceID: String, phoneSettings: RemoteCameraSettings) {
+        guard previewSuppressedUntil[serviceID] != nil,
+              settingsSendTasks[serviceID] == nil else {
+            return
+        }
+        let expected = remoteSettings(for: serviceID)
+        if phoneSettings.lens == expected.lens,
+           phoneSettings.formatID == expected.formatID,
+           phoneSettings.frameRate == expected.frameRate,
+           phoneSettings.captureProfileID == expected.captureProfileID,
+           phoneSettings.colorMode == expected.colorMode,
+           phoneSettings.rotationDegrees == expected.rotationDegrees {
+            previewSuppressedUntil.removeValue(forKey: serviceID)
+        }
     }
 
     func isPreviewSuppressed(serviceID: String) -> Bool {

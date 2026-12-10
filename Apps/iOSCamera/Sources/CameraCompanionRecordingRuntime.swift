@@ -17,6 +17,8 @@ final class CameraCompanionRecordingRuntime {
     private var activeDeviceStartTime: UInt64?
     private var activeDeviceStopTime: UInt64?
     private var activeStopReason: String?
+    private var activeRecordingDurationSeconds: Double?
+    private var preparedTakeID: UUID?
     private var activeRecordingDiagnostics: RemoteCameraRecordingDiagnostics?
     private var activeRecordingConfiguration: CameraCompanionRecordingConfigurationSnapshot?
     private var activeRecordingFailureReason: String?
@@ -118,6 +120,10 @@ final class CameraCompanionRecordingRuntime {
         setActiveTransferProgress(nil)
     }
 
+    func stopTransferChannel() {
+        transferSender.stopChannel()
+    }
+
     private func prepare(_ timeline: RemoteCameraTimeline) {
         guard accept(recordingStateMachine.prepareDecision(takeID: timeline.takeID), takeID: timeline.takeID) else {
             return
@@ -195,6 +201,7 @@ final class CameraCompanionRecordingRuntime {
             guard recordingStateMachine.phase == .preparing, activeTakeID == timeline.takeID else {
                 return
             }
+            preparedTakeID = timeline.takeID
             dependencies.sendEvent(.prepared(takeID: timeline.takeID, deviceStartTime: DispatchTime.now().uptimeNanoseconds))
             dependencies.requestTelemetry()
         }
@@ -213,7 +220,9 @@ final class CameraCompanionRecordingRuntime {
                 guard await dependencies.ensureCameraActive() else {
                     throw CameraCompanionRecordingError.cameraUnavailable
                 }
-                await dependencies.waitForCaptureReadiness(0.5)
+                if preparedTakeID != timeline.takeID {
+                    await dependencies.waitForCaptureReadiness(0.5)
+                }
                 guard !Task.isCancelled,
                       activeTakeID == timeline.takeID,
                       recordingStateMachine.phase == .preparing || recordingStateMachine.phase == .stopping else {
@@ -369,6 +378,8 @@ final class CameraCompanionRecordingRuntime {
         activeDeviceStartTime = nil
         activeDeviceStopTime = nil
         activeStopReason = nil
+        activeRecordingDurationSeconds = nil
+        preparedTakeID = nil
         activeRecordingDiagnostics = nil
         activeRecordingConfiguration = nil
         activeRecordingFailureReason = nil
@@ -377,6 +388,9 @@ final class CameraCompanionRecordingRuntime {
     private func finishRecording(result: CameraRecordingResult) {
         activeRecordingURL = result.url
         activeStopReason = result.stopReason
+        activeRecordingDurationSeconds = result.durationSeconds.isFinite && result.durationSeconds > 0
+            ? result.durationSeconds
+            : nil
         activeRecordingDiagnostics = Self.mergedRecordingDiagnostics(
             activeRecordingDiagnostics,
             result.recordingDiagnostics
@@ -389,7 +403,9 @@ final class CameraCompanionRecordingRuntime {
         statusMessage = "Matching the clip to your Mac"
         publish()
         Task {
-            try? await CameraClipTrimmer.trim(.init(url: result.url, seconds: length))
+            if (try? await CameraClipTrimmer.trim(.init(url: result.url, seconds: length))) != nil {
+                activeRecordingDurationSeconds = length
+            }
             finishRecording(error: nil)
         }
     }
@@ -439,7 +455,7 @@ final class CameraCompanionRecordingRuntime {
         dependencies.sendEvent(.stopped(
             takeID: takeID,
             deviceStopTime: deviceStopTime,
-            durationSeconds: Double(dependencies.elapsedSeconds()),
+            durationSeconds: activeRecordingDurationSeconds ?? Double(dependencies.elapsedSeconds()),
             reason: activeStopReason
         ))
         announceTransferReady(takeID: takeID)
@@ -606,7 +622,7 @@ final class CameraCompanionRecordingRuntime {
             byteCount: byteCount,
             sha256: sha256,
             resumeOffset: resumeOffset,
-            durationSeconds: Double(dependencies.elapsedSeconds()),
+            durationSeconds: activeRecordingDurationSeconds ?? 0,
             deviceStartTime: activeDeviceStartTime,
             deviceStopTime: activeDeviceStopTime,
             hostStartTime: activeHostStartTime,

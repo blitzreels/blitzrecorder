@@ -60,7 +60,7 @@ extension RemoteIPhoneCameraSession: RemoteCameraCaptureRecording {
             take: take,
             settings: settings
         )
-        sendSettings()
+        sendSettingsIfNeeded(serviceID: serviceID)
 
         do {
             _ = try await prepare(

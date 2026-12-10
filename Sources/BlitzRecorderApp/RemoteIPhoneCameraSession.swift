@@ -70,6 +70,7 @@ final class RemoteIPhoneCameraSession {
     /// What happened to each iPhone the last time it went away, for the Mac to explain while it is gone.
     var absenceNotes: [String: RemoteCameraAbsence.Note] = [:]
     private var silenceWatchdog: Task<Void, Never>?
+    private var usbDiscoveryTask: Task<Void, Never>?
     private static let silenceLimit: TimeInterval = 8
     let monitorSampleBufferFactory = RemoteCameraMonitorSampleBufferFactory()
     let readSettings: () -> RecordingSettings
@@ -277,9 +278,71 @@ final class RemoteIPhoneCameraSession {
             }
         }
         browser.start()
+        if browser is BonjourServiceBrowser {
+            startUSBDiscoveryLoop()
+        }
+    }
+
+    /// Discovers a USB-C attached iPhone directly via `usbmuxd` even when Wi-Fi/Bonjour is unavailable.
+    private func startUSBDiscoveryLoop() {
+        usbDiscoveryTask?.cancel()
+        usbDiscoveryTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let attached = await Task.detached(priority: .utility) {
+                    USBMuxClient.hasAttachedUSBDevice
+                }.value
+                self.cachedUSBDeviceAttached = attached
+                self.lastUSBDeviceCheckAt = Date()
+                if attached {
+                    self.reconcileUSBCompanionService()
+                }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+
+    private func reconcileUSBCompanionService() {
+        #if DEBUG
+        guard !isDebugOffline else { return }
+        #endif
+        let settings = readSettings()
+        if let selectedServiceID = RemoteCameraProviderID.serviceID(from: settings.selectedCameraID) {
+            guard !isConnected(serviceID: selectedServiceID),
+                  !sessionState.containsService(id: selectedServiceID) else {
+                return
+            }
+            let usbService = DiscoveredBonjourService.usbCompanion(
+                id: selectedServiceID,
+                port: RemoteCameraConstants.defaultControlPort
+            )
+            sessionState.upsertDirectService(usbService)
+            connect(.init(serviceID: usbService.id, forceReconnect: false, reason: "USB-C discovery"))
+            onCameraConfigurationChanged?()
+            return
+        }
+        guard sessionState.services.isEmpty else { return }
+        let serviceID = settings.trustedRemoteCameraServiceIDs.first
+            ?? "iPhone.\(RemoteCameraConstants.bonjourServiceType).local."
+        let usbService = DiscoveredBonjourService.usbCompanion(
+            id: serviceID,
+            port: RemoteCameraConstants.defaultControlPort
+        )
+        sessionState.upsertDirectService(usbService)
+        if let auto = sessionState.automaticSelection(settings: settings) {
+            var updated = settings
+            updated.selectedCameraID = RemoteCameraProviderID.make(for: auto.id)
+            saveSettings(updated)
+            connect(.init(serviceID: auto.id, forceReconnect: false, reason: "USB-C automatic selection"))
+        }
+        onCameraConfigurationChanged?()
     }
 
     func shutdown() {
+        usbDiscoveryTask?.cancel()
+        usbDiscoveryTask = nil
+        silenceWatchdog?.cancel()
+        silenceWatchdog = nil
         reconnectTasks.values.forEach { $0.cancel() }
         reconnectTasks.removeAll()
         settingsSendTasks.values.forEach { $0.cancel() }

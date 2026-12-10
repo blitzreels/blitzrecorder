@@ -149,7 +149,7 @@ final class EditorExportPresentationTests: XCTestCase {
             }
         }
         XCTAssertEqual(Set(heights).count, 1, "Changing export options must not shift adjacent rows.")
-        XCTAssertEqual(heights.first, 36)
+        XCTAssertEqual(heights.first, 52)
     }
 
     @MainActor
@@ -158,7 +158,7 @@ final class EditorExportPresentationTests: XCTestCase {
             let host = NSHostingView(rootView: EditorExportSpeedControl(selection: .constant(rate)).frame(width: 380))
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(host.fittingSize.width, 380, accuracy: 1)
-            XCTAssertEqual(host.fittingSize.height, 34, accuracy: 1)
+            XCTAssertEqual(host.fittingSize.height, 40, accuracy: 1)
         }
     }
 }

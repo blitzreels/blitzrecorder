@@ -13,10 +13,10 @@ final class MonitorPreviewPipeline {
 
     private static let healthWindowSeconds: TimeInterval = 5
     private static let sendTimeoutSeconds: TimeInterval = 1
+    private static let maxInFlightSends = 2
 
     private var recentFrameSamples: [FrameSample] = []
-    private var sendInFlight = false
-    private var inFlightSendID: UInt64?
+    private var inFlightSendIDs: Set<UInt64> = []
     private var nextSendID: UInt64 = 0
     private var lastFrameSentAt: Date?
     private var isTransferActive = false
@@ -25,6 +25,7 @@ final class MonitorPreviewPipeline {
 
     var onHealthChanged: ((RemoteCameraPreviewHealth) -> Void)?
     var onPublishAvailabilityChanged: ((Bool) -> Void)?
+    var onVideoFrameDropped: (() -> Void)?
 
     init(now: @escaping Clock = Date.init) {
         self.now = now
@@ -61,6 +62,16 @@ final class MonitorPreviewPipeline {
         refreshHealth()
     }
 
+    /// Clears stale timestamps and in-flight slots across disconnects/reconnects so a fresh connection
+    /// never starts throttled to minimal quality or blocked by an old connection's send timeout.
+    func reset() {
+        recentFrameSamples.removeAll()
+        inFlightSendIDs.removeAll()
+        lastFrameSentAt = nil
+        publishAvailabilityIfNeeded()
+        onHealthChanged?(makeHealth(at: now()))
+    }
+
     func sendJPEGFrame(
         data: Data,
         width: Int,
@@ -69,6 +80,7 @@ final class MonitorPreviewPipeline {
     ) {
         publish(
             .monitorFrame(jpegData: data, width: width, height: height),
+            isVideoFrame: false,
             using: send
         )
     }
@@ -77,7 +89,7 @@ final class MonitorPreviewPipeline {
         _ frame: RemoteCameraMonitorVideoFrame,
         using send: EventSender
     ) {
-        publish(.monitorVideoFrame(frame), using: send)
+        publish(.monitorVideoFrame(frame), isVideoFrame: true, using: send)
     }
 
     func recordCaptureDroppedFrame() {
@@ -85,41 +97,42 @@ final class MonitorPreviewPipeline {
     }
 
     /// Live view keeps running while a clip transfers; the capture side drops to its lightest profile meanwhile.
-    private func publish(_ event: RemoteCameraEvent, using send: EventSender) {
-        guard !sendInFlight else {
+    /// Pipelining up to `maxInFlightSends` frames keeps TCP saturated instead of stop-and-wait stalling per frame,
+    /// and dropping an H.264 frame immediately asks the encoder for an IDR keyframe so the Mac decoder never stalls.
+    private func publish(_ event: RemoteCameraEvent, isVideoFrame: Bool, using send: EventSender) {
+        guard inFlightSendIDs.count < Self.maxInFlightSends else {
             recordFrameDropped()
+            if isVideoFrame { onVideoFrameDropped?() }
             return
         }
 
         nextSendID &+= 1
         let sendID = nextSendID
-        sendInFlight = true
-        inFlightSendID = sendID
+        inFlightSendIDs.insert(sendID)
         publishAvailabilityIfNeeded()
         guard send(event, { [weak self] error in
             Task { @MainActor in
-                self?.finishSend(id: sendID, didSend: error == nil)
+                self?.finishSend(id: sendID, didSend: error == nil, isVideoFrame: isVideoFrame)
             }
         }) else {
-            finishSend(id: sendID, didSend: false)
+            finishSend(id: sendID, didSend: false, isVideoFrame: isVideoFrame)
             return
         }
 
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.sendTimeoutSeconds))
-            self?.finishSend(id: sendID, didSend: false)
+            self?.finishSend(id: sendID, didSend: false, isVideoFrame: isVideoFrame)
         }
     }
 
-    private func finishSend(id: UInt64, didSend: Bool) {
-        guard sendInFlight, inFlightSendID == id else { return }
-        sendInFlight = false
-        inFlightSendID = nil
+    private func finishSend(id: UInt64, didSend: Bool, isVideoFrame: Bool) {
+        guard inFlightSendIDs.remove(id) != nil else { return }
         publishAvailabilityIfNeeded()
         if didSend {
             recordFrameSent()
         } else {
             recordFrameDropped()
+            if isVideoFrame { onVideoFrameDropped?() }
         }
     }
 
@@ -152,7 +165,7 @@ final class MonitorPreviewPipeline {
     }
 
     private func publishAvailabilityIfNeeded() {
-        let canPublish = !sendInFlight
+        let canPublish = inFlightSendIDs.count < Self.maxInFlightSends
         guard canPublish != lastCanPublish else { return }
         lastCanPublish = canPublish
         onPublishAvailabilityChanged?(canPublish)

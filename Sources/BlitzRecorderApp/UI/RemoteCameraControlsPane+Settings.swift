@@ -12,7 +12,11 @@ extension RemoteCameraControlsPane {
         }
         if telemetry.phase == .transferring,
            let progress = telemetry.transferProgress {
-            return "Transferring \(Int((progress.fraction * 100).rounded()))%"
+            if progress.fraction >= 0.995 {
+                return "Finishing import…"
+            }
+            let percent = min(99, max(0, Int((progress.fraction * 100).rounded(.down))))
+            return "Transferring \(percent)%"
         }
         if let previewHealth = telemetry.previewHealth,
            !previewHealth.isHealthy {
@@ -37,7 +41,29 @@ extension RemoteCameraControlsPane {
            !captureWarning.isEmpty {
             return captureWarning
         }
-        return "\(telemetry.phase.rawValue.capitalized) - \(Int(telemetry.elapsedSeconds))s"
+        let active = telemetry.activeSettings
+        let res: String = {
+            guard let id = active.formatID,
+                  let format = vm.selectedRemoteCameraCapabilities?.supportedFormats.first(where: { $0.id == id }) else {
+                return active.formatID ?? "Auto"
+            }
+            let shortSide = min(format.width, format.height)
+            switch shortSide {
+            case 2160...: return "4K"
+            case 1080: return "1080p"
+            case 720: return "720p"
+            default: return "\(format.width)×\(format.height)"
+            }
+        }()
+        let codec = active.captureProfileID == .proRes422 ? "ProRes" : (active.colorMode != .standard ? "10-bit HEVC" : "HEVC")
+        let color = active.colorMode == .standard ? nil : RemoteCameraControlsCopy.colorModeLabel(active.colorMode)
+        let summary = [active.lens.displayName, res, "\(active.frameRate) fps", codec, color]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        if telemetry.phase == .recording {
+            return "REC \(Int(telemetry.elapsedSeconds))s · \(summary)"
+        }
+        return summary
     }
 
     var allowsLiveCameraChanges: Bool {

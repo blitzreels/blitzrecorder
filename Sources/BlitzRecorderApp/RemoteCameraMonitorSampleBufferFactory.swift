@@ -7,6 +7,7 @@ final class RemoteCameraMonitorSampleBufferFactory {
     private var activeH264SPS: Data?
     private var activeH264PPS: Data?
     private var lastSequenceNumber: Int64?
+    private var awaitsKeyFrame = false
     private var nextPresentationTime = CMTime.zero
 
     func makeSampleBuffer(from frame: RemoteCameraMonitorVideoFrame) -> CMSampleBuffer? {
@@ -16,6 +17,16 @@ final class RemoteCameraMonitorSampleBufferFactory {
 
         if shouldResetDecoder(for: frame) {
             resetDecoderState()
+        } else if let lastSequenceNumber, frame.sequenceNumber > lastSequenceNumber + 1, !frame.isKeyFrame {
+            // A preceding P-frame was dropped in transit; wait for the forced IDR keyframe instead of feeding
+            // broken inter-frame data that stalls AVSampleBufferDisplayLayer.
+            awaitsKeyFrame = true
+            return nil
+        }
+
+        if awaitsKeyFrame {
+            guard frame.isKeyFrame else { return nil }
+            awaitsKeyFrame = false
         }
 
         if let sps = frame.h264SPS,
@@ -127,10 +138,16 @@ final class RemoteCameraMonitorSampleBufferFactory {
         }
     }
 
+    func reset() {
+        resetDecoderState()
+        lastSequenceNumber = nil
+    }
+
     private func resetDecoderState() {
         h264FormatDescription = nil
         activeH264SPS = nil
         activeH264PPS = nil
+        awaitsKeyFrame = false
         nextPresentationTime = .zero
     }
 

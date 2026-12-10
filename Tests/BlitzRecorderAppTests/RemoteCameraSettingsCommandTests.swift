@@ -56,7 +56,7 @@ final class RemoteCameraSettingsCommandTests: XCTestCase {
         XCTAssertFalse(result.settings.torchEnabled)
     }
 
-    func testAppleLogSelectionSwitchesToProRes() {
+    func testAppleLogSelectionUsesTenBitHEVCByDefault() {
         let result = RemoteCameraSettingsCommand.apply(
             .colorMode(.appleLog2),
             to: RemoteCameraSettings(lens: .wide, frameRate: 30),
@@ -66,7 +66,96 @@ final class RemoteCameraSettingsCommandTests: XCTestCase {
 
         XCTAssertTrue(result.didChange)
         XCTAssertEqual(result.settings.colorMode, .appleLog2)
-        XCTAssertEqual(result.settings.captureProfileID, .proRes422)
+        XCTAssertEqual(result.settings.captureProfileID, .highEfficiency)
+    }
+
+    func testQualityPresetsResolveAndRoundTrip() {
+        let caps = makeCapabilities(wideFormats: [
+            makeFormat(id: "4032x3024", width: 4032, height: 3024),
+            makeFormat(id: "wide-4k", width: 3840, height: 2160),
+            makeFormat(id: "wide-1080", width: 1920, height: 1080)
+        ]).capabilities(for: .wide)
+
+        XCTAssertEqual(
+            RemoteCameraQualityPreset.availablePresets(for: caps),
+            [.light, .standard, .log, .proRes]
+        )
+
+        // Standard / Log / ProRes must prefer 16:9 3840×2160 over taller 4:3 4032×3024.
+        let standardTarget = RemoteCameraQualityPreset.standard.resolvedTarget(capabilities: caps, preferredFrameRate: 30)
+        XCTAssertEqual(standardTarget.formatID, "wide-4k")
+
+        let lightTarget = RemoteCameraQualityPreset.light.resolvedTarget(capabilities: caps, preferredFrameRate: 30)
+        XCTAssertEqual(lightTarget.formatID, "wide-1080")
+        XCTAssertEqual(lightTarget.frameRate, 30)
+        XCTAssertEqual(lightTarget.profileID, .highEfficiency)
+        XCTAssertEqual(lightTarget.colorMode, .standard)
+
+        let logTarget = RemoteCameraQualityPreset.log.resolvedTarget(capabilities: caps, preferredFrameRate: 30)
+        XCTAssertEqual(logTarget.formatID, "wide-4k")
+        XCTAssertEqual(logTarget.profileID, .highEfficiency)
+        XCTAssertEqual(logTarget.colorMode, .appleLog2)
+
+        let applied = RemoteCameraSettingsCommand.apply(
+            .qualityPreset(
+                formatID: logTarget.formatID,
+                frameRate: logTarget.frameRate,
+                captureProfileID: logTarget.profileID,
+                colorMode: logTarget.colorMode
+            ),
+            to: RemoteCameraSettings(lens: .wide, frameRate: 30),
+            capabilities: caps,
+            preferredFrameRate: 30
+        )
+        XCTAssertEqual(
+            RemoteCameraQualityPreset.current(for: applied.settings, capabilities: caps),
+            .log
+        )
+    }
+
+    func testBinaryMonitorVideoFrameCodecRoundTrip() throws {
+        let frame = RemoteCameraMonitorVideoFrame(
+            codec: .h264,
+            data: Data([0x00, 0x00, 0x00, 0x05, 0x65, 0x88, 0x84, 0x21, 0xA0]),
+            width: 1080,
+            height: 608,
+            presentationTimeSeconds: 123.456789,
+            frameDurationSeconds: 1.0 / 30.0,
+            isKeyFrame: true,
+            sequenceNumber: 42,
+            h264SPS: Data([0x67, 0x42, 0x00, 0x1E]),
+            h264PPS: Data([0x68, 0xCE, 0x3C, 0x80])
+        )
+        let encoded = RemoteCameraMonitorVideoFrameBinaryCodec.encode(frame)
+        let decoded = try XCTUnwrap(RemoteCameraMonitorVideoFrameBinaryCodec.decode(encoded))
+        XCTAssertEqual(decoded, frame)
+    }
+
+    func testStorageEstimateScalesByCodecAndFlagsLowSpace() {
+        let caps = makeCapabilities(wideFormats: [makeFormat(id: "wide-4k", width: 3840, height: 2160)])
+            .capabilities(for: .wide)
+        let hevc = RemoteCameraSettings(lens: .wide, formatID: "wide-4k", frameRate: 30, captureProfileID: .highEfficiency, colorMode: .standard)
+        let proRes = RemoteCameraSettings(lens: .wide, formatID: "wide-4k", frameRate: 30, captureProfileID: .proRes422, colorMode: .standard)
+
+        let fortyGB: Int64 = 40_000_000_000
+        let hevcEstimate = RemoteCameraStorageEstimate.estimate(freeBytes: fortyGB, settings: hevc, capabilities: caps)
+        let proResEstimate = RemoteCameraStorageEstimate.estimate(freeBytes: fortyGB, settings: proRes, capabilities: caps)
+
+        XCTAssertNotNil(hevcEstimate)
+        XCTAssertNotNil(proResEstimate)
+        XCTAssertGreaterThan(hevcEstimate!.estimatedMinutes, proResEstimate!.estimatedMinutes * 10)
+        XCTAssertFalse(hevcEstimate!.isLow)
+        XCTAssertTrue(proResEstimate!.isLow)
+
+        let lowBattery = RemoteCameraBatteryStatus(level: 0.14)
+        XCTAssertEqual(lowBattery?.label, "14%")
+        XCTAssertEqual(lowBattery?.symbolName, "battery.0")
+        XCTAssertEqual(lowBattery?.isLow, true)
+
+        let healthyBattery = RemoteCameraBatteryStatus(level: 0.82)
+        XCTAssertEqual(healthyBattery?.label, "82%")
+        XCTAssertEqual(healthyBattery?.symbolName, "battery.75")
+        XCTAssertEqual(healthyBattery?.isLow, false)
     }
 
     func testCinematicClearsAppleLogMode() {

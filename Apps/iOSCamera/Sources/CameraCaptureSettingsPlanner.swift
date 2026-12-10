@@ -20,7 +20,8 @@ struct CameraCaptureSettingsPlanner {
         for settings: RemoteCameraSettings,
         isRecording: Bool,
         activeLens: RemoteCameraLens,
-        activePrefersCinematicDevice: Bool
+        activePrefersCinematicDevice: Bool,
+        activeDevice: AVCaptureDevice? = nil
     ) -> CameraCaptureSettingsRequestPlan {
         var requestedSettings = settings
         guard !isRecording else {
@@ -43,15 +44,22 @@ struct CameraCaptureSettingsPlanner {
             )
         }
 
-        if !requestedSettings.cinematicVideoEnabled,
-           requestedSettings.lens != activeLens || activePrefersCinematicDevice {
-            return CameraCaptureSettingsRequestPlan(
-                settings: requestedSettings,
-                sessionConfiguration: CameraCaptureSessionConfigurationPlan(
-                    lens: requestedSettings.lens,
-                    prefersCinematicDevice: false
+        if !requestedSettings.cinematicVideoEnabled {
+            let canSwitchWithoutReconfigure = !activePrefersCinematicDevice
+                && capabilityBuilder.supportsSeamlessLensSwitch(
+                    from: activeLens,
+                    to: requestedSettings.lens,
+                    on: activeDevice
                 )
-            )
+            if !canSwitchWithoutReconfigure && (requestedSettings.lens != activeLens || activePrefersCinematicDevice) {
+                return CameraCaptureSettingsRequestPlan(
+                    settings: requestedSettings,
+                    sessionConfiguration: CameraCaptureSessionConfigurationPlan(
+                        lens: requestedSettings.lens,
+                        prefersCinematicDevice: false
+                    )
+                )
+            }
         }
 
         return CameraCaptureSettingsRequestPlan(settings: requestedSettings)
@@ -90,7 +98,15 @@ struct CameraCaptureSettingsPlanner {
         activeDevice: AVCaptureDevice?
     ) -> RemoteCameraSettings {
         var preservedSettings = settings
-        preservedSettings.lens = activeLens
+        let allowsSeamlessRearLens = !activeCinematicVideoEnabled
+            && capabilityBuilder.supportsSeamlessLensSwitch(
+                from: activeLens,
+                to: settings.lens,
+                on: activeDevice
+            )
+        if !allowsSeamlessRearLens {
+            preservedSettings.lens = activeLens
+        }
         preservedSettings.captureProfileID = activeCaptureProfileID
         preservedSettings.colorMode = activeSettings.colorMode
         preservedSettings.stabilizationMode = activeSettings.stabilizationMode

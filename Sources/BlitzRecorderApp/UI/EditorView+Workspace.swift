@@ -72,6 +72,14 @@ extension EditorView {
             selectedExportQuality = restored.quality
             selectedExportPlaybackRate = restored.playbackRate
             selectedExportTargetSize = restored.targetFileSize
+        } else if let lastChoice = EditorExportLastChoiceStore.load() {
+            selectedExportPreset = lastChoice.preset
+            selectedFormat = lastChoice.format
+            selectedResolution = lastChoice.resolution
+            selectedExportFramesPerSecond = lastChoice.framesPerSecond
+            selectedExportQuality = lastChoice.quality
+            selectedExportPlaybackRate = .normal
+            selectedExportTargetSize = nil
         } else {
             selectedFormat = project.outputVideoFormat(fallback: vm.settings.outputVideoFormat)
             applyExportPreset(EditorExportPresetRequest(preset: .balanced, project: project))
@@ -111,6 +119,14 @@ extension EditorView {
     }
 
     func persistEditorState(_ actionName: String) {
+        if actionName.contains("Export") {
+            EditorExportLastChoiceStore.save(
+                format: selectedFormat,
+                resolution: selectedResolution,
+                framesPerSecond: selectedExportFramesPerSecond,
+                quality: selectedExportQuality
+            )
+        }
         guard vm.applyProjectEditorState(.init(
             editorState: editorStateSnapshot,
             actionName: actionName

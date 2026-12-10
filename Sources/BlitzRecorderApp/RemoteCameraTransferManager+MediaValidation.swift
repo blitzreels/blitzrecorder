@@ -29,18 +29,17 @@ extension RemoteCameraTransferManager {
             throw RecorderError.remoteCameraTransferFailed("Imported iPhone recording has invalid video dimensions.")
         }
 
+        var warnings: [String] = []
         if let expectedDuration = manifest?.durationSeconds,
            expectedDuration.isFinite,
            expectedDuration > 0 {
             let tolerance = max(0.75, expectedDuration * 0.05)
-            guard abs(durationSeconds - expectedDuration) <= tolerance else {
-                throw RecorderError.remoteCameraTransferFailed(
-                    "Imported iPhone recording duration mismatch. Expected \(formattedSeconds(expectedDuration)), got \(formattedSeconds(durationSeconds))."
+            if abs(durationSeconds - expectedDuration) > tolerance {
+                warnings.append(
+                    "iPhone recording length differed from expected (\(formattedSeconds(durationSeconds))s vs \(formattedSeconds(expectedDuration))s)."
                 )
             }
         }
-
-        var warnings: [String] = []
         if manifest?.settings.cinematicVideoEnabled == true,
            manifest?.format?.supportsCinematicVideo == false {
             throw RecorderError.remoteCameraTransferFailed(

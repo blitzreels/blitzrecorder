@@ -1,3 +1,4 @@
+import BlitzRecorderCore
 import Foundation
 import CoreMedia
 import ScreenCaptureKit
@@ -107,8 +108,24 @@ final class CaptureSourceRun {
         }
         guard !sourcesToStart.isEmpty else { return }
 
+        // Remote iPhone movie capture takes ~150–400 ms to spin up its file writer; starting it first keeps
+        // camera.mov aligned with local screen/mic tracks instead of starting ~0.5 s short.
+        let startsRemoteCameraFirst = sourcesToStart.contains(.camera)
+            && RemoteCameraProviderID.isRemote(settings.selectedCameraID)
+        var remainingSources = sourcesToStart
+        if startsRemoteCameraFirst, let cameraAdapter = sourceAdapters[.camera] {
+            remainingSources.removeAll { $0 == .camera }
+            activeSources.insert(.camera)
+            do {
+                try await cameraAdapter.start(settings, pickedScreenFilter, timeline)
+            } catch {
+                _ = await stopSources([.camera], settings: settings)
+                throw error
+            }
+        }
+
         var startupTasks: [(source: CaptureSource, task: Task<Void, Error>)] = []
-        for source in sourcesToStart {
+        for source in remainingSources {
             guard let adapter = sourceAdapters[source] else { continue }
             activeSources.insert(source)
 

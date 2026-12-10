@@ -34,6 +34,10 @@ final class CameraCompanionTransferSender {
         }
     }
 
+    func stopChannel() {
+        channel.stop()
+    }
+
     func sendRecordingFile(takeID: UUID, recordingURL: URL, resumeOffset: Int64) {
         cancel(reason: "Superseded by a newer transfer request.", notifyMac: false)
 
@@ -69,9 +73,13 @@ final class CameraCompanionTransferSender {
         guard let port = try? await channel.start(), !Task.isCancelled else { return false }
         let token = channel.offer(.init(fileURL: request.recordingURL, offset: request.resumeOffset))
         channelToken = token
-        let hashTask = Task.detached(priority: .userInitiated) { [url = request.recordingURL] in
-            try Self.sha256(of: url)
-        }
+        // Full transfers (`resumeOffset == 0`) compute SHA-256 on the fly in RawFileTransferServer
+        // while reading chunks, avoiding a second full flash read. Only resumes hash separately.
+        let hashTask: Task<String, Error>? = request.resumeOffset > 0
+            ? Task.detached(priority: .userInitiated) { [url = request.recordingURL] in
+                try Self.sha256(of: url)
+            }
+            : nil
         sendEvent(.transferChannel(takeID: request.takeID, port: port, token: token,
                                    offset: request.resumeOffset, byteCount: request.fileSize))
         let started = await withCheckedContinuation { continuation in
@@ -84,26 +92,35 @@ final class CameraCompanionTransferSender {
         guard started else {
             channel.revoke(token)
             channelToken = nil
-            hashTask.cancel()
+            hashTask?.cancel()
             return false
         }
         let outcome = await withCheckedContinuation { channelOutcome = $0 }
         channelToken = nil
         guard !Task.isCancelled else {
-            hashTask.cancel()
+            hashTask?.cancel()
             return true
         }
         switch outcome {
-        case .sent:
+        case .sent(_, let streamedSHA256):
             do {
-                let sha256 = try await hashTask.value
+                let sha256: String
+                if let streamedSHA256 {
+                    sha256 = streamedSHA256
+                } else if let hashTask {
+                    sha256 = try await hashTask.value
+                } else {
+                    sha256 = try await Task.detached(priority: .userInitiated) { [url = request.recordingURL] in
+                        try Self.sha256(of: url)
+                    }.value
+                }
                 finishTransfer(takeID: request.takeID, recordingURL: request.recordingURL, byteCount: request.fileSize,
                                resumeOffset: request.resumeOffset, sha256: sha256)
             } catch {
                 failTransfer(takeID: request.takeID, error: error)
             }
         case .failed(let reason):
-            hashTask.cancel()
+            hashTask?.cancel()
             failTransfer(takeID: request.takeID, error: CameraCompanionTransferSenderError.cancelled(reason))
         }
         return true

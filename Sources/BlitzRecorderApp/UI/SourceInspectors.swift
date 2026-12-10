@@ -1,3 +1,4 @@
+import BlitzRecorderCore
 import SwiftUI
 
 struct TransparentWebcamToggle: View {
@@ -144,9 +145,209 @@ struct CameraSourceInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if vm.isRemoteCameraSelected {
-                remoteCameraSettingsShortcut
+                remoteCameraQualitySection
             }
             TransparentWebcamToggle(vm: vm, enabled: enabled)
+        }
+    }
+
+    private var remoteCameraQualitySection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let capabilities = vm.selectedRemoteCameraCapabilities {
+                let telemetry = vm.selectedRemoteCameraTelemetry
+                let active = telemetry?.activeSettings ?? RemoteCameraSettings()
+                let devicePresets = RemoteCameraQualityPreset.devicePresets(for: capabilities)
+                let lensPresets = Set(RemoteCameraQualityPreset.availablePresets(for: capabilities))
+                let currentPreset = RemoteCameraQualityPreset.current(for: active, capabilities: capabilities)
+                let storage = RemoteCameraStorageEstimate.estimate(
+                    freeBytes: telemetry?.storageFreeBytes,
+                    settings: active,
+                    capabilities: capabilities
+                )
+                let battery = RemoteCameraBatteryStatus(level: telemetry?.batteryLevel)
+                let allowsFormatChanges = vm.state == .idle && enabled && !active.cinematicVideoEnabled
+
+                remoteCameraStatusCard(
+                    summary: activeQualitySummary(settings: active, capabilities: capabilities),
+                    storage: storage,
+                    battery: battery,
+                    isProRes: active.captureProfileID == .proRes422
+                )
+
+                if capabilities.supportedLenses.count > 1 {
+                    let canSwitchLensesLive = enabled && (vm.state == .idle || vm.state == .recording) && !active.cinematicVideoEnabled
+                    BlitzSegmentedPicker(configuration: .init(
+                        title: "Lens",
+                        options: capabilities.supportedLenses,
+                        selection: Binding(
+                            get: { active.lens },
+                            set: { vm.setRemoteCameraLens($0) }
+                        ),
+                        label: { $0.compactLabel },
+                        isOptionEnabled: { lens in
+                            if vm.state == .idle { return true }
+                            // Rear 0.5× / 1× / 3× switch seamlessly mid-recording via virtual multi-camera;
+                            // swapping between back and Front requires stopping the recording.
+                            return active.lens != .frontWide && lens != .frontWide
+                        },
+                        help: { lens in
+                            if vm.state == .idle || (active.lens != .frontWide && lens != .frontWide) {
+                                return "Switch to \(lens.displayName) lens"
+                            }
+                            return "Stop recording to switch between back and front cameras"
+                        }
+                    ))
+                    .controlSize(.small)
+                    .disabled(!canSwitchLensesLive)
+                }
+
+                if devicePresets.count > 1 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        BlitzSegmentedPicker(configuration: .init(
+                            title: "Quality",
+                            options: devicePresets,
+                            selection: Binding(
+                                get: { devicePresets.contains(currentPreset) ? currentPreset : .standard },
+                                set: { vm.applyRemoteCameraQualityPreset($0) }
+                            ),
+                            label: { $0.title },
+                            isOptionEnabled: { lensPresets.contains($0) },
+                            help: { preset in
+                                lensPresets.contains(preset)
+                                    ? preset.detail
+                                    : "\(preset.title) is not available on \(active.lens.compactLabel)"
+                            }
+                        ))
+                        .controlSize(.small)
+                        .disabled(!allowsFormatChanges)
+
+                        Text(currentPreset.detail)
+                            .font(BlitzType.caption)
+                            .foregroundStyle(BlitzUI.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+            } else {
+                Text("Waiting for iPhone camera details…")
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.secondaryText)
+            }
+
+            remoteCameraSettingsShortcut
+        }
+    }
+
+    private func remoteCameraStatusCard(
+        summary: String,
+        storage: RemoteCameraStorageEstimate?,
+        battery: RemoteCameraBatteryStatus?,
+        isProRes: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("iPhone recording")
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.supportingText)
+                Spacer(minLength: 4)
+                Text(summary)
+                    .font(BlitzType.footnote)
+                    .foregroundStyle(BlitzUI.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            if storage != nil || battery != nil {
+                HStack(spacing: 8) {
+                    if let storage {
+                        HStack(spacing: 4) {
+                            Image(systemName: "internaldrive")
+                                .font(BlitzType.glyph(10))
+                            Text(storage.summary)
+                                .font(BlitzType.footnote)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .foregroundStyle(storage.isLow ? BlitzUI.warning : BlitzUI.secondaryText)
+                        .help("Free storage on iPhone and estimated recording time left at the current quality.")
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if let battery {
+                        HStack(spacing: 3) {
+                            Image(systemName: battery.symbolName)
+                                .font(BlitzType.glyph(10))
+                            Text(battery.label)
+                                .font(BlitzType.footnote)
+                        }
+                        .foregroundStyle(battery.isLow ? BlitzUI.warning : BlitzUI.secondaryText)
+                        .help("iPhone battery level")
+                    }
+                }
+            }
+
+            if let storage, storage.isLow {
+                Text(isProRes
+                     ? "Low iPhone storage for ProRes — switch to Standard or Log for longer takes."
+                     : "Low iPhone storage — free up space on your iPhone before a long take.")
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let previewNote = previewHealthNote {
+                Text(previewNote)
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(BlitzUI.cardFill, in: .rect(cornerRadius: BlitzUI.controlRadius))
+        .overlay(
+            RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
+                .strokeBorder(BlitzUI.separator, lineWidth: 1)
+        )
+    }
+
+    private var previewHealthNote: String? {
+        guard let health = vm.selectedRemoteCameraTelemetry?.previewHealth, !health.isHealthy else {
+            return nil
+        }
+        if health.isStale { return "Live preview stalled — recording still runs locally on iPhone." }
+        if health.isDroppingFrames { return "Live preview dropping frames — full quality still records on iPhone." }
+        return nil
+    }
+
+    private func activeQualitySummary(
+        settings: RemoteCameraSettings,
+        capabilities: RemoteCameraCapabilities
+    ) -> String {
+        let formatLabel = settings.formatID.flatMap { id in
+            capabilities.supportedFormats.first(where: { $0.id == id }).map(shortFormatLabel)
+        } ?? "Auto"
+        let codecLabel: String = {
+            if settings.captureProfileID == .proRes422 { return "ProRes" }
+            if settings.colorMode != .standard { return "10-bit Log" }
+            return "HEVC"
+        }()
+        return [
+            settings.lens.compactLabel,
+            formatLabel,
+            "\(settings.frameRate) fps",
+            codecLabel
+        ].joined(separator: " · ")
+    }
+
+    private func shortFormatLabel(_ format: RemoteCameraFormat) -> String {
+        let shortSide = min(format.width, format.height)
+        switch shortSide {
+        case 2160...: return "4K"
+        case 1080: return "1080p"
+        case 720: return "720p"
+        default: return "\(format.width)×\(format.height)"
         }
     }
 
@@ -158,11 +359,11 @@ struct CameraSourceInspector: View {
                 inspectorIcon("slider.horizontal.3", enabled: enabled)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("iPhone settings")
+                    Text("Fine-tune iPhone camera")
                         .font(BlitzType.captionEmphasis)
                         .foregroundStyle(enabled ? BlitzUI.supportingText : BlitzUI.tertiaryText)
                         .lineLimit(1)
-                    Text("Change camera controls in Settings (Cmd+,).")
+                    Text("Format, FPS, focus, ISO, white balance (Cmd+,)")
                         .font(BlitzType.footnote)
                         .foregroundStyle(enabled ? BlitzUI.secondaryText : BlitzUI.tertiaryText)
                         .lineLimit(1)
@@ -183,7 +384,7 @@ struct CameraSourceInspector: View {
         .blitzButton(.secondary)
         .controlSize(.small)
         .disabled(!enabled)
-        .help("Open iPhone camera settings. You can also use Cmd+, then Devices.")
+        .help("Open full iPhone camera settings (resolution, FPS, focus, exposure, ISO, white balance).")
     }
 }
 

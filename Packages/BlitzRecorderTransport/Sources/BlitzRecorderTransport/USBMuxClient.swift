@@ -194,12 +194,20 @@ public enum USBMuxClient {
             var offset = 0
             while remaining > 0 {
                 let written = Darwin.send(fd, base.advanced(by: offset), remaining, 0)
-                if written <= 0 {
-                    if written < 0 && errno == EINTR { continue }
-                    return false
+                if written > 0 {
+                    offset += written
+                    remaining -= written
+                    continue
                 }
-                offset += written
-                remaining -= written
+                if written < 0 {
+                    if errno == EINTR { continue }
+                    if errno == EAGAIN || errno == EWOULDBLOCK {
+                        var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                        let ready = Darwin.poll(&pfd, 1, 2_000)
+                        if ready > 0 { continue }
+                    }
+                }
+                return false
             }
             return true
         }

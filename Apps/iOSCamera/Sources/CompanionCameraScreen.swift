@@ -252,16 +252,23 @@ struct CompanionCameraOverlay: View {
                     .font(BlitzType.title)
                     .foregroundStyle(BlitzUI.primaryText)
                 Spacer(minLength: 8)
-                if case .sending(let fraction) = presentation.stage, let fraction {
-                    Text(fraction, format: .percent.precision(.fractionLength(0)))
+                if case .sending(let fraction) = presentation.stage,
+                   let fraction,
+                   fraction < 0.995 {
+                    Text(min(0.99, max(0, fraction)), format: .percent.precision(.fractionLength(0)))
                         .font(BlitzType.numeric)
                         .foregroundStyle(BlitzUI.secondaryText)
                 }
             }
             switch presentation.stage {
             case .sending(let fraction):
-                ProgressView(value: fraction ?? 0)
-                    .tint(BlitzUI.accent)
+                if let fraction, fraction >= 0.995 {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ProgressView(value: min(0.99, max(0, fraction ?? 0)))
+                        .tint(BlitzUI.accent)
+                }
             case .preparing, .stopping:
                 ProgressView()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -314,7 +321,8 @@ struct CompanionCameraOverlay: View {
         case .ready: "Ready to record"
         case .preparing: "Getting ready"
         case .stopping: "Finishing the clip"
-        case .sending: "Sending to your Mac"
+        case .sending(let fraction):
+            (fraction ?? 0) >= 0.995 ? "Finishing on your Mac" : "Sending to your Mac"
         case .saved: "Saved on this iPhone"
         case .failed: "Recording stopped"
         case .pairing, .recording: ""
@@ -325,8 +333,10 @@ struct CompanionCameraOverlay: View {
         switch presentation.stage {
         case .ready:
             presentation.captureFacts ?? "Your Mac starts and stops each take."
-        case .sending:
-            "Keep BlitzRecorder open on both devices."
+        case .sending(let fraction):
+            (fraction ?? 0) >= 0.995
+                ? "Verifying and importing the clip."
+                : "Keep BlitzRecorder open on both devices."
         case .saved:
             "Your Mac imports it the next time it connects."
         case .failed(let message):

@@ -1,4 +1,5 @@
 @testable import BlitzRecorderTransport
+import CryptoKit
 import Foundation
 import Network
 import XCTest
@@ -114,6 +115,76 @@ final class RawFileTransferTests: XCTestCase {
         XCTAssertEqual(header.type, 8)
         XCTAssertEqual(header.tag, 42)
         XCTAssertEqual(packet.dropFirst(16), payload)
+    }
+
+    func testReceiveWithChecksumComputesStreamingSHA256OnFullTransferOnly() async throws {
+        let (source, data) = try makeSource(byteCount: 2 * 1_048_576 + 333)
+        let expectedSHA256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+
+        let fullDestination = directory.appendingPathComponent("full.partial")
+        let server = RawFileTransferServer()
+        defer { server.stop() }
+        let port = try await server.start()
+
+        let serverOutcomeExpectation = expectation(description: "server finished")
+        var serverSHA256: String?
+        server.onFinished = { _, outcome in
+            if case .sent(_, let sha256) = outcome {
+                serverSHA256 = sha256
+            }
+            serverOutcomeExpectation.fulfill()
+        }
+
+        let token = server.offer(.init(fileURL: source, offset: 0))
+        let result = try await RawFileTransferClient.receiveWithChecksum(.init(
+            host: "127.0.0.1", port: port, token: token, destinationURL: fullDestination,
+            offset: 0, byteCount: Int64(data.count), onProgress: { _ in }
+        ))
+        await fulfillment(of: [serverOutcomeExpectation], timeout: 5)
+
+        XCTAssertEqual(result.byteCount, Int64(data.count))
+        XCTAssertEqual(result.sha256, expectedSHA256)
+        XCTAssertEqual(serverSHA256, expectedSHA256)
+
+        // Resumed transfer (`offset > 0`) should return nil for streaming SHA-256 and preserve bytes.
+        let resumeDestination = directory.appendingPathComponent("resume.partial")
+        let offset = 512_000
+        try data.prefix(offset).write(to: resumeDestination)
+        server.onFinished = nil
+        let resumeToken = server.offer(.init(fileURL: source, offset: Int64(offset)))
+        let resumeResult = try await RawFileTransferClient.receiveWithChecksum(.init(
+            host: "127.0.0.1", port: port, token: resumeToken, destinationURL: resumeDestination,
+            offset: Int64(offset), byteCount: Int64(data.count), onProgress: { _ in }
+        ))
+        XCTAssertEqual(resumeResult.byteCount, Int64(data.count))
+        XCTAssertNil(resumeResult.sha256)
+        XCTAssertEqual(try Data(contentsOf: resumeDestination), data)
+    }
+
+    func testUSBFileDescriptorJSONFrameConnectionRoundTrip() async throws {
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+
+        let left = JSONFrameConnection(usbFileDescriptor: fds[0])
+        let right = JSONFrameConnection(usbFileDescriptor: fds[1])
+        defer {
+            left.cancel()
+            right.cancel()
+        }
+        XCTAssertTrue(left.isUSBWired)
+
+        let received = expectation(description: "received JSON frame over socket fd")
+        var payload: String?
+        right.onFrameReceived = { data in
+            payload = try? JSONMessageCodec.decode([String: String].self, from: data)["ping"]
+            received.fulfill()
+        }
+        left.start()
+        right.start()
+        left.send(["ping": "usb-c"])
+
+        await fulfillment(of: [received], timeout: 3)
+        XCTAssertEqual(payload, "usb-c")
     }
     #endif
 }

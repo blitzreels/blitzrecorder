@@ -24,6 +24,11 @@ extension RecorderViewModel {
         syncSettings()
     }
 
+    func applyRemoteCameraQualityPreset(_ preset: RemoteCameraQualityPreset) {
+        coordinator.applyRemoteCameraQualityPreset(preset)
+        syncSettings()
+    }
+
     func setRemoteCameraCinematicVideoEnabled(_ enabled: Bool) {
         coordinator.setRemoteCameraCinematicVideoEnabled(enabled)
         syncSettings()

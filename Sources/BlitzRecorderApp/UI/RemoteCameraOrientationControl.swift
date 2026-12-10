@@ -5,6 +5,20 @@ struct RemoteCameraOrientationControl: View {
     @Bindable var vm: RecorderViewModel
     var usesPanelBackground = false
 
+    private enum Mode: CaseIterable, Hashable {
+        case automatic
+        case portrait
+        case landscape
+
+        var title: String {
+            switch self {
+            case .automatic: return "Auto"
+            case .portrait: return "Portrait"
+            case .landscape: return "Landscape"
+            }
+        }
+    }
+
     private var rotationDegrees: Int {
         RemoteCameraSettings.normalizedRotationDegrees(vm.selectedRemoteCameraRotationDegrees)
     }
@@ -27,9 +41,17 @@ struct RemoteCameraOrientationControl: View {
         RemoteCameraSettingsResolver.isPortraitRotation(rotationDegrees)
     }
 
+    private var activeMode: Mode {
+        if usesAutomaticRotation { return .automatic }
+        return isPortraitRotation ? .portrait : .landscape
+    }
+
     private var orientationLabel: String {
-        let prefix = usesAutomaticRotation ? "Auto" : "Manual"
-        return isPortraitRotation ? "\(prefix) Portrait" : "\(prefix) Landscape"
+        if usesAutomaticRotation {
+            return isPortraitRotation ? "Auto · Portrait" : "Auto · Landscape"
+        }
+        let shape = isPortraitRotation ? "Portrait" : "Landscape"
+        return "\(shape) · \(rotationDegrees)°"
     }
 
     var body: some View {
@@ -48,20 +70,25 @@ struct RemoteCameraOrientationControl: View {
                     .foregroundStyle(isEnabled ? BlitzUI.secondaryText : BlitzUI.tertiaryText)
             }
 
-            HStack(spacing: 7) {
-                orientationButton("Auto", systemImage: "iphone.gen3") {
-                    vm.setRemoteCameraAutomaticRotation(true)
+            HStack(spacing: 6) {
+                BlitzSegmentedPicker(configuration: .init(
+                    title: "Orientation",
+                    options: Mode.allCases,
+                    selection: Binding(
+                        get: { activeMode },
+                        set: { applyMode($0) }
+                    ),
+                    label: { $0.title }
+                ))
+                .controlSize(.small)
+
+                Button(action: flip) {
+                    Image(systemName: "arrow.up.and.down")
                 }
-                .background(usesAutomaticRotation ? BlitzUI.accent.opacity(0.16) : Color.clear, in: .rect(cornerRadius: BlitzUI.controlRadius))
-                orientationButton("Left", systemImage: "rotate.left") {
-                    rotate(by: -1)
-                }
-                orientationButton("Right", systemImage: "rotate.right") {
-                    rotate(by: 1)
-                }
-                orientationButton("Flip", systemImage: "arrow.up.and.down") {
-                    flip()
-                }
+                .blitzButton(.secondary)
+                .controlSize(.small)
+                .accessibilityLabel("Flip 180 degrees")
+                .help("Flip the iPhone picture 180° if mounted upside down")
             }
         }
         .padding(usesPanelBackground ? 10 : 0)
@@ -70,38 +97,31 @@ struct RemoteCameraOrientationControl: View {
         .opacity(isEnabled ? 1 : 0.6)
     }
 
-    private func orientationButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(BlitzType.footnote)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .frame(maxWidth: .infinity, minHeight: 26)
+    private func applyMode(_ mode: Mode) {
+        switch mode {
+        case .automatic:
+            vm.setRemoteCameraAutomaticRotation(true)
+        case .portrait:
+            let target = isPortraitRotation ? rotationDegrees : preferredAngle(from: [180, 0])
+            vm.setRemoteCameraRotationDegrees(target)
+        case .landscape:
+            let target = !isPortraitRotation ? rotationDegrees : preferredAngle(from: [90, 270])
+            vm.setRemoteCameraRotationDegrees(target)
         }
-        .blitzButton(.secondary)
-        .controlSize(.small)
-        .help("\(title) iPhone feed")
     }
 
-    private func rotate(by step: Int) {
-        let next = nextRotation(step: step)
-        vm.setRemoteCameraRotationDegrees(next)
+    private func preferredAngle(from candidates: [Int]) -> Int {
+        candidates.first(where: { supportedRotationDegrees.contains($0) })
+            ?? supportedRotationDegrees.first
+            ?? candidates[0]
     }
 
     private func flip() {
         let flipped = RemoteCameraSettings.normalizedRotationDegrees(rotationDegrees + 180)
         if supportedRotationDegrees.contains(flipped) {
             vm.setRemoteCameraRotationDegrees(flipped)
-        } else {
-            rotate(by: 2)
+        } else if let fallback = supportedRotationDegrees.first(where: { $0 != rotationDegrees }) {
+            vm.setRemoteCameraRotationDegrees(fallback)
         }
-    }
-
-    private func nextRotation(step: Int) -> Int {
-        let supported = supportedRotationDegrees
-        guard !supported.isEmpty else { return rotationDegrees }
-        let currentIndex = supported.firstIndex(of: rotationDegrees) ?? 0
-        let nextIndex = (currentIndex + step % supported.count + supported.count) % supported.count
-        return supported[nextIndex]
     }
 }

@@ -61,6 +61,7 @@ extension RemoteIPhoneCameraSession {
             if mergeResult.didUpdateSettings {
                 saveSettings(settings)
             }
+            clearPreviewSuppressionIfMatching(serviceID: serviceID, phoneSettings: telemetry.activeSettings)
             restoreSettingsIfNeeded(serviceID: serviceID, phoneSettings: telemetry.activeSettings)
             onCameraConfigurationChanged?()
         case .goingToSleep:

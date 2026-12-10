@@ -5,7 +5,7 @@ import Foundation
 @MainActor
 extension CameraCaptureController {
     @discardableResult
-    func setZoomFactor(_ zoomFactor: CGFloat) async -> CGFloat {
+    func setZoomFactor(_ zoomFactor: CGFloat, smooth: Bool = false) async -> CGFloat {
         guard let activeDevice else { return zoomFactor }
         let result = await runOnSessionQueue {
             do {
@@ -15,6 +15,11 @@ extension CameraCaptureController {
                 guard abs(activeDevice.videoZoomFactor - clamped) > 0.0001 else {
                     return (activeDevice.videoZoomFactor, true)
                 }
+                if smooth {
+                    activeDevice.ramp(toVideoZoomFactor: clamped, withRate: 18)
+                    return (clamped, true)
+                }
+                activeDevice.cancelVideoZoomRamp()
                 activeDevice.videoZoomFactor = clamped
                 return (activeDevice.videoZoomFactor, true)
             } catch {

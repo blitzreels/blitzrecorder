@@ -201,6 +201,60 @@ struct EditorExportRecipe {
     }
 }
 
+/// Remembers the user's last export choices (resolution, quality, format, FPS) across brand-new projects.
+/// Existing projects that already saved an `exportRecipe` always restore their own recipe first.
+enum EditorExportLastChoiceStore {
+    struct Choice: Codable, Equatable {
+        var format: String
+        var resolution: String
+        var framesPerSecond: Int
+        var quality: String
+    }
+
+    private static let key = "editor.export.lastChoice.v1"
+
+    static func save(
+        format: OutputVideoFormat,
+        resolution: OutputResolution,
+        framesPerSecond: Int,
+        quality: ExportVideoQuality,
+        defaults: UserDefaults = .standard
+    ) {
+        let choice = Choice(
+            format: format.rawValue,
+            resolution: resolution.rawValue,
+            framesPerSecond: framesPerSecond,
+            quality: quality.resolvedMenuQuality.rawValue
+        )
+        if let data = try? JSONEncoder().encode(choice) {
+            defaults.set(data, forKey: key)
+        }
+    }
+
+    static func load(defaults: UserDefaults = .standard) -> EditorExportRecipe.RestoredControls? {
+        guard let data = defaults.data(forKey: key),
+              let choice = try? JSONDecoder().decode(Choice.self, from: data),
+              let format = OutputVideoFormat(rawValue: choice.format),
+              let resolution = OutputResolution(rawValue: choice.resolution),
+              let quality = ExportVideoQuality(rawValue: choice.quality) else {
+            return nil
+        }
+        let fps = RecordingSettings.supportedFrameRates.contains(choice.framesPerSecond)
+            ? choice.framesPerSecond
+            : 30
+        let resolvedQuality = quality.resolvedMenuQuality
+        return EditorExportRecipe.RestoredControls(
+            preset: .custom,
+            format: resolvedQuality.resolvedOutputFormat(format),
+            resolution: resolution,
+            framesPerSecond: fps,
+            quality: resolvedQuality,
+            playbackRate: .normal,
+            targetFileSize: nil
+        )
+    }
+}
+
 enum EditorExportLayouts {
     struct Request {
         let current: CaptureLayout

@@ -35,6 +35,7 @@ final class RemoteCameraTransferManager {
 
     private var transfers: [UUID: TransferSession] = [:]
     var channelTasks: [UUID: Task<Void, Never>] = [:]
+    var channelSHA256: [UUID: String] = [:]
     var pendingChannelCompletions: [UUID: PendingChannelCompletion] = [:]
     private var continuations: [UUID: CheckedContinuation<MediaWriterCompletion, Error>] = [:]
     private var timeoutTasks: [UUID: Task<Void, Never>] = [:]
@@ -282,6 +283,10 @@ final class RemoteCameraTransferManager {
             guard pendingImport.takeID != request.recordingTakeID,
                   unansweredStops[pendingImport.takeID] == nil else { continue }
             guard transfers[pendingImport.takeID] == nil else { continue }
+            guard FileManager.default.fileExists(atPath: pendingImport.scratchDirectory.path) else {
+                pendingImportStore.remove(takeID: pendingImport.takeID, settings: settings)
+                continue
+            }
             guard let resumeOffset = beginTransfer(
                 takeID: pendingImport.takeID,
                 destinationURL: pendingImport.destinationURL,
@@ -337,6 +342,7 @@ final class RemoteCameraTransferManager {
     private func finish(takeID: UUID, result: Result<MediaWriterCompletion, Error>) {
         timeoutTasks.removeValue(forKey: takeID)?.cancel()
         channelTasks.removeValue(forKey: takeID)?.cancel()
+        channelSHA256.removeValue(forKey: takeID)
         pendingChannelCompletions.removeValue(forKey: takeID)
         if let transfer = transfers.removeValue(forKey: takeID) {
             if let settings = transfer.settings {
@@ -376,13 +382,20 @@ final class RemoteCameraTransferManager {
                 throw RecorderError.remoteCameraTransferFailed("Expected \(byteCount) bytes, imported \(importedByteCount).")
             }
             if let sha256 {
-                let partialURL = transfer.partialURL
-                let importedSHA256 = try await Task.detached(priority: .userInitiated) {
-                    try Self.sha256HexDigest(for: partialURL)
-                }.value
+                let importedSHA256: String
+                if let streamedSHA256 = channelSHA256.removeValue(forKey: takeID) {
+                    importedSHA256 = streamedSHA256
+                } else {
+                    let partialURL = transfer.partialURL
+                    importedSHA256 = try await Task.detached(priority: .userInitiated) {
+                        try Self.sha256HexDigest(for: partialURL)
+                    }.value
+                }
                 guard importedSHA256 == sha256 else {
                     throw RecorderError.remoteCameraTransferFailed("Checksum mismatch.")
                 }
+            } else {
+                channelSHA256.removeValue(forKey: takeID)
             }
             let validationWarnings = try await validateImportedMedia(transfer.partialURL, transfer.manifest)
             if FileManager.default.fileExists(atPath: transfer.destinationURL.path) {
@@ -416,7 +429,9 @@ final class RemoteCameraTransferManager {
             }
             continuation.resume(returning: .wrote(transfer.destinationURL))
         } catch {
-            onMessage(Self.importFailureStatusMessage(for: error))
+            let failureMessage = Self.importFailureStatusMessage(for: error)
+            CaptureLog.note("camera.mov remote import failed: \(failureMessage)")
+            onMessage(failureMessage)
             pendingImportStore.updatePhase(takeID: takeID, phase: .failedRecoverable, settings: settings)
             transfers.removeValue(forKey: takeID)
             onTransferFinished(takeID)

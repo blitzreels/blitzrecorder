@@ -19,7 +19,14 @@ struct RemoteIPhoneCameraState {
 
     mutating func replaceDiscoveredServices(_ discoveredServices: [DiscoveredBonjourService]) -> Set<String> {
         let previousServiceIDs = Set(services.map(\.id))
-        services = discoveredServices
+        let discoveredIDs = Set(discoveredServices.map(\.id))
+        // Keep any active USB-C discovered service that Bonjour doesn't see (e.g. Wi-Fi off).
+        let retainedUSB = services.filter { service in
+            service.isUSBDiscovered
+                && !discoveredIDs.contains(service.id)
+                && (connectionStates[service.id] == .connected || connectionStates[service.id] == .pairing)
+        }
+        services = discoveredServices + retainedUSB
         return previousServiceIDs
     }
 

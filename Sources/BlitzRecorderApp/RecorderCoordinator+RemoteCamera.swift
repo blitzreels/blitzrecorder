@@ -69,6 +69,20 @@ extension RecorderCoordinator {
         remoteCamera.applySettingsIntent(.colorMode(colorMode))
     }
 
+    func applyRemoteCameraQualityPreset(_ preset: RemoteCameraQualityPreset) {
+        guard let capabilities = selectedRemoteCameraCapabilities() else { return }
+        let target = preset.resolvedTarget(
+            capabilities: capabilities,
+            preferredFrameRate: settings.framesPerSecond
+        )
+        remoteCamera.applySettingsIntent(.qualityPreset(
+            formatID: target.formatID,
+            frameRate: target.frameRate,
+            captureProfileID: target.profileID,
+            colorMode: target.colorMode
+        ))
+    }
+
     func setRemoteCameraCinematicVideoEnabled(_ enabled: Bool) {
         remoteCamera.applySettingsIntent(.cinematicVideoEnabled(enabled))
     }

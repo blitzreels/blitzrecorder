@@ -78,7 +78,7 @@ struct EditorExportSettings: View {
                 .lineLimit(1)
         }
 
-        VStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             EditorExportSizeSlider(configuration: configuration.fileSize)
             EditorExportChoiceRow(configuration: .init(
                 title: "Resolution", options: OutputResolution.allCases,
@@ -138,11 +138,10 @@ struct EditorExportSettings: View {
             ))
             .help(configuration.quality.wrappedValue.requiresQuickTime
                 ? "This quality always saves as MOV." : configuration.format.wrappedValue.plainDescription)
-            HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("Also export")
-                    .font(BlitzType.label)
+                    .font(BlitzType.captionEmphasis)
                     .foregroundStyle(BlitzUI.secondaryText)
-                    .frame(width: 88, alignment: .leading)
                 HStack(spacing: 14) {
                     ForEach(CaptureLayout.allCases.filter { $0 != configuration.currentLayout }, id: \.self) { layout in
                         Toggle(EditorExportLayouts.title(layout), isOn: Binding(
@@ -156,10 +155,9 @@ struct EditorExportSettings: View {
                         .controlSize(.small)
                         .help("Export an additional \(EditorExportLayouts.title(layout).lowercased()) video. Adjust its framing above the preview.")
                     }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
             }
-            .frame(minHeight: BlitzControlMetrics.height(.regular))
             Text("\(configuration.estimatedSize) · \(configuration.encodingDetail)")
                 .font(BlitzType.caption)
                 .foregroundStyle(BlitzUI.secondaryText)
@@ -193,42 +191,38 @@ struct EditorExportSizeSlider: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("File size")
-                    .font(BlitzType.label)
+                    .font(BlitzType.captionEmphasis)
                     .foregroundStyle(BlitzUI.secondaryText)
-                    .frame(width: 88, alignment: .leading)
+                Spacer(minLength: 4)
                 if configuration.isAvailable {
-                    HStack(spacing: 10) {
-                        BlitzSlider(configuration: .init(
-                            title: "File size",
-                            value: position,
-                            range: 0...1,
-                            step: 0,
-                            valueLabel: Self.text(shownBytes),
-                            onEditingChanged: { editing in
-                                guard !editing, let pendingBytes else { return }
-                                configuration.select(pendingBytes)
-                                self.pendingBytes = nil
-                            }
-                        ))
-                        Text(Self.text(shownBytes))
-                            .font(BlitzType.label.monospacedDigit())
-                            .foregroundStyle(BlitzUI.primaryText)
-                            .frame(width: 64, alignment: .trailing)
-                            .accessibilityHidden(true)
-                    }
+                    Text(Self.text(shownBytes))
+                        .font(BlitzType.captionEmphasis.monospacedDigit())
+                        .foregroundStyle(BlitzUI.primaryText)
+                        .accessibilityHidden(true)
                 } else {
-                    Text("About \(Self.text(shownBytes)) · set by the quality")
-                        .font(BlitzType.label.monospacedDigit())
+                    Text("About \(Self.text(shownBytes)) · set by quality")
+                        .font(BlitzType.caption.monospacedDigit())
                         .foregroundStyle(BlitzUI.supportingText)
-                    Spacer(minLength: 0)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
-            .frame(minHeight: BlitzControlMetrics.height(.regular))
-            .help(configuration.isAvailable
-                  ? "Drag to pick the exact size. The quality adjusts to fit."
-                  : "This quality keeps every detail, so its size depends on resolution and length.")
+            if configuration.isAvailable {
+                BlitzSlider(configuration: .init(
+                    title: "File size",
+                    value: position,
+                    range: 0...1,
+                    step: 0,
+                    valueLabel: Self.text(shownBytes),
+                    onEditingChanged: { editing in
+                        guard !editing, let pendingBytes else { return }
+                        configuration.select(pendingBytes)
+                        self.pendingBytes = nil
+                    }
+                ))
+            }
             if configuration.isCustom, configuration.isAvailable {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(configuration.warning
@@ -244,6 +238,9 @@ struct EditorExportSizeSlider: View {
                 }
             }
         }
+        .help(configuration.isAvailable
+              ? "Drag to pick the exact size. The quality adjusts to fit."
+              : "This quality keeps every detail, so its size depends on resolution and length.")
     }
 
     private static func position(of bytes: Int64, in range: ClosedRange<Int64>) -> Double {
@@ -305,12 +302,12 @@ struct EditorExportChoiceRow<Value: Hashable>: View {
     let configuration: BlitzSegmentedPicker<Value>.Configuration
 
     var body: some View {
-        HStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(configuration.title)
-                .font(BlitzType.label)
+                .font(BlitzType.captionEmphasis)
                 .foregroundStyle(BlitzUI.secondaryText)
-                .frame(width: 88, alignment: .leading)
             BlitzSegmentedPicker(configuration: configuration)
+                .controlSize(.small)
         }
     }
 }
@@ -327,31 +324,29 @@ struct EditorExportSpeedControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 16) {
-            Text("Speed")
-                .font(BlitzType.label)
-                .foregroundStyle(BlitzUI.secondaryText)
-                .frame(width: 88, alignment: .leading)
-            HStack(spacing: 10) {
-                BlitzSlider(configuration: .init(
-                    title: "Export speed",
-                    value: value,
-                    range: ExportPlaybackRate.normal.value...Double(TimelineTimeMap.maximumPlaybackRateTenths) / 10,
-                    step: 0.1,
-                    valueLabel: ExportPlaybackRate(clamping: value.wrappedValue).displayName,
-                    onEditingChanged: { editing in
-                        if editing { pendingValue = selection.value }
-                        else { commit() }
-                    }
-                ))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Speed")
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.secondaryText)
+                Spacer(minLength: 4)
                 Text(ExportPlaybackRate(clamping: value.wrappedValue).displayName)
-                    .font(BlitzType.label.monospacedDigit())
+                    .font(BlitzType.captionEmphasis.monospacedDigit())
                     .foregroundStyle(BlitzUI.primaryText)
-                    .frame(width: 40, alignment: .trailing)
                     .accessibilityHidden(true)
             }
+            BlitzSlider(configuration: .init(
+                title: "Export speed",
+                value: value,
+                range: ExportPlaybackRate.normal.value...Double(TimelineTimeMap.maximumPlaybackRateTenths) / 10,
+                step: 0.1,
+                valueLabel: ExportPlaybackRate(clamping: value.wrappedValue).displayName,
+                onEditingChanged: { editing in
+                    if editing { pendingValue = selection.value }
+                    else { commit() }
+                }
+            ))
         }
-        .frame(minHeight: BlitzControlMetrics.height(.regular))
         .help("Export speed from 1× to 2×. Voice pitch stays natural.")
         .onDisappear { commit() }
     }

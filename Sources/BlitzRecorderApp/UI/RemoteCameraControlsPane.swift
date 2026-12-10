@@ -75,13 +75,21 @@ struct RemoteCameraControlsPane: View {
     }
 
     private var statusHeader: some View {
-        HStack(spacing: 8) {
+        let telemetry = vm.selectedRemoteCameraTelemetry
+        let storage = RemoteCameraStorageEstimate.estimate(
+            freeBytes: telemetry?.storageFreeBytes,
+            settings: currentRemoteSettings,
+            capabilities: vm.selectedRemoteCameraCapabilities
+        )
+        let battery = RemoteCameraBatteryStatus(level: telemetry?.batteryLevel)
+
+        return HStack(alignment: .top, spacing: 8) {
             Image(systemName: "iphone.gen3")
                 .font(BlitzType.glyph(14))
                 .foregroundStyle(.secondary)
                 .frame(width: 20, height: 20)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(deviceName)
                     .font(BlitzType.label)
                     .lineLimit(1)
@@ -89,6 +97,30 @@ struct RemoteCameraControlsPane: View {
                     .font(BlitzType.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+
+                if storage != nil || battery != nil {
+                    HStack(spacing: 10) {
+                        if let storage {
+                            HStack(spacing: 4) {
+                                Image(systemName: "internaldrive")
+                                    .font(BlitzType.glyph(10))
+                                Text(storage.summary)
+                                    .font(BlitzType.footnote)
+                            }
+                            .foregroundStyle(storage.isLow ? BlitzUI.warning : BlitzUI.secondaryText)
+                        }
+
+                        if let battery {
+                            HStack(spacing: 3) {
+                                Image(systemName: battery.symbolName)
+                                    .font(BlitzType.glyph(10))
+                                Text(battery.label)
+                                    .font(BlitzType.footnote)
+                            }
+                            .foregroundStyle(battery.isLow ? BlitzUI.warning : BlitzUI.secondaryText)
+                        }
+                    }
+                }
             }
 
             Spacer(minLength: 0)
@@ -140,20 +172,29 @@ struct RemoteCameraControlsPane: View {
     }
 
     private func lensPicker(capabilities: RemoteCameraCapabilities) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let activeLens = vm.selectedRemoteCameraTelemetry?.activeSettings.lens ?? capabilities.supportedLenses.first ?? .wide
+        return VStack(alignment: .leading, spacing: 4) {
             controlLabel("Lens")
             BlitzSegmentedPicker(configuration: .init(
                 title: "Lens",
                 options: capabilities.supportedLenses,
                 selection: Binding(
-                    get: { vm.selectedRemoteCameraTelemetry?.activeSettings.lens ?? capabilities.supportedLenses.first ?? .wide },
+                    get: { activeLens },
                     set: { vm.setRemoteCameraLens($0) }
                 ),
-                label: { $0.displayName }
+                label: { $0.displayName },
+                isOptionEnabled: { lens in
+                    if allowsFormatChanges { return true }
+                    return activeLens != .frontWide && lens != .frontWide
+                }
             ))
             .controlSize(.small)
             if cinematicLocksFormatControls {
                 helperText("Turn Cinematic off to change lens.")
+            } else if !allowsFormatChanges {
+                helperText(activeLens == .frontWide
+                           ? "Stop recording to switch to back lenses."
+                           : "Back lenses (0.5×, 1×, 3×) switch live while recording.")
             }
         }
         .disabled(!allowsLiveCameraChanges || cinematicLocksFormatControls)

@@ -44,6 +44,8 @@ final class RemoteCameraControlClient {
     )
     private let previewBacklog = RemoteCameraPreviewBacklog()
     private var connection: JSONFrameConnection?
+    private var connectTask: Task<Void, Never>?
+    private var connectGeneration = 0
     private(set) var connectedServiceID: String?
     private(set) var capabilities: RemoteCameraCapabilities?
     private(set) var telemetry: RemoteCameraTelemetry?
@@ -64,7 +66,7 @@ final class RemoteCameraControlClient {
     var onEvent: ((RemoteCameraEvent) -> Void)?
 
     func connect(to service: DiscoveredBonjourService, forceReconnect: Bool = false) {
-        if !forceReconnect, connectedServiceID == service.id, connection != nil {
+        if !forceReconnect, connectedServiceID == service.id, (connection != nil || connectTask != nil) {
             return
         }
 
@@ -73,8 +75,49 @@ final class RemoteCameraControlClient {
         capabilities = nil
         telemetry = nil
         isConnected = false
+        connectGeneration += 1
+        let generation = connectGeneration
+        connectionAttemptCount += 1
+        report("Connecting to \(service.name) Remote iPhone Camera...")
+        onStateChanged?(.pairing)
+        onChanged?()
 
-        let connection = JSONFrameConnection(endpoint: service.endpoint)
+        // Prefer a wired USB-C usbmuxd tunnel for Bonjour- and USB-discovered iPhones so live preview and
+        // commands run with sub-millisecond wired latency instead of competing with Wi-Fi/AWDL.
+        let shouldProbeUSB: Bool = {
+            if service.isUSBDiscovered { return true }
+            if case .service = service.endpoint { return true }
+            return false
+        }()
+        if shouldProbeUSB {
+            connectTask = Task { [weak self] in
+                let usbFD = await Task.detached(priority: .userInitiated) {
+                    USBMuxClient.connect(toPort: RemoteCameraConstants.defaultControlPort, timeoutSeconds: 1)
+                }.value
+                await MainActor.run { [weak self] in
+                    guard let self, self.connectGeneration == generation else {
+                        if let usbFD { Darwin.close(usbFD) }
+                        return
+                    }
+                    self.connectTask = nil
+                    if let usbFD {
+                        self.attachAndStart(JSONFrameConnection(usbFileDescriptor: usbFD), service: service)
+                    } else if service.isUSBDiscovered {
+                        self.isConnected = false
+                        self.onStateChanged?(.disconnected)
+                        self.onChanged?()
+                    } else {
+                        self.attachAndStart(JSONFrameConnection(endpoint: service.endpoint), service: service)
+                    }
+                }
+            }
+            return
+        }
+
+        attachAndStart(JSONFrameConnection(endpoint: service.endpoint), service: service)
+    }
+
+    private func attachAndStart(_ connection: JSONFrameConnection, service: DiscoveredBonjourService) {
         connection.onStateChanged = { [weak self, weak connection] state in
             Task { @MainActor in
                 guard let self, let connection, self.connection === connection else { return }
@@ -84,7 +127,20 @@ final class RemoteCameraControlClient {
         let backlog = previewBacklog
         connection.onFrameReceived = { [weak self, weak connection] data in
             Self.decodeQueue.async {
-                let decoded = Result { try JSONMessageCodec.decode(RemoteCameraEvent.self, from: data) }
+                let decoded: Result<RemoteCameraEvent, Error>
+                if data.first == JSONLineFramer.binaryMagic {
+                    if let frame = RemoteCameraMonitorVideoFrameBinaryCodec.decode(data.dropFirst()) {
+                        decoded = .success(.monitorVideoFrame(frame))
+                    } else {
+                        decoded = .failure(NSError(
+                            domain: "BlitzRecorder.RemoteCamera",
+                            code: -1,
+                            userInfo: [NSLocalizedDescriptionKey: "Malformed binary preview frame."]
+                        ))
+                    }
+                } else {
+                    decoded = Result { try JSONMessageCodec.decode(RemoteCameraEvent.self, from: data) }
+                }
                 var isPreviewFrame = false
                 if case .success(.monitorVideoFrame(let frame)) = decoded {
                     guard backlog.admit(isKeyFrame: frame.isKeyFrame) else { return }
@@ -110,11 +166,7 @@ final class RemoteCameraControlClient {
             }
         }
         self.connection = connection
-        connectionAttemptCount += 1
         connection.start()
-        report("Connecting to \(service.name) Remote iPhone Camera...")
-        onStateChanged?(.pairing)
-        onChanged?()
     }
 
     var remoteHost: NWEndpoint.Host? {
@@ -140,6 +192,9 @@ final class RemoteCameraControlClient {
     }
 
     func cancel() {
+        connectGeneration += 1
+        connectTask?.cancel()
+        connectTask = nil
         connection?.cancel()
         connection = nil
         connectedServiceID = nil
@@ -165,7 +220,8 @@ final class RemoteCameraControlClient {
         switch state {
         case .ready:
             isConnected = true
-            report("Connected to \(service.name). If it asks, tap Connect on the iPhone.")
+            let via = connection?.isUSBWired == true ? " over USB-C" : ""
+            report("Connected to \(service.name)\(via). If it asks, tap Connect on the iPhone.")
             onStateChanged?(.pairing)
             send(.hello(
                 protocolVersion: RemoteCameraConstants.protocolVersion,

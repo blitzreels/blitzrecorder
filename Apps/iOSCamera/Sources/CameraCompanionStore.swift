@@ -65,9 +65,12 @@ final class CameraCompanionStore {
     private var settingsApplyTask: Task<Void, Never>?
     private var lastTelemeteredPreviewHealthState: CameraPreviewHealthTelemetryState?
     private var isSceneActive = true
+    private var hasStarted = false
     private var lastTelemetrySentAt = Date.distantPast
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     private var isAsleep = false
+    private var sleepEpoch = 0
+    private var sleepBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private let automaticRotation = CameraAutomaticRotationMonitor()
     @ObservationIgnored private lazy var connectionSession: CompanionConnectionSession = {
         let session = CompanionConnectionSession()
@@ -103,6 +106,9 @@ final class CameraCompanionStore {
         }
         pipeline.onPublishAvailabilityChanged = { [weak self] canPublish in
             self?.camera.setMonitorPreviewDeliverySuspended(!canPublish)
+        }
+        pipeline.onVideoFrameDropped = { [weak self] in
+            self?.camera.requestMonitorPreviewKeyFrame()
         }
         return pipeline
     }()
@@ -265,6 +271,7 @@ final class CameraCompanionStore {
             self?.sendTelemetry()
         }
         refreshPendingRecordings()
+        hasStarted = true
         connectionSession.start()
         statusMessage = pendingRecordingCount > 0
             ? pendingImportLibrary.pendingImportStatus(pendingCount: pendingRecordingCount)
@@ -273,10 +280,19 @@ final class CameraCompanionStore {
     }
 
     func setSceneActive(_ active: Bool) {
+        let becameActive = active && !isSceneActive
         isSceneActive = active
-        if active, isAsleep {
+        if active {
+            let wasAsleep = isAsleep
             isAsleep = false
-            connectionSession.retry()
+            sleepEpoch += 1
+            endSleepBackgroundTask()
+            let needsRestart = wasAsleep
+                || !connectionSession.isAdvertising
+                || (becameActive && !isPairedWithMac && !isTakeInProgress)
+            if hasStarted && needsRestart {
+                connectionSession.retry()
+            }
         }
         refreshEnergyPolicy()
         refreshPreviewHealthHeartbeat()
@@ -287,17 +303,39 @@ final class CameraCompanionStore {
         // A clip on its way to the Mac keeps the connection for as long as iOS allows.
         guard activeTransferProgress == nil else { return }
         isAsleep = true
+        sleepEpoch += 1
+        let epoch = sleepEpoch
         guard isPairedWithMac else {
+            recordingRuntime.stopTransferChannel()
             connectionSession.goDark()
             return
         }
-        let task = UIApplication.shared.beginBackgroundTask(withName: "Tell Mac") {}
-        connectionSession.send(.goingToSleep) { [weak self] _ in
-            Task { @MainActor in
-                self?.connectionSession.goDark()
-                UIApplication.shared.endBackgroundTask(task)
+        endSleepBackgroundTask()
+        sleepBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "Tell Mac") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.finishGoingToSleep(for: epoch)
             }
         }
+        connectionSession.send(.goingToSleep) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.finishGoingToSleep(for: epoch)
+            }
+        }
+    }
+
+    private func finishGoingToSleep(for epoch: Int) {
+        if isAsleep, sleepEpoch == epoch {
+            recordingRuntime.stopTransferChannel()
+            connectionSession.goDark()
+        }
+        endSleepBackgroundTask()
+    }
+
+    private func endSleepBackgroundTask() {
+        guard sleepBackgroundTaskID != .invalid else { return }
+        let id = sleepBackgroundTaskID
+        sleepBackgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(id)
     }
 
     func setKeepsDeviceAwake(_ enabled: Bool) {
@@ -471,7 +509,14 @@ final class CameraCompanionStore {
         listeningPortLabel = snapshot.listeningPortLabel
         pairingCode = snapshot.pairingCode
         pairingStep = snapshot.pairingStep
+        let wasPaired = isPairedWithMac
         isPairedWithMac = snapshot.isPairedWithMac
+        if wasPaired != isPairedWithMac {
+            monitorPreviewPipeline.reset()
+            if isPairedWithMac {
+                camera.resetMonitorPreviewEncoder()
+            }
+        }
         refreshEnergyPolicy()
         refreshPreviewHealthHeartbeat()
     }
@@ -550,6 +595,7 @@ final class CameraCompanionStore {
         if let capabilities = camera.capabilities {
             availableLenses = capabilities.supportedLenses.isEmpty ? availableLenses : capabilities.supportedLenses
         }
+        camera.requestMonitorPreviewKeyFrame()
         sendCapabilities()
         sendTelemetry()
         statusMessage = "Camera updated"
@@ -699,7 +745,12 @@ final class CameraCompanionStore {
             transferProgressLabel = "Ready"
             return
         }
-        transferProgressLabel = "\(Int((activeTransferProgress.fraction * 100).rounded()))%"
+        if activeTransferProgress.fraction >= 0.995 {
+            transferProgressLabel = "Finishing"
+        } else {
+            let percent = min(99, max(0, Int((activeTransferProgress.fraction * 100).rounded(.down))))
+            transferProgressLabel = "\(percent)%"
+        }
     }
 
     /// Also a heartbeat: the Mac treats an iPhone that has been silent for a few seconds as gone.

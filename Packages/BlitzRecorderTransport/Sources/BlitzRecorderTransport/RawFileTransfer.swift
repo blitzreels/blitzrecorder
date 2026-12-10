@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 import Security
@@ -52,7 +53,7 @@ public final class RawFileTransferServer: @unchecked Sendable {
     }
 
     public enum Outcome: Sendable, Equatable {
-        case sent(byteCount: Int64)
+        case sent(byteCount: Int64, sha256: String? = nil)
         case failed(String)
     }
 
@@ -92,13 +93,21 @@ public final class RawFileTransferServer: @unchecked Sendable {
                     if resumed.claim() { continuation.resume(returning: port) }
                 case .failed(let error):
                     self?.queue.async { [weak self] in
-                        self?.listener = nil
-                        self?.port = nil
+                        if self?.listener === listener {
+                            self?.listener = nil
+                            self?.port = nil
+                        }
                     }
                     if resumed.claim() {
                         continuation.resume(throwing: RawFileTransfer.Failure.listenerUnavailable(error.localizedDescription))
                     }
                 case .cancelled:
+                    self?.queue.async { [weak self] in
+                        if self?.listener === listener {
+                            self?.listener = nil
+                            self?.port = nil
+                        }
+                    }
                     if resumed.claim() {
                         continuation.resume(throwing: RawFileTransfer.Failure.listenerUnavailable("cancelled"))
                     }
@@ -178,13 +187,15 @@ public final class RawFileTransferServer: @unchecked Sendable {
             onFinished?(sending.token, .failed(error.localizedDescription))
             return
         }
-        sendNext(.init(sending: sending, handle: handle, sentByteCount: 0))
+        let hasher: SHA256? = sending.offer.offset == 0 ? SHA256() : nil
+        sendNext(.init(sending: sending, handle: handle, sentByteCount: 0, hasher: hasher))
     }
 
     private struct Progress {
         let sending: Sending
         let handle: FileHandle
         let sentByteCount: Int64
+        let hasher: SHA256?
     }
 
     private func sendNext(_ progress: Progress) {
@@ -200,6 +211,7 @@ public final class RawFileTransferServer: @unchecked Sendable {
         }
         guard !chunk.isEmpty else {
             try? progress.handle.close()
+            let sha256Hex = progress.hasher.map { $0.finalize().map { String(format: "%02x", $0) }.joined() }
             connection.send(content: nil, contentContext: .finalMessage, isComplete: true,
                             completion: .contentProcessed { [weak self] error in
                 guard let self else { return }
@@ -208,13 +220,16 @@ public final class RawFileTransferServer: @unchecked Sendable {
                     self.onFinished?(progress.sending.token, .failed(error.localizedDescription))
                     return
                 }
-                self.onFinished?(progress.sending.token, .sent(byteCount: progress.sentByteCount))
+                self.onFinished?(progress.sending.token, .sent(byteCount: progress.sentByteCount, sha256: sha256Hex))
                 // The receiver closes once it has read everything; closing first could cut the tail.
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
                 self.queue.asyncAfter(deadline: .now() + 30) { connection.cancel() }
             })
             return
         }
+        var nextHasher = progress.hasher
+        nextHasher?.update(data: chunk)
+        let updatedHasher = nextHasher
         connection.send(content: chunk, completion: .contentProcessed { [weak self] error in
             guard let self else { return }
             if let error {
@@ -225,15 +240,26 @@ public final class RawFileTransferServer: @unchecked Sendable {
             }
             let sent = progress.sentByteCount + Int64(chunk.count)
             self.onProgress?(progress.sending.token, progress.sending.offer.offset + sent)
-            self.sendNext(.init(sending: progress.sending, handle: progress.handle, sentByteCount: sent))
+            self.sendNext(.init(sending: progress.sending, handle: progress.handle, sentByteCount: sent, hasher: updatedHasher))
         })
     }
 }
 
 /// The receiving side, on the Mac.
 public enum RawFileTransferClient {
+    public struct ReceiveResult: Sendable, Equatable {
+        public let byteCount: Int64
+        /// Populated in RAM during full (`offset == 0`) transfers so the caller skips re-reading the file from disk.
+        public let sha256: String?
+
+        public init(byteCount: Int64, sha256: String?) {
+            self.byteCount = byteCount
+            self.sha256 = sha256
+        }
+    }
+
     public struct Request: Sendable {
-        public let host: NWEndpoint.Host
+        public let host: NWEndpoint.Host?
         public let port: UInt16
         public let token: String
         /// The partial file; bytes are written from `offset` onwards.
@@ -244,7 +270,7 @@ public enum RawFileTransferClient {
         /// Total bytes now in the destination file, reported about every megabyte.
         public let onProgress: @Sendable (Int64) -> Void
 
-        public init(host: NWEndpoint.Host, port: UInt16, token: String, destinationURL: URL, offset: Int64,
+        public init(host: NWEndpoint.Host?, port: UInt16, token: String, destinationURL: URL, offset: Int64,
                     byteCount: Int64, onProgress: @escaping @Sendable (Int64) -> Void) {
             self.host = host
             self.port = port
@@ -257,14 +283,22 @@ public enum RawFileTransferClient {
     }
 
     /// Receives the file and returns its final size. Throws when the channel closes before every byte arrived.
-    /// On macOS, automatically prefers a wired USB-C `usbmuxd` tunnel whenever the iPhone is plugged in, falling
-    /// back transparently to TCP over Wi-Fi/AWDL.
     public static func receive(_ request: Request) async throws -> Int64 {
+        try await receiveWithChecksum(request).byteCount
+    }
+
+    /// Receives the file and computes its SHA-256 in RAM on the fly when `offset == 0`, eliminating a second disk
+    /// read pass on external drives. On macOS, automatically prefers a wired USB-C `usbmuxd` tunnel whenever the
+    /// iPhone is plugged in, falling back transparently to TCP over Wi-Fi/AWDL.
+    public static func receiveWithChecksum(_ request: Request) async throws -> ReceiveResult {
         #if os(macOS)
-        if let usbTotal = try await receiveOverUSBIfAvailable(request) {
-            return usbTotal
+        if let usbResult = try await receiveOverUSBIfAvailable(request) {
+            return usbResult
         }
         #endif
+        guard let host = request.host else {
+            throw RawFileTransfer.Failure.connectionFailed("The iPhone address is unknown.")
+        }
         guard let port = NWEndpoint.Port(rawValue: request.port) else {
             throw RawFileTransfer.Failure.connectionFailed("invalid port \(request.port)")
         }
@@ -272,8 +306,10 @@ public enum RawFileTransferClient {
             FileManager.default.createFile(atPath: request.destinationURL.path, contents: nil)
         }
         let handle = try FileHandle(forWritingTo: request.destinationURL)
-        try handle.truncate(atOffset: UInt64(max(0, request.offset)))
-        let connection = NWConnection(host: request.host, port: port, using: RawFileTransfer.parameters())
+        let writeOffset = UInt64(max(0, request.offset))
+        try handle.truncate(atOffset: writeOffset)
+        try handle.seek(toOffset: writeOffset)
+        let connection = NWConnection(host: host, port: port, using: RawFileTransfer.parameters())
         let queue = DispatchQueue(label: "blitzrecorder.raw-file-transfer.client")
         let receiver = Receiver(request: request, connection: connection, handle: handle)
         return try await withTaskCancellationHandler {
@@ -303,8 +339,8 @@ public enum RawFileTransferClient {
     }
 
     #if os(macOS)
-    private static func receiveOverUSBIfAvailable(_ request: Request) async throws -> Int64? {
-        try await Task.detached(priority: .userInitiated) { () -> Int64? in
+    private static func receiveOverUSBIfAvailable(_ request: Request) async throws -> ReceiveResult? {
+        try await Task.detached(priority: .userInitiated) { () -> ReceiveResult? in
             guard let fd = USBMuxClient.connect(toPort: request.port, timeoutSeconds: 2) else {
                 return nil
             }
@@ -312,6 +348,8 @@ public enum RawFileTransferClient {
 
             var readTimeout = timeval(tv_sec: 15, tv_usec: 0)
             _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &readTimeout, socklen_t(MemoryLayout<timeval>.size))
+            var rcvBuf: Int32 = 4 * 1_048_576
+            _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvBuf, socklen_t(MemoryLayout<Int32>.size))
 
             let greeting = Data((RawFileTransfer.greetingPrefix + request.token + "\n").utf8)
             guard USBMuxClient.writeAll(greeting, to: fd) else {
@@ -326,23 +364,34 @@ public enum RawFileTransferClient {
                 try? handle.synchronize()
                 try? handle.close()
             }
-            try handle.truncate(atOffset: UInt64(max(0, request.offset)))
+            let writeOffset = UInt64(max(0, request.offset))
+            try handle.truncate(atOffset: writeOffset)
+            try handle.seek(toOffset: writeOffset)
 
             var total = max(0, request.offset)
             var lastReported = total
+            var hasher: SHA256? = request.offset == 0 ? SHA256() : nil
             var buffer = [UInt8](repeating: 0, count: RawFileTransfer.chunkSize)
 
             while !Task.isCancelled {
+                if request.byteCount > 0, total >= request.byteCount {
+                    break
+                }
                 let count = buffer.withUnsafeMutableBytes { raw -> Int in
                     guard let base = raw.baseAddress else { return 0 }
                     return Darwin.recv(fd, base, raw.count, 0)
                 }
                 if count > 0 {
-                    try handle.write(contentsOf: buffer[0..<count])
+                    let slice = buffer[0..<count]
+                    hasher?.update(data: slice)
+                    try handle.write(contentsOf: slice)
                     total += Int64(count)
                     if total - lastReported >= Int64(RawFileTransfer.chunkSize) {
                         lastReported = total
                         request.onProgress(total)
+                    }
+                    if request.byteCount > 0, total >= request.byteCount {
+                        break
                     }
                 } else if count == 0 {
                     break
@@ -367,7 +416,8 @@ public enum RawFileTransferClient {
                 throw RawFileTransfer.Failure.incomplete(expected: request.byteCount, received: total)
             }
             request.onProgress(total)
-            return total
+            let sha256Hex = hasher.map { $0.finalize().map { String(format: "%02x", $0) }.joined() }
+            return ReceiveResult(byteCount: total, sha256: sha256Hex)
         }.value
     }
     #endif
@@ -376,9 +426,10 @@ public enum RawFileTransferClient {
         let request: Request
         let connection: NWConnection
         let handle: FileHandle
-        var continuation: CheckedContinuation<Int64, Error>?
+        var continuation: CheckedContinuation<ReceiveResult, Error>?
         private var total: Int64
         private var lastReported: Int64
+        private var hasher: SHA256?
 
         init(request: Request, connection: NWConnection, handle: FileHandle) {
             self.request = request
@@ -386,12 +437,14 @@ public enum RawFileTransferClient {
             self.handle = handle
             total = max(0, request.offset)
             lastReported = total
+            hasher = request.offset == 0 ? SHA256() : nil
         }
 
         func receiveNext() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: RawFileTransfer.chunkSize) {
                 [self] data, _, isComplete, error in
                 if let data, !data.isEmpty {
+                    hasher?.update(data: data)
                     do {
                         try handle.write(contentsOf: data)
                     } catch {
@@ -407,22 +460,25 @@ public enum RawFileTransferClient {
                 if let error {
                     finish(.failure(.connectionFailed(error.localizedDescription)))
                 } else if isComplete {
-                    finish(total >= request.byteCount
-                           ? .success(total)
-                           : .failure(.incomplete(expected: request.byteCount, received: total)))
+                    if total >= request.byteCount {
+                        let sha256Hex = hasher.map { $0.finalize().map { String(format: "%02x", $0) }.joined() }
+                        finish(.success(ReceiveResult(byteCount: total, sha256: sha256Hex)))
+                    } else {
+                        finish(.failure(.incomplete(expected: request.byteCount, received: total)))
+                    }
                 } else {
                     receiveNext()
                 }
             }
         }
 
-        func finish(_ result: Result<Int64, RawFileTransfer.Failure>) {
+        func finish(_ result: Result<ReceiveResult, RawFileTransfer.Failure>) {
             guard let continuation else { return }
             self.continuation = nil
             try? handle.synchronize()
             try? handle.close()
             connection.cancel()
-            if case .success(let total) = result { request.onProgress(total) }
+            if case .success(let received) = result { request.onProgress(received.byteCount) }
             continuation.resume(with: result.mapError { $0 as Error })
         }
     }

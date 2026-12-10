@@ -22,47 +22,49 @@ struct IPhoneTeleprompterSection: View {
             .toggleStyle(.blitzSwitch)
             .help("Display your talking points right below the iPhone camera lens")
 
-            TextField(
-                "Bullet points or script shown below the iPhone lens…",
-                text: Binding(
-                    get: { vm.remoteCameraTeleprompterText },
-                    set: { vm.setRemoteCameraTeleprompterText($0) }
-                ),
-                axis: .vertical
-            )
-            .textFieldStyle(.plain)
-            .font(BlitzType.body)
-            .foregroundStyle(BlitzUI.primaryText)
-            .lineLimit(3...8)
-            .padding(10)
-            .background(
-                RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-                    .fill(BlitzUI.controlFill)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-                    .strokeBorder(BlitzUI.separator, lineWidth: 1)
-            )
-
-            HStack(spacing: 8) {
-                BlitzSegmentedPicker(configuration: .init(
-                    title: "Text size",
-                    options: RemoteCameraTeleprompterSize.allCases,
-                    selection: Binding(
-                        get: { vm.remoteCameraTeleprompterSize },
-                        set: { vm.setRemoteCameraTeleprompterSize($0) }
+            if vm.isRemoteCameraTeleprompterEnabled {
+                TextField(
+                    "Bullet points or script shown below the iPhone lens…",
+                    text: Binding(
+                        get: { vm.remoteCameraTeleprompterText },
+                        set: { vm.setRemoteCameraTeleprompterText($0) }
                     ),
-                    label: { $0.displayName }
-                ))
-                .controlSize(.small)
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(BlitzType.body)
+                .foregroundStyle(BlitzUI.primaryText)
+                .lineLimit(3...8)
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
+                        .fill(BlitzUI.controlFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
+                        .strokeBorder(BlitzUI.separator, lineWidth: 1)
+                )
 
-                if hasText {
-                    Button("Clear") {
-                        vm.clearRemoteCameraTeleprompterText()
-                    }
-                    .blitzButton(.quiet)
+                HStack(spacing: 8) {
+                    BlitzSegmentedPicker(configuration: .init(
+                        title: "Text size",
+                        options: RemoteCameraTeleprompterSize.allCases,
+                        selection: Binding(
+                            get: { vm.remoteCameraTeleprompterSize },
+                            set: { vm.setRemoteCameraTeleprompterSize($0) }
+                        ),
+                        label: { $0.displayName }
+                    ))
                     .controlSize(.small)
-                    .help("Clear teleprompter text")
+
+                    if hasText {
+                        Button("Clear") {
+                            vm.clearRemoteCameraTeleprompterText()
+                        }
+                        .blitzButton(.quiet)
+                        .controlSize(.small)
+                        .help("Clear teleprompter text")
+                    }
                 }
             }
 
@@ -75,7 +77,9 @@ struct IPhoneTeleprompterSection: View {
 
     private var helperCopy: String {
         if !vm.isRemoteCameraTeleprompterEnabled {
-            return "Turn on to show your notes at eye level on the iPhone screen."
+            return hasText
+                ? "Saved notes ready — turn on to show below the iPhone lens."
+                : "Turn on to show your notes at eye level on the iPhone screen."
         }
         if !hasText {
             return "Type or paste bullet points above to display them below the iPhone lens."

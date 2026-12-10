@@ -37,6 +37,15 @@ final class CameraMonitorPreviewDelegate: NSObject, AVCaptureVideoDataOutputSamp
         videoEncoder.reset()
     }
 
+    func requestKeyFrame() {
+        videoEncoder.requestKeyFrame()
+    }
+
+    func resetEncoder() {
+        lastEncodedFrameDate = .distantPast
+        videoEncoder.reset()
+    }
+
     func captureOutput(
         _ output: AVCaptureOutput,
         didOutput sampleBuffer: CMSampleBuffer,
@@ -103,7 +112,7 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var targetWidth: Int {
         switch self {
-        case .highQuality: return 1280
+        case .highQuality: return 1080
         case .normal: return 720
         case .reduced: return 540
         case .minimal: return 420
@@ -125,15 +134,15 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 
     var averageBitRate: Int {
         switch self {
-        case .highQuality: return 4_500_000
-        case .normal: return 1_200_000
-        case .reduced: return 650_000
-        case .minimal: return 360_000
+        case .highQuality: return 2_500_000
+        case .normal: return 1_100_000
+        case .reduced: return 600_000
+        case .minimal: return 320_000
         }
     }
 
     var keyFrameInterval: Int {
-        frameRate * 2
+        frameRate
     }
 
     var jpegCompressionQuality: CGFloat {
@@ -149,24 +158,39 @@ enum CameraMonitorPreviewLoadProfile: Int, Comparable {
 private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
     private let context = CIContext(options: [.cacheIntermediates: false])
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private var transferSession: VTPixelTransferSession?
     private var compressionSession: VTCompressionSession?
     private var pixelBufferPool: CVPixelBufferPool?
     private var encodedWidth = 0
     private var encodedHeight = 0
     private var encodedFrameDurationSeconds = CameraMonitorPreviewLoadProfile.normal.frameDurationSeconds
     private var sequenceNumber: Int64 = 0
-    private var didFail = false
+    private var consecutiveFailures = 0
+    private var retryHardwareAfter = Date.distantPast
+    private var forceNextKeyFrame = true
 
     var onFrame: (@Sendable (RemoteCameraMonitorVideoFrame) -> Void)?
 
+    func requestKeyFrame() {
+        forceNextKeyFrame = true
+    }
+
     func reset() {
+        invalidateSession()
+        consecutiveFailures = 0
+        retryHardwareAfter = .distantPast
+    }
+
+    private func invalidateSession() {
         compressionSession.map { VTCompressionSessionInvalidate($0) }
         compressionSession = nil
+        transferSession.map { VTPixelTransferSessionInvalidate($0) }
+        transferSession = nil
         pixelBufferPool = nil
         encodedWidth = 0
         encodedHeight = 0
         encodedFrameDurationSeconds = CameraMonitorPreviewLoadProfile.normal.frameDurationSeconds
-        didFail = false
+        forceNextKeyFrame = true
     }
 
     func encode(
@@ -174,7 +198,10 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
         pixelBuffer sourcePixelBuffer: CVPixelBuffer,
         profile: CameraMonitorPreviewLoadProfile
     ) -> Bool {
-        guard !didFail else { return false }
+        if consecutiveFailures >= 3 {
+            guard Date() >= retryHardwareAfter else { return false }
+            consecutiveFailures = 0
+        }
 
         let sourceWidth = CVPixelBufferGetWidth(sourcePixelBuffer)
         let sourceHeight = CVPixelBufferGetHeight(sourcePixelBuffer)
@@ -184,39 +211,65 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
         let scaledHeight = Int((Double(sourceHeight) * Double(targetWidth) / Double(sourceWidth)).rounded())
         let targetHeight = max(2, scaledHeight + (scaledHeight % 2))
 
-        guard configureIfNeeded(width: targetWidth, height: targetHeight, profile: profile),
-              let outputPixelBuffer = makeOutputPixelBuffer(width: targetWidth, height: targetHeight) else {
-            didFail = true
-            return false
-        }
+        for attempt in 0..<2 {
+            guard configureIfNeeded(width: targetWidth, height: targetHeight, profile: profile),
+                  let outputPixelBuffer = makeOutputPixelBuffer(width: targetWidth, height: targetHeight) else {
+                recordEncodeFailure()
+                return false
+            }
 
-        let image = CIImage(cvPixelBuffer: sourcePixelBuffer)
-        let scale = CGFloat(targetWidth) / max(image.extent.width, 1)
-        let scaledImage = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        context.render(
-            scaledImage,
-            to: outputPixelBuffer,
-            bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
-            colorSpace: colorSpace
-        )
+            // Hardware YUV scaling avoids a 4K YUV -> BGRA -> YUV CoreImage round-trip on every monitor frame.
+            if let transferSession,
+               VTPixelTransferSessionTransferImage(transferSession, from: sourcePixelBuffer, to: outputPixelBuffer) == noErr {
+                // Transferred in hardware.
+            } else {
+                let image = CIImage(cvPixelBuffer: sourcePixelBuffer)
+                let scale = CGFloat(targetWidth) / max(image.extent.width, 1)
+                let scaledImage = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                context.render(
+                    scaledImage,
+                    to: outputPixelBuffer,
+                    bounds: CGRect(x: 0, y: 0, width: targetWidth, height: targetHeight),
+                    colorSpace: colorSpace
+                )
+            }
 
-        let sourcePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let pts = sourcePTS.isValid ? sourcePTS : CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 1_000_000)
-        var flags: VTEncodeInfoFlags = []
-        let status = VTCompressionSessionEncodeFrame(
-            compressionSession!,
-            imageBuffer: outputPixelBuffer,
-            presentationTimeStamp: pts,
-            duration: CMTime(value: 1, timescale: CMTimeScale(profile.frameRate)),
-            frameProperties: nil,
-            sourceFrameRefcon: nil,
-            infoFlagsOut: &flags
-        )
-        if status != noErr {
-            didFail = true
-            return false
+            let sourcePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+            let pts = sourcePTS.isValid ? sourcePTS : CMTime(seconds: CACurrentMediaTime(), preferredTimescale: 1_000_000)
+            var frameProperties: CFDictionary?
+            if forceNextKeyFrame {
+                forceNextKeyFrame = false
+                frameProperties = [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
+            }
+            var flags: VTEncodeInfoFlags = []
+            let status = VTCompressionSessionEncodeFrame(
+                compressionSession!,
+                imageBuffer: outputPixelBuffer,
+                presentationTimeStamp: pts,
+                duration: CMTime(value: 1, timescale: CMTimeScale(profile.frameRate)),
+                frameProperties: frameProperties,
+                sourceFrameRefcon: nil,
+                infoFlagsOut: &flags
+            )
+            if status == noErr {
+                consecutiveFailures = 0
+                return true
+            }
+            // Backgrounding invalidates VTCompressionSession with kVTInvalidSessionErr (-12903);
+            // recreate the session once before falling back to JPEG.
+            invalidateSession()
+            if attempt == 1 {
+                recordEncodeFailure()
+            }
         }
-        return true
+        return false
+    }
+
+    private func recordEncodeFailure() {
+        consecutiveFailures += 1
+        if consecutiveFailures >= 3 {
+            retryHardwareAfter = Date().addingTimeInterval(5)
+        }
     }
 
     private func configureIfNeeded(
@@ -230,17 +283,28 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
 
         compressionSession.map { VTCompressionSessionInvalidate($0) }
         compressionSession = nil
+        transferSession.map { VTPixelTransferSessionInvalidate($0) }
+        transferSession = nil
         pixelBufferPool = nil
         encodedWidth = width
         encodedHeight = height
         encodedFrameDurationSeconds = profile.frameDurationSeconds
+        forceNextKeyFrame = true
 
+        var createdTransfer: VTPixelTransferSession?
+        if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &createdTransfer) == noErr,
+           let createdTransfer {
+            VTSessionSetProperty(createdTransfer, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Trim)
+            transferSession = createdTransfer
+        }
+
+        let pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         let encoderSpec = [
             kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true,
             kVTVideoEncoderSpecification_EnableLowLatencyRateControl as String: true
         ] as CFDictionary
         let sourceAttributes = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: pixelFormat,
             kCVPixelBufferWidthKey as String: width,
             kCVPixelBufferHeightKey as String: height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:]
@@ -265,7 +329,7 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 1 as CFNumber)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: profile.frameRate as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: profile.averageBitRate as CFNumber)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: profile.keyFrameInterval as CFNumber)
@@ -274,7 +338,7 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
         compressionSession = session
 
         let poolAttributes = [
-            kCVPixelBufferPoolMinimumBufferCountKey as String: 3
+            kCVPixelBufferPoolMinimumBufferCountKey as String: 4
         ] as CFDictionary
         CVPixelBufferPoolCreate(kCFAllocatorDefault, poolAttributes, sourceAttributes, &pixelBufferPool)
         return pixelBufferPool != nil
@@ -289,12 +353,12 @@ private final class CameraMonitorPreviewVideoEncoder: @unchecked Sendable {
             }
         }
         let attributes = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
             kCVPixelBufferWidthKey as String: width,
             kCVPixelBufferHeightKey as String: height,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:]
         ] as CFDictionary
-        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, attributes, &pixelBuffer)
+        CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, attributes, &pixelBuffer)
         return pixelBuffer
     }
 

@@ -17,23 +17,22 @@ extension RemoteCameraTransferManager {
     /// bytes and the iPhone's `transferComplete` checksum are in, in whichever order they arrive.
     func receiveChannel(_ request: RemoteCameraChannelRequest) {
         guard let partialURL = partialURL(takeID: request.takeID) else { return }
-        guard let host = request.host else {
-            failChannel(.init(takeID: request.takeID,
-                              error: RecorderError.remoteCameraTransferFailed("The iPhone address is unknown.")))
-            return
-        }
         noteChannelProgress(.init(takeID: request.takeID, receivedByteCount: request.offset))
         let takeID = request.takeID
+        channelSHA256.removeValue(forKey: takeID)
         channelTasks[takeID] = Task { [weak self] in
             do {
-                let total = try await RawFileTransferClient.receive(.init(
-                    host: host, port: request.port, token: request.token, destinationURL: partialURL,
+                let result = try await RawFileTransferClient.receiveWithChecksum(.init(
+                    host: request.host, port: request.port, token: request.token, destinationURL: partialURL,
                     offset: request.offset, byteCount: request.byteCount,
                     onProgress: { total in
                         Task { @MainActor in self?.noteChannelProgress(.init(takeID: takeID, receivedByteCount: total)) }
                     }
                 ))
-                await self?.finishChannel(.init(takeID: takeID, receivedByteCount: total))
+                await self?.finishChannel(
+                    .init(takeID: takeID, receivedByteCount: result.byteCount),
+                    sha256: result.sha256
+                )
             } catch {
                 self?.failChannel(.init(takeID: takeID, error: error))
             }
@@ -50,8 +49,11 @@ extension RemoteCameraTransferManager {
         scheduleTimeout(takeID: progress.takeID, reason: "Timed out while receiving iPhone recording data.")
     }
 
-    private func finishChannel(_ progress: ChannelProgress) async {
+    private func finishChannel(_ progress: ChannelProgress, sha256: String?) async {
         channelTasks.removeValue(forKey: progress.takeID)
+        if let sha256 {
+            channelSHA256[progress.takeID] = sha256
+        }
         updateReceivedByteCount(progress)
         guard let completion = pendingChannelCompletions.removeValue(forKey: progress.takeID) else { return }
         await completeTransfer(takeID: progress.takeID, byteCount: completion.byteCount, sha256: completion.sha256,
@@ -64,8 +66,11 @@ extension RemoteCameraTransferManager {
     }
 
     private func failChannel(_ failure: ChannelFailure) {
-        onMessage("iPhone transfer channel failed: \(failure.error.localizedDescription)")
+        let message = "iPhone transfer channel failed: \(failure.error.localizedDescription)"
+        CaptureLog.note("camera.mov \(message)")
+        onMessage(message)
         channelTasks.removeValue(forKey: failure.takeID)
+        channelSHA256.removeValue(forKey: failure.takeID)
         pendingChannelCompletions.removeValue(forKey: failure.takeID)
         failInFlightTransfer(takeID: failure.takeID, reason: failure.error.localizedDescription)
     }

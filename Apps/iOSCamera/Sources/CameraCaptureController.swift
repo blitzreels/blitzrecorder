@@ -198,7 +198,19 @@ final class CameraCaptureController {
     @discardableResult
     func apply(settings: RemoteCameraSettings) async -> RemoteCameraSettings {
         let settingsAreLocked = captureSettingsAreLockedForRecording
-        let didSuspendPreview = settingsAreLocked ? false : await suspendMonitorPreviewForSettingsChange()
+        let isSeamlessRearLensOnly = !settingsAreLocked
+            && !activePrefersCinematicDevice
+            && !settings.cinematicVideoEnabled
+            && capabilityBuilder.supportsSeamlessLensSwitch(from: activeLens, to: settings.lens, on: activeDevice)
+            && settings.formatID == activeSettings.formatID
+            && settings.frameRate == activeSettings.frameRate
+            && settings.captureProfileID == activeSettings.captureProfileID
+            && settings.colorMode == activeSettings.colorMode
+            && settings.stabilizationMode == activeSettings.stabilizationMode
+            && settings.rotationDegrees == activeSettings.rotationDegrees
+        let didSuspendPreview = (settingsAreLocked || isSeamlessRearLensOnly)
+            ? false
+            : await suspendMonitorPreviewForSettingsChange()
         let appliedSettings = await applySettingsWhileMonitorPreviewIsSuspended(settings)
         activeSettings = appliedSettings
         await resumeMonitorPreviewAfterSettingsChange(if: didSuspendPreview)
@@ -211,6 +223,18 @@ final class CameraCaptureController {
         }
     }
 
+    func requestMonitorPreviewKeyFrame() {
+        previewQueue.async {
+            self.previewDelegate.requestKeyFrame()
+        }
+    }
+
+    func resetMonitorPreviewEncoder() {
+        previewQueue.async {
+            self.previewDelegate.resetEncoder()
+        }
+    }
+
     @discardableResult
     private func applySettingsWhileMonitorPreviewIsSuspended(_ settings: RemoteCameraSettings) async -> RemoteCameraSettings {
         let isCurrentlyRecording = captureSettingsAreLockedForRecording
@@ -218,7 +242,8 @@ final class CameraCaptureController {
             for: settings,
             isRecording: isCurrentlyRecording,
             activeLens: activeLens,
-            activePrefersCinematicDevice: activePrefersCinematicDevice
+            activePrefersCinematicDevice: activePrefersCinematicDevice,
+            activeDevice: activeDevice
         )
         if let sessionConfiguration = plan.sessionConfiguration {
             await configureSession(
@@ -226,7 +251,8 @@ final class CameraCaptureController {
                 prefersCinematicDevice: sessionConfiguration.prefersCinematicDevice
             )
             if sessionConfiguration.resetsZoom {
-                await setZoomFactor(1)
+                let targetZoom = capabilityBuilder.virtualZoomFactor(for: sessionConfiguration.lens, on: activeDevice) ?? 1
+                _ = await setZoomFactor(targetZoom)
             }
         }
 
@@ -241,6 +267,11 @@ final class CameraCaptureController {
                 activeSettings: activeSettings,
                 activeDevice: activeDevice
             )
+            if normalizedSettings.lens != activeLens,
+               let targetZoom = capabilityBuilder.virtualZoomFactor(for: normalizedSettings.lens, on: activeDevice) {
+                _ = await setZoomFactor(targetZoom, smooth: true)
+                activeLens = normalizedSettings.lens
+            }
         } else if settingsPlanner.canApplyOnlyCinematicAperture(
             normalizedSettings,
             activeCinematicVideoEnabled: activeCinematicVideoEnabled,
@@ -258,9 +289,12 @@ final class CameraCaptureController {
             normalizedSettings = await applyCinematicSettings(normalizedSettings)
         }
         if isCurrentlyRecording {
-            normalizedSettings.zoomFactor = Double(await currentZoomFactor())
+            normalizedSettings.zoomFactor = 1
         } else {
-            normalizedSettings.zoomFactor = Double(await setZoomFactor(1))
+            let targetZoom = capabilityBuilder.virtualZoomFactor(for: normalizedSettings.lens, on: activeDevice) ?? 1
+            _ = await setZoomFactor(targetZoom, smooth: normalizedSettings.lens != activeLens)
+            activeLens = normalizedSettings.lens
+            normalizedSettings.zoomFactor = 1
         }
         if normalizedSettings.cinematicVideoEnabled {
             normalizedSettings.focusMode = .continuousAuto

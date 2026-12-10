@@ -21,7 +21,47 @@ struct RemoteCameraCaptureCapabilityBuilder {
 
     let movieOutput: AVCaptureMovieFileOutput
 
+    /// Virtual rear multi-camera (`builtInTripleCamera` / `builtInDualWideCamera`) that lets the user switch
+    /// seamlessly between 0.5×, 1×, and 3× optical lenses via `videoZoomFactor` even while recording.
+    func rearVirtualDevice() -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInTripleCamera, for: .video, position: .back)
+            ?? AVCaptureDevice.default(.builtInDualWideCamera, for: .video, position: .back)
+    }
+
+    /// Returns the `videoZoomFactor` on `device` corresponding to `lens` when `device` is a virtual rear
+    /// multi-camera containing that constituent lens, or `nil` for standalone physical devices.
+    func virtualZoomFactor(for lens: RemoteCameraLens, on device: AVCaptureDevice?) -> CGFloat? {
+        guard let device, device.isVirtualDevice else { return nil }
+        let targetType: AVCaptureDevice.DeviceType
+        switch lens {
+        case .ultraWide: targetType = .builtInUltraWideCamera
+        case .wide: targetType = .builtInWideAngleCamera
+        case .telephoto: targetType = .builtInTelephotoCamera
+        case .frontWide: return nil
+        }
+        guard let index = device.constituentDevices.firstIndex(where: { $0.deviceType == targetType }) else {
+            return nil
+        }
+        if index == 0 {
+            return 1.0
+        }
+        let switchOvers = device.virtualDeviceSwitchOverVideoZoomFactors
+        guard index - 1 < switchOvers.count else { return nil }
+        return CGFloat(switchOvers[index - 1].doubleValue)
+    }
+
+    func supportsSeamlessLensSwitch(from currentLens: RemoteCameraLens, to targetLens: RemoteCameraLens, on device: AVCaptureDevice?) -> Bool {
+        guard currentLens != targetLens else { return true }
+        return virtualZoomFactor(for: currentLens, on: device) != nil
+            && virtualZoomFactor(for: targetLens, on: device) != nil
+    }
+
     func device(for lens: RemoteCameraLens) -> AVCaptureDevice? {
+        if lens != .frontWide,
+           let virtual = rearVirtualDevice(),
+           virtualZoomFactor(for: lens, on: virtual) != nil {
+            return virtual
+        }
         switch lens {
         case .ultraWide:
             return AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back)

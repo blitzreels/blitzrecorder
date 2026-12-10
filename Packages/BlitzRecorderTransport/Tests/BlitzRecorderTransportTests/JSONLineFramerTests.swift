@@ -24,6 +24,21 @@ final class JSONLineFramerTests: XCTestCase {
         }
     }
 
+    func testSplitsMixedBinaryAndJSONFramesAcrossChunks() throws {
+        var framer = JSONLineFramer()
+        let payload = Data([0x01, 0x0A, 0xFF, 0x00, 0x7B, 0x0A])
+        let wire = JSONLineFramer.encodeBinary(payload) + Data("{\"ok\":true}\n".utf8)
+
+        let split = wire.index(wire.startIndex, offsetBy: 4)
+        XCTAssertEqual(try framer.append(Data(wire[..<split])), [])
+        let frames = try framer.append(Data(wire[split...]))
+
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertEqual(frames[0].first, JSONLineFramer.binaryMagic)
+        XCTAssertEqual(Data(frames[0].dropFirst()), payload)
+        XCTAssertEqual(String(decoding: frames[1], as: UTF8.self), #"{"ok":true}"#)
+    }
+
     func testDirectTCPServiceBuildsHostPortEndpoint() {
         let service = DiscoveredBonjourService.directTCP(host: "192.168.1.10", port: 49152)
 

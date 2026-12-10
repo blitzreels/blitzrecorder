@@ -175,6 +175,11 @@ final class JSONFrameConnectionAdapter: CompanionFrameConnection {
     }
 
     func send(_ event: RemoteCameraEvent, completion: (@Sendable (Error?) -> Void)? = nil) {
+        if case .monitorVideoFrame(let frame) = event {
+            let binary = RemoteCameraMonitorVideoFrameBinaryCodec.encode(frame)
+            connection.sendBinary(binary, completion: completion)
+            return
+        }
         connection.send(event, completion: completion)
     }
 

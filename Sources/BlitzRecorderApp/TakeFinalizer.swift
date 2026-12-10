@@ -83,7 +83,10 @@ enum TakeFinalizationOutcome {
             return baseReason
         }
         if RemoteCameraProviderID.isRemote(settings.selectedCameraID),
-           stopWarning.lowercased().contains("iphone") {
+           stopWarning.lowercased().contains("iphone"),
+           (stopWarning.lowercased().contains("no video frames")
+                || stopWarning.lowercased().contains("empty file")
+                || stopWarning.lowercased().contains("no video track")) {
             return "\(baseReason). iPhone camera did not save usable video. Keep BlitzRecorder Camera open until recording stops, then retry."
         }
         return "\(baseReason). \(stopWarning)"

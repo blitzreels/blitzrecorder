@@ -288,9 +288,12 @@ extension CameraCaptureController {
         configureLensSmudgeMonitoring(for: result.device)
         configureRotationCoordinator(for: result.device)
         configureCinematicSceneMonitoring(for: result.device)
-        if result.device != nil {
+        if let device = result.device {
             activeLens = lens
             activePrefersCinematicDevice = prefersCinematicDevice
+            if let initialZoom = capabilityBuilder.virtualZoomFactor(for: lens, on: device) {
+                _ = await setZoomFactor(initialZoom, smooth: false)
+            }
         }
         refreshCapabilities()
         statusMessage = result.statusMessage

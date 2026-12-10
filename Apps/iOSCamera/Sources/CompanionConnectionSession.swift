@@ -74,6 +74,10 @@ final class CompanionConnectionSession {
         trustedMacStore.trustedIdentity() != nil
     }
 
+    var isAdvertising: Bool {
+        advertiser != nil
+    }
+
     func start() {
         publish()
         startAdvertising()
