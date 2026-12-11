@@ -43,7 +43,7 @@ class StudioTest(unittest.TestCase):
         scene = self.studio.engine(command="applyPreset", preset="Camera Inset")
         cuts = [dict(id=str(uuid.uuid4()), start=.5, end=1.5, kind="manual", source="user", isEnabled=True)]
         self.studio.engine(command="saveProject", directory=str(path), scene=scene, cuts=cuts)
-        style = dict(directory=str(path), canvasWidth=320, canvasHeight=180,
+        style = dict(directory=str(path), canvasWidth=320, canvasHeight=180, exportFps=24,
                      screenX=0, screenY=0, screenW=1, screenH=1,
                      cameraX=.5, cameraY=.5, cameraW=.5, cameraH=.5)
         result = self.studio.handle(dict(nativeCommand="openTakePlayback", **style))
@@ -58,6 +58,7 @@ class StudioTest(unittest.TestCase):
         output = path/"export.mp4"
         info = probe(output)
         self.assertEqual([x["codec_name"] for x in info["streams"]], ["h264", "aac"])
+        self.assertEqual(info["streams"][0]["r_frame_rate"], "24/1")
         self.assertAlmostEqual(float(info["format"]["duration"]), 2, delta=.08)
         image = run(FFMPEG + ["-i", output, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         self.assertGreater(image[2], 220)

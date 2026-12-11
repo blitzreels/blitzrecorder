@@ -79,7 +79,7 @@ const char* lastErrorCStr() {
 
 #if defined(_WIN32)
 
-std::wstring utf8ToWide(const char* utf8) {
+std::wstring utf8TextToWide(const char* utf8) {
     if (!utf8 || !utf8[0]) {
         return {};
     }
@@ -89,6 +89,11 @@ std::wstring utf8ToWide(const char* utf8) {
     }
     std::wstring wide(static_cast<size_t>(needed - 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8, -1, wide.data(), needed);
+    return wide;
+}
+
+std::wstring utf8ToWide(const char* utf8) {
+    auto wide = utf8TextToWide(utf8);
     // Swift Foundation URL.path on Windows is often "/C:/Users/..." which
     // CreateFileW / MFCreateSinkWriterFromURL will not open.
     if (wide.size() >= 3 && wide[0] == L'/' && wide[2] == L':'

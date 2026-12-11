@@ -16,6 +16,7 @@ const char* lastEncoderCStr();
 
 #if defined(_WIN32)
 
+std::wstring utf8TextToWide(const char* utf8);
 std::wstring utf8ToWide(const char* utf8);
 std::wstring utf8ToWide(const std::string& utf8);
 std::string wideToUtf8(const wchar_t* wide);

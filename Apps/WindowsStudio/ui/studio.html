@@ -726,6 +726,25 @@
         <div class="divider"></div>
 
         <div class="insp-section">
+          <div class="insp-heading"><h2>Export video</h2><span class="insp-sub">MP4 · H.264</span></div>
+          <div class="slider-label"><label for="export-height">Resolution</label>
+            <select class="source-select" id="export-height">
+              <option value="0">Canvas size</option>
+              <option value="720">720p</option>
+              <option value="1080">1080p</option>
+              <option value="2160">4K</option>
+            </select>
+          </div>
+          <div class="slider-label"><label for="export-fps">Export FPS</label>
+            <select class="source-select" id="export-fps">
+              <option>24</option><option selected>30</option><option>60</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="insp-section">
           <div class="insp-heading"><h2>Framing & Polish</h2></div>
           <div class="slider-row">
             <div class="slider-label"><span>Canvas padding</span><span class="slider-val" id="val-padding">4%</span></div>
@@ -1194,6 +1213,45 @@
       }
     }
 
+    function renderSettings() {
+      return {
+        exportFps: Number(document.getElementById("export-fps").value),
+        exportHeight: Number(document.getElementById("export-height").value),
+        zoomScale: Number(document.getElementById("sl-zoom").value),
+        autoZoom: autoZoomEnabled,
+        camExposure: style.camExposure, camContrast: style.camContrast,
+        camSaturation: style.camSaturation, camWarmth: style.camWarmth,
+      };
+    }
+
+    function restoreRenderSettings(settings = {}) {
+      document.getElementById("export-fps").value = [24, 30, 60].includes(settings.exportFps) ? settings.exportFps : 30;
+      document.getElementById("export-height").value = [720, 1080, 2160].includes(settings.exportHeight) ? settings.exportHeight : 0;
+      autoZoomEnabled = Boolean(settings.autoZoom);
+      document.getElementById("sw-auto-zoom").classList.toggle("on", autoZoomEnabled);
+      style.zoomCenterX = style.zoomCenterY = .5;
+      for (const [id, key] of Object.entries({ zoom: "zoomScale", exp: "camExposure", con: "camContrast", sat: "camSaturation", warm: "camWarmth" })) {
+        const slider = document.getElementById("sl-" + id);
+        slider.value = settings[key] ?? (id === "zoom" ? 1 : 0);
+        style[key] = Number(slider.value);
+        document.getElementById("val-" + id).textContent = style[key].toFixed(2) + (id === "zoom" ? "×" : "");
+      }
+    }
+
+    function exportStyle() {
+      const settings = renderSettings();
+      const scale = settings.exportHeight ? settings.exportHeight / Math.min(style.canvasWidth, style.canvasHeight) : 1;
+      return {
+        ...style,
+        exportFps: settings.exportFps,
+        canvasWidth: 2 * Math.round(style.canvasWidth * scale / 2),
+        canvasHeight: 2 * Math.round(style.canvasHeight * scale / 2),
+        screenCornerRadius: style.screenCornerRadius * scale,
+        cameraCornerRadius: style.cameraCornerRadius * scale,
+        zoomEvents: autoZoomEnabled ? cursorZoomEvents : [],
+      };
+    }
+
     function buildPortableSceneSnapshot() {
       const base = baseSceneSnapshot || {
         canvasWidth: 1920,
@@ -1224,6 +1282,7 @@
       };
       return {
         ...base,
+        renderSettings: renderSettings(),
         canvasWidth: style.canvasWidth,
         canvasHeight: style.canvasHeight,
         screenEnabled: style.screenEnabled,
@@ -1650,6 +1709,8 @@
       if (cardEl) cardEl.classList.add("selected");
       setToast(`Opening ${take.title}…`);
 
+      hasLiveFrame = false;
+      document.getElementById("stage-frame-img").classList.remove("visible");
       const opened = await callHost({ command: "openTake", directory: take.directory });
       if (opened && opened.ok && opened.payload) {
         const p = opened.payload;
@@ -1663,6 +1724,13 @@
         const sc = p.take.scene;
         if (sc) {
           baseSceneSnapshot = sc;
+          cursorZoomEvents = [];
+          restoreRenderSettings(sc.renderSettings);
+          currentLayout = sc.canvasHeight > sc.canvasWidth ? "Shorts 9:16" : sc.canvasWidth === sc.canvasHeight ? "Square 1:1" : "YouTube 16:9";
+          currentPreset = !sc.screenEnabled ? "Webcam Fullscreen" : !sc.cameraEnabled ? "Screen Fullscreen" :
+            sc.cameraFrame.x < sc.screenFrame.x ? "Webcam Left" : "Camera Inset";
+          document.querySelectorAll("[data-layout]").forEach(b => b.classList.toggle("active", b.dataset.layout === currentLayout));
+          document.querySelectorAll("[data-preset]").forEach(b => b.classList.toggle("active", b.dataset.preset === currentPreset));
           style.canvasWidth = sc.canvasWidth || 1920;
           style.canvasHeight = sc.canvasHeight || 1080;
           style.screenEnabled = Boolean(sc.screenEnabled);
@@ -1687,10 +1755,8 @@
         }
         syncInspectorControlsFromStyle();
       } else {
-        selectedTake = take;
-        currentTranscript = null;
-        currentMistakes = [];
-        currentCuts = [];
+        setToast(opened.error || "Cannot open the recording");
+        return;
       }
 
       setMode("playback");
@@ -1713,7 +1779,10 @@
           playRes.payload.hasCamera ? "Screen · Camera" : "Screen";
         setToast(`${take.title} · ${formatClock(takeDurationSec)}`);
       } else {
-        takeDurationSec = currentTranscript ? (currentTranscript.duration || 10) : 10;
+        takeDurationSec = 0;
+        hasLiveFrame = false;
+        document.getElementById("stage-frame-img").classList.remove("visible");
+        drawIdlePreviewCanvas();
         audioPeaks = [];
         if (playRes && playRes.error) setToast(playRes.error);
       }
@@ -2114,6 +2183,12 @@
     };
 
     // Screen Zoom, Camera Color Grade & Silence Removal
+    for (const id of ["export-fps", "export-height", "sl-zoom", "sl-exp", "sl-con", "sl-sat", "sl-warm"]) {
+      document.getElementById(id).addEventListener("change", () => persistProjectEdits(false));
+    }
+    for (const id of ["sw-auto-zoom", "btn-reset-zoom", "btn-reset-color"]) {
+      document.getElementById(id).addEventListener("click", () => queueMicrotask(() => persistProjectEdits(false)));
+    }
     document.getElementById("sl-zoom").addEventListener("input", (e) => {
       style.zoomScale = Number(e.target.value);
       document.getElementById("val-zoom").textContent = `${style.zoomScale.toFixed(2)}×`;
@@ -2266,6 +2341,7 @@
 
     document.getElementById("btn-export").onclick = async () => {
       if (!selectedTake) { setToast("Open a recording first"); return; }
+      const take = selectedTake;
       const btn = document.getElementById("btn-export");
       btn.disabled = true;
       const shouldBurn = Boolean(currentCaptions && currentCaptions.isEnabled && (currentCaptions.cues || []).length > 0);
@@ -2278,6 +2354,7 @@
           cuts: currentCuts,
           duration: takeDurationSec,
         });
+        if (selectedTake !== take) { btn.disabled = false; return; }
         if (!subtitles.ok) {
           btn.disabled = false;
           setToast(subtitles.error || "Failed to prepare captions");
@@ -2295,7 +2372,7 @@
         captionStyle: capStyle,
         captionSize: capSize,
         captionPosition: capPos,
-        ...style,
+        ...exportStyle(),
       });
       btn.disabled = false;
       if (res && res.ok && res.payload) {
@@ -2319,6 +2396,9 @@
       const opened = await callHost({ nativeCommand: "openTakePlayback", directory, ...frame });
       if (!opened.ok || !(opened.payload.durationSec > 2.8)) return opened.error || "duration";
       if (!hasLiveFrame) return "poster";
+      const image = document.getElementById("stage-frame-img");
+      try { await image.decode(); } catch { return "invalid preview JPEG"; }
+      if (!image.naturalWidth) return "empty preview";
       const seek = await callHost({ nativeCommand: "seekTake", timeSec: 1.8 });
       if (!seek.ok) return "seek";
       const cuts = [{ id: makeUuid(), start: 0.5, end: 1.5, kind: "manual", source: "user", isEnabled: true }];
@@ -2326,7 +2406,8 @@
       if (!save.ok) return save.error || "save";
       const reopened = await callHost({ command: "openTake", directory });
       if (reopened.payload?.take.cuts[0]?.end !== 1.5) return "reopen";
-      const result = await callHost({ nativeCommand: "exportTake", directory, ...frame });
+      const result = await callHost({ nativeCommand: "exportTake", directory, ...frame, exportFps: 24,
+        zoomEvents: [{ startTime: 1.5, peakStart: 1.8, peakEnd: 2.4, endTime: 2.8, centerX: .65, centerY: .6, targetScale: 1.65 }] });
       return result.ok ? "ready" : result.error || "export";
     }
 

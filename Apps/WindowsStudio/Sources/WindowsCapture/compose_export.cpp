@@ -433,7 +433,7 @@ std::vector<BurnCaptionCue> parseSrtFile(const char* srtPath) {
             text += line;
         }
         if (!text.empty()) {
-            cues.push_back(BurnCaptionCue{startHns, endHns, br::utf8ToWide(text)});
+            cues.push_back(BurnCaptionCue{startHns, endHns, br::utf8TextToWide(text.c_str())});
         }
     }
     return cues;
@@ -1175,7 +1175,8 @@ HRESULT readBGRA(IMFSourceReader* reader, UINT width, UINT height, std::vector<s
         &timestamp,
         &sample
     );
-    if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
+    if (FAILED(hr)) return hr;
+    if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
         ended = true;
         return S_FALSE;
     }
@@ -1299,7 +1300,7 @@ void loadMixedTakePcm(
     keepPcmRanges(mixed, ranges);
 }
 
-void writePcmAt(
+HRESULT writePcmAt(
     VideoSink& sink,
     const std::vector<std::int16_t>& mixed,
     size_t& offset,
@@ -1307,15 +1308,16 @@ void writePcmAt(
     std::int64_t timeHns
 ) {
     if (!sink.hasAudio() || frames == 0 || offset >= mixed.size()) {
-        return;
+        return S_OK;
     }
     const UINT32 available = static_cast<UINT32>((mixed.size() - offset) / 2);
     const UINT32 take = (std::min)(frames, available);
     if (take == 0) {
-        return;
+        return S_OK;
     }
-    sink.writePCM16(mixed.data() + offset, take, timeHns);
+    const HRESULT result = sink.writePCM16(mixed.data() + offset, take, timeHns);
     offset += static_cast<size_t>(take) * 2;
+    return result;
 }
 
 int composeTakeFiles(
@@ -1486,7 +1488,8 @@ int composeTakeFilesStyledCaptioned(
     const char* cameraPath,
     const char* exportPath,
     const br_scene_style* style,
-    const br_caption_burn_options* captions
+    const br_caption_burn_options* captions,
+    const StudioExportRecipe& recipe
 ) {
     if (!style) {
         return composeTakeFiles(screenPath, cameraPath, exportPath, 0.68, 0.64, 0.28, 0.31);
@@ -1545,11 +1548,12 @@ int composeTakeFilesStyledCaptioned(
     const bool wantAudio = br::fileExistsUtf8(mic.c_str()) || br::fileExistsUtf8(systemAudio.c_str());
     std::vector<br_kept_range> ranges;
     br::readKeptRangesHNS(takeDir.c_str(), ranges);
-    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, 30, wantAudio);
-    if (FAILED(hr) && wantAudio) {
-        br::setLastError("AAC mux failed; export is video-only", hr);
-        hr = sink.open(br::utf8ToWide(exportPath), outW, outH, 30, false);
+    if (!(hasScreen && style->screen_enabled) && !(hasCamera && style->camera_enabled)) {
+        br::setLastError("No visible video track can be decoded");
+        return 1;
     }
+    const int fps = recipe.fps == 24 || recipe.fps == 60 ? recipe.fps : 30;
+    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio);
     if (FAILED(hr)) {
         return 1;
     }
@@ -1559,7 +1563,11 @@ int composeTakeFilesStyledCaptioned(
         loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed);
     }
     size_t pcmOffset = 0;
-    const UINT32 pcmPerFrame = 48000 / 30;
+    if (wantAudio && mixed.empty()) {
+        br::setLastError("Could not decode audio for this edit");
+        return 1;
+    }
+    const UINT32 pcmPerFrame = 48000 / fps;
 
     GpuComposer gpu;
     bool useGpu = SUCCEEDED(gpu.init(
@@ -1575,7 +1583,10 @@ int composeTakeFilesStyledCaptioned(
     activeStyle.canvas_width = static_cast<int>(outW);
     activeStyle.canvas_height = static_cast<int>(outH);
 
-    const std::int64_t duration = 10'000'000 / 30;
+    if (!useGpu) {
+        br::setLastError("Could not initialize the Studio compositor");
+        return 1;
+    }
     std::vector<BurnCaptionCue> captionCues;
     const bool burnCaptions = captions && captions->enabled != 0 && captions->srt_path && captions->srt_path[0];
     if (burnCaptions) {
@@ -1588,69 +1599,88 @@ int composeTakeFilesStyledCaptioned(
     std::vector<std::uint8_t> screenBGRA;
     std::vector<std::uint8_t> cameraBGRA;
     std::vector<std::uint8_t> composed;
-    std::int64_t outTime = 0;
-
+    std::int64_t frame = 0;
+    size_t zoomIndex = 0;
+    size_t rangeIndex = 0;
+    std::int64_t keptBefore = 0;
+    LONGLONG primaryTime = -1;
+    LONGLONG cameraTime = -1;
+    bool cameraEnded = false;
+    bool primaryEnded = false;
+    auto readUntil = [](IMFSourceReader* reader, UINT w, UINT h, std::vector<std::uint8_t>& pixels,
+                        LONGLONG& time, LONGLONG target, bool& ended) {
+        while (!ended && (time < 0 || time < target)) {
+            const HRESULT result = readBGRA(reader, w, h, pixels, time, ended);
+            if (FAILED(result)) return false;
+        }
+        return true;
+    };
     for (;;) {
-        LONGLONG timestamp = 0;
-        bool primaryEnded = false;
-        if (hasScreen) {
-            hr = readBGRA(screen.Get(), screenW, screenH, screenBGRA, timestamp, primaryEnded);
-            if (primaryEnded || FAILED(hr)) {
-                break;
+        const auto outTime = frame * 10'000'000 / fps;
+        const auto duration = (frame + 1) * 10'000'000 / fps - outTime;
+        LONGLONG target = outTime;
+        if (!ranges.empty()) {
+            while (rangeIndex < ranges.size()) {
+                const auto& range = ranges[rangeIndex];
+                const auto length = range.take_end_hns - range.take_start_hns;
+                if (outTime < keptBefore + length) {
+                    target = range.take_start_hns + outTime - keptBefore;
+                    break;
+                }
+                keptBefore += length;
+                ++rangeIndex;
             }
-            if (hasCamera) {
-                LONGLONG camTime = 0;
-                bool camEnded = false;
-                readBGRA(camera.Get(), camW, camH, cameraBGRA, camTime, camEnded);
-            }
-        } else {
-            hr = readBGRA(camera.Get(), camW, camH, cameraBGRA, timestamp, primaryEnded);
-            if (primaryEnded || FAILED(hr)) {
-                break;
-            }
+            if (rangeIndex == ranges.size()) break;
         }
-        if (!timestampKept(timestamp, ranges)) {
-            continue;
-        }
-        const std::uint8_t* scrPixels = hasScreen && !screenBGRA.empty() ? screenBGRA.data() : nullptr;
-        const std::uint8_t* camPixels = hasCamera && !cameraBGRA.empty() ? cameraBGRA.data() : nullptr;
-        const std::wstring* cueText = !captionCues.empty() ? activeCaptionAt(captionCues, outTime) : nullptr;
-        if (useGpu) {
-            if (FAILED(gpu.composeStyled(scrPixels, camPixels, activeStyle, true, composed, cueText, capStyle, capSize, capPos))) {
-                useGpu = false;
-            }
-        }
-        if (!useGpu) {
-            composed.assign(static_cast<size_t>(outW) * outH * 4, 0);
-            if (scrPixels && outW == screenW && outH == screenH) {
-                cpuComposeNormalized(
-                    scrPixels,
-                    screenW,
-                    screenH,
-                    camPixels,
-                    camW,
-                    camH,
-                    composed.data(),
-                    activeStyle.camera_x,
-                    activeStyle.camera_y,
-                    activeStyle.camera_w,
-                    activeStyle.camera_h
-                );
-            }
-        }
-        const HRESULT writeHr = sink.writeBGRA(composed.data(), outW * 4, outTime, duration);
-        if (FAILED(writeHr)) {
-            br::setLastError("H.264 styled compose write failed", writeHr);
+        const LONGLONG sampleTime = (std::max)(0LL, target - 10'000LL);
+        if (!readUntil(hasScreen ? screen.Get() : camera.Get(), hasScreen ? screenW : camW,
+                       hasScreen ? screenH : camH, hasScreen ? screenBGRA : cameraBGRA,
+                       primaryTime, sampleTime, primaryEnded)) {
+            br::setLastError("Video decode failed during export");
             return 1;
         }
-        writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime);
-        outTime += duration;
+        if (primaryEnded) break;
+        if (hasScreen && hasCamera && !readUntil(camera.Get(), camW, camH, cameraBGRA,
+                                                cameraTime, sampleTime, cameraEnded)) {
+            br::setLastError("Camera decode failed during export");
+            return 1;
+        }
+        if (!recipe.zoom.empty()) {
+            const double seconds = target / 10000000.0;
+            while (zoomIndex < recipe.zoom.size() && seconds > recipe.zoom[zoomIndex].end) ++zoomIndex;
+            activeStyle.zoom_scale = 1;
+            activeStyle.zoom_center_x = activeStyle.zoom_center_y = 0.5;
+            if (zoomIndex < recipe.zoom.size() && seconds >= recipe.zoom[zoomIndex].start) {
+                const auto& z = recipe.zoom[zoomIndex];
+                const double t = std::clamp((std::min)(
+                    (seconds - z.start) / (std::max)(.001, z.peakStart - z.start),
+                    (z.end - seconds) / (std::max)(.001, z.end - z.peakEnd)), 0.0, 1.0);
+                const double weight = t * t * (3 - 2 * t);
+                activeStyle.zoom_scale += (z.scale - 1) * weight;
+                activeStyle.zoom_center_x += (z.x - .5) * weight;
+                activeStyle.zoom_center_y += (z.y - .5) * weight;
+            }
+        }
+        const auto* cue = activeCaptionAt(captionCues, outTime);
+        hr = gpu.composeStyled(screenBGRA.empty() ? nullptr : screenBGRA.data(),
+                               cameraBGRA.empty() ? nullptr : cameraBGRA.data(),
+                               activeStyle, true, composed, cue, capStyle, capSize, capPos);
+        if (FAILED(hr)) {
+            br::setLastError("Studio composition failed", hr);
+            return 1;
+        }
+        if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
+            || FAILED(writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime))) {
+            br::setLastError("Could not write H.264/AAC output");
+            return 1;
+        }
+        ++frame;
     }
-    if (sink.hasAudio() && pcmOffset < mixed.size()) {
-        const UINT32 left = static_cast<UINT32>((mixed.size() - pcmOffset) / 2);
-        writePcmAt(sink, mixed, pcmOffset, left, outTime);
+    if (!frame || FAILED(sink.finalize())) {
+        br::setLastError("No exportable frames or MP4 finalization failed");
+        return 1;
     }
-    return FAILED(sink.finalize()) ? 1 : 0;
+    return 0;
 }
 
 int composeStyledBGRA(

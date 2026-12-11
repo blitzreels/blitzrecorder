@@ -22,7 +22,17 @@ public enum PortableBackgroundStyle: String, Codable, Equatable, Sendable {
     case obsidian
 }
 
-/// Complete portable scene state consumed by both Swift/Metal on macOS and Rust/wgpu on Windows & Linux.
+public struct StudioRenderSettings: Codable, Equatable, Sendable {
+    public var exportFps: Int
+    public var exportHeight: Int
+    public var zoomScale: Double
+    public var autoZoom: Bool
+    public var camExposure: Double
+    public var camContrast: Double
+    public var camSaturation: Double
+    public var camWarmth: Double
+}
+
 public struct PortableSceneSnapshot: Codable, Equatable, Sendable {
     public var canvasWidth: Int
     public var canvasHeight: Int
@@ -50,6 +60,7 @@ public struct PortableSceneSnapshot: Codable, Equatable, Sendable {
     public var screenOpacity: Double
     public var cameraOpacity: Double
     public var secondCameraOpacity: Double
+    public var renderSettings: StudioRenderSettings?
 
     public init(
         canvasWidth: Int = PortableSceneLayout.defaultCanvasWidth,

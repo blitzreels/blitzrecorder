@@ -19,7 +19,7 @@ The library defaults to `~/Videos/BlitzRecorder`.
 Use `./studio.py --output /path/to/library` to open another library.
 For local transcription, install whisper-cli and set `WHISPER_MODEL` to a local model file.
 
-MP4 export uses CPU H.264 at 30 FPS with AAC when audio is available.
+MP4 export uses CPU H.264 at 24, 30 or 60 FPS with AAC when audio is available.
 A successful export replaces the take's previous `export.mp4`.
 Preview framing during capture, shadows, rounded corners and automatic click zoom differ from Windows.
 Keep a backup when trying existing projects.

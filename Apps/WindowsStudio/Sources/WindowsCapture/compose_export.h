@@ -3,6 +3,16 @@
 #if defined(_WIN32)
 
 #include "windows_capture.h"
+#include <vector>
+
+struct StudioZoomEvent {
+    double start, peakStart, peakEnd, end, x, y, scale;
+};
+
+struct StudioExportRecipe {
+    int fps = 30;
+    std::vector<StudioZoomEvent> zoom;
+};
 
 int exportComposedFixture(
     const char* outputDir,
@@ -38,7 +48,8 @@ int composeTakeFilesStyledCaptioned(
     const char* cameraPath,
     const char* exportPath,
     const br_scene_style* style,
-    const br_caption_burn_options* captions
+    const br_caption_burn_options* captions,
+    const StudioExportRecipe& recipe = {}
 );
 
 int composePipBGRA(

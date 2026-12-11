@@ -3,6 +3,7 @@
 #include "webview2_shell.h"
 
 #include "capture_common.h"
+#include "compose_export.h"
 #include "monitor_list.h"
 #include "studio_dialogs.h"
 #include "wgc_capturer.h"
@@ -252,7 +253,7 @@ br_scene_style parseStyleFromJson(const std::string& json, const br_scene_style&
 
 void postJsonToUi(const std::string& json) {
     if (!gWv.webview) return;
-    std::wstring wide = br::utf8ToWide(json);
+    std::wstring wide = br::utf8TextToWide(json.c_str());
     gWv.webview->PostWebMessageAsJson(wide.c_str());
 }
 
@@ -1201,12 +1202,34 @@ void handleWebMessage(const std::string& msg) {
                 return;
             }
             const br_scene_style exportStyle = parseStyleFromJson(msg, gWv.style);
+            StudioExportRecipe recipe;
+            recipe.fps = extractJsonIntField(msg, "exportFps", 30);
+            const auto key = msg.find("\"zoomEvents\"");
+            if (key != std::string::npos) {
+                size_t pos = msg.find('[', key);
+                const size_t end = msg.find(']', pos);
+                while (end != std::string::npos && (pos = msg.find('{', pos)) < end) {
+                    const size_t close = msg.find('}', pos);
+                    if (close >= end) break;
+                    const auto item = msg.substr(pos, close - pos + 1);
+                    recipe.zoom.push_back({
+                        extractJsonDoubleField(item, "startTime", 0),
+                        extractJsonDoubleField(item, "peakStart", 0),
+                        extractJsonDoubleField(item, "peakEnd", 0),
+                        extractJsonDoubleField(item, "endTime", 0),
+                        extractJsonDoubleField(item, "centerX", 0.5),
+                        extractJsonDoubleField(item, "centerY", 0.5),
+                        extractJsonDoubleField(item, "targetScale", 1)
+                    });
+                    pos = close + 1;
+                }
+            }
             const bool burnCaptions = extractJsonBoolField(msg, "burnCaptions", false);
             const int capStyle = extractJsonIntField(msg, "captionStyle", 0);
             const int capSize = extractJsonIntField(msg, "captionSize", 1);
             const int capPos = extractJsonIntField(msg, "captionPosition", 0);
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, exportStyle, burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
+            std::thread([dir, exportStyle, recipe, burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
                 std::string screen = br::joinUtf8Path(dir, "screen.mp4");
                 if (!br::fileExistsUtf8(screen.c_str())) {
                     std::string mov = br::joinUtf8Path(dir, "screen.mov");
@@ -1226,13 +1249,21 @@ void handleWebMessage(const std::string& msg) {
                 capOpts.position = capPos;
                 capOpts.srt_path = capOpts.enabled ? srt.c_str() : nullptr;
 
-                const int rc = br_compose_take_styled_captioned(
+                const auto pending = br::joinUtf8Path(dir, (".studio-" + std::to_string(GetCurrentProcessId()) + ".mp4").c_str());
+                int rc = composeTakeFilesStyledCaptioned(
                     screen.empty() ? nullptr : screen.c_str(),
                     cam.empty() ? nullptr : cam.c_str(),
-                    out.c_str(),
+                    pending.c_str(),
                     &exportStyle,
-                    capOpts.enabled ? &capOpts : nullptr
+                    capOpts.enabled ? &capOpts : nullptr,
+                    recipe
                 );
+                if (rc == 0 && !MoveFileExW(br::utf8ToWide(pending).c_str(), br::utf8ToWide(out).c_str(),
+                                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+                    br::setLastError("Could not replace the export. Close the previous MP4 and retry.", HRESULT_FROM_WIN32(GetLastError()));
+                    rc = 1;
+                }
+                if (rc != 0) DeleteFileW(br::utf8ToWide(pending).c_str());
                 {
                     std::lock_guard<std::mutex> lock(gWv.exportMu);
                     gWv.lastExport.requestId = reqId;
@@ -1318,6 +1349,10 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_CLOSE:
+            if (gWv.exporting.load() || gWv.transcribing.load()) {
+                postJsonToUi("{\"event\":\"mediaError\",\"error\":\"Wait for export or transcription to finish before closing Studio.\"}");
+                return 0;
+            }
             UnregisterHotKey(hwnd, kHotkeyRecordId);
             KillTimer(hwnd, kFrameTimerId);
             if (gWv.previewActive) {

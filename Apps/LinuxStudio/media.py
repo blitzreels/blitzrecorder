@@ -87,6 +87,8 @@ class Capture:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
+        self.process.stdin.close()
+        self.process.stdout.close()
         self.errors.seek(0)
         error = self.errors.read().decode(errors="replace")
         self.errors.close()
@@ -117,7 +119,9 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
         raise ValueError("Invalid canvas size")
     ratio = min(1, 960 / max(width, height)) if preview else 1
     w, h = [max(2, round(value * ratio / 2) * 2) for value in (width, height)]
-    fps = 15 if preview else 30
+    fps = 15 if preview else style.get("exportFps", 30)
+    if fps not in (15, 24, 30, 60):
+        raise ValueError("Unsupported export frame rate")
     args = FFMPEG + ["-filter_complex_threads", "2"]
     inputs = {}
     for key in ("screen", "camera", "microphone", "systemAudio"):
@@ -180,7 +184,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
     else:
         if audio:
             args += ["-map", "[audio]", "-c:a", "aac", "-b:a", "192k"]
-        args += ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        args += ["-t", str(timeline["editedDuration"]), "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
     return args
 
 
