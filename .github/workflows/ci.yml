@@ -29,6 +29,30 @@ jobs:
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
 
+      - name: Install Linux media and desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils
+      - name: Build Linux Studio
+        run: Apps/LinuxStudio/build.sh
+      - name: Test packaged Studio with a virtual desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          XDG_SESSION_TYPE: x11
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          tar -xzf "$GITHUB_WORKSPACE/Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz"
+          cd BlitzRecorder-Linux
+          cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/test_studio.py" .
+          xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
+          xvfb-run -a dbus-run-session -- ./studio.py --smoke --output "$RUNNER_TEMP/Smoke Library"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-studio-x64
+          path: Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz
+          if-no-files-found: error
+
   test:
     name: Swift Tests And Unsigned Builds
     runs-on: macos-latest
@@ -195,6 +219,13 @@ jobs:
       - name: Assert installed app launches
         shell: pwsh
         run: .\Scripts\windows\assert-installer-launches.ps1 -InstallerPath build\windows-iss-check\BlitzRecorder-Windows-ci-check.exe
+
+      - name: Upload installed Studio edit
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-studio-edit
+          path: ${{ runner.temp }}/studio-edit.mp4
+          if-no-files-found: error
 
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v7

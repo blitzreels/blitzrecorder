@@ -427,15 +427,22 @@ public enum StudioBridge: Sendable {
             if let t = dict["title"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 title = t
             }
-            if let studioObj = dict["studioScene"],
+            if let studioObj = dict["studioScene"] as? [String: Any],
                let studioData = try? JSONSerialization.data(withJSONObject: studioObj),
                let decoded = try? JSONDecoder().decode(PortableSceneSnapshot.self, from: studioData) {
                 scene = decoded
             }
         }
 
-        scene.screenEnabled = screen != nil
-        scene.cameraEnabled = camera != nil
+        scene.screenEnabled = scene.screenEnabled && screen != nil
+        scene.cameraEnabled = scene.cameraEnabled && camera != nil
+        if !scene.screenEnabled && !scene.cameraEnabled {
+            if screen != nil {
+                scene = PortableSceneSnapshot(portableLayout: .screenOnly)
+            } else if camera != nil {
+                scene = .cameraOnly
+            }
+        }
 
         return StudioTakeSummary(
             id: directory.lastPathComponent,
@@ -493,12 +500,12 @@ public enum StudioBridge: Sendable {
             return .empty
         }
         if let edits = dict["edits"] as? [String: Any],
-           let capObj = edits["captions"],
+           let capObj = edits["captions"] as? [String: Any],
            let capData = try? JSONSerialization.data(withJSONObject: capObj),
            let decoded = try? JSONDecoder().decode(CaptionTrack.self, from: capData) {
             return decoded
         }
-        if let capObj = dict["captions"],
+        if let capObj = dict["captions"] as? [String: Any],
            let capData = try? JSONSerialization.data(withJSONObject: capObj),
            let decoded = try? JSONDecoder().decode(CaptionTrack.self, from: capData) {
             return decoded
@@ -508,13 +515,7 @@ public enum StudioBridge: Sendable {
 
     public static func saveCaptions(in directory: URL, captions: CaptionTrack) throws {
         let projectURL = directory.appendingPathComponent(TakeFolderLayout.projectName)
-        var root: [String: Any]
-        if let existing = try? Data(contentsOf: projectURL),
-           let parsed = (try? JSONSerialization.jsonObject(with: existing)) as? [String: Any] {
-            root = parsed
-        } else {
-            root = ["version": 1, "sources": []]
-        }
+        var root = try readProjectForUpdate(projectURL)
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(captions))
         root["captions"] = encoded
         if var edits = root["edits"] as? [String: Any] {
@@ -656,13 +657,7 @@ public enum StudioBridge: Sendable {
         cuts: [TimelineCut]
     ) throws {
         let projectURL = directory.appendingPathComponent(TakeFolderLayout.projectName)
-        var root: [String: Any]
-        if let existing = try? Data(contentsOf: projectURL),
-           let parsed = (try? JSONSerialization.jsonObject(with: existing)) as? [String: Any] {
-            root = parsed
-        } else {
-            root = ["version": 1, "sources": []]
-        }
+        var root = try readProjectForUpdate(projectURL)
 
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -672,6 +667,17 @@ public enum StudioBridge: Sendable {
 
         let outData = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
         try outData.write(to: projectURL, options: .atomic)
+    }
+
+    private static func readProjectForUpdate(_ url: URL) throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return ["version": 1, "sources": []]
+        }
+        let existing = try Data(contentsOf: url)
+        guard let root = try JSONSerialization.jsonObject(with: existing) as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return root
     }
 
     private static func existingFile(in directory: URL, names: [String]) -> URL? {

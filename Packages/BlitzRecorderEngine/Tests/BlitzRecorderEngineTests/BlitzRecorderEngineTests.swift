@@ -122,6 +122,26 @@ final class BlitzRecorderEngineTests: XCTestCase {
         XCTAssertEqual(reopened.renderScene.layers.count, 2)
     }
 
+    func testHiddenCameraSurvivesReopenAndMalformedProjectsArePreserved() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for file in ["screen.mp4", "camera.mp4"] {
+            try Data().write(to: directory.appendingPathComponent(file))
+        }
+        try StudioBridge.saveProjectEdits(in: directory, scene: PortableSceneSnapshot(portableLayout: .screenOnly), cuts: [])
+        let reopened = try StudioBridge.openTake(at: directory)
+        XCTAssertNotNil(reopened.take.cameraPath)
+        XCTAssertFalse(reopened.take.scene.cameraEnabled)
+        XCTAssertTrue(reopened.take.scene.screenEnabled)
+        let project = directory.appendingPathComponent(TakeFolderLayout.projectName)
+        let original = Data("{".utf8)
+        try original.write(to: project)
+        XCTAssertThrowsError(try StudioBridge.saveProjectEdits(in: directory, scene: .cameraOnly, cuts: []))
+        XCTAssertThrowsError(try StudioBridge.saveCaptions(in: directory, captions: .empty))
+        XCTAssertEqual(try Data(contentsOf: project), original)
+    }
+
     func testWave2PresetsClampsAndStabilizer() {
         XCTAssertEqual(CaptureLayout.horizontal.aspectRatio, 16.0 / 9.0, accuracy: 0.0001)
         XCTAssertEqual(ScenePreset.defaultPreset(for: .vertical), .screenTop50)

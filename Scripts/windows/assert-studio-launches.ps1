@@ -38,17 +38,34 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $previousSmoke = $env:BR_STUDIO_SMOKE
 $previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 try {
+    $fixture = Join-Path $root "take-studio-smoke"
+    $generator = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--export-fixture", "`"$fixture`"") -PassThru
+    if (-not $generator.WaitForExit(90000)) {
+        Stop-Process -Id $generator.Id -Force -ErrorAction SilentlyContinue
+        throw "Timed out generating the Studio test recording"
+    }
+    foreach ($asset in @("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "export.mp4")) {
+        if (-not (Test-Path (Join-Path $fixture $asset))) { throw "Missing fixture asset $asset" }
+    }
+    $export = Join-Path $fixture "export.mp4"
+    Remove-Item $export
     $env:BR_STUDIO_SMOKE = "1"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
-    if (-not $p.WaitForExit(60000)) {
+    if (-not $p.WaitForExit(120000)) {
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Studio did not complete the WebView2 and Swift bridge handshake"
     }
     if ($p.ExitCode -ne 0 -or -not (Test-Path (Join-Path $root "studio-ready.txt"))) {
         throw "Studio did not confirm WebView2 startup (exit $($p.ExitCode))"
     }
-    Write-Host "WebView2 loaded Studio and completed a Swift timeline request"
+    $result = Get-Content -Raw (Join-Path $root "studio-ready.txt")
+    if ($result -ne "ready") { throw "Studio smoke failed at $result" }
+    if ((Get-Item $export).Length -lt 1000) { throw "Studio MP4 is empty" }
+    if ($env:RUNNER_TEMP) {
+        Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
+    }
+    Write-Host "WebView2 opened the fixture, decoded a preview, saved and reopened a cut, and exported MP4"
 } finally {
     $env:BR_STUDIO_SMOKE = $previousSmoke
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile

@@ -81,6 +81,7 @@ struct WebViewStudioState {
     bool playbackOpen = false;
     bool playing = false;
     bool playbackEnded = false;
+    double lastFrameTime = 0;
     std::string lastTake;
     std::string activeTakeDir;
     std::string activeScreenPath;
@@ -397,6 +398,7 @@ void pushFrameToUi(
 ) {
     std::string dataUrl;
     if (!encodeBgraToJpegDataUrl(bgra, w, h, 960u, dataUrl)) return;
+    if (std::strcmp(mode, "playback") == 0) gWv.lastFrameTime = timeSec;
     char head[192];
     std::snprintf(
         head,
@@ -651,7 +653,7 @@ void recomposePausedFrameIfOpen() {
         }
     }
     if (rc == 0 && w >= 2 && h >= 2) {
-        pushFrameToUi(gWv.frameBuf.data(), w, h, "playback", 0.0);
+        pushFrameToUi(gWv.frameBuf.data(), w, h, "playback", gWv.lastFrameTime);
     }
 }
 
@@ -729,7 +731,8 @@ void handleWebMessage(const std::string& msg) {
 
     if (!nativeCmd.empty()) {
         if (nativeCmd == "studioReady" && gWv.smoke) {
-            std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt") << "ready";
+            std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt")
+                << extractJsonStringField(msg, "result");
             PostMessageW(gWv.hwnd, WM_CLOSE, 0, 0);
             return;
         }
@@ -1045,12 +1048,12 @@ void handleWebMessage(const std::string& msg) {
             const double minDur = extractJsonDoubleField(msg, "minimumDuration", 0.5);
             std::string req;
             req.reserve(static_cast<size_t>(frameCount) * 7 + 256);
+            req = "{\"command\":\"detectSilenceCuts\",\"directory\":\"" + jsonEscape(dir);
             char head[256];
             std::snprintf(
                 head,
                 sizeof(head),
-                "{\"command\":\"detectSilenceCuts\",\"directory\":\"%s\",\"frameDuration\":0.05,\"thresholdDb\":%.2f,\"minimumDuration\":%.2f,\"rmsDb\":[",
-                jsonEscape(dir).c_str(),
+                "\",\"frameDuration\":0.05,\"thresholdDb\":%.2f,\"minimumDuration\":%.2f,\"rmsDb\":[",
                 thresh,
                 minDur
             );
