@@ -262,7 +262,7 @@ final class RemoteIPhoneCameraSessionTests: XCTestCase {
 }
 
 @MainActor
-private final class FakeRemoteIPhoneCameraBrowser: RemoteIPhoneCameraBrowsing {
+final class FakeRemoteIPhoneCameraBrowser: RemoteIPhoneCameraBrowsing {
     var onStateChanged: (@Sendable (BonjourServiceState) -> Void)?
     var onServicesChanged: (@Sendable ([DiscoveredBonjourService]) -> Void)?
     private(set) var didStart = false

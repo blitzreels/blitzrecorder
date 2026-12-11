@@ -113,6 +113,24 @@ def levels(path):
     return peaks, db
 
 
+def click_zoom(*, events, width, height, fps):
+    expressions = ["1", "0.5", "0.5"]
+    for event in events:
+        start, peak, release, end, scale, x, y = (
+            float(event[key]) for key in ("startTime", "peakStart", "peakEnd", "endTime",
+                                          "targetScale", "centerX", "centerY"))
+        if not (0 <= start <= peak <= release <= end and 1 <= scale <= 3 and 0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("Invalid click zoom event")
+        ramp = f"clip(min((it-{start})/{max(.001, peak-start)},({end}-it)/{max(.001, end-release)}),0,1)"
+        weight = f"(st(0,{ramp});ld(0)*ld(0)*(3-2*ld(0)))"
+        for i, delta in enumerate((scale-1, x-.5, y-.5)):
+            if delta:
+                expressions[i] += f"+({delta:.6f})*{weight}"
+    z, cx, cy = expressions
+    return (f"fps={fps},zoompan=z='{z}':x='iw*({cx})-iw/zoom/2':y='ih*({cy})-ih/zoom/2'"
+            f":d=1:s={width}x{height}:fps={fps}")
+
+
 def render_args(*, take, style, timeline, preview=False, start=0, still=False):
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
     if not (2 <= width <= 7680 and 2 <= height <= 7680 and width * height <= 7680 * 4320):
@@ -141,15 +159,21 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
                         for axis, size in zip("XYWH", (w, h, w, h))]
         if not (2 <= sw <= w * 2 and 2 <= sh <= h * 2):
             raise ValueError("Invalid layer dimensions")
-        zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" else 1
+        events = style.get("zoomEvents") if key == "screen" and not preview else None
+        zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not events else 1
         tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
         filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
-        if zoom > 1:
+        if events:
+            filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps))
+        elif zoom > 1:
             cx, cy = [style.get("zoomCenter" + axis, .5) for axis in "XY"]
-            filters.append(f"crop={sw}:{sh}:{round(cx*(tw-sw))}:{round(cy*(th-sh))}")
+            filters.append(f"crop={sw}:{sh}:{round(cx*tw-sw/2)}:{round(cy*th-sh/2)}")
         if key == "camera":
-            filters += [f"eq=brightness={style.get('camExposure',0)/3}:contrast={1+style.get('camContrast',0)}"
-                        f":saturation={1+style.get('camSaturation',0)}"]
+            warmth = style.get("camWarmth", 0) * .14
+            gain = 2 ** style.get("camExposure", 0)
+            if warmth or gain != 1:
+                filters.append(f"colorchannelmixer=rr={gain*(1+warmth)}:gg={gain}:bb={gain*(1-warmth)}")
+            filters.append(f"eq=contrast={1+style.get('camContrast',0)*.5}:saturation={1+style.get('camSaturation',0)}")
             if style.get("cameraShape"):
                 filters += ["format=yuva420p", "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
                             "a='if(lte(hypot(X-W/2,Y-H/2),min(W,H)/2),255,0)'"]
@@ -196,6 +220,13 @@ def export(*, take, style, timeline):
     args = render_args(take=take, style=style, timeline=timeline)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         output = Path(tmp) / "export.mp4"
+        index = args.index("-filter_complex")
+        if len(args[index+1]) > 64000:
+            graph = Path(tmp) / "render.ffgraph"
+            graph.write_text(args[index+1])
+            options = run(FFMPEG + ["-h", "full"])
+            option = "-filter_complex_script" if b"-filter_complex_script" in options else "-/filter_complex"
+            args[index:index+2] = [option, graph]
         run(args + [output], cwd=directory)
         info = probe(output)
         if abs(float(info["format"]["duration"]) - timeline["editedDuration"]) > .25:

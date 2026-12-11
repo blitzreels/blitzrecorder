@@ -19,6 +19,7 @@ env:
 jobs:
   linux:
     name: Linux Studio
+    needs: windows-fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -35,6 +36,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils
       - name: Build Linux Studio
         run: Apps/LinuxStudio/build.sh
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-h264-fixture
+          path: ${{ runner.temp }}/Windows Take
       - name: Test packaged Studio with a virtual desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
@@ -46,12 +51,32 @@ jobs:
           cd BlitzRecorder-Linux
           cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/test_studio.py" .
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
-          xvfb-run -a dbus-run-session -- ./studio.py --smoke --output "$RUNNER_TEMP/Smoke Library"
+          xvfb-run -a dbus-run-session -- ./studio.py --smoke "$RUNNER_TEMP/Windows Take"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-studio-edit
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/studio-edit.mp4
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: linux-studio-x64
           path: Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz
           if-no-files-found: error
+
+  windows-edit:
+    name: Verify Windows export
+    needs: windows-x64
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-studio-edit
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python3 Scripts/check-studio-edit.py studio-edit.mp4
 
   test:
     name: Swift Tests And Unsigned Builds
@@ -193,6 +218,12 @@ jobs:
       - name: Assert staged exe launches
         shell: pwsh
         run: .\Scripts\windows\assert-studio-launches.ps1 -StageDir build\windows-stage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-portable-edit
+          path: ${{ runner.temp }}/studio-edit.mp4
+          if-no-files-found: error
 
       - name: Upload portable zip
         uses: actions/upload-artifact@v7

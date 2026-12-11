@@ -101,6 +101,12 @@ struct WebViewStudioState {
 
 WebViewStudioState gWv;
 
+void traceStudioCheck(const std::string& stage) {
+    if (!gWv.smoke) return;
+    std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-check.txt", std::ios::app)
+        << stage << "\n";
+}
+
 br_scene_style defaultStudioStyle() {
     br_scene_style s{};
     s.canvas_width = 1920;
@@ -254,7 +260,8 @@ br_scene_style parseStyleFromJson(const std::string& json, const br_scene_style&
 void postJsonToUi(const std::string& json) {
     if (!gWv.webview) return;
     std::wstring wide = br::utf8TextToWide(json.c_str());
-    gWv.webview->PostWebMessageAsJson(wide.c_str());
+    const HRESULT hr = gWv.webview->PostWebMessageAsJson(wide.c_str());
+    if (FAILED(hr)) traceStudioCheck("Send failed " + std::to_string(hr));
 }
 
 std::string base64Encode(const unsigned char* data, size_t len) {
@@ -729,6 +736,7 @@ std::wstring findWhisperModel() {
 void handleWebMessage(const std::string& msg) {
     const std::string reqId = extractJsonStringField(msg, "requestId");
     const std::string nativeCmd = extractJsonStringField(msg, "nativeCommand");
+    if (gWv.smoke) traceStudioCheck(reqId + " " + (nativeCmd.empty() ? extractJsonStringField(msg, "command") : nativeCmd));
 
     if (!nativeCmd.empty()) {
         if (nativeCmd == "studioReady" && gWv.smoke) {
@@ -1318,6 +1326,7 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
             return 0;
         case kWmExportDone: {
+            traceStudioCheck("Export finished");
             ExportResult res;
             {
                 std::lock_guard<std::mutex> lock(gWv.exportMu);
@@ -1375,7 +1384,9 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             DestroyWindow(hwnd);
             return 0;
         case WM_DESTROY:
+            traceStudioCheck("Closing WebView2");
             gWv.wicFactory.Reset();
+            if (gWv.controller) gWv.controller->Close();
             gWv.webview.Reset();
             gWv.controller.Reset();
             PostQuitMessage(0);
@@ -1394,8 +1405,15 @@ std::wstring locateUiHtmlUri() {
         return {};
     }
     std::wstring pathStr = candidate.wstring();
-    std::replace(pathStr.begin(), pathStr.end(), L'\\', L'/');
-    return L"file:///" + pathStr;
+    std::wstring uri = L"file:///";
+    for (wchar_t ch : pathStr) {
+        if (ch == L'\\') uri += L'/';
+        else if (ch == L' ') uri += L"%20";
+        else if (ch == L'#') uri += L"%23";
+        else if (ch == L'%') uri += L"%25";
+        else uri += ch;
+    }
+    return uri;
 }
 
 #endif  // BR_HAS_WEBVIEW2
@@ -1434,6 +1452,7 @@ int runWebView2Studio(
 
     gWv.outputRoot = outputRoot ? outputRoot : "";
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
+    traceStudioCheck("Starting WebView2");
     gWv.monitor = initialMonitor;
     gWv.prepare = prepare;
     gWv.ctx = ctx;
@@ -1523,7 +1542,12 @@ int runWebView2Studio(
                                     ).Get(),
                                     &token
                                 );
-                                gWv.webview->Navigate(uiUri.c_str());
+                                traceStudioCheck("Loading Studio");
+                                if (FAILED(gWv.webview->Navigate(uiUri.c_str()))) {
+                                    envFailed = true;
+                                    PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                                    return S_OK;
+                                }
                             }
                             envReady = true;
                             ShowWindow(hwnd, SW_SHOW);

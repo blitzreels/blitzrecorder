@@ -52,7 +52,8 @@ try {
     $env:BR_STUDIO_SMOKE = "1"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
-    if (-not $p.WaitForExit(120000)) {
+    if (-not $p.WaitForExit(90000)) {
+        Write-Host "Studio window $($p.MainWindowTitle) responding $($p.Responding)"
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Studio did not complete the WebView2 and Swift bridge handshake"
     }
@@ -67,6 +68,8 @@ try {
     }
     Write-Host "WebView2 opened the fixture, decoded a preview, saved and reopened a cut, and exported MP4"
 } finally {
+    $trace = Join-Path $root "studio-check.txt"
+    if (Test-Path $trace) { Get-Content $trace | Write-Host }
     $env:BR_STUDIO_SMOKE = $previousSmoke
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue

@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -217,8 +218,15 @@ def main():
     from gi.repository import GLib, Gtk, WebKit2
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, default=Path.home() / "Videos/BlitzRecorder")
-    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--smoke", type=Path, metavar="FIXTURE")
     options = parser.parse_args()
+    if options.smoke:
+        sandbox = tempfile.TemporaryDirectory(prefix="Studio Smoke ")
+        options.output = Path(sandbox.name)
+        fixture = options.output / "take-studio-smoke"
+        fixture.mkdir()
+        for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
+            shutil.copyfile(options.smoke / name, fixture / name)
     window = Gtk.Window(title="BlitzRecorder")
     window.set_default_size(1380, 860)
     manager = WebKit2.UserContentManager()
@@ -232,7 +240,7 @@ def main():
             view.evaluate_javascript(f"window.receiveStudioMessage({json.dumps(data)})", -1, None, None, None, None, None)
         return False
 
-    studio = Studio(root=options.output, send=lambda data: GLib.idle_add(deliver, data), smoke=options.smoke)
+    studio = Studio(root=options.output, send=lambda data: GLib.idle_add(deliver, data), smoke=bool(options.smoke))
 
     def respond(request):
         try:
@@ -248,7 +256,8 @@ def main():
             return
         request = json.loads(result.get_js_value().to_string())
         if options.smoke and request.get("nativeCommand") == "studioReady":
-            ready = True
+            ready = request.get("result") == "ready"
+            print("Studio check", request.get("result"), flush=True)
             Gtk.main_quit()
             return
         worker.submit(respond, request)
@@ -263,8 +272,14 @@ def main():
     Gtk.main()
     worker.shutdown(wait=True, cancel_futures=True)
     studio.close()
-    if options.smoke and not ready:
-        raise SystemExit("Studio did not complete the WebKit and Swift handshake")
+    if options.smoke:
+        try:
+            if not ready:
+                raise SystemExit("The WebKit edit test failed")
+            with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
+                shutil.copyfileobj(source, output)
+        finally:
+            sandbox.cleanup()
 
 
 if __name__ == "__main__":

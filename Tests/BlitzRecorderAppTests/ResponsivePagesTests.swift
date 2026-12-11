@@ -11,6 +11,13 @@ final class ResponsivePagesTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let coordinator = RecorderCoordinator(accessController: AccessController(defaults: defaults), defaults: defaults)
+        coordinator.remoteCamera = RemoteIPhoneCameraSession(
+            readSettings: { [weak coordinator] in coordinator?.settings ?? RecordingSettings() },
+            saveSettings: { [weak coordinator] settings in coordinator?.settings = settings },
+            screenAspectRatio: { 16.0 / 9.0 },
+            canAttemptPendingImports: { false },
+            browser: FakeRemoteIPhoneCameraBrowser()
+        )
         let vm = RecorderViewModel(coordinator: coordinator, previewStage: PreviewStageView())
         defer { vm.prepareForWindowClose() }
         let server = BlitzRecorderMCPServer(coordinator: coordinator)
