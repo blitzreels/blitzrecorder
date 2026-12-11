@@ -45,7 +45,8 @@ class StudioTest(unittest.TestCase):
         self.studio.engine(command="saveProject", directory=str(path), scene=scene, cuts=cuts)
         style = dict(directory=str(path), canvasWidth=320, canvasHeight=180, exportFps=24,
                      screenX=0, screenY=0, screenW=1, screenH=1,
-                     cameraX=.5, cameraY=.5, cameraW=.5, cameraH=.5)
+                     cameraX=.5, cameraY=.5, cameraW=.5, cameraH=.5,
+                     cameraCornerRadius=24, shadowEnabled=True)
         result = self.studio.handle(dict(nativeCommand="openTakePlayback", **style))
         self.assertTrue(result["hasCamera"])
         self.assertGreater(max(result["peaks"]), .05)
@@ -54,7 +55,9 @@ class StudioTest(unittest.TestCase):
         self.studio.handle(dict(nativeCommand="seekTake", timeSec=2))
         self.assertTrue(self.frame.wait(5))
         self.assertAlmostEqual(self.studio.timeline["editedDuration"], 2, places=1)
-        self.studio.handle(dict(nativeCommand="exportTake", **style))
+        events = [dict(startTime=i/100, peakStart=(i+.2)/100, peakEnd=(i+.6)/100,
+                       endTime=(i+.9)/100, targetScale=1.65, centerX=.65, centerY=.6) for i in range(201)]
+        self.studio.handle(dict(nativeCommand="exportTake", zoomEvents=events, **style))
         output = path/"export.mp4"
         info = probe(output)
         self.assertEqual([x["codec_name"] for x in info["streams"]], ["h264", "aac"])
@@ -63,6 +66,7 @@ class StudioTest(unittest.TestCase):
         image = run(FFMPEG + ["-i", output, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         self.assertGreater(image[2], 220)
         self.assertGreater(image[(320*135+240)*3], 220)
+        self.assertLess(image[(320*91+161)*3], 80)
         self.assertRaises(ValueError, self.studio.handle, dict(command="openTake", directory=str(path.parent.parent)))
 
 

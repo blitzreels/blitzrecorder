@@ -114,7 +114,7 @@ def levels(path):
 
 
 def click_zoom(*, events, width, height, fps):
-    expressions = ["1", "0.5", "0.5"]
+    segments = []
     for event in events:
         start, peak, release, end, scale, x, y = (
             float(event[key]) for key in ("startTime", "peakStart", "peakEnd", "endTime",
@@ -123,10 +123,19 @@ def click_zoom(*, events, width, height, fps):
             raise ValueError("Invalid click zoom event")
         ramp = f"clip(min((it-{start})/{max(.001, peak-start)},({end}-it)/{max(.001, end-release)}),0,1)"
         weight = f"(st(0,{ramp});ld(0)*ld(0)*(3-2*ld(0)))"
-        for i, delta in enumerate((scale-1, x-.5, y-.5)):
-            if delta:
-                expressions[i] += f"+({delta:.6f})*{weight}"
-    z, cx, cy = expressions
+        segments.append((start, [f"{base}+({value-base:.6f})*{weight}" if value != base else str(base)
+                                 for base, value in zip((1, .5, .5), (scale, x, y))]))
+    segments.sort(key=lambda segment: segment[0])
+
+    def expression(*, index, lower, upper):
+        if upper == lower + 1:
+            return segments[lower][1][index]
+        middle = (lower + upper) // 2
+        left = expression(index=index, lower=lower, upper=middle)
+        right = expression(index=index, lower=middle, upper=upper)
+        return f"if(lt(it,{segments[middle][0]}),{left},{right})"
+
+    z, cx, cy = [expression(index=i, lower=0, upper=len(segments)) for i in range(3)]
     return (f"fps={fps},zoompan=z='{z}':x='iw*({cx})-iw/zoom/2':y='ih*({cy})-ih/zoom/2'"
             f":d=1:s={width}x{height}:fps={fps}")
 
@@ -174,11 +183,32 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
             if warmth or gain != 1:
                 filters.append(f"colorchannelmixer=rr={gain*(1+warmth)}:gg={gain}:bb={gain*(1-warmth)}")
             filters.append(f"eq=contrast={1+style.get('camContrast',0)*.5}:saturation={1+style.get('camSaturation',0)}")
-            if style.get("cameraShape"):
-                filters += ["format=yuva420p", "geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':"
-                            "a='if(lte(hypot(X-W/2,Y-H/2),min(W,H)/2),255,0)'"]
-        graph += [f"[{inputs[key]}:v]{','.join(filters)}[{key}]",
-                  f"[{base}][{key}]overlay={x}:{y}:eof_action=repeat[{key}out]"]
+        graph.append(f"[{inputs[key]}:v]{','.join(filters)}[{key}]")
+        layer = key
+        circle = key == "camera" and style.get("cameraShape")
+        radius = min(sw / 2, sh / 2, max(0, style.get(key + "CornerRadius", 0) * ratio))
+        shadow = style.get("shadowEnabled", False)
+        if radius or circle or shadow:
+            if circle:
+                edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
+            else:
+                edge = (f"{radius}-hypot(max(0,abs(X+.5-W/2)-W/2+{radius}),"
+                        f"max(0,abs(Y+.5-H/2)-H/2+{radius}))") if radius else "1"
+            mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='255*clip({edge}+.5,0,1)'"
+            if shadow:
+                pad = max(4, round(28*ratio/2)*2)
+                graph += [f"{mask},split[{key}mask][{key}shade]",
+                          f"[{key}shade]pad=iw+{pad*2}:ih+{pad*2}:{pad}:{pad}:black,"
+                          f"gblur=sigma={pad/3},lut=y=val*0.52[{key}blur]",
+                          f"color=black:s={sw+pad*2}x{sh+pad*2}:r=1:d=1[{key}black]",
+                          f"[{key}black][{key}blur]alphamerge[{key}shadow]",
+                          f"[{base}][{key}shadow]overlay={x-pad}:{y-pad+round(pad*.4)}[{key}back]"]
+                base = key + "back"
+            else:
+                graph.append(f"{mask}[{key}mask]")
+            graph.append(f"[{key}][{key}mask]alphamerge[{key}masked]")
+            layer = key + "masked"
+        graph.append(f"[{base}][{layer}]overlay={x}:{y}:eof_action=repeat[{key}out]")
         base = key + "out"
     if base == "base":
         raise ValueError("Enable a recorded video source before exporting or playing.")

@@ -943,7 +943,13 @@ void handleWebMessage(const std::string& msg) {
             if (target.empty()) target = gWv.activeTakeDir.empty() ? gWv.outputRoot : gWv.activeTakeDir;
             if (!target.empty()) {
                 std::wstring wide = br::utf8ToWide(target);
-                ShellExecuteW(gWv.hwnd, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+                std::error_code error;
+                if (target == gWv.outputRoot) std::filesystem::create_directories(wide, error);
+                if (error || !std::filesystem::is_directory(wide, error)
+                    || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+                    postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Cannot open the recording folder\"}");
+                    return;
+                }
             }
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"opened\":true}}");
             return;

@@ -2389,8 +2389,9 @@
       }
     };
 
-    document.getElementById("btn-folder").onclick = () => {
-      callHost({ nativeCommand: "revealInExplorer", path: selectedTake ? selectedTake.directory : outputRoot });
+    document.getElementById("btn-folder").onclick = async () => {
+      const result = await callHost({ nativeCommand: "revealInExplorer", path: selectedTake ? selectedTake.directory : outputRoot });
+      if (!result.ok) setToast(result.error);
     };
     document.getElementById("btn-refresh").onclick = refreshTakes;
 
@@ -2402,11 +2403,22 @@
       const frame = { ...style, canvasWidth: 640, canvasHeight: 360 };
       const opened = await callHost({ nativeCommand: "openTakePlayback", directory, ...frame });
       if (!opened.ok || !(opened.payload.durationSec > 2.8)) return opened.error || "duration";
-      for (let i = 0; i < 100 && !hasLiveFrame; i++) await new Promise(resolve => setTimeout(resolve, 50));
-      if (!hasLiveFrame) return "poster";
       const image = document.getElementById("stage-frame-img");
-      try { await image.decode(); } catch { return "invalid preview JPEG"; }
-      if (!image.naturalWidth) return "empty preview";
+      const deadline = performance.now() + 10000;
+      while (!hasLiveFrame || !image.complete) {
+        if (performance.now() > deadline) return "preview did not load";
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (image.naturalWidth !== 640 || image.naturalHeight !== 360) return "incorrect preview dimensions";
+      const canvas = document.createElement("canvas");
+      canvas.width = 160;
+      canvas.height = 90;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(image, 0, 0, 160, 90);
+      const row = context.getImageData(0, 26, 160, 1).data;
+      if (row[11*4] < 170 || row[11*4+2] < 170 || row[128*4] > 100 || row[128*4+2] < 130) {
+        return "incorrect preview pixels";
+      }
       const seek = await callHost({ nativeCommand: "seekTake", timeSec: 1.8 });
       if (!seek.ok) return "seek";
       const cuts = [{ id: makeUuid(), start: 0.5, end: 1.5, kind: "manual", source: "user", isEnabled: true }];

@@ -1,6 +1,10 @@
 # BlitzRecorder Windows Studio
 
-Win32 Swift executable with a WinUI XAML Islands shell (Win32 fallback):
+The Windows app runs the shared Studio editor in WebView2.
+The full editor requires the Microsoft Edge WebView2 Runtime.
+WinUI and Win32 are limited fallback windows.
+
+## Media support
 
 - Screen: **Windows Graphics Capture** (`CreateForMonitor` + `CreateFreeThreaded`), DXGI Desktop Duplication fallback
 - Audio: WASAPI loopback + microphone
@@ -25,7 +29,7 @@ From Developer PowerShell at the repo root:
 
 That writes `Apps\WindowsStudio\build-native\lib\WindowsCaptureNative.lib` and the Swift exe under `Apps\WindowsStudio\.build\`. `build-studio.ps1` then embeds `BlitzRecorderWindows.exe.manifest` (`maxversiontested`) into the exe with `mt.exe` — a sidecar is ignored if Swift already stamped an embedded manifest, and XAML Islands will not start without it.
 
-Copy `BlitzRecorderWindows.exe.manifest` next to the exe (XAML Islands needs `maxversiontested`). Stage a runnable tree with:
+Stage the executable, manifest, WebView2 loader, editor assets and runtime libraries together.
 
 ```powershell
 .\Scripts\windows\stage-studio.ps1 -PackageRoot Apps\WindowsStudio -StageDir build\windows-stage
@@ -36,16 +40,30 @@ On macOS, `swift build --package-path Apps/WindowsStudio` links C ABI stubs only
 ## Run
 
 ```powershell
-Apps\WindowsStudio\.build\release\BlitzRecorderWindows.exe
-Apps\WindowsStudio\.build\release\BlitzRecorderWindows.exe --output $env:USERPROFILE\Videos\BlitzRecorder --monitor 0
-Apps\WindowsStudio\.build\release\BlitzRecorderWindows.exe --headless
-Apps\WindowsStudio\.build\release\BlitzRecorderWindows.exe --export-fixture $env:TEMP\blitz-fixture
-Apps\WindowsStudio\.build\release\BlitzRecorderWindows.exe --play $env:TEMP\blitz-fixture
+build\windows-stage\BlitzRecorderWindows.exe
+build\windows-stage\BlitzRecorderWindows.exe --output $env:USERPROFILE\Videos\BlitzRecorder --monitor 0
+build\windows-stage\BlitzRecorderWindows.exe --headless
+build\windows-stage\BlitzRecorderWindows.exe --export-fixture $env:TEMP\blitz-fixture
+build\windows-stage\BlitzRecorderWindows.exe --play $env:TEMP\blitz-fixture
 ```
 
 Default output is the OS Movies/Videos folder (`Videos\BlitzRecorder` on most PCs; the Ready line shows the real path). Microphone and system audio are on unless `--no-mic` / `--no-system-audio`. Camera is off unless `--camera`.
 
-The studio window has **Start** / **Stop** / **Open take** / **Export last**, plus checkboxes for system audio (on), microphone (on), and camera. WinUI XAML Islands is tried first; if it fails, the Win32 window is used; if that fails, the process falls back to console: `start`, `stop`, `quit`.
+## First recording
+
+1. Open a test screen without private information.
+2. Select the display, disable System and Camera, and leave Mic on.
+3. Press the red record button, speak and move the pointer for 15 seconds, then press it again.
+4. Select the new recording and press Space to play.
+5. Seek to two points and use I, O and X to cut between them.
+6. Reopen the recording, check the cut and choose **Export video**.
+7. Click **Folder** and play `export.mp4` in a separate video player.
+8. Repeat with Camera and System enabled, using headphones to check sync and avoid echo.
+
+Use a disposable recording. Exporting again replaces the previous MP4 in that recording's folder.
+Keep original recordings backed up while testing.
+If something fails, report the Windows version, GPU, selected inputs, failing step and exact error.
+Avoid sending private recordings.
 
 Each Start creates `take-YYYYMMDD-HHMMSS\` containing:
 
@@ -58,7 +76,15 @@ Each Start creates `take-YYYYMMDD-HHMMSS\` containing:
 | `audio.m4a` | AAC microphone, if enabled |
 | `system-audio.m4a` | AAC WASAPI loopback, if enabled |
 
-`--export-fixture DIR` writes those plus composed `export.mp4` (D3D11, WARP fallback) without a desktop session. CI runs that on **`windows-11-vs2026-arm`** (Win11 client + MSVC; the `windows-11-arm` label has no Visual Studio until the Sept 2026 image migration). Microsoft's inbox H.264 encoder (`mfh264enc.dll`) is client-only — GitHub's `windows-2025` image is Server and cannot software-encode H.264. The ARM job builds `BlitzRecorderFixture.exe` with `-NativeOnly` (compose/player/H.264 only — no WGC/WinUI). `build-studio.ps1` prefers Ninja + `vcvarsall` (no CMake 4.2 VS 18 generator name); VS generators are fallback. x64 Swift app compile runs on `windows-2025-vs2026` and WHOLEARCHIVEs `WindowsCaptureNative.lib` + `WindowsCaptureAdapter.lib` + `WindowsStudioShell.lib`. `build-studio.ps1` then asserts the PE subsystem is WINDOWS GUI. After staging, CI launches `--help` so a missing Swift/CRT DLL fails the job. If the WinUI XAML Islands probe fails, the shell is Win32-only.
+## Automated checks
+
+`--export-fixture DIR` generates three seconds of color bars, camera video and a tone.
+Use an empty test directory.
+The Windows ARM job encodes and decodes the parallel tracks.
+Windows x64 runs the editor twice, first from the staged folder and then from a clean per-user installation.
+Both checks require a decoded preview, seek, saved cut, restored frame rate and successful MP4 export.
+Ubuntu decodes the installed app's video to check frame count, camera placement, click zoom and audio.
+Linux Studio also edits a copy of the Windows ARM recording.
 
 `--export TAKE_DIR` composes `screen.mp4` + `camera.mp4` into `export.mp4` with D3D11 (WARP/CPU fallback), applies `project.blitzrecorder.json` cuts to video and muxed `audio.m4a` + `system-audio.m4a`, and uses the project scene layout.
 
@@ -80,7 +106,12 @@ The GUI lets testers pick **Screen** (full display; WGC + DXGI fallback), **Area
 workflow_dispatch builds `BlitzRecorder-Windows-unsigned.exe` as a CI artifact only. Until those secrets exist, testers use the unsigned Actions installer.
 CI installs the unsigned package into a path with spaces, launches it without Swift or Visual Studio on `PATH`, then uninstalls it.
 
-Unsigned local/CI artifacts trip SmartScreen (**More info** → **Run anyway**). After a `main` push, download Actions artifact **`windows-studio-installer-unsigned`** (`BlitzRecorder-Windows-ci-check.exe`, per-user Inno, same layout as the tagged installer) or **`windows-studio-portable`** (folder; run `BlitzRecorder.cmd`). Neither is a GitHub Release.
+CI produces two unsigned test artifacts.
+Windows may display a publisher warning.
+Verify the origin and checksum before running a test build.
+
+- `windows-studio-installer-unsigned` contains the per-user installer `BlitzRecorder-Windows-ci-check.exe`.
+- `windows-studio-portable` contains a complete folder. Extract it before running `BlitzRecorderWindows.exe`.
 
 Tagged builds sign with **either**:
 
@@ -96,5 +127,5 @@ A self-signed PFX is not enough — tag verify requires Authenticode `Valid`.
 - **Camera:** off by default. If enabled and denied, Start continues without camera after a short wait.
 - **System audio:** WASAPI loopback, no consent dialog. Exclusive-mode apps are missing from the mix.
 - **Windows Graphics Capture** needs an interactive desktop. First use can show the capture border. DXGI Desktop Duplication is the fallback (not Session 0, not lock/UAC secure desktop, not WARP).
-- Headless CI cannot prove live capture; it proves fixture encode + parallel decode.
+- Live screen capture, device permissions and hardware performance require testing on an interactive PC.
 - Windows **N / KN** needs the [Media Feature Pack](https://support.microsoft.com/windows/media-feature-pack-for-windows-n).

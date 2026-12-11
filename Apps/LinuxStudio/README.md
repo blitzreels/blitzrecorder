@@ -21,7 +21,8 @@ For local transcription, install whisper-cli and set `WHISPER_MODEL` to a local 
 
 MP4 export uses CPU H.264 at 24, 30 or 60 FPS with AAC when audio is available.
 A successful export replaces the take's previous `export.mp4`.
-Preview framing during capture, shadows, rounded corners and automatic click zoom differ from Windows.
+Export uses the saved layout, rounded corners, shadows and any enabled click zooms from a cursor track.
+Linux capture does not yet record cursor clicks. Capture preview uses a fixed camera inset.
 Keep a backup when trying existing projects.
 
 From source, run `./build.sh` with Swift installed.
