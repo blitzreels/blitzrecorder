@@ -17,6 +17,18 @@ env:
   PREFERRED_XCODE_VERSIONS: "26.5 26.0"
 
 jobs:
+  linux:
+    name: Linux Studio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test shared engine on Linux
+        run: |
+          swift --version
+          swift test --package-path Packages/BlitzRecorderDomain
+          swift test --package-path Packages/BlitzRecorderEngine
+
   test:
     name: Swift Tests And Unsigned Builds
     runs-on: macos-latest

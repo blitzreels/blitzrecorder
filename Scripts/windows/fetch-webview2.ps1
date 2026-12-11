@@ -1,5 +1,5 @@
 param(
-    [string]$OutputDir = "Apps\WindowsStudio\build-native\webview2",
+    [string]$OutputDir = "Apps\WindowsStudio\.build\webview2",
     [string]$Version = "1.0.2903.40"
 )
 

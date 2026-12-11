@@ -124,10 +124,9 @@ if (Test-Path $uiDir) {
     Copy-Item -Path $uiDir -Destination (Join-Path $StageDir "ui") -Recurse -Force
 }
 
-$wv2Dll = Join-Path $PackageRoot "build-native\webview2\bin\$vsArch\WebView2Loader.dll"
-if (Test-Path $wv2Dll) {
-    Copy-Item $wv2Dll (Join-Path $StageDir "WebView2Loader.dll") -Force
-}
+$wv2Dll = Join-Path $PackageRoot ".build\webview2\bin\$vsArch\WebView2Loader.dll"
+if (-not (Test-Path (Join-Path $StageDir "ui\studio.html"))) { throw "Missing Studio UI" }
+Copy-Item $wv2Dll (Join-Path $StageDir "WebView2Loader.dll") -Force
 
 $system32 = Join-Path $env:SystemRoot "System32"
 $crtNames = @(

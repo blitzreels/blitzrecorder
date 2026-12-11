@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -74,6 +75,7 @@ struct WebViewStudioState {
     ComPtr<ICoreWebView2> webview;
     ComPtr<IWICImagingFactory> wicFactory;
     std::vector<br::CaptureTarget> targets;
+    bool smoke = false;
     bool recording = false;
     bool previewActive = false;
     bool playbackOpen = false;
@@ -726,10 +728,16 @@ void handleWebMessage(const std::string& msg) {
     const std::string nativeCmd = extractJsonStringField(msg, "nativeCommand");
 
     if (!nativeCmd.empty()) {
+        if (nativeCmd == "studioReady" && gWv.smoke) {
+            std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt") << "ready";
+            PostMessageW(gWv.hwnd, WM_CLOSE, 0, 0);
+            return;
+        }
         if (nativeCmd == "getInit") {
             std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
                 + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
-                + "\",\"recording\":" + (gWv.recording ? "true" : "false")
+                + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
+                + ",\"recording\":" + (gWv.recording ? "true" : "false")
                 + ",\"lastTake\":\"" + jsonEscape(gWv.lastTake)
                 + "\",\"targets\":" + buildTargetsJson() + "}}";
             postJsonToUi(reply);
@@ -1387,6 +1395,7 @@ int runWebView2Studio(
     const bool didCoInit = SUCCEEDED(comHr);
 
     gWv.outputRoot = outputRoot ? outputRoot : "";
+    gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     gWv.monitor = initialMonitor;
     gWv.prepare = prepare;
     gWv.ctx = ctx;

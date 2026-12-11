@@ -1527,7 +1527,7 @@
 
       const words = currentTranscript.words || [];
       if (!words.length) {
-        wordsEl.innerHTML = `<div class="info-line">${currentTranscript.text || "Empty transcript."}</div>`;
+        wordsEl.textContent = currentTranscript.text || "Empty transcript.";
         return;
       }
       wordsEl.innerHTML = "";
@@ -1770,7 +1770,8 @@
           take.microphonePath ? "Mic" : null,
           take.transcriptPath ? "Transcript" : null,
         ].filter(Boolean).map((x) => `<span class="take-pill">${x}</span>`).join("");
-        btn.innerHTML = `<div class="take-item-title">${take.title}</div><div class="take-item-meta">${pills || '<span class="take-pill">Take</span>'}</div>`;
+        btn.innerHTML = `<div class="take-item-title"></div><div class="take-item-meta">${pills || '<span class="take-pill">Take</span>'}</div>`;
+        btn.querySelector(".take-item-title").textContent = take.title;
         btn.onclick = () => openTake(take, btn);
         list.appendChild(btn);
       }
@@ -2329,6 +2330,13 @@
       }
       await refreshTakes();
       await applyCurrentPreset();
+      if (init.payload.smoke) {
+        const check = await callHost({ command: "computeTimeMap", duration: 3, cuts: [] });
+        if (check.ok && check.payload.editedDuration === 3 && baseSceneSnapshot) {
+          window.chrome.webview.postMessage({ nativeCommand: "studioReady" });
+        }
+        return;
+      }
       startLiveStudioPreview();
     })();
   </script>

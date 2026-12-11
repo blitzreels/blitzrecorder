@@ -131,6 +131,7 @@ let windowsLibs: [LinkerSetting] = [
 
 let package = Package(
     name: "BlitzRecorderWindows",
+    platforms: [.macOS(.v13)],
     products: [
         .executable(name: "BlitzRecorderWindows", targets: ["BlitzRecorderWindows"])
     ],
