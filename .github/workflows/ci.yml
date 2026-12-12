@@ -68,7 +68,7 @@ jobs:
         if: always()
         with:
           name: linux-interface
-          path: ${{ runner.temp }}/BlitzRecorder-Linux/[CEMR]*.png
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/[CEMRS]*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         if: always()

@@ -17,6 +17,26 @@ final class DesktopBridgeTests: XCTestCase {
         try call(["command": "applyPreset", "preset": name, "layout": "YouTube 16:9"])
     }
 
+    func testSearchAcrossNestedTakesAndStatusFilters() throws {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("BlitzRecorder Source Takes/Demo")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data().write(to: source.appendingPathComponent("screen.mov"))
+        try Data(#"{"text":"Bienvenue à Montréal."}"#.utf8).write(to: source.appendingPathComponent("transcript.json"))
+        try Data(#"{"desktopEditedAt":"2026-09-10","exports":[{"width":1280}]}"#.utf8)
+            .write(to: source.appendingPathComponent("project.blitzrecorder.json"))
+        let library = try call(["command": "desktopLibrary", "root": root.path])
+        let items = try XCTUnwrap(library["items"] as? [Fields])
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?["edited"] as? Bool, true)
+        XCTAssertEqual(items.first?["exported"] as? Bool, true)
+        let result = try call(["command": "desktopLibrary", "root": root.path, "search": "MONTREAL"])
+        XCTAssertEqual(result["matches"] as? [String], [try XCTUnwrap(items.first?["directory"] as? String)])
+        let empty = try call(["command": "desktopLibrary", "root": root.path, "search": "unspoken"])
+        XCTAssertEqual(empty["matches"] as? [String], [])
+    }
+
     func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
         let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
         XCTAssertEqual(catalog.count, 36)
@@ -102,7 +122,7 @@ final class DesktopBridgeTests: XCTestCase {
                             "frame": [[0.1, 0.2], [0.4, 0.25]], "start": 0.3, "end": 2.5]
         let keys: [Fields] = [0.0, 0.5, 0.5, 0.0].enumerated().map { index, amount in
             ["id": UUID().uuidString, "time": Double(index) / 2, "amount": amount,
-             "position": ["x": 0.8, "y": 0.45], "easing": "easeInOut"]
+             "position": ["x": -0.9, "y": 0.25], "easing": "easeInOut"]
         }
         let zoom: Fields = ["keyframes": keys, "intensity": 2.0, "generatedFromCursor": false, "isEnabled": true]
         let timeline: Fields = ["cuts": [cut], "privacyMasks": [mask], "future": ["preserved"], "zoom": zoom,
@@ -121,7 +141,10 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(extras["backdrop"] as? String, "ocean")
         XCTAssertEqual(extras["microphoneVolume"] as? Double, 0)
         XCTAssertEqual(extras["systemAudioVolume"] as? Double, 0.6)
-        XCTAssertEqual((extras["manualZoom"] as? [Fields])?.first?["targetScale"] as? Double, 2)
+        let event = try XCTUnwrap((extras["manualZoom"] as? [Fields])?.first)
+        XCTAssertEqual(event["targetScale"] as? Double, 2)
+        XCTAssertEqual(try XCTUnwrap(event["centerX"] as? Double), 0.275, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(event["centerY"] as? Double), 0.5625, accuracy: 1e-6)
         let masks = try XCTUnwrap(extras["masks"] as? [Fields])
         XCTAssertEqual(masks.first?["source"] as? String, "camera")
         XCTAssertEqual(masks.first?["style"] as? String, "blur")

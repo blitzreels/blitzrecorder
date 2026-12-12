@@ -104,23 +104,22 @@ function undo(redo = false) {
   save();
 }
 function editor() {
-  $("toolbar").innerHTML = `${tool({ id: "library", glyph: "back", label: "Back to Recordings" })}
+  $("toolbar").innerHTML = `
     <span class="title ellipsis">${esc(take.title)}</span>${formatOptions()}
     <button id="focus" class="bare ${focusMode ? "on" : ""}" title="Focus" aria-label="Focus">${icon("focus")}<span class="compact">Focus</span></button>
     ${tool({ id: "undo", glyph: "undo", label: "Undo" })}${tool({ id: "redo", glyph: "redo", label: "Redo" })}
     <button id="ai" title="Ask AI about this recording">${icon("ai")}AI${icon("down")}</button>
     <button id="share" class="big" title="Share a watch link">${icon("link")}Share</button>
     <button id="export" class="accent big">${icon("export")}Export</button>`;
-  click({ id: "library", run: showLibrary });
   click({ id: "undo", run: () => undo() });
   click({ id: "redo", run: () => undo(true) });
   click({
     id: "focus",
     run: () => {
       focusMode = !focusMode;
-      $("nav").hidden = focusMode;
       $("inspector").hidden = focusMode;
       $("tools").hidden = focusMode;
+      nav();
       $("focus").classList.toggle("on", focusMode);
     },
   });
@@ -338,9 +337,10 @@ function inspector() {
         .join("")}`,
           playback.hasPointer || playback.hasClicks
             ? `<h3>Cursor</h3>
-      ${playback.hasPointer ? effect({ id: "smoothed", label: "Smooth movement", detail: "Soften small changes in direction.", on: cursor.smoothed }) : ""}
-      ${playback.hasClicks ? effect({ id: "emphasizesClicks", label: "Emphasize clicks", detail: hints[cursor.effect], on: cursor.emphasizesClicks }) + choices({ key: "effect", values: ["ring", "ripple", "halo"], value: cursor.effect }) : ""}
-      ${playback.hasPointer ? range({ key: "cursorScale", label: "Cursor size", min: 0.5, max: 3, step: 0.1, object: cursor, unit: "×" }) + choices({ key: "ink", values: ["graphite", "snow", "mint"], value: cursor.ink }) : ""}`
+      ${effect({ id: "visible", label: "Show cursor", detail: "Include the pointer and click effects in the video.", on: cursor.visible })}
+      ${playback.hasPointer && cursor.visible ? effect({ id: "smoothed", label: "Smooth movement", detail: "Soften small changes in direction.", on: cursor.smoothed }) : ""}
+      ${playback.hasClicks && cursor.visible ? effect({ id: "emphasizesClicks", label: "Emphasize clicks", detail: hints[cursor.effect], on: cursor.emphasizesClicks }) + choices({ key: "effect", values: ["ring", "ripple", "halo"], value: cursor.effect }) : ""}
+      ${playback.hasPointer && cursor.visible ? range({ key: "cursorScale", label: "Cursor size", min: 0.5, max: 3, step: 0.1, object: cursor, unit: "×" }) + choices({ key: "ink", values: ["graphite", "snow", "mint"], value: cursor.ink }) : ""}`
             : "",
           enabled
             ? ""
@@ -355,6 +355,7 @@ function inspector() {
               }),
         );
     bindings.push(
+      { key: "visible", object: cursor },
       { key: "smoothed", object: cursor },
       { key: "emphasizesClicks", object: cursor },
       { key: "smartCamera", object: extras },

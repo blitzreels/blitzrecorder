@@ -9,6 +9,8 @@
   <script defer src="windows.js"></script>
   <script defer src="app.js"></script>
   <script defer src="folders.js"></script>
+  <script defer src="library.js"></script>
+  <script defer src="settings.js"></script>
   <script defer src="agents.js"></script>
   <script defer src="sharing.js"></script>
   <script defer src="capture.js"></script>
@@ -20,32 +22,21 @@
 </head>
 <body data-page="library">
   <aside id="nav" aria-label="App navigation">
-    <strong class="brand"><img src="../AppIcon.png" alt="">BlitzRecorder</strong>
-    <button id="new" class="record"><i></i>Record<kbd>Ctrl N</kbd></button>
-    <h4>Library</h4>
-    <button id="recordings" class="navrow" data-icon="library">Recordings<small id="count"></small></button>
-    <button id="shared" class="navrow" data-icon="link">Shared</button>
-    <button id="resume" class="navrow" data-icon="edit" hidden><span>Editor<small id="projectName"></small></span></button>
-    <div class="folderTitle line"><h4>Folders</h4>
-      <button id="newFolder" class="icon" data-icon="plus" title="New folder" aria-label="New folder"></button>
-    </div>
-    <nav id="folderList" class="grow column" aria-label="Recording folders"></nav>
-    <section id="pitch" hidden>
-      <div class="line"><img src="../BlitzReelsWordmarkWhite.png" alt="BlitzReels">
-        <button id="dismissPitch" class="icon" data-icon="close" title="Hide BlitzReels" aria-label="Hide BlitzReels"></button>
-      </div>
-      <strong>Edit and post with AI</strong>
-      <small>Clip your recordings and schedule the posts.</small>
-      <button id="openBlitzReels" data-icon="external">Open BlitzReels</button>
-    </section>
-    <div id="navPreview"></div>
-    <footer class="line">
-      <button id="settings" class="quiet" data-icon="settings">Settings</button>
-      <button id="agents" class="quiet">Agents</button>
-    </footer>
+    <button id="new" data-icon="camera" title="New recording (Ctrl N)">Studio</button>
+    <button id="recordings" data-icon="library" title="Library (Ctrl 1)">Library</button>
+    <button id="resume" data-icon="edit" title="Editor">Editor</button>
+    <button id="shared" data-icon="link" title="Shared videos (Ctrl 2)">Shared</button>
+    <div class="grow"></div>
+    <button id="openBlitzReels" data-icon="send" title="Open BlitzReels in your browser">BlitzReels</button>
+    <button id="agents" data-icon="terminal">Agents</button>
+    <button id="settings" data-icon="settings" title="Settings (Ctrl ,)">Settings</button>
   </aside>
   <main>
-    <header id="toolbar"></header>
+    <header>
+      <button id="sidebar" class="icon" data-icon="sidebar" title="Toggle sidebar" aria-label="Toggle sidebar"></button>
+      <div id="toolbar" class="row grow"></div>
+    </header>
+    <section id="preferences" aria-label="Settings" hidden></section>
     <section id="sharedLibrary" aria-label="Shared recordings" hidden></section>
     <div id="workspace">
       <aside id="left"></aside>
@@ -63,6 +54,7 @@
         <div id="dock"></div>
         <div id="detail"></div>
       </section>
+      <div class="divider" id="paneDivider" role="separator" aria-label="Resize inspector" aria-orientation="vertical" tabindex="0" hidden></div>
       <aside id="inspector" hidden></aside>
       <nav id="tools" aria-label="Editing tools" hidden></nav>
     </div>

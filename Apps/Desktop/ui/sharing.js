@@ -132,6 +132,9 @@ async function showShared() {
           run: async () => {
             $("removeLink").disabled = true;
             await hosting({ action: "revoke", id: video.id });
+            for (const [directory, ids] of Object.entries(prefs.sharedItems || {}))
+              prefs.sharedItems[directory] = ids.filter((id) => id !== video.id);
+            storePrefs();
             $("sheet").close();
             await showShared();
           },
@@ -235,6 +238,9 @@ async function shareVideo({ file, title }) {
     }
     if (data.status !== "ready" || !data.url)
       throw Error(data.error || "Open Shared to check the status of this video.");
+    prefs.sharedItems ??= {};
+    prefs.sharedItems[directory] = Array.from(new Set([...(prefs.sharedItems[directory] || []), data.id]));
+    storePrefs();
     modal(`<div class="stack"><h2>Watch link ready</h2>
       <input id="watchLink" readonly value="${esc(data.url)}" aria-label="Watch link"></div>
       <div class="actions"><button data-close>Done</button><button class="accent" id="copyLink">Copy link</button></div>`);

@@ -31,6 +31,8 @@ public enum DesktopBridge {
                 payload = ["folder": folder]
             case "hosting":
                 payload = try DesktopHosting.shared.handle(request)
+            case "desktopLibrary":
+                payload = try DesktopLibrary.list(request)
             case "desktopBackgrounds":
                 payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
             case "resolveDesktopScene":
@@ -85,7 +87,7 @@ struct DesktopProject {
         state = try Self.read(file) ?? ["version": 1, "sources": []]
     }
 
-    private static func read(_ file: URL) throws -> Fields? {
+    static func read(_ file: URL) throws -> Fields? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
         guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Fields else {
             throw CocoaError(.fileReadCorruptFile)
@@ -164,6 +166,7 @@ struct DesktopProject {
             throw DesktopError.invalid("Incomplete edit settings.")
         }
         var root = state
+        if request["userEdit"] as? Bool == true { root["desktopEditedAt"] = ISO8601DateFormatter().string(from: Date()) }
         root["scene"] = try DesktopBridge.object(scene.portableLayout)
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)

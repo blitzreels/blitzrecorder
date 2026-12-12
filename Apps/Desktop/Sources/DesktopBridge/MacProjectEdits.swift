@@ -88,10 +88,15 @@ extension MacProject {
         var keys: [Fields] = []
         for event in changes {
             let scale = event["targetScale"] as? Double ?? 1
-            let target = ["x": event["centerX"] as? Double ?? 0.5, "y": event["centerY"] as? Double ?? 0.5]
+            let crop = min(0.75, max(0, 1 - 1 / max(1, scale)))
+            func position(_ key: String) -> Double {
+                guard crop > 0 else { return 0 }
+                return min(1, max(-1, ((event[key] as? Double ?? 0.5) - 0.5) * 2 / crop))
+            }
+            let target = ["x": position("centerX"), "y": position("centerY")]
             for field in ["startTime", "peakStart", "peakEnd", "endTime"] {
                 guard let time = event[field] as? Double else { continue }
-                let amount = field.hasPrefix("peak") ? min(0.75, max(0, 1 - 1 / max(1, scale))) : 0
+                let amount = field.hasPrefix("peak") ? crop : 0
                 keys.append(["id": UUID().uuidString, "time": time, "amount": amount,
                              "position": target, "easing": "easeInOut"])
             }

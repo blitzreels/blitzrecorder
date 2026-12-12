@@ -14,6 +14,33 @@ async function smoke() {
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
   }
+  async function playAcrossCut() {
+    const receive = window.receiveStudioMessage;
+    let last = position;
+    let finished = false;
+    let timer;
+    const crossing = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Error("Playback stalled at " + last)), 18000);
+      window.receiveStudioMessage = (data) => {
+        receive(data);
+        if (data.event === "frame" && data.mode === "playback") {
+          last = data.timeSec;
+          if (last >= 1.5) resolve();
+        } else if (data.event === "playbackState" && data.ended) {
+          finished = true;
+          if (last < 1.5) reject(Error("Playback ended before crossing the cut at " + last));
+        }
+      };
+    });
+    try {
+      await togglePlay();
+      await crossing;
+      if (!finished && playing) await togglePlay();
+    } finally {
+      clearTimeout(timer);
+      window.receiveStudioMessage = receive;
+    }
+  }
   const screenshotErrors = [];
   async function snapshot(name) {
     await document.fonts.ready;
@@ -37,8 +64,20 @@ async function smoke() {
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   const sampleDirectory = take.directory;
   if (windowsHost) check(pathKey("/C:/Video files/new") === pathKey("C:\\Video files\\new"));
+  await settings();
+  check(page() === "settings" && $("includeCursor") && $("paneContent"));
+  await snapshot("Settings");
+  $("includeCursor").click();
+  check(!prefs.includeCursor);
+  $("includeCursor").click();
+  document.querySelector('[data-pane="Appearance"]').click();
+  $("silver").click();
+  check(prefs.accent === "Graphite" && document.documentElement.dataset.finish === "Satin");
+  document.querySelector('[data-prefaccent="Mint"]').click();
+  document.querySelector('[data-preffinish="Glow"]').click();
   await showShared();
   check(page() === "shared" && $("signIn") && $("workspace").hidden);
+  await snapshot("Shared");
   $("signIn").click();
   check($("sheet").open && $("credential").type === "email");
   $("sheet").close();
@@ -69,10 +108,21 @@ async function smoke() {
   );
   await browseFolder("");
   await until(() => !activeFolder && $("edit") && !$("frame").hidden && $("frame").complete);
+  $("search").value = "walkthrough";
+  $("search").dispatchEvent(new Event("input"));
+  check(filtered().length === 1 && filtered()[0].directory === sampleDirectory);
+  $("search").value = "";
+  $("search").dispatchEvent(new Event("input"));
   await snapshot("Recordings");
   check(page() === "library" && take.cameraPath && take.microphonePath && duration > 2.8);
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
+  $("toggleTracks").click();
+  check(
+    !$("togglescreen") && !$("togglecamera") && $("toggleTracks").getAttribute("aria-expanded") === "false",
+  );
+  $("toggleTracks").click();
+  check($("togglescreen") && $("togglecamera"));
   await snapshot("Editor");
   $("ai").click();
   await until(() => $("sheet").open && $("projectPrompt"));
@@ -167,9 +217,7 @@ async function smoke() {
     throw Error("Reopen mismatch " + JSON.stringify({ cuts: edit.cuts, config: config(), map }));
   await monitorUpdate({ speed: 1.5, monitor: 0 });
   await seek(0.3);
-  await togglePlay();
-  await until(() => playing && position >= 1.5);
-  await togglePlay();
+  await playAcrossCut();
   check(!playing && monitorOptions().monitor === 0 && monitorOptions().speed === 1.5);
   await seek(0);
   $("export").click();
@@ -250,9 +298,7 @@ async function smoke() {
   check(!edit.extras.music.missing && edit.extras.music.volume === 0.6 && !edit.extras.music.muted);
   await seek(0);
   await monitorUpdate({ speed: 1, monitor: 0.2 });
-  await togglePlay();
-  await until(() => playing && position >= 1.5);
-  await togglePlay();
+  await playAcrossCut();
   const musicExport = await exportVideo();
   if (!musicExport?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();
@@ -293,7 +339,8 @@ async function smoke() {
     $("new").click();
     await until(() => page() === "capture" && $("record") && !$("frame").hidden && $("frame").complete);
     $("layers").click();
-    document.querySelector('[data-format="Shorts 9:16"]').click();
+    $("canvasSize").value = "Shorts 9:16";
+    $("canvasSize").dispatchEvent(new Event("change"));
     await until(() => $("frame").naturalHeight > $("frame").naturalWidth);
     check(!$("left").hidden && !$("inspector").hidden && $("stage").clientHeight > $("stage").clientWidth);
     $("record").click();

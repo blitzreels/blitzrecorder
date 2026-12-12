@@ -18,20 +18,26 @@
   color-scheme: dark;
   --accent: #27f4aa;
   --red: #fb554e;
-  --panel: #323131;
+  --chrome: #1b1b1c;
+  --page: #0e0e10;
+  --rail: #202021;
+  --panel: #272728;
+  --inset: #0003;
+  --pressed: #ffffff25;
+  --raised: #323233;
+  --on-accent: #101113;
   --deep: #111112;
   --text: #f5f4f4;
   --sub: #bcbabb;
   --line: #ffffff19;
   --fill: #ffffff0f;
   --selected: #ffffff1a;
-  --sidebar: clamp(158px, 10.1vw, 202px);
-  --inputs: 232px;
+  --inputs: 236px;
   --inspector: clamp(290px, 28vw, 480px);
   --track-height: clamp(210px, 36vh, 385px);
   font: 13px/1.35 Inter, -apple-system, "DejaVu Sans", sans-serif;
   color: var(--text);
-  background: #101011;
+  background: var(--deep);
   font-variant-numeric: tabular-nums;
   -webkit-user-select: none;
   user-select: none;
@@ -70,7 +76,7 @@ button:not(:disabled):active { transform: scale(.975) }
 .quiet, .navrow, .tool, .clip, .choice, .icon, .seg button { background: transparent; border-color: transparent }
 .quiet, .icon { min-height: 28px; padding: 0 7px; color: var(--sub) }
 .icon { width: 30px }
-.accent, button.accent:hover, .record, button.record:hover { background: var(--accent); color: #042318; font-weight: 650 }
+.accent, button.accent:hover, .record, button.record:hover { background: var(--accent); color: var(--on-accent); font-weight: 650 }
 .record, button.record:hover { background: var(--red); color: white; height: 37px; font-size: 13px }
 .record i { width: 11px; height: 11px; border-radius: 50%; background: white; display: block }
 .record.stop i { border-radius: 2px }
@@ -83,10 +89,10 @@ button:not(:disabled):active { transform: scale(.975) }
 .field { flex: 1 }
 .field label, .field > span { font-size: 12px; font-weight: 550 }
 .picker { position: relative; flex: 1 }
-.picker select { width: 100%; padding-right: 28px; background: #494849; text-overflow: ellipsis; color: #f5f4f4 }
-.picker option { background: #343435; color: #fff }
+.picker select { width: 100%; padding-right: 28px; background: var(--inset); text-overflow: ellipsis; color: var(--text) }
+.picker option { background: var(--raised); color: var(--text) }
 .picker svg { position: absolute; right: 9px; top: calc(50% - 7px); pointer-events: none; width: 13px; height: 14px }
-input:not([type=range]), textarea { background: #0003; width: 100%; padding: 7px 10px }
+input:not([type=range]), textarea { background: var(--inset); width: 100%; padding: 7px 10px }
 input[type=range] {
   -webkit-appearance: none; appearance: none; width: 100%; cursor: pointer;
   height: 4px; background: linear-gradient(to right, var(--accent) var(--pct), #ffffff36 var(--pct));
@@ -97,49 +103,80 @@ input[type=range]::-webkit-slider-thumb {
   box-shadow: 0 1px 5px #0007;
 }
 output { min-width: 48px; padding: 3px 7px; border-radius: 6px; background: var(--selected); text-align: center; font-size: 11px }
-.switch { min-height: 18px; width: 31px; border-radius: 16px; padding: 1px; border: 0; background: #ffffff35 }
+.switch { min-height: 18px; width: 31px; border-radius: 16px; padding: 1px; border: 0; background: var(--pressed) }
 .switch:before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: #fafafa; margin-right: auto }
 .switch.on, .switch.on:hover { background: var(--accent) }
-.switch.on:before { margin: 0 0 0 auto; background: #133129 }
-.seg { border-radius: 9px; padding: 2px; background: #0004; gap: 2px }
+.switch.on:before { margin: 0 0 0 auto; background: var(--on-accent) }
+.seg { border-radius: 9px; padding: 2px; background: var(--inset); gap: 2px }
 .seg button { flex: 1; min-height: 26px; border-radius: 6px; font-size: 11px; color: var(--sub); padding: 0 9px }
-.seg button.active, .selected, .navrow.active, .clip.active { background: var(--selected); color: white; border-color: #ffffff14 }
-.seg button.active { background: #ffffff26; box-shadow: 0 1px 3px #0004 }
+.seg button.active, .selected, .navrow.active, .clip.active { background: var(--selected); color: var(--text); border-color: var(--line) }
+.seg button.active { background: var(--pressed); box-shadow: 0 1px 3px #0004 }
 .active svg, .green, .on svg { color: var(--accent) }
-#nav { width: var(--sidebar); background: linear-gradient(#383535,#33302f); border-right: 1px solid #0006; padding: 0 10px 12px; gap: 2px }
-.brand { height: 52px; padding-left: 5px; font-size: 14px; letter-spacing: -.25px }
-.brand img { width: 28px; height: 28px }
-#new { justify-content: flex-start; padding: 0 12px; gap: 10px }
-#new kbd, #count { margin-left: auto }
-#new kbd { color: #fff }
+#nav { width: 76px; flex: none; padding: 52px 8px 10px; gap: 3px; background: var(--chrome); overflow-y: auto }
+#nav button { width: 100%; height: 54px; flex-direction: column; font-size: 11px; color: var(--sub); gap: 4px; background: none; border-color: transparent; padding: 3px 0; border-radius: 10px }
+#nav button svg { width: 21px; height: 21px; stroke-width: 1.65 }
+#nav button:not(:disabled):hover { background: var(--fill) }
+#nav button.active, #nav button.active:hover { color: var(--text); background: linear-gradient(var(--selected),var(--fill)); border: 1px solid var(--line); box-shadow: inset 0 1px 0 var(--line),0 1px 3px #0001 }
+#nav .active svg { color: inherit }
+#nav #openBlitzReels { margin-bottom: 15px; font-size: 10.5px }
+@media (max-height:620px) { #nav { padding-top: 37px } #nav button { height: 48px } }
 .navrow { text-align: left; justify-content: flex-start; min-height: 35px; padding: 5px 9px; gap: 10px; font-size: 13px }
 .navrow span, .navrow small, .ellipsis, .brand, .clip strong, .clip small {
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.brand { display: flex }
-#navPreview { padding: 10px 9px; border-top: 1px solid var(--line) }
-#navPreview .line { font-size: 12px }
-#navPreview .switch { flex: none }
-header { height: 52px; padding: 0 14px; background: #1d1d1e; border-bottom: 1px solid var(--line); flex: none }
-header .title { flex: 1; font-weight: 620; font-size: 14px }
+header { height: 52px; padding: 0 14px 0 10px; background: var(--chrome); flex: none }
+header h2 { font-size: 14px }
+#sidebar { background: var(--fill); border: 1px solid var(--line); color: var(--text); border-radius: 9px }
+#sidebar svg { width: 18px; height: 18px }
+#sidebar:hover { background: var(--selected) }
+#toolbar { align-self: stretch }
+header .title { flex: 1; font-weight: 620; font-size: 14px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
 #left, #inspector, #tools, #detail { min-height: 0; overflow-y: auto }
 #left, #inspector { background: var(--panel); flex: none }
-#left { width: clamp(245px, 23vw, 360px); padding: 14px 10px; background: #232324; gap: 12px }
-#clips { gap: 4px; overflow-y: auto }
+#left { width: clamp(288px, 32vw, 360px); padding: 12px; background: var(--rail); gap: 9px }
+#clips { gap: 4px; overflow-y: auto; align-content: start }
 #clips.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
 .clip { padding: 8px; width: 100%; justify-content: flex-start; text-align: left; gap: 10px }
 .clip img { width: 34%; border-radius: 5px; background: #141414; aspect-ratio: 16/9; object-fit: contain }
-.clip strong { font-size: 12px; margin-bottom: 4px }
+.clip strong { font-size: 13px; margin-bottom: 4px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical }
 .clip small { color: var(--sub); font-size: 10px }
 .grid .clip { flex-direction: column; align-items: stretch }
 .grid .clip img { width: 100% }
-body[data-page=library] #center { padding: 22px 4% 12px; background: linear-gradient(#242326,#181819 60%); overflow: auto }
+body[data-page=library] #center { padding: 22px 30px 12px; background: var(--page); overflow: auto; display: grid; grid-template: auto auto minmax(155px,1fr) / 100%; align-content: start }
 #heading:empty, #dock:empty, #detail:empty { display: none }
 #heading { margin-bottom: 18px }
-#detail { padding-top: 18px; min-height: 110px; max-height: 32%; flex: 1 }
+#detail { grid-area: 3 / 1; padding-top: 18px; min-height: 135px; overflow: auto }
 #detail .seg { max-width: 450px; margin-bottom: 15px }
 #viewport { position: relative; display: grid; place-items: center; background: #09090a }
-body[data-page=library] #viewport { min-height: 158px; border-radius: 10px; flex: 3 }
+body[data-page=library] #viewport { grid-area: 2 / 1; min-height: 168px; max-height: max(175px,calc(100vh - 395px)); width: 100%; aspect-ratio: var(--canvas,16/9); align-self: start; border-radius: 13px }
+body[data-page=library] #dock { grid-area: 2 / 1; align-self: end; margin: 12px; background: #111113df; border: 1px solid #ffffff24; border-radius: 13px; padding: 6px 10px; color: white; z-index: 1; backdrop-filter: blur(20px) }
+body[data-page=library] #dock small { color: #e6e6e7; font-size: 10px }
+body[data-page=library] #dock .seg { background: #121214; flex: none }
+body[data-page=library] #dock .seg button { padding: 0 5px; font-size: 10px; color: #d7d7da }
+body[data-page=library] #dock .seg button.active { background: #ffffff31 }
+body[data-page=library] #dock #clock { min-width: 44px }
+body[data-page=library] #dock #scrub { flex: 1 }
+body[data-page=library] #viewport.empty { grid-row: 1 / 4; place-self: stretch; max-height: none; aspect-ratio: auto }
+body[data-page=library] #heading { grid-area: 1 / 1; align-self: start }
+body[data-page=library] #heading h1 { font-size: 24px }
+body[data-page=library] #heading small { display:block; font-size: 12px; margin-block: 4px 14px }
+.projectActions { flex-wrap: wrap }
+#left .seg { gap: 1px; flex: none }
+#left .seg button { padding: 0 4px; min-height: 28px }
+#left .folderTitle { margin: 0 1px -5px; flex: none }
+#left .folderTitle button { font-size: 12px }
+#folderList { max-height: 30%; flex: none }
+#folderList:empty { display: none }
+#clips h4 { margin: 11px 8px 5px; grid-column: 1 / -1; color: var(--text) }
+#clips .clip { border-radius: 12px }
+.find label, #prefSearch, #search { min-height: 32px }
+.find label, #prefNav label { background: var(--fill); border: 1px solid var(--line); gap: 7px; padding-left: 9px; border-radius: 10px }
+.find label:focus-within, #prefNav label:focus-within { outline: 1px solid var(--accent) }
+.find #search, .find #prefSearch { padding: 6px 6px 6px 0; background: none; border: none; font-size: 12px; outline: none }
+.find .sort { position: relative; display: flex; width: 36px; height: 34px; background: var(--fill); border: 1px solid var(--line); border-radius: 9px }
+.find .sort > svg { position: absolute; top: 8px; left: 9px }
+.find .sort .picker { opacity: 0 }
+.find .sort:focus-within { outline: 1px solid var(--accent) }
 body[data-page=library] #viewport.empty { background: transparent }
 #stage { overflow: hidden; position: absolute; background: #09090a; container-type: inline-size }
 #frame, #guides { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
@@ -155,7 +192,7 @@ body[data-page=library] #viewport.empty { background: transparent }
 #placeholder:empty { display: none }
 #placeholder > svg { width: 36px; height: 36px; color: var(--accent) }
 #dock { padding: 10px 0; justify-content: center; flex: none }
-#inspector { width: var(--inspector); border-left: 1px solid var(--line); padding: 16px; background: linear-gradient(160deg,#393837,#302f30) }
+#inspector { width: var(--inspector); padding: 16px 21px; background: var(--panel) }
 #inspector section, .group { display: flex; flex-direction: column; gap: 13px; padding: 16px 0; border-bottom: 1px solid var(--line) }
 #inspector section:last-child { border-bottom: 0 }
 #inspector .seg button { padding: 0 5px }
@@ -175,9 +212,9 @@ body[data-page=library] #viewport.empty { background: transparent }
 .motionActions button { font-size: 11px; padding: 0 6px; min-height: 28px }
 .layer { display: flex; flex-direction: column; align-items: stretch; margin-bottom: 14px }
 .layer .navrow small { margin-left: auto }
-#tools { gap: 3px; padding: 7px 4px; width: 63px; background: #151515; flex: none }
+#tools { gap: 3px; padding: 7px 4px; width: 63px; background: var(--deep); flex: none }
 .tool { flex-direction: column; gap: 3px; height: 49px; font-size: 10px; color: var(--sub); padding: 2px }
-.tool.active, .choice.active { background: #23ffaa1c; border-color: #23ffaa66; color: var(--accent) }
+.tool.active, .choice.active { background: var(--selected); border-color: var(--pressed); color: var(--text) }
 .swatches, .layouts { display: grid; grid-template-columns: repeat(5,1fr); gap: 7px }
 .swatches button { aspect-ratio: 1.4; min-height: 28px; background-size: cover; background-position: center; padding: 0 }
 .swatches button:hover { filter: brightness(1.16); border-color: #ffffff60 }
@@ -204,16 +241,16 @@ body[data-page=capture] #left { width: var(--inputs); padding: 16px 12px; gap: 2
 body[data-page=capture] #left .field { flex: none }
 body[data-page=capture] #left select { min-height: 36px }
 body[data-page=capture] #center { padding: 14px; background: #09090a }
-body[data-page=capture] header { justify-content: space-between; background: #252525 }
+body[data-page=capture] #toolbar { justify-content: space-between }
 body[data-page=capture] #dock { padding: 12px 0 0 }
 .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin: 0 5px }
-.capsule { background: #272728ef; border: 1px solid #ffffff24; border-radius: 17px; padding: 8px; gap: 10px }
+.capsule { background: var(--chrome); border: 1px solid #ffffff24; border-radius: 17px; padding: 8px; gap: 10px }
 .capsule .choice { background-color: transparent; min-height: 60px; padding: 5px 8px }
-.capsule .choice.active { background-color: #27f4aa17 }
+.capsule .choice.active { background-color: var(--selected) }
 .capsule .record { height: 48px; padding: 0 20px; font-size: 14px; border-radius: 12px }
 #scenes { display: flex; gap: 4px; overflow-x: auto }
-#toast { position: fixed; bottom: 20px; right: 22px; background: #383839; padding: 12px 18px; border: 1px solid #ffffff28; box-shadow: 0 8px 30px #0008; border-radius: 10px; max-width: 440px; overflow-wrap: anywhere; z-index: 20 }
-dialog { background: #303031; color: inherit; border: 1px solid #ffffff26; border-radius: 16px; padding: 22px; width: 435px; max-height: 90vh; box-shadow: 0 20px 70px #0008 }
+#toast { position: fixed; bottom: 20px; right: 22px; background: var(--raised); padding: 12px 18px; border: 1px solid #ffffff28; box-shadow: 0 8px 30px #0008; border-radius: 10px; max-width: 440px; overflow-wrap: anywhere; z-index: 20 }
+dialog { background: var(--raised); color: inherit; border: 1px solid #ffffff26; border-radius: 16px; padding: 22px; width: 435px; max-height: 90vh; box-shadow: 0 20px 70px #0008 }
 dialog::backdrop { background: #0007 }
 dialog .actions { margin-top: 18px; justify-content: flex-end }
 dialog p { overflow-wrap: anywhere; white-space: pre-line }
@@ -222,7 +259,7 @@ progress { width: 100%; accent-color: var(--accent) }
 .words button { display: inline; border-radius: 4px; padding: 1px 3px; min-height: 20px; white-space: normal; font-size: 13px; background: none; border: 0 }
 .words .cut { text-decoration: line-through; color: var(--sub) }
 .words .hot { color: var(--accent); background: #27f4aa15 }
-#timeline { background: #101011; border-top: 1px solid #ffffff28; position: relative; height: var(--track-height); display: flex; flex-direction: column; flex: none }
+#timeline { background: var(--deep); border-top: 1px solid #ffffff28; position: relative; height: var(--track-height); display: flex; flex-direction: column; flex: none }
 #resize { background: #262628; height: 4px; cursor: ns-resize; flex: none }
 #resize:after { content: ""; display: block; height: 3px; background: #bbb7; width: 32px; border-radius: 8px; margin: auto }
 #transport { height: 47px; padding: 0 12px; border-bottom: 1px solid var(--line); flex: none }
@@ -234,7 +271,7 @@ progress { width: 100%; accent-color: var(--accent) }
 #lanes { position: relative; min-height: 100% }
 .track { align-items: center; height: 40px; margin-bottom: 3px }
 .track.short { height: 24px }
-.track .label { background: #101011; position: sticky; left: 0; width: 146px; height: 100%; z-index: 3; padding: 0 12px; font-size: 11px; font-weight: 550; flex: none }
+.track .label { background: var(--deep); position: sticky; left: 0; width: 146px; height: 100%; z-index: 3; padding: 0 12px; font-size: 11px; font-weight: 550; flex: none }
 .track .label svg { width: 14px }
 .track .label .icon { margin-left: auto }
 .track .strip { flex: 1; height: 100%; position: relative; border-radius: 5px; overflow: hidden; margin-right: 12px }
@@ -254,18 +291,15 @@ progress { width: 100%; accent-color: var(--accent) }
 .diamond { width: 9px; height: 9px; transform: rotate(45deg); background: #ed64ff; position: absolute; top: 8px }
 footer { color: var(--sub); font-size: 10px; padding: 5px 11px; border-top: 1px solid var(--line) }
 @media(max-width:1180px){
-  :root { --sidebar: 150px; --inputs: 204px; --inspector: 280px }
-  .brand { font-size: 13px }
-  .brand img { width: 24px; height: 24px }
+  :root { --inputs: 232px }
   #inspector .layouts { grid-template-columns: repeat(2, 1fr) }
-  .compact, #transport .zoom { display: none }
+  .capsule .compact { display: none }
   header { gap: 5px; padding-inline: 9px }
   #inspector { padding: 12px }
   #transport { gap: 4px }
 }
 @media(max-width:970px){
-  body[data-page=editor] #nav { display: none }
-  #left { width: 215px }
+  body[data-page=library] #left { width: 278px }
   .seg button { padding: 0 6px }
   #transport .hint { display: none }
   .capsule .record { padding: 0 11px }
@@ -291,7 +325,7 @@ body[data-page=editor] #stage { border-radius: 9px }
 
 .folderTitle { margin: 13px 0 3px }
 .folderTitle h4 { margin: 0 8px }
-#nav .folderTitle .icon { width: 28px; min-height: 26px; height: 26px; color: var(--sub) }
+#left .folderTitle .icon { width: 28px; min-height: 26px; height: 26px; color: var(--sub) }
 .folderTitle svg { width: 13px; height: 13px }
 #folderList { gap: 1px; overflow-y: auto }
 #folderList .navrow { width: 100%; gap: 8px; flex: none }
@@ -299,7 +333,7 @@ body[data-page=editor] #stage { border-radius: 9px }
 #folderError { color: #ff9a97 }
 #nav > :not(.grow) { flex-shrink: 0 }
 
-#sharedLibrary { flex: 1; background: #19191a; overflow-y: auto }
+#sharedLibrary { flex: 1; background: var(--page); overflow-y: auto }
 .sharedRows { max-width: 1150px; margin: auto; padding: 14px 28px }
 .sharedVideo { padding: 14px 0; gap: 14px; border-bottom: 1px solid var(--line) }
 .sharedVideo > svg, .emptyLibrary > svg { color: var(--accent) }
@@ -316,44 +350,29 @@ body[data-page=editor] #stage { border-radius: 9px }
   #toolbar .bare { padding: 0 6px }
 }
 
-#nav footer { gap: 2px }
-#nav footer button { font-size: 11px; gap: 5px; padding: 3px; color: var(--text) }
-#agents::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
 #agentConfig, #projectPrompt { font: 12px/1.5 monospace; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere }
-#pitch { padding: 7px 8px 9px; border-radius: 12px; background: #ffffff10; margin-bottom: 5px }
-#pitch img { width: 76px; max-height: 19px; object-fit: contain; object-position: left }
-#pitch strong { display: block; font-size: 11px; font-weight: 600 }
-#pitch small { display: block; font-size: 10px; line-height: 1.35; margin-top: 2px }
-#dismissPitch { width: 19px; height: 19px; min-height: 19px; padding: 2px }
-#openBlitzReels { margin-top: 8px; width: 100%; padding: 2px 4px; font-size: 10px; gap: 4px; min-height: 27px }
-#pitch svg, #ai svg:last-child { width: 12px; height: 12px }
-#count { flex: none }
 #ai { background: transparent; padding: 0 9px }
-@media(max-height:660px){ #pitch { display: none } }
 @media(max-width:1180px){
   #ai { gap: 4px; padding-inline: 5px }
-  #nav .navrow { padding-inline: 6px; gap: 7px }
-  #navPreview { padding-inline: 5px }
 }
 
-#nav footer { padding: 3px 4px 0 }
 #rangeMenu { position: relative; font-size: 11px }
 #rangeMenu summary {
-  display: flex; padding: 4px 7px; gap: 5px; border-radius: 7px; background: #080809; cursor: pointer; align-items: center;
+  display: flex; padding: 4px 7px; gap: 5px; border-radius: 7px; background: var(--inset); cursor: pointer; align-items: center;
 }
 #rangeMenu summary::-webkit-details-marker { display:none }
 #rangeMenu .column {
-  position: absolute; background: #353535; border: 1px solid #ffffff36; padding: 5px; gap: 0;
+  position: absolute; background: var(--raised); border: 1px solid #ffffff36; padding: 5px; gap: 0;
   bottom: calc(100% + 9px); width: 193px; border-radius: 11px; box-shadow: 0 6px 21px #000b; z-index: 20;
 }
 #rangeMenu button { justify-content: space-between; background: transparent; border-color: transparent }
 #rangeMenu button:hover { background: var(--selected) }
 #transport { gap: 8px }
-#transport .shuttle { background: #242424; border-radius: 20px; padding: 2px; gap: 0 }
+#transport .shuttle { background: var(--selected); border-radius: 20px; padding: 2px; gap: 0 }
 #transport svg { width: 14px; height: 14px }
 #transport #play svg { width: 16px; height: 16px }
 #transport .picker { flex: none }
-#transport #speed { min-height: 27px; padding-left: 8px; padding-right: 22px; background: #090909; font-size: 11px }
+#transport #speed { min-height: 27px; padding-left: 8px; padding-right: 22px; background: var(--inset); font-size: 11px }
 #transport .picker svg { right: 6px; color: var(--sub) }
 #transport .adjustments { gap: 11px }
 #transport .zoom { border-left: 1px solid var(--line); padding-left: 11px }
@@ -383,3 +402,144 @@ body[data-page=editor] #stage { border-radius: 9px }
 .exportSummary p { font-size: 12px }
 #targetSize { width: 120px }
 dialog { overflow-y: auto }
+
+#preferences { display: flex; flex: 1; min-height: 0; background: var(--page) }
+#prefNav { background: var(--rail); width: 226px; flex: none; padding: 14px 12px; overflow-y: auto; gap: 2px }
+#prefNav h4 { margin: 11px 6px 6px }
+#prefNav .find { margin: 0 0 4px }
+#prefNav .navrow { height: 36px }
+#prefNav svg, .summary svg { color: var(--sub) }
+#paneContent { padding: 28px clamp(20px,2.4vw,36px) 55px; overflow-y: auto }
+#paneContent > * { max-width: 930px; margin-inline: auto }
+#paneContent h1 { font-size: 24px; font-weight: 670 }
+#paneContent h3 { margin-top: 21px; margin-bottom: 10px }
+#paneContent > p { margin-bottom: 20px; font-size: 12px }
+.prefGroup { background: var(--chrome); border-radius: 14px; padding: 0 16px; margin-bottom: 14px; border: 1px solid var(--line) }
+.prefGroup > div { padding: 13px 0 }
+.prefGroup > div + .preferenceRow { border-top: 1px solid var(--line) }
+.prefGroup .preferenceRow { gap: 12px }
+.prefGroup .column { gap: 2px }
+.prefGroup .column small { font-size: 12px; overflow-wrap: anywhere }
+.prefGroup b { font-weight: 580 }
+.prefGroup > .metrics { display: grid; grid-template-columns: repeat(4,1fr); padding: 0 }
+.metrics > div + div { padding-left: 14px; border-left: 1px solid var(--line) }
+.metrics strong { font-size: 18px }
+.summary { font-size: 12px; color: var(--sub) }
+.accents button { width: 25px; padding: 0; min-height: 25px; border-radius: 100%; aspect-ratio: 1; border-color: #0002 }
+.accents [aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 2px }
+.prefGroup .seg { flex: none }
+.prefGroup .seg button { padding: 0 10px }
+.preferenceRow .seg .compact { display: none }
+.divider { display: grid; place-items: center; flex: none; width: 6px; background: var(--deep); cursor: ew-resize; touch-action: none }
+.divider::after { content: ""; height: 32px; width: 2px; border-radius: 2px; background: var(--pressed) }
+.divider:hover::after, .divider:focus-visible::after, #resize:hover::after { background: var(--accent) }
+#tools { gap: 3px; width: 63px; padding: 8px 5px }
+#tools button { height: 51px; font-size: 10.5px; font-weight: 580 }
+#tools svg { height: 18px; width: 18px }
+#inspector { padding: 16px clamp(13px,1.55vw,24px) }
+#inspector h2 { font-size: 15px }
+#inspector .layer { gap: 2px }
+#inspector .layer .navrow { min-height: 34px }
+#inspector .layouts { grid-template-columns: repeat(3,minmax(0,1fr)) }
+#transport { height: 52px }
+#lanes { --label: clamp(146px,16vw,230px) }
+#lanes .label { width: var(--label); gap: 9px; font-size: 11.5px }
+#markers { left: var(--label) }
+#lanes .track { margin-bottom: 4px; height: clamp(34px,4.6vh,52px) }
+#lanes .track.short { height: clamp(23px,3.3vh,32px) }
+#lanes .strip { display: flex; align-items: center }
+#lanes .tick { top: auto }
+#lanes .diamond { top: auto; height: 10px; width: 10px }
+#lanes .media { border-color: var(--line); background-color: var(--selected) }
+#lanes .track:has(.composite) { height: clamp(39px,5.4vh,58px) }
+#lanes .label svg { color: var(--sub) }
+#lanes .label .icon { min-height: 24px; height: 24px }
+#toggleTracks { border: 0; padding: 0; min-height: 24px; background: none; font-size: inherit; color: var(--sub) }
+#toggleTracks svg { width: 11px }
+[data-page=editor] #toolbar .title { font-size: 14px; line-height: 1.24 }
+#toolbar .seg svg { height: 14px; width: 14px }
+#toolbar .seg button { gap: 5px }
+#toolbar .seg .compact { margin-right: -4px }
+#editorActions { display: flex; gap: 3px }
+#toolbar .seg, #toolbar .picker { flex: none }
+#viewport #placeholder { color: #eee }
+#viewport #placeholder p { color: #bbb }
+#viewport #placeholder button:not(.record) { color: #111; background: #e7e7e7 }
+:root[data-tint=Cool] { --chrome: #191c24; --panel: #242936; --page: #0c0f15; --rail: #20232f; --raised: #323749 }
+:root[data-tint=Warm] { --chrome: #211d1a; --panel: #302925; --page: #14110f; --rail: #282220; --raised: #3e3631 }
+:root[data-mode=light] {
+  --chrome: #f5f5f6; --panel: #eeeef0; --page: #fff; --rail: #f1f1f2; --raised: #fcfcfd;
+  --text: #19191b; --sub: #5a5a5e; --fill: #0000000a; --selected: #00000010; --line: #0000001c;
+  --deep: #f8f8f8; --pressed: #00000023; --inset: #0000000b;
+  color-scheme: light;
+}
+:root[data-mode=light][data-tint=Cool] { --chrome: #f1f5fa; --panel:#e5eaf2; --rail:#ebf1fa; --page:#fafcff }
+:root[data-mode=light][data-tint=Warm] { --chrome: #f8f5f2; --panel:#efe9e5; --rail:#f5eee8; --page:#fffdfb }
+:root[data-mode=light] input[type=range] { background: linear-gradient(to right, var(--accent) var(--pct), #0002 var(--pct)) }
+:root[data-mode=light] #lanes .tick { color: var(--sub) }
+:root[data-mode=light] #caption { color:white }
+:root[data-mode=light] #dock .seg button { color: var(--text) }
+:root[data-mode=light] #resize { background: #ddd }
+:root[data-mode=light] #resize::after { background: #999 }
+:root[data-finish=Glow] .accent { box-shadow: 0 2px 12px color-mix(in srgb,var(--accent),transparent 82%) }
+:root[data-finish=Satin] button:not(.quiet,.icon,.navrow,.bare,.switch, .tool,.choice) { box-shadow: inset 0 1px 0 #ffffff0f,0 1px 3px #0001 }
+:root[data-finish=Matte] button { box-shadow: none }
+@media(max-width:1220px) {
+  #toolbar .seg button { padding-inline: 5px; font-size: 11px }
+  #toolbar .big { padding-inline: 11px }
+  #toolbar .seg { gap: 1px }
+  #ai svg:last-child { display: none }
+  #toolbar #undo, #toolbar #redo { width: 24px }
+  #toolbar .compact { font-size: 11px }
+}
+@media(max-width:1110px) {
+  #toolbar .compact { display:none }
+  #toolbar { gap: 5px }
+  .projectActions button { padding-inline: 7px; font-size: 11px }
+  body[data-page=library] #center { padding-inline: 18px }
+  #transport .zoom input { width: 47px }
+  #transport .zoom { padding-left: 3px }
+}
+@media(max-width:1000px) {
+  #transport #fit { font-size: 0; gap: 0 }
+  #transport #fit svg { display: block }
+  #transport #split,#transport #delete { font-size: 0; gap: 0 }
+  #prefNav { width: 196px }
+  .prefGroup .seg button { padding-inline: 7px }
+  #left .seg button { padding-inline: 2px; font-size: 10px }
+  .projectActions button { height: 32px; padding-inline: 7px }
+  body[data-page=library] #dock { margin: 7px; padding: 5px; gap: 4px }
+  body[data-page=library] #dock .seg button { font-size: 9px; padding-inline: 2px }
+  #inspector .layouts { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+
+#toggleTracks { margin-left: -5px; font-size: 11px; gap: 5px; padding: 0 3px }
+#toggleTracks svg { width: 11px }
+body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
+.device { gap: 5px }
+.device .line { height: 23px }
+.device .line label { font-size: 13px; font-weight: 640 }
+.device .line button { font-size: 11px; padding: 0 5px; min-height: 23px }
+.device .line svg { width: 13px }
+.indicator { width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; display: inline-block; vertical-align: 2px; background: var(--sub) }
+.indicator.active { background: var(--accent) }
+.devicePicker, .formatPicker { position: relative; display: flex; align-items: center }
+.devicePicker > span, .formatPicker > svg { position: absolute; z-index: 1; pointer-events: none; left: 7px; color: var(--sub) }
+.devicePicker > span { display: grid; place-items: center; left: 5px; height: 30px; width: 44px; border-radius: 6px; background: var(--fill) }
+.devicePicker select { padding-left: 57px; border-radius: 10px; height: 42px; font-size: 13px; border-color: transparent; font-weight: 580 }
+.devicePicker select:disabled { opacity: .8; color: var(--sub) }
+.device .level { border-radius: 6px; padding: 4px; background: var(--inset); color: var(--sub) }
+.level output { font-size: 11px; min-width: 35px; text-align: right }
+.captureConfig { padding: 2px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); gap: 3px }
+.captureConfig select { border: 0; min-height: 26px; font-size: 12px; background: transparent; padding-left: 4px; color: var(--sub) }
+.captureConfig .formatPicker select { padding-left: 27px }
+.captureConfig .divider { height: 16px; border-left: 1px solid var(--line); margin-right: 7px }
+.captureConfig .warning { color: #ffb02c; line-height: 14px; padding: 1px 9px 1px 13px; font-weight: 600; border-left: 1px solid var(--line) }
+.captureConfig .warning::before { content:""; display:inline-block; width: 8px; height: 8px; background: currentColor; margin-right: 7px; border-radius: 50% }
+.capsule .record { min-width: min(14vw,184px); height: 55px; font-size: 16px }
+.capsule #scenes:empty { display: none }
+@media (max-width: 1010px) { .captureConfig .warning { display:none } }
+@media (max-height: 700px) {
+  body[data-page=capture] #left { gap: 10px; padding-block: 9px }
+  .devicePicker select { height: 36px }
+}

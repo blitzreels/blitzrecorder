@@ -342,6 +342,7 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     recipe.pointer = gWv.pointer;
     if (root.HasKey(L"cursor")) {
         const auto cursor = root.GetNamedObject(L"cursor");
+        recipe.showCursor = cursor.GetNamedBoolean(L"visible", true);
         recipe.smoothed = cursor.GetNamedBoolean(L"smoothed", true);
         recipe.emphasize = cursor.GetNamedBoolean(L"emphasizesClicks", true);
         recipe.pointerScale = std::clamp(cursor.GetNamedNumber(L"cursorScale", 1.5), 0.5, 3.0);
@@ -913,7 +914,8 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 }
 
 void snapshot(const std::string& id, const std::string& name) {
-    if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" && name != "Export") {
+    if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
+        name != "Export" && name != "Settings" && name != "Shared") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");

@@ -25,7 +25,7 @@ function agentSetup() {
     },
   });
 }
-async function projectPrompt() {
+async function projectPrompt({ copyOnly = false } = {}) {
   if (!take || !playback || busy) return;
   if (playing) await togglePlay();
   const ticket = opening;
@@ -51,6 +51,7 @@ async function projectPrompt() {
 ${JSON.stringify(metadata, null, 2)}
 
 Use BlitzRecorder’s project_get with this projectId to check the available sources and edits. Use project_transcript and project_mistakes if a saved transcript exists. Use project_frame for the screen or camera at original source times. These frames precede cuts and privacy masks. Use exportedVideos, newest first, for questions about the finished video. If the tools are unavailable, ask for a transcript or an exported video.`;
+  if (copyOnly) return copyText({ text: prompt, label: "AI context copied" });
   modal(`<div class="stack"><h2>Ask AI about this recording</h2>
       <p>Copy the project details and add your question in an AI client. This includes local file paths. Copying sends nothing online.</p>
       <textarea id="projectPrompt" aria-label="Project details" readonly spellcheck="false" rows="10">${esc(prompt)}</textarea>
@@ -66,15 +67,6 @@ Use BlitzRecorder’s project_get with this projectId to check the available sou
   });
 }
 function sidebarActions() {
-  $("pitch").hidden = !!prefs.hideBlitzReels;
-  click({
-    id: "dismissPitch",
-    run: () => {
-      prefs.hideBlitzReels = true;
-      storePrefs();
-      $("pitch").hidden = true;
-    },
-  });
   click({ id: "openBlitzReels", run: () => native({ cmd: "openBlitzReels" }) });
   click({ id: "agents", run: agentSetup });
 }

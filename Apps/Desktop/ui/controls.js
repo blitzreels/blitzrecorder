@@ -12,6 +12,15 @@ const esc = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 const paths = {
+  sidebar: "M3 4h18v16H3z M9 4v16 M5.5 8h1 M5.5 12h1",
+  send: "M2 10 22 2l-8 20-3-9z M11 13 22 2",
+  terminal: "M2 4h20v16H2z M6 9l3 3-3 3 M12 15h5",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
+  filters: "M3 7h18 M6 12h12 M9 17h6",
+  file: "M5 3h10l4 4v14H5z M14 3v6h5 M9 13h6 M9 17h4",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M12 7v1 M12 11v6",
+  shield: "M12 2l8 3v7q0 6-8 10-8-4-8-10V5z M8 12l3 3 5-6",
+  tune: "M3 6h4 M11 6h10 M3 12h10 M17 12h4 M3 18h4 M11 18h10 M7 4h4v4H7z M13 10h4v4h-4z M7 16h4v4H7z",
   ai: "M10 3C10 10 8 12 2 12C8 12 10 15 10 21C10 15 12 12 18 12C12 12 10 10 10 3Z M19 2v6 M16 5h6",
   external: "M13 4h7v7 M20 4 9 15 M9 5H4v15h15v-5",
   link: "M10 14l4-4 M8 11l-3 3a4 4 0 0 0 5 6l4-4 M10 8l4-4a4 4 0 0 1 6 5l-4 4",

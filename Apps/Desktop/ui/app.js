@@ -45,7 +45,14 @@ const defaults = {
   camWarmth: 0,
 };
 const baseExtras = {
-  cursor: { smoothed: true, emphasizesClicks: true, cursorScale: 1.5, ink: "graphite", effect: "ring" },
+  cursor: {
+    visible: true,
+    smoothed: true,
+    emphasizesClicks: true,
+    cursorScale: 1.5,
+    ink: "graphite",
+    effect: "ring",
+  },
   smartCamera: false,
   zoomEnabled: true,
   strength: "medium",
@@ -159,23 +166,35 @@ function bindPreview() {
   });
 }
 function nav() {
-  $("nav").hidden = page() === "capture" || focusMode;
-  $("recordings").classList.toggle("active", page() === "library");
-  $("shared").classList.toggle("active", page() === "shared");
-  $("count").textContent = library.length;
-  $("resume").hidden = !lastProject;
-  $("resume").classList.toggle("active", page() === "editor");
-  $("projectName").textContent = lastProject?.title || "";
-  renderFolders();
-  $("navPreview").innerHTML = page() === "capture" ? "" : previewSwitch();
-  if (page() !== "capture") bindPreview();
+  const hidden = focusMode || !!prefs.sidebarHidden;
+  $("nav").hidden = hidden;
+  $("sidebar").setAttribute("aria-expanded", String(!hidden));
+  $("sidebar").disabled = focusMode;
+  for (const [id, destination] of Object.entries({
+    new: "capture",
+    recordings: "library",
+    shared: "shared",
+    resume: "editor",
+    settings: "settings",
+  })) {
+    const button = $(id);
+    button.classList.toggle("active", page() === destination);
+    button.setAttribute("aria-current", page() === destination ? "page" : "false");
+  }
+  $("resume").disabled = !lastProject && !(page() === "library" && take && playback);
+  $("resume").title =
+    lastProject?.title || (page() === "library" && take?.title) || "Choose a recording in Library";
+  $("paneDivider").hidden = $("inspector").hidden;
+  updatePaneWidth();
 }
 function setPage(next) {
   document.body.dataset.page = next;
   focusMode = false;
   for (const id of ["left", "heading", "dock", "detail", "inspector", "tools", "timeline", "toolbar"])
     $(id).replaceChildren();
-  $("workspace").hidden = next === "shared";
+  $("workspace").hidden = next === "shared" || next === "settings";
+  $("preferences").hidden = next !== "settings";
+  $("preferences").replaceChildren();
   $("sharedLibrary").hidden = next !== "shared";
   $("sharedLibrary").replaceChildren();
   $("left").hidden = next === "editor";
@@ -192,6 +211,7 @@ async function leave() {
   clearTimeout(previewTimer);
   await saved.catch(() => {});
   await native({ cmd: "closePlayback" });
+  playback = null;
   playing = false;
   $("frame").hidden = true;
   $("frame").removeAttribute("src");
@@ -205,110 +225,6 @@ const describe = (item) =>
   ]
     .filter(Boolean)
     .join(" · ");
-const filtered = () =>
-  library.filter((item) => inFolder(item) && item.title.toLowerCase().includes(filter.toLowerCase()));
-async function showLibrary() {
-  if (recording || busy) return;
-  const selected = take?.directory || lastProject?.directory;
-  await leave();
-  library = await engine({ command: "listTakes" });
-  setPage("library");
-  $("toolbar").innerHTML =
-    `<h2 class="grow ellipsis">${esc(activeFolder ? components(activeFolder).join(" › ") : "Recordings")}</h2>
-  ${activeFolder && !library.some(inFolder) && !folderIndex.paths.some((path) => path !== activeFolder && inside({ name: path, parent: activeFolder })) ? '<button id="unpinFolder">Remove empty folder</button>' : ""}
-  ${segment({
-    key: "view",
-    value: prefs.view || "list",
-    values: [
-      { id: "list", icon: "list", label: "List" },
-      { id: "grid", icon: "grid", label: "Grid" },
-    ],
-  })}
-    <button id="import">${icon("import")}Import video…</button>${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
-  $("left").innerHTML =
-    `<input type="search" id="search" placeholder="Search recordings" aria-label="Search recordings"
-    value="${esc(filter)}"><div class="column" id="clips"></div>`;
-  $("search").oninput = (event) => {
-    filter = event.target.value;
-    listClips();
-    if (!filtered().some((item) => item.directory === take?.directory)) selectRecording(filtered()[0]);
-  };
-  all("[data-view]").forEach(
-    (button) =>
-      (button.onclick = () => {
-        prefs.view = button.dataset.view;
-        storePrefs();
-        listClips();
-      }),
-  );
-  if ($("unpinFolder")) click({ id: "unpinFolder", run: unpinFolder });
-  click({ id: "refresh", run: showLibrary });
-  click({
-    id: "import",
-    run: async () => {
-      busy = true;
-      placeholder({ glyph: "import", title: "Importing video…" });
-      try {
-        const result = await native({ cmd: "importVideo" });
-        filter = "";
-        if (result.takeDir) {
-          $("heading").replaceChildren();
-          duration = 0;
-          take = { directory: result.takeDir };
-          await assignFolder(result.takeDir);
-        }
-      } finally {
-        busy = false;
-        await showLibrary();
-      }
-    },
-  });
-  listClips();
-  await selectRecording(
-    filtered().find((item) => pathKey(item.directory) === pathKey(selected)) || filtered()[0],
-  );
-}
-function listClips() {
-  const list = $("clips");
-  all("[data-view]").forEach((button) =>
-    button.classList.toggle("active", button.dataset.view === (prefs.view || "list")),
-  );
-  list.classList.toggle("grid", prefs.view === "grid");
-  list.replaceChildren();
-  const observer = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries)
-        if (entry.isIntersecting) {
-          const img = entry.target;
-          observer.unobserve(img);
-          const directory = img.dataset.path;
-          if (!thumbnails.has(directory))
-            thumbnails.set(
-              directory,
-              native({ cmd: "thumbnail", directory }).catch(() => null),
-            );
-          thumbnails.get(directory).then((result) => {
-            if (result) img.src = result.image;
-          });
-        }
-    },
-    { root: list },
-  );
-  for (const item of filtered()) {
-    const button = document.createElement("button");
-    button.className = "clip";
-    button.title = item.title;
-    button.dataset.path = item.directory;
-    button.innerHTML = `<img alt=""><span><strong>${esc(scopedTitle(item))}</strong><small>${esc(describe(item))}</small></span>`;
-    button.onclick = () => selectRecording(item);
-    button.ondblclick = () => openEditor(item);
-    list.append(button);
-    const img = button.querySelector("img");
-    img.dataset.path = item.directory;
-    observer.observe(img);
-  }
-  highlight();
-}
 function highlight() {
   all(".clip").forEach((button) =>
     button.classList.toggle("active", button.dataset.path === take?.directory),
@@ -317,16 +233,20 @@ function highlight() {
 async function selectRecording(item) {
   if (!item) {
     await leave();
+    if (page() !== "library") return;
+    const narrow = filter || collection !== "All";
     take = edit = null;
     $("heading").replaceChildren();
     $("detail").replaceChildren();
     $("dock").replaceChildren();
+    playback = null;
+    nav();
     $("viewport").classList.add("empty");
     placeholder({
-      glyph: filter ? "zoom" : "record",
-      title: filter ? "No recordings found" : "No recordings yet",
-      detail: filter ? "Try another search." : "Your first recording will show up here.",
-      action: filter ? "" : '<button id="first" class="record big"><i></i>New Recording</button>',
+      glyph: narrow ? "zoom" : "record",
+      title: narrow ? "No recordings found" : "No recordings yet",
+      detail: narrow ? "Try a different search or filter." : "Your first recording will show up here.",
+      action: narrow ? "" : '<button id="first" class="record big"><i></i>New Recording</button>',
     });
     if ($("first")) click({ id: "first", run: newRecording });
     return;
@@ -407,8 +327,10 @@ async function load(item) {
     const timing = await engine({ command: "computeTimeMap", duration, cuts: edit.cuts });
     if (token !== opening) return;
     map = timing;
-    if (page() === "library") libraryDetail();
-    else {
+    if (page() === "library") {
+      nav();
+      libraryDetail();
+    } else {
       lastProject = take;
       nav();
       editor();
@@ -418,6 +340,7 @@ async function load(item) {
   } catch (error) {
     if (token !== opening) return;
     playback = null;
+    nav();
     placeholder({
       glyph: "screen",
       title: "Cannot open recording",
@@ -426,67 +349,6 @@ async function load(item) {
     });
     click({ id: "backToLibrary", run: showLibrary });
   }
-}
-function libraryDetail() {
-  $("heading").innerHTML = `<div class="line"><div class="grow"><h1 class="ellipsis">${esc(take.title)}</h1>
-    <small>${esc(new Date(metadata.created).toLocaleString())} · ${precise(map.editedDuration)}</small></div>
-    ${tool({ id: "organize", glyph: "organize", label: "Rename or move to folder" })}
-    ${tool({ id: "reveal", glyph: "folder", label: "Show recording folder" })}
-    <button id="edit" class="big">${icon("edit")}Edit recording</button></div>`;
-  click({ id: "organize", run: arrangeRecording });
-  click({ id: "reveal", run: reveal });
-  click({ id: "edit", run: () => openEditor(take) });
-  $("dock").innerHTML = `<button id="play" aria-label="Play or pause">${icon("play")}</button>
-    <small id="clock"></small><input type="range" id="scrub" step=".01" min="0" max="${duration}" value="0" aria-label="Seek">
-    <small>${precise(duration)}</small>`;
-  $("scrub").onchange = (event) => seek(Number(event.target.value));
-  click({ id: "play", run: togglePlay });
-  $("detail").innerHTML =
-    segment({
-      key: "detail",
-      value: detailTab,
-      values: ["Transcript", "Files", "Exports", "Notes"].map((label) => ({ id: label, label })),
-    }) + '<div id="info" class="column"></div>';
-  all("[data-detail]").forEach(
-    (button) =>
-      (button.onclick = () => {
-        detailTab = button.dataset.detail;
-        libraryDetail();
-      }),
-  );
-  const info = $("info");
-  if (detailTab === "Transcript") showTranscript(info);
-  if (detailTab === "Files") {
-    info.innerHTML = `<p>${esc(describe(take))} · ${sourceInfo()}</p><div class="row"><button id="rename">Rename…</button>
-      <button id="showFiles">Show folder</button></div>`;
-    click({ id: "showFiles", run: reveal });
-    click({ id: "rename", run: arrangeRecording });
-  }
-  if (detailTab === "Exports") {
-    info.innerHTML =
-      metadata.exports
-        .map(
-          (
-            file,
-            i,
-          ) => `<div class="line"><div class="column grow"><span class="ellipsis">${esc(file.name)}</span>
-      <small>${esc(exportDescription(file))} · ${esc(new Date(file.created * 1000).toLocaleString())}</small></div>
-      <button id="shareVariant${i}">${icon("link")}Share</button></div>`,
-        )
-        .join("") || "<p>No exports yet.</p>";
-    if (metadata.exports.length) {
-      info.insertAdjacentHTML("beforeend", '<button id="exportsFolder">Show exports in folder</button>');
-      click({ id: "exportsFolder", run: reveal });
-      metadata.exports.forEach((file, i) =>
-        click({ id: "shareVariant" + i, run: () => shareSheet({ file: file.name }) }),
-      );
-    }
-  }
-  if (detailTab === "Notes") {
-    info.innerHTML = `<textarea id="notes" rows="4" placeholder="Add notes…" aria-label="Notes">${esc(edit.extras.notes)}</textarea>`;
-    $("notes").onchange = (event) => change(() => (edit.extras.notes = event.target.value));
-  }
-  updatePosition();
 }
 function sourceInfo() {
   const source = playback.inputs.screen || playback.inputs.camera;
@@ -501,55 +363,26 @@ async function openEditor(item) {
 }
 const reveal = () => native({ cmd: "revealInExplorer", path: take.directory });
 const folder = () => native({ cmd: "revealInExplorer", path: init.outputRoot });
-function settings() {
-  modal(`<div class="stack"><h2>Settings</h2><div class="column"><h3>Recordings folder</h3>
-    <p>${esc(init.outputRoot)}</p><button id="openFolder">${icon("folder")}Show folder</button>
-    <button id="chooseFolder">Change folder…</button></div>
-    ${toggle({ id: "hide", label: "Minimize when recording starts", on: prefs.minimize !== false })}
-    ${picker({ id: "delay", label: "Countdown", value: prefs.delay ?? 3, values: [0, 3, 5, 10].map((id) => ({ id, label: id ? id + " second countdown" : "No countdown" })) })}
-    <p>Press Ctrl N to set up a recording. ${init.canStopGlobally ? "Ctrl Shift R stops a recording from any window." : "Use Stop to finish recording."} Use Space to play or pause and Ctrl Z to undo an edit.</p>
-    <button data-close>Done</button></div>`);
-  click({ id: "openFolder", run: folder });
-  click({
-    id: "chooseFolder",
-    run: async () => {
-      await saved;
-      const result = await native({ cmd: "chooseFolder" });
-      if (!result.folder) return;
-      init.outputRoot = result.folder;
-      activeFolder = "";
-      filter = "";
-      take = lastProject = null;
-      $("sheet").close();
-      if (page() === "capture") {
-        previousPage = "library";
-        captureChrome();
-      } else await showLibrary();
-    },
-  });
-  click({
-    id: "hide",
-    run: () => {
-      prefs.minimize = prefs.minimize === false;
-      storePrefs();
-      settings();
-    },
-  });
-  $("delay").onchange = (e) => {
-    prefs.delay = Number(e.target.value);
-    storePrefs();
-  };
-}
 async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
   init.backgrounds = await engine({ command: "desktopBackgrounds" });
+  applyAppearance();
+  bindPaneResize();
   sidebarActions();
+  click({
+    id: "sidebar",
+    run: () => {
+      prefs.sidebarHidden = !prefs.sidebarHidden;
+      storePrefs();
+      nav();
+      fitStage();
+    },
+  });
   click({ id: "new", run: newRecording });
   click({ id: "recordings", run: () => browseFolder("") });
   click({ id: "shared", run: showShared });
-  click({ id: "resume", run: () => openEditor(lastProject) });
-  click({ id: "newFolder", run: createFolder });
+  click({ id: "resume", run: () => page() !== "editor" && openEditor(lastProject || take) });
   click({ id: "settings", run: settings });
   await showLibrary();
   if (init.smoke) await smoke();

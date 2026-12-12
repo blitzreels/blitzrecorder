@@ -181,7 +181,7 @@ function timeline() {
   $("timeline").innerHTML = `<div id="resize"></div>${transport()}
     <div id="scroll"><div id="lanes" style="width:${zoom * 100}%">
     ${lane({
-      name: "Source tracks",
+      name: `<button id="toggleTracks" class="quiet" aria-expanded="${!prefs.collapsedTracks}">${icon(prefs.collapsedTracks ? "arrow" : "down")}Source tracks</button>`,
       glyph: "library",
       short: true,
       body: ticks
@@ -204,8 +204,8 @@ function timeline() {
         )
         .join(""),
     })}
-    ${has("screen") ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
-    ${has("camera") ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
+    ${has("screen") && !prefs.collapsedTracks ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
+    ${has("camera") && !prefs.collapsedTracks ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
     ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
     ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
@@ -240,6 +240,7 @@ function timeline() {
         el.style.backgroundImage = `url("${result.image}")`;
       });
     });
+    if (prefs.collapsedTracks) continue;
     click({
       id: "toggle" + key,
       run: () => {
@@ -270,15 +271,35 @@ function timeline() {
     zoom = Number(e.target.value);
     timeline();
   };
+  click({
+    id: "toggleTracks",
+    run: () => {
+      prefs.collapsedTracks = !prefs.collapsedTracks;
+      storePrefs();
+      updatePaneWidth();
+      timeline();
+    },
+  });
+  $("resize").ondblclick = () => {
+    delete prefs.timelineHeight;
+    storePrefs();
+    updatePaneWidth();
+  };
   $("resize").onpointerdown = (e) => {
     const target = e.target;
     target.setPointerCapture(e.pointerId);
-    target.onpointermove = (event) =>
-      document.body.style.setProperty(
-        "--track-height",
-        clamp({ value: innerHeight - event.clientY, min: 145, max: innerHeight * 0.65 }) + "px",
-      );
-    target.onlostpointercapture = () => (target.onpointermove = null);
+    target.onpointermove = (event) => {
+      prefs.timelineHeight = clamp({
+        value: innerHeight - event.clientY,
+        min: 170,
+        max: Math.min(600, innerHeight - 256),
+      });
+      updatePaneWidth();
+    };
+    target.onlostpointercapture = () => {
+      target.onpointermove = null;
+      storePrefs();
+    };
   };
   $("markers").onpointerdown = (event) => {
     const target = $("markers");

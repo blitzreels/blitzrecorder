@@ -70,7 +70,7 @@ try {
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        foreach ($name in @("Recordings", "Editor", "Motion", "Export", "Capture")) {
+        foreach ($name in @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared")) {
             Copy-Item (Join-Path $root "$name.png") $images -Force
         }
     }

@@ -261,7 +261,7 @@ def click_zoom(*, events, width, height, fps, offset=0):
             float(event[key])
             for key in ("startTime", "peakStart", "peakEnd", "endTime", "targetScale", "centerX", "centerY")
         )
-        if not (0 <= start <= peak <= release <= end and 1 <= scale <= 3 and 0 <= x <= 1 and 0 <= y <= 1):
+        if not (0 <= start <= peak <= release <= end and 1 <= scale <= 4 and 0 <= x <= 1 and 0 <= y <= 1):
             raise ValueError("Invalid click zoom event")
         start, peak, release, end = [t - offset for t in (start, peak, release, end)]
         ramp = f"clip(min((it-{start})/{max(0.001, peak - start)},({end}-it)/{max(0.001, end - release)}),0,1)"
@@ -270,8 +270,9 @@ def click_zoom(*, events, width, height, fps, offset=0):
             (
                 start,
                 [
-                    f"{base}+({value - base:.6f})*{weight}" if value != base else str(base)
-                    for base, value in zip((1, 0.5, 0.5), (scale, x, y))
+                    f"1/(1-{1 - 1 / scale:.9f}*{weight})",
+                    f"0.5+({x - 0.5:.7f})*{weight}",
+                    f"0.5+({y - 0.5:.7f})*{weight}",
                 ],
             )
         )

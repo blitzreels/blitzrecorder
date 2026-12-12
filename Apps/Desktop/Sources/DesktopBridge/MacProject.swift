@@ -181,12 +181,15 @@ struct MacProject {
         var center = [String: Double]()
         func append(until end: Double) {
             if amount <= 0 || end <= start { return }
+            let crop = min(0.75, amount)
+            func origin(_ axis: String) -> Double {
+                0.5 + min(1, max(-1, center[axis] ?? 0)) * crop / 2
+            }
             result.append(["startTime": start, "peakStart": peakStart, "peakEnd": peakEnd, "endTime": end,
-                           "centerX": center["x"] ?? 0.5, "centerY": center["y"] ?? 0.5,
-                           "targetScale": 1 / (1 - min(0.75, amount))])
+                           "centerX": origin("x"), "centerY": origin("y"), "targetScale": 1 / (1 - crop)])
         }
         for key in keyframes {
-            guard let time = key["time"] as? Double, let next = key["amount"] as? Double else { continue }
+            guard let time = key["time"] as? Double, time >= 0, let next = key["amount"] as? Double else { continue }
             if next <= 0.001 {
                 append(until: time)
                 start = time

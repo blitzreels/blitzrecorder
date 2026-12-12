@@ -43,6 +43,7 @@ async function windowsCommand({ cmd, args }) {
       const timing = await engine({ command: "computeTimeMap", duration: source.durationSec, cuts });
       await engine({
         command: "saveDesktopEdit",
+        userEdit: true,
         directory,
         scene,
         extras,

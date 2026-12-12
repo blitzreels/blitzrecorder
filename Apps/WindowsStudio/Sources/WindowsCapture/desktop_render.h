@@ -54,6 +54,7 @@ struct StudioExportRecipe {
     std::string musicPath;
     double musicVolume = 0;
     bool smartCamera = false;
+    bool showCursor = true;
     bool smoothed = true;
     bool emphasize = true;
     double pointerScale = 1.5;
@@ -86,7 +87,7 @@ inline PointerSample smoothedPointer(const std::vector<PointerSample>& samples, 
 }
 
 inline void applyPointer(const StudioExportRecipe& recipe, double seconds, br_scene_style& style) {
-    if (!recipe.pointer || !style.screen_enabled) return;
+    if (!recipe.showCursor || !recipe.pointer || !style.screen_enabled) return;
     auto after = [](double t, const PointerSample& p) { return t < p.time; };
     const auto& points = recipe.pointer->samples;
     const auto& clicks = recipe.pointer->clicks;
@@ -142,7 +143,7 @@ inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExp
         (seconds - z.start) / (std::max)(.001, z.peakStart - z.start),
         (z.end - seconds) / (std::max)(.001, z.end - z.peakEnd)), 0.0, 1.0);
     const double weight = t * t * (3 - 2 * t);
-    style.zoom_scale += (z.scale - 1) * weight;
+    style.zoom_scale = 1 / (1 - (1 - 1 / std::clamp(z.scale, 1.0, 4.0)) * weight);
     style.zoom_center_x += (z.x - .5) * weight;
     style.zoom_center_y += (z.y - .5) * weight;
     if (recipe.smartCamera && style.screen_enabled && style.screen_w >= 0.7 && style.camera_w < 0.5

@@ -185,7 +185,12 @@ class Studio:
             exporting=exporting,
             editedDuration=self.timeline["editedDuration"] if exporting else 0,
         )
-        if self.take and self.cursor_points and "screen" in self.inputs:
+        if (
+            self.take
+            and self.cursor_points
+            and "screen" in self.inputs
+            and extras.get("cursor", {}).get("visible", True)
+        ):
             path = Path(self.scratch.name) / "motion.ass"
             preferences = extras.get("cursor", {})
             if self.cursor_settings != preferences:
@@ -248,7 +253,7 @@ class Studio:
         if "directory" in request:
             request["directory"] = str(self.directory(request["directory"]))
         if not cmd:
-            if request["command"] == "listTakes":
+            if request["command"] in ("listTakes", "desktopLibrary"):
                 request["root"] = str(self.root)
             if request["command"] == "importWhisperJson":
                 raise ValueError("Use local transcription")
@@ -288,6 +293,7 @@ class Studio:
                 command="saveDesktopEdit",
                 directory=request["directory"],
                 scene=request["scene"],
+                userEdit=True,
                 cuts=request["cuts"],
                 captions=request["captions"],
                 zoomEvents=request.get("zoomEvents", []),
@@ -615,7 +621,7 @@ def main():
             return
         if options.smoke and cmd == "snapshot":
             name = request["name"]
-            if name not in ("Recordings", "Editor", "Motion", "Export", "Capture"):
+            if name not in ("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared"):
                 return
 
             def snapshot_ready(webview, result):

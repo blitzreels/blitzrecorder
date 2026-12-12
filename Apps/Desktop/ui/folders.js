@@ -73,13 +73,15 @@ async function browseFolder(name) {
   if (busy || recording) return;
   activeFolder = name;
   filter = "";
+  collection = "All";
   await showLibrary();
 }
 function renderFolders() {
   const stack = $("folderList");
-  stack.replaceChildren();
+  stack?.replaceChildren();
   folderIndex = foldersFor({ items: library, pins: folderPins() });
   if (!folderIndex.paths.includes(activeFolder)) activeFolder = "";
+  if (!stack) return;
   for (const name of folderIndex.paths) {
     const parts = components(name),
       selected = page() === "library" && activeFolder === name;
@@ -92,7 +94,7 @@ function renderFolders() {
     row.onclick = () => browseFolder(name);
     stack.append(row);
   }
-  $("recordings").classList.toggle("active", page() === "library" && !activeFolder);
+  $("recordings").classList.toggle("active", page() === "library");
 }
 function folderPicker({ id, value }) {
   return picker({

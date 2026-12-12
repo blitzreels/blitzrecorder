@@ -90,6 +90,11 @@ int main() {
     auto peak = desktopStyleAt(base, recipe, 1.5);
     assert(peak.zoom_scale == 2 && std::abs(peak.camera_x - .05) < 1e-8);
     assert(peak.pointer_x == .9 && peak.pointer_scale == 1.5 && peak.click_effect);
+    recipe.showCursor = false;
+    auto hiddenPointer = desktopStyleAt(base, recipe, 1.5);
+    assert(hiddenPointer.pointer_scale == 0 && !hiddenPointer.click_effect);
+    assert(std::abs(desktopStyleAt(base, recipe, 1.25).zoom_scale - 4.0/3) < 1e-6);
+    recipe.showCursor = true;
     assert(desktopStyleAt(base, recipe, 1.0).pointer_x == .4);
     assert(desktopStyleAt(base, recipe, 1.05).pointer_x == .6);
     auto end = desktopStyleAt(base, recipe, 2.7);

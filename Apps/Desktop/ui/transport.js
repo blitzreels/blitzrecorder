@@ -89,6 +89,7 @@ function monitorUpdate({ speed, monitor }) {
   if (monitor > 0) prefs.unmutedVolume = monitor;
   prefs.monitorVolume = monitor;
   storePrefs();
+  if (!$("monitor")) return native({ cmd: "setMonitor", ...project(), speed, monitor });
   const muted = monitor === 0;
   $("monitor").value = Math.round(monitor * 100);
   $("monitor").style.setProperty("--pct", monitor * 100 + "%");
