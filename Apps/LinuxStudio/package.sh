@@ -5,7 +5,8 @@ mkdir -p .build
 work="$(mktemp -d .build/package.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 stage="$work/BlitzRecorder-Linux"
-mkdir -p "$stage/ui"
+mkdir -p "$stage/ui/gradients"
+install -m 644 ../Desktop/ui/gradients/*.jpg "$stage/ui/gradients/"
 cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrender -lX11
 install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"

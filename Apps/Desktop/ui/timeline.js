@@ -44,7 +44,10 @@ function split() {
     return notify("Move the playhead inside a clip to split it.");
   }
   change(() => {
-    edit.extras.segments.push({ time: position, layout: extractLayout(currentScene()) });
+    const current = currentScene();
+    const layout = extractLayout(current);
+    if (current.backdrop) layout.backdrop = current.backdrop;
+    edit.extras.segments.push({ time: position, layout });
     edit.extras.segments.sort((a, b) => a.time - b.time);
   });
   notify("Split at " + precise(position) + ". Layout changes apply to this segment.");

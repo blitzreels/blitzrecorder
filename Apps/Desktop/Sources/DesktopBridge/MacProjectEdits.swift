@@ -43,7 +43,10 @@ extension MacProject {
             scene["enabledSources"] = enabled
             scene["sourceOpacities"] = opacity
             let previous = scene["canvasBackgroundStyle"] as? String ?? ""
-            if let color = values["backgroundStyle"] as? String, (backgrounds[previous] ?? "midnight") != color {
+            let backdrop = changes["backdrop"] as? String ?? edit.extras["backdrop"] as? String
+            if let backdrop, DesktopBackground.code(backdrop) != nil {
+                scene["canvasBackgroundStyle"] = backdrop
+            } else if let color = values["backgroundStyle"] as? String, (backgrounds[previous] ?? "midnight") != color {
                 scene["canvasBackgroundStyle"] = ["obsidian": "graphite", "darkSlate": "slate", "emeraldMesh": "aurora"][color] ?? color
             }
             for key in copiedKeys where values[key] != nil { scene[key] = values[key] }

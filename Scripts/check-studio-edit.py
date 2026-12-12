@@ -40,12 +40,15 @@ def difference(*, first, second):
 
 
 for frame in (4, 27, 46):
+    red, green, blue = color(frame=frame, x=0, y=0)
+    if not (blue > 140 and blue > red + 90 and green > 50):
+        raise SystemExit(f"Missing Electric background on frame {frame} ({red}, {green}, {blue})")
     if difference(first=color(frame=frame, x=128, y=69), second=color(frame=frame, x=128, y=32)) < 80:
         raise SystemExit(f"Missing camera inset on frame {frame}")
 row = [color(frame=f, x=11, y=26) for f in (4, 27, 46)]
 if min(row[0]) < 185 or difference(first=row[0], second=row[1]) < 130 or difference(first=row[0], second=row[2]) > 75:
     raise SystemExit(f"Incorrect click zoom after the cut {list(map(list, row))}")
-print("Verified 48 frames at 24 fps with camera inset, timed zoom and non-silent AAC before and after the edit")
+print("Verified 48 frames at 24 fps with the Electric background, camera inset, timed zoom and non-silent AAC before and after the edit")
 
 if len(sys.argv) > 2:
     effects = Path(sys.argv[2])

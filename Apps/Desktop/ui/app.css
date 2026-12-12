@@ -179,7 +179,11 @@ body[data-page=library] #viewport.empty { background: transparent }
 .tool { flex-direction: column; gap: 3px; height: 49px; font-size: 10px; color: var(--sub); padding: 2px }
 .tool.active, .choice.active { background: #23ffaa1c; border-color: #23ffaa66; color: var(--accent) }
 .swatches, .layouts { display: grid; grid-template-columns: repeat(5,1fr); gap: 7px }
-.swatches button { height: 44px }
+.swatches button { aspect-ratio: 1.4; min-height: 28px; background-size: cover; background-position: center; padding: 0 }
+.swatches button:hover { filter: brightness(1.16); border-color: #ffffff60 }
+#moreBackgrounds summary { cursor: pointer; margin: 4px 0 8px }
+#customColor { background: transparent; padding: 0; border: 0; width: 42px; height: 26px; cursor: pointer }
+#customColor::-webkit-color-swatch { border-radius: 6px; border: 1px solid #ffffff3d }
 .swatches .active { outline: 2px solid var(--accent); outline-offset: 1px }
 .layouts { grid-template-columns: repeat(3,1fr) }
 .choice { gap: 5px; padding: 7px 4px; background: var(--fill); flex-direction: column; font-size: 10px }

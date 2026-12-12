@@ -32,7 +32,7 @@ if (-not (Test-Path $exe) -or -not (Test-Path $uninstaller)) {
     throw "installer did not create the app and uninstaller in $installDir"
 }
 
-$python = if ($env:GITHUB_ACTIONS -eq "true") { (Get-Command python.exe -CommandType Application).Source } else { "" }
+$python = if ($env:GITHUB_ACTIONS -eq "true") { Get-Command python.exe -CommandType Application | Select-Object -First 1 -ExpandProperty Source } else { "" }
 $originalPath = $env:PATH
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"

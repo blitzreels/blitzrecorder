@@ -62,6 +62,7 @@ struct MacProject {
         }
         for key in copiedKeys where scene[key] != nil { result[key] = scene[key] }
         result["backgroundStyle"] = backgrounds[scene["canvasBackgroundStyle"] as? String ?? ""] ?? "midnight"
+        result["backdrop"] = scene["canvasBackgroundStyle"]
         result["backgroundAnimated"] = scene["canvasBackgroundAnimated"] as? Bool ?? false
         return result
     }
@@ -128,6 +129,7 @@ struct MacProject {
             segments.append(["time": time, "layout": changes])
         }
         extras["segments"] = segments
+        extras["backdrop"] = first.removeValue(forKey: "backdrop")
         first["canvasWidth"] = dimensions.width
         first["canvasHeight"] = dimensions.height
         let export = editor["exportRecipe"] as? Fields ?? [:]

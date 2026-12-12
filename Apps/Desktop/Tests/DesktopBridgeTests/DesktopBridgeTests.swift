@@ -17,6 +17,23 @@ final class DesktopBridgeTests: XCTestCase {
         try call(["command": "applyPreset", "preset": name, "layout": "YouTube 16:9"])
     }
 
+    func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
+        let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
+        XCTAssertEqual(catalog.count, 36)
+        for preset in catalog {
+            let code = try XCTUnwrap(DesktopBackground.code(try XCTUnwrap(preset["id"])))
+            XCTAssertEqual(preset["file"], String(code))
+        }
+        let section: Fields = ["time": 1.25, "layout": ["backdrop": "color:11CCFF"]]
+        let extras: Fields = ["backdrop": "ocean", "segments": [section]]
+        let render = try call(["command": "resolveDesktopScene", "scene": try preset("Webcam Left"), "extras": extras])
+        XCTAssertEqual(render["backgroundStyle"] as? Int, DesktopBackground.code("ocean"))
+        let segments = try XCTUnwrap(render["segments"] as? [Fields])
+        XCTAssertEqual((segments.last?["style"] as? Fields)?["backgroundStyle"] as? Int, -1 - 0x11ccff)
+        XCTAssertNil(DesktopBackground.code("color:07AB9Z"))
+        XCTAssertNil(DesktopBackground.code("image:other.jpg"))
+    }
+
     func testSharedSceneResolution() throws {
         let scene = try preset("Camera Inset")
         let cameraOnly = try preset("Webcam Fullscreen")
@@ -101,6 +118,7 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(scene["cameraShape"] as? String, "circle")
         XCTAssertEqual(scene["cameraOpacity"] as? Double, 0.8)
         let extras = try XCTUnwrap(metadata["extras"] as? Fields)
+        XCTAssertEqual(extras["backdrop"] as? String, "ocean")
         XCTAssertEqual(extras["microphoneVolume"] as? Double, 0)
         XCTAssertEqual(extras["systemAudioVolume"] as? Double, 0.6)
         XCTAssertEqual((extras["manualZoom"] as? [Fields])?.first?["targetScale"] as? Double, 2)
@@ -125,6 +143,7 @@ final class DesktopBridgeTests: XCTestCase {
         let restoredZoom = try XCTUnwrap(saved["zoom"] as? Fields)
         XCTAssertEqual((restoredZoom["keyframes"] as? [Fields])?.first?["id"] as? String, keys.first?["id"] as? String)
         let reopened = try XCTUnwrap(try MacProject(updated)?.imported())
+        XCTAssertEqual((reopened["extras"] as? Fields)?["backdrop"] as? String, "ocean")
         XCTAssertEqual((reopened["scene"] as? Fields)?["backgroundStyle"] as? String, "midnight")
         XCTAssertEqual((reopened["cuts"] as? [Fields])?.first?["id"] as? String, cut["id"] as? String)
     }

@@ -372,15 +372,8 @@ async function load(item) {
     };
     edit.extras.cursor = { ...baseExtras.cursor, ...info.extras?.cursor };
     const original = info.original || {};
-    const macTones = {
-      ocean: "midnight",
-      midnight: "midnight",
-      obsidian: "obsidian",
-      black: "black",
-      emeraldMesh: "emeraldMesh",
-    };
-    if (macTones[original.canvasBackgroundStyle])
-      edit.scene.backgroundStyle = macTones[original.canvasBackgroundStyle];
+    if (original.canvasBackgroundStyle && !edit.extras.backdrop)
+      edit.extras.backdrop = original.canvasBackgroundStyle;
     for (const key of [
       "canvasPadding",
       "cameraShadowEnabled",
@@ -550,6 +543,7 @@ function settings() {
 async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
+  init.backgrounds = await engine({ command: "desktopBackgrounds" });
   sidebarActions();
   click({ id: "new", run: newRecording });
   click({ id: "recordings", run: () => browseFolder("") });

@@ -61,7 +61,6 @@ enum DesktopScene {
         guard (2...8192).contains(widthPx), (2...8192).contains(heightPx) else {
             throw DesktopError.invalid("Choose a smaller resolution.")
         }
-        let background: [PortableBackgroundStyle] = [.black, .obsidian, .darkSlate, .midnight, .emeraldMesh]
         var common = raw["renderSettings"] as? Fields ?? [:]
         let fps = common["exportFps"] as? Int ?? 30
         guard [24, 30, 60].contains(fps) else { throw DesktopError.invalid("Choose a supported frame rate.") }
@@ -72,15 +71,15 @@ enum DesktopScene {
         common["estimateMB"] = profile.summary["estimateMB"]
         common["canvasWidth"] = widthPx
         common["canvasHeight"] = heightPx
-        common["backgroundStyle"] = background.firstIndex(of: scene.backgroundStyle) ?? 0
+        let backdrop = extras["backdrop"] as? String
         common["smartCamera"] = extras["smartCamera"] as? Bool ?? false
         common["zoomEvents"] = request["zoomEvents"] as? [Fields] ?? []
 
-        func layout(_ snapshot: PortableSceneSnapshot) -> Fields {
+        func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?) -> Fields {
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
-            style["backgroundStyle"] = background.firstIndex(of: snapshot.backgroundStyle) ?? 0
+            style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle)
             style["screenEnabled"] = false
             style["cameraEnabled"] = false
             for layer in resolved.layers {
@@ -102,7 +101,7 @@ enum DesktopScene {
             return style
         }
 
-        var style = layout(scene)
+        var style = layout(scene, backdrop: backdrop)
         if let sections = extras["segments"] as? [Fields], !sections.isEmpty {
             var segments: [Fields] = [["time": 0.0, "style": style]]
             var previous: Double = 0
@@ -113,7 +112,8 @@ enum DesktopScene {
                 }
                 let next: PortableSceneSnapshot = try DesktopBridge.decode(raw.merging(changes) { _, value in value })
                 if time == previous { segments.removeLast() }
-                segments.append(["time": time, "style": layout(next)])
+                let selection = changes["backdrop"] as? String ?? (changes["backgroundStyle"] == nil ? backdrop : nil)
+                segments.append(["time": time, "style": layout(next, backdrop: selection)])
                 previous = time
             }
             style["segments"] = segments

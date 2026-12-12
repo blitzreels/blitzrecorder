@@ -31,6 +31,8 @@ public enum DesktopBridge {
                 payload = ["folder": folder]
             case "hosting":
                 payload = try DesktopHosting.shared.handle(request)
+            case "desktopBackgrounds":
+                payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
             case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":

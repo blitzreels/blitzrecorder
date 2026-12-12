@@ -13,8 +13,43 @@ const names = {
   privacy: "Privacy",
 };
 const tools = ["layout", "motion", "text", "cleanup", "audio", "privacy"];
-const backgrounds = ["black", "obsidian", "darkSlate", "midnight", "emeraldMesh"];
-const tones = ["#000", "#282831", "#49556b", "#235390", "#19a78d"];
+function currentBackground() {
+  const { aliases, presets } = init.backgrounds;
+  const current = currentScene();
+  const fallback = aliases[current.backgroundStyle] ?? current.backgroundStyle;
+  const value = (current.backdrop ?? edit.extras.backdrop ?? fallback).split("|")[0];
+  const preset = presets.find((item) => item.id === (aliases[value] ?? value));
+  if (preset) return preset;
+  if (/^color:[0-9a-f]{6}$/i.test(value))
+    return { id: value, label: "Custom color", color: "#" + value.slice(6) };
+  return { id: "", label: "Mac background" };
+}
+function chooseBackground(id) {
+  change(() => {
+    const dest = edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout;
+    (dest || edit.extras).backdrop = id;
+    const portable = Object.entries(init.backgrounds.aliases).find(([, target]) => target === id)?.[0];
+    (dest || edit.scene).backgroundStyle = portable || (id === "black" ? "black" : "midnight");
+  });
+  inspector();
+}
+function backgroundPalette() {
+  const current = currentBackground();
+  const { presets } = init.backgrounds;
+  const expanded = $("moreBackgrounds")?.open || presets.slice(10).some((item) => item.id === current.id);
+  const swatches = (items) =>
+    `<div class="swatches">${items
+      .map(
+        ({ id, file, label }) =>
+          `<button data-bg="${id}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${id === current.id}"
+      class="${id === current.id ? "active" : ""}" style="background-image:url('gradients/${file}-0.jpg')"></button>`,
+      )
+      .join("")}</div>`;
+  return `<div class="line"><h3>Background</h3><small>${esc(current.label)}</small></div>
+    ${swatches(presets.slice(0, 10))}
+    <details id="moreBackgrounds" ${expanded ? "open" : ""}><summary>More backgrounds</summary>${swatches(presets.slice(10))}</details>
+    <label class="line" for="customColor">Custom color<input type="color" id="customColor" value="${current.color || "#212126"}"></label>`;
+}
 const magnification = () => ({ subtle: 1.4, medium: 1.7, strong: 2.2 })[edit.extras.strength];
 function zoomEvents() {
   if (!edit.extras.zoomEnabled) return [];
@@ -123,9 +158,7 @@ function layerList() {
     screen: edit.scene.screenContentMode,
     camera: edit.scene.cameraContentMode,
     color: "",
-    background: ["Black", "Obsidian", "Dark slate", "Midnight", "Emerald mesh"][
-      backgrounds.indexOf(edit.scene.backgroundStyle)
-    ],
+    background: currentBackground().label,
   };
   return `<div class="layer"><small>Layers in ${esc(detail.layout)}</small>${layers
     .map(
@@ -203,13 +236,7 @@ function inspector() {
       <button id="resetCrop${key}" class="quiet">Reset crop &amp; opacity</button></details>
       ${key === "camera" ? toggle({ id: "circle", label: "Circle camera", on: current.cameraShape === "circle" }) : ""}`;
   }
-  const bg = `<div class="line"><h3>Background</h3><small>${["Black", "Obsidian", "Dark slate", "Midnight", "Emerald mesh"][backgrounds.indexOf(scene.backgroundStyle)]}</small></div>
-    <div class="swatches">${backgrounds
-      .map(
-        (key, i) => `<button data-bg="${key}" title="${key}" aria-label="${key}"
-    class="${scene.backgroundStyle === key ? "active" : ""}" style="background:radial-gradient(at 20% 0,${tones[i]},${i ? "#09090c" : "black"})"></button>`,
-      )
-      .join("")}</div>
+  const bg = `${backgroundPalette()}
     ${range({ key: "canvasPadding", label: "Padding", max: 25, scale: 100, unit: "%" })}`;
   const color = () =>
     !has("camera")
@@ -449,13 +476,10 @@ function inspector() {
         inspector();
       }),
   );
-  all("[data-bg]").forEach(
-    (button) =>
-      (button.onclick = () => {
-        change(() => (scene.backgroundStyle = button.dataset.bg));
-        inspector();
-      }),
-  );
+  all("[data-bg]").forEach((button) => (button.onclick = () => chooseBackground(button.dataset.bg)));
+  if ($("customColor"))
+    $("customColor").onchange = ({ target }) =>
+      chooseBackground("color:" + target.value.slice(1).toUpperCase());
   all("[data-mute]").forEach(
     (button) =>
       (button.onclick = () => {

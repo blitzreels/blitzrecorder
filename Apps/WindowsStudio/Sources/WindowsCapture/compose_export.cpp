@@ -26,6 +26,8 @@
 #include <mferror.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
+#include <filesystem>
+#include <wincodec.h>
 
 #include <fstream>
 #include <sstream>
@@ -34,6 +36,7 @@
 #pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "dwrite.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 namespace {
 
@@ -79,6 +82,7 @@ cbuffer SceneCB : register(b0) {
 
 Texture2D screenTex : register(t0);
 Texture2D cameraTex : register(t1);
+Texture2D backdropTex : register(t2);
 SamplerState samp : register(s0);
 
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
@@ -116,6 +120,11 @@ float2 coverUv(float2 uv, float boxW, float boxH, float srcW, float srcH) {
 }
 
 float3 evalBackground(float2 uv, float bgStyle) {
+    if (bgStyle >= 5.0) return backdropTex.SampleLevel(samp, uv, 0).rgb;
+    if (bgStyle < 0.0) {
+        float rgb = -1.0 - bgStyle;
+        return fmod(floor(rgb / float3(65536.0, 256.0, 1.0)), 256.0) / 255.0;
+    }
     if (bgStyle < 0.5) {
         return float3(0.0, 0.0, 0.0);
     }
@@ -521,6 +530,8 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> screenSRV;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cameraSRV;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backdropSRV;
+    int backdropCode = 0;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> d2dRT;
@@ -565,6 +576,8 @@ struct GpuComposer {
         rtv.Reset();
         screenSRV.Reset();
         cameraSRV.Reset();
+        backdropSRV.Reset();
+        backdropCode = 0;
         whiteBrush.Reset();
         blackBrush.Reset();
         pillBrush.Reset();
@@ -823,6 +836,59 @@ struct GpuComposer {
         d2dRT->EndDraw();
     }
 
+    HRESULT loadBackground(int code) {
+        if (code < 5 || backdropCode == code) return S_OK;
+        if (code > 40) return E_INVALIDARG;
+        using Microsoft::WRL::ComPtr;
+        std::wstring module(32768, L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+        if (!length || length >= module.size()) return E_FAIL;
+        module.resize(length);
+        const int aspect = width == height ? 2 : (width < height ? 1 : 0);
+        const auto name = std::to_wstring(code) + L"-" + std::to_wstring(aspect) + L".jpg";
+        const auto file = std::filesystem::path(module).parent_path() / L"ui" / L"gradients" / name;
+        ComPtr<IWICImagingFactory> factory;
+        HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        if (FAILED(hr)) return hr;
+        ComPtr<IWICBitmapDecoder> decoder;
+        hr = factory->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+        if (FAILED(hr)) return hr;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        hr = decoder->GetFrame(0, &frame);
+        if (FAILED(hr)) return hr;
+        ComPtr<IWICFormatConverter> image;
+        hr = factory->CreateFormatConverter(&image);
+        if (FAILED(hr)) return hr;
+        hr = image->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                               nullptr, 0, WICBitmapPaletteTypeCustom);
+        if (FAILED(hr)) return hr;
+        UINT w = 0, h = 0;
+        hr = image->GetSize(&w, &h);
+        if (FAILED(hr) || !w || !h || w > 2048 || h > 2048) return E_INVALIDARG;
+        std::vector<BYTE> pixels(w * h * 4);
+        hr = image->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size()), pixels.data());
+        if (FAILED(hr)) return hr;
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = w;
+        desc.Height = h;
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA data{pixels.data(), w * 4, 0};
+        ComPtr<ID3D11Texture2D> texture;
+        hr = device->CreateTexture2D(&desc, &data, &texture);
+        if (FAILED(hr)) return hr;
+        ComPtr<ID3D11ShaderResourceView> view;
+        hr = device->CreateShaderResourceView(texture.Get(), nullptr, &view);
+        if (FAILED(hr)) return hr;
+        backdropSRV = view;
+        backdropCode = code;
+        return S_OK;
+    }
+
     HRESULT composeStyled(
         const std::uint8_t* screen,
         const std::uint8_t* camera,
@@ -882,6 +948,8 @@ struct GpuComposer {
         cbData.cameraParams[2] = static_cast<float>((std::max)(0.0, style.camera_corner_radius));
         cbData.cameraParams[3] = (camera && style.camera_enabled != 0) ? 1.0f : 0.0f;
 
+        const HRESULT backgroundResult = loadBackground(style.background_style);
+        if (FAILED(backgroundResult)) return backgroundResult;
         cbData.styleFlags[0] = static_cast<float>(style.background_style);
         cbData.styleFlags[1] = style.camera_shape != 0 ? 1.0f : 0.0f;
         cbData.styleFlags[2] = style.shadow_enabled != 0 ? 1.0f : 0.0f;
@@ -936,12 +1004,12 @@ struct GpuComposer {
         context->PSSetShader(ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        ID3D11ShaderResourceView* srvs[2] = {screenSRV.Get(), cameraSRV.Get()};
-        context->PSSetShaderResources(0, 2, srvs);
+        ID3D11ShaderResourceView* srvs[3] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get()};
+        context->PSSetShaderResources(0, 3, srvs);
         context->Draw(4, 0);
 
-        ID3D11ShaderResourceView* nulls[2] = {nullptr, nullptr};
-        context->PSSetShaderResources(0, 2, nulls);
+        ID3D11ShaderResourceView* nulls[3] = {nullptr, nullptr, nullptr};
+        context->PSSetShaderResources(0, 3, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
 
         if (captionText && !captionText->empty()) {

@@ -39,6 +39,22 @@ class RenderTest(unittest.TestCase):
 
         return at
 
+    def test_background_changes_on_exact_frames(self):
+        canvas = dict(self.style, screenX=0.25, screenW=0.5)
+        self.style["segments"] = [
+            dict(time=0, style=dict(canvas, backgroundStyle=40)),
+            dict(time=0.25, style=dict(canvas, backgroundStyle=-1 - 0x11CC22)),
+            dict(time=0.75, style=dict(canvas, backgroundStyle=40)),
+        ]
+        at = self.pixels()
+        for frame in (0, 5, 18, 23):
+            red, green, blue = at(frame=frame, x=1, y=1)
+            self.assertGreater(blue, red + 110)
+            self.assertGreater(green, 60)
+        for frame in (6, 12, 17):
+            red, green, blue = at(frame=frame, x=1, y=1)
+            self.assertGreater(green, max(red, blue) + 145)
+
     def test_timed_source_mask_tracks_the_crop(self):
         self.style["screenUV"] = dict(x=0, y=0, width=0.5, height=1)
         self.style["masks"] = [

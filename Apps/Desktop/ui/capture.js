@@ -118,6 +118,7 @@ async function newRecording() {
     }
     const scene = copy(prefs.scene || (await preset({ id: "screen", layout: layouts[1].id })));
     edit = { scene, extras: copy(baseExtras), cuts: [] };
+    if (prefs.backdrop) edit.extras.backdrop = prefs.backdrop;
     edit.scene.renderSettings = { ...defaults, ...scene.renderSettings, exportFps: capture.fps };
     position = 0;
     layer = "layout";
@@ -225,6 +226,7 @@ function captureChrome() {
 function preview() {
   clearTimeout(previewTimer);
   prefs.scene = copy(edit.scene);
+  prefs.backdrop = edit.extras.backdrop;
   storePrefs();
   fitStage();
   if (!capture.screen && !capture.camera) {

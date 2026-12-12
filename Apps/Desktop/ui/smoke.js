@@ -106,12 +106,21 @@ async function smoke() {
     ];
   });
   await saved;
+  $("moreBackgrounds").open = true;
+  document.querySelector('[data-bg="electric"]').click();
+  await saved;
+  check(currentBackground().id === "electric");
   await until(() => $("frame").complete && $("frame").naturalWidth === 640);
   const canvas = document.createElement("canvas");
   canvas.width = 160;
   canvas.height = 90;
   const ctx = canvas.getContext("2d");
-  ctx.drawImage($("frame"), 0, 0, 160, 90);
+  await until(() => {
+    if (!$("frame").complete || !$("frame").naturalWidth) return false;
+    ctx.drawImage($("frame"), 0, 0, 160, 90);
+    const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
+    return blue > 140 && blue > red + 90 && green > 50;
+  });
   const row = ctx.getImageData(0, 26, 160, 1).data;
   if (row[44] < 170 || row[46] < 170 || row[512] > 100 || row[514] < 130)
     throw Error("Preview pixels differ");
@@ -149,6 +158,7 @@ async function smoke() {
   await showLibrary();
   await openEditor(take);
   if (
+    currentBackground().id !== "electric" ||
     edit.cuts[0]?.start !== 0.5 ||
     edit.cuts[0]?.end !== 1.5 ||
     config().exportFps !== 24 ||

@@ -17,7 +17,9 @@ from pathlib import Path
 from sources import CursorTrack, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
-BACKDROPS = ["000000", "101014", "232831", "101832", "0a4336"]
+GRADIENTS = Path(__file__).parent / "ui/gradients"
+if not GRADIENTS.is_dir():
+    GRADIENTS = Path(__file__).parent.parent / "Desktop/ui/gradients"
 
 
 def run(args, **options):
@@ -211,7 +213,8 @@ def levels(path):
         block = samples[i : i + 400]
         power = sum(v * v for v in block) / len(block) / (32768**2)
         db.append(10 * math.log10(max(1e-10, power)))
-    return peaks, db
+    maximum = max(0.01, max(peaks, default=0))
+    return [peak / maximum for peak in peaks], db
 
 
 def expression(*, segments, index, clock):
@@ -281,18 +284,39 @@ def click_zoom(*, events, width, height, fps, offset=0):
     )
 
 
-def background(*, style, w, h, fps, duration):
-    index = style.get("backgroundStyle", 0)
-    bg = BACKDROPS[index]
-    if index == 0:
-        return f"color=c=black:s={w}x{h}:r={fps}:d={duration}[base]"
-    highlight = ["000000", "282831", "49556b", "235390", "19a78d"][index]
+def background(*, inputs, args, index, w, h, fps, duration):
+    if not isinstance(index, int) or not -16777216 <= index <= 40:
+        raise ValueError("Unsupported canvas background")
+    if index <= 0:
+        rgb = max(0, -1 - index)
+        return f"color=c=0x{rgb:06x}:s={w}x{h}:r={fps}:d={duration}"
+    if index < 5:
+        index = [5, 6, 7, 8, 10][index]
+    aspect = 2 if w == h else int(w < h)
+    path = GRADIENTS / f"{index}-{aspect}.jpg"
+    if not path.is_file():
+        raise FileNotFoundError("The canvas background is missing. Reinstall BlitzRecorder.")
+    slot = len(inputs)
+    inputs[f"backdrop{slot}"] = slot
+    args += ["-framerate", str(fps), "-i", path]
     return (
-        f"gradients=s={w}x{h}:c0=0x{highlight}:c1=0x{bg}:c2=0x08090c:nb_colors=3:"
-        f"x0={w // 5}:y0=0:x1={w}:y1={h}:type=radial:r={fps}:d=1,"
-        f"trim=end_frame=1,loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),trim=duration={duration},"
-        "format=yuv420p[base]"
+        f"[{slot}:v]scale={w}:{h},format=yuv420p,setsar=1,loop=loop=-1:size=1:start=0,"
+        f"setpts=N/({fps}*TB),trim=duration={duration}"
     )
+
+
+def compose_backgrounds(*, graph, inputs, args, intervals, w, h, fps, duration):
+    base = "base"
+    for i, (code, ranges) in enumerate(intervals.items()):
+        image = background(inputs=inputs, args=args, index=code, w=w, h=h, fps=fps, duration=duration)
+        if i == 0:
+            graph.append(f"{image}[{base}]")
+            continue
+        enabled = "+".join(f"gte(t,{begin})*lt(t,{end})" for begin, end in ranges)
+        graph.append(f"{image}[backdrop{i}]")
+        graph.append(f"[{base}][backdrop{i}]overlay=enable='{enabled}'[base{i}]")
+        base = f"base{i}"
+    return base
 
 
 def privacy_layers(*, graph, source, stream, style, start):
@@ -352,8 +376,8 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         inputs[key] = len(inputs)
         args += ["-ss", str(start), "-i", path]
     duration = max(1 / fps, timeline["takeDuration"] - start)
-    graph = [background(style=style, w=w, h=h, fps=fps, duration=duration)]
-    base = "base"
+    graph = []
+    intervals = {}
     scenes = style.get("segments") or [dict(time=0, style=style)]
     layers = []
     for i, segment in enumerate(scenes):
@@ -361,9 +385,15 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         end = scenes[i + 1]["time"] - start if i + 1 < len(scenes) else duration
         if end <= 0 or (still and begin > 0):
             continue
+        intervals.setdefault(segment["style"].get("backgroundStyle", 0), []).append((begin, end))
         for key in segment["style"].get("layerOrder", ["screen", "camera"]):
             if key in inputs and segment["style"].get(key + "Enabled", True):
                 layers.append((key, segment["style"], begin, end if len(scenes) > 1 else None))
+    if not layers:
+        raise ValueError("Enable a recorded video source before exporting or playing.")
+    base = compose_backgrounds(
+        graph=graph, inputs=inputs, args=args, intervals=intervals, w=w, h=h, fps=fps, duration=duration
+    )
     for key in ("screen", "camera"):
         slots = [f"[input{i}]" for i, layer in enumerate(layers) if layer[0] == key]
         if not slots:
@@ -393,8 +423,6 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
             h=h,
             fps=fps,
         )
-    if base == "base":
-        raise ValueError("Enable a recorded video source before exporting or playing.")
     removed = [
         f"gte(t,{r['start'] - start})*lt(t,{r['end'] - start})"
         for r in timeline["removedRanges"]
