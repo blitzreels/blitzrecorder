@@ -138,6 +138,14 @@ struct DesktopProject {
             info.merge(try mac.imported()) { _, value in value }
             info["original"] = [:] as Fields
         }
+        var settings = info["extras"] as? Fields ?? [:]
+        if var track = settings["music"] as? Fields {
+            track["missing"] = DesktopMusic(track, directory: directory) == nil
+            let name = track["title"] as? String ?? "Music"
+            track["title"] = String(name.prefix(256))
+            settings["music"] = track
+            info["extras"] = settings
+        }
         return info
     }
 
@@ -160,7 +168,12 @@ struct DesktopProject {
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)
         _ = try DesktopScene.privacyMasks(extras)
-        root["desktopEditor"] = extras
+        var local = extras
+        if var track = extras["music"] as? Fields {
+            track.removeValue(forKey: "missing")
+            local["music"] = track
+        }
+        root["desktopEditor"] = local
         root.removeValue(forKey: "linuxEditor")
         if let raw = request["captions"] {
             guard (raw as? Fields)?["cues"] is [Fields] else {
@@ -180,6 +193,7 @@ struct DesktopProject {
                                            captions: root["captions"] as? Fields,
                                            zoomEvents: request["zoomEvents"] as? [Fields] ?? [])
             root.merge(try mac.changes(update)) { _, value in value }
+            try DesktopMusic.writeMacState(root: &root, extras: extras, previous: state["desktopEditor"] as? Fields ?? [:], directory: directory)
         }
         return try write(root)
     }

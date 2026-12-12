@@ -335,6 +335,8 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0, 80000000.0));
     recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
     recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
+    recipe.musicPath = br::wideToUtf8(root.GetNamedString(L"musicPath", L"").c_str());
+    recipe.musicVolume = std::clamp(root.GetNamedNumber(L"musicVolume", 0.0), 0.0, 1.0);
     recipe.smartCamera = root.GetNamedBoolean(L"smartCamera", false);
     recipe.editedDuration = root.GetNamedNumber(L"editedDuration", 0);
     recipe.pointer = gWv.pointer;
@@ -1004,6 +1006,38 @@ void handleWebMessage(const std::string& msg) {
             return thumbnail(reqId, extractJsonStringField(msg, "directory"), extractJsonStringField(msg, "track"));
         }
         if (nativeCmd == "snapshot" && gWv.smoke) return snapshot(reqId, extractJsonStringField(msg, "name"));
+        if (nativeCmd == "importMusic") {
+            if (!gWv.playbackOpen || gWv.activeTakeDir.empty()) return reject(reqId, "Open a recording first.");
+            if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
+            std::string source;
+            if (gWv.smoke) {
+                source = br::joinUtf8Path(gWv.activeTakeDir, "audio.m4a");
+            } else if (!pickMusicFile(gWv.hwnd, source)) {
+                return answer(reqId);
+            }
+            GUID guid{};
+            wchar_t key[40] = {};
+            if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, key, 40)) {
+                return reject(reqId, "Could not create a music file.");
+            }
+            const auto file = "music-" + br::wideToUtf8(key).substr(1, 36) + ".wav";
+            const auto path = br::joinUtf8Path(gWv.activeTakeDir, file.c_str());
+            const auto hwnd = gWv.hwnd;
+            gWv.importing = true;
+            std::thread([source, path, file, hwnd, reqId]() {
+                auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(reqId) + "\"");
+                if (importDesktopMusic(source.c_str(), path.c_str())) {
+                    const auto title = std::filesystem::path(br::utf8ToWide(source)).stem().wstring();
+                    *reply += ",\"ok\":true,\"payload\":{\"file\":\"" + jsonEscape(file)
+                        + "\",\"title\":\"" + jsonEscape(br::wideToUtf8(title.c_str())) + "\",\"volume\":0.18,\"muted\":false}}";
+                } else {
+                    DeleteFileW(br::utf8ToWide(path).c_str());
+                    *reply += ",\"ok\":false,\"error\":\"Could not import music. Try WAV, MP3 or M4A.\"}";
+                }
+                if (PostMessageW(hwnd, kWmImportDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+            }).detach();
+            return;
+        }
         if (nativeCmd == "importVideo") {
             if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
             std::string source;

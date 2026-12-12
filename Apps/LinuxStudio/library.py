@@ -24,6 +24,42 @@ def project(directory):
     return Path(directory) / "project.blitzrecorder.json"
 
 
+def import_music(*, directory, source):
+    if not source.is_file():
+        raise ValueError("Choose an audio file.")
+    name = f"music-{uuid.uuid4()}.wav"
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        target = Path(tmp) / name
+        run(
+            FFMPEG
+            + [
+                "-i",
+                source,
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-map_metadata",
+                "-1",
+                "-fflags",
+                "+bitexact",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                target,
+            ]
+        )
+        size = target.stat().st_size
+        with target.open("rb") as audio:
+            header = audio.read(44)
+        if size <= 44 or header[36:40] != b"data" or int.from_bytes(header[40:44], "little") != size - 44:
+            raise ValueError("Could not import this music track.")
+        target.rename(directory / name)
+    return dict(file=name, title=source.stem, volume=0.18, muted=False)
+
+
 def thumbnail(path, *, filmstrip=False):
     if not path:
         raise ValueError("This video track is unavailable.")

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 struct StudioZoomEvent {
@@ -50,6 +51,8 @@ struct StudioExportRecipe {
     std::vector<CanvasMask> masks;
     double microphoneVolume = 1;
     double systemVolume = 1;
+    std::string musicPath;
+    double musicVolume = 0;
     bool smartCamera = false;
     bool smoothed = true;
     bool emphasize = true;

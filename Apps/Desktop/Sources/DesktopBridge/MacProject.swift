@@ -93,6 +93,12 @@ struct MacProject {
             "zoomEnabled": zoom["isEnabled"] as? Bool ?? true,
             "manualZoom": Self.windows(for: zoom["keyframes"] as? [Fields] ?? [])
         ]
+        if let path = editor["backgroundMusicPath"] as? String, !path.isEmpty {
+            let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? "Music"
+            var track: Fields = ["title": name, "volume": editor["backgroundMusicVolume"] as? Double ?? 0.18]
+            if DesktopMusic.name(name) { track["file"] = name }
+            extras["music"] = track
+        }
         if var cursor = timeline["cursorStyle"] as? Fields {
             cursor["cursorScale"] = cursor.removeValue(forKey: "scale")
             extras["cursor"] = cursor

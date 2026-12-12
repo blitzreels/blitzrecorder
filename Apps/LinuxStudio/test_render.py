@@ -1,8 +1,10 @@
+import array
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
+from library import import_music
 from media import FFMPEG, render_args
 
 
@@ -38,6 +40,29 @@ class RenderTest(unittest.TestCase):
             return list(data[index : index + 3])
 
         return at
+
+    def test_music_loops_over_cuts_fades_and_seeks_in_edited_time(self):
+        track = self.root / "Étude 1.wav"
+        subprocess.run(FFMPEG + ["-f", "lavfi", "-i", "sine=frequency=493:duration=0.16", track], check=True)
+        music = import_music(directory=self.root, source=track)
+        self.assertEqual(music["title"], "Étude 1")
+        song = self.root / music["file"]
+        self.style.update(musicPath=song, musicFrames=(song.stat().st_size - 44) // 4, musicVolume=0.8)
+        self.timeline.update(editedDuration=0.8, removedRanges=[dict(start=0.2, end=0.4)])
+        params = dict(take={"screenPath": str(self.video)}, style=self.style, timeline=self.timeline)
+        output = self.root / "music.mp4"
+        subprocess.run([*render_args(**params), "-y", output], check=True)
+        samples = array.array(
+            "h", subprocess.check_output(FFMPEG + ["-i", output, "-ac", "1", "-ar", "48000", "-f", "s16le", "-"])
+        )
+        self.assertTrue(38000 <= len(samples) <= 40000)
+        self.assertGreater(max(map(abs, samples[17000:18000])), 800)
+        self.assertLess(max(map(abs, samples[38000:38400])), 200)
+        params.update(preview=True, start=0.58)
+        args = render_args(**params)
+        self.assertAlmostEqual(float(args[args.index("-stream_loop") + 3]), 0.06, places=4)
+        self.assertNotIn(song, render_args(**params, monitor=0))
+        self.assertNotIn(song, render_args(**params, still=True))
 
     def test_background_changes_on_exact_frames(self):
         canvas = dict(self.style, screenX=0.25, screenW=0.5)

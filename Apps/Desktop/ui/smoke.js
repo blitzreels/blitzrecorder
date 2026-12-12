@@ -227,9 +227,38 @@ async function smoke() {
   const result = await exportVideo();
   if (!result?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();
+  document.querySelector('[data-tab="audio"]').click();
+  $("addMusic").click();
+  await until(() => !busy && $("musicVolume"));
+  await saved;
+  check(edit.extras.music.title === "audio" && edit.extras.music.volume === 0.18);
+  $("musicVolume").value = "60";
+  $("musicVolume").dispatchEvent(new Event("change"));
+  await saved;
+  $("muteMusic").click();
+  await saved;
+  check(edit.extras.music.muted);
+  $("undo").click();
+  await saved;
+  check(!edit.extras.music.muted);
+  $("removeMusic").click();
+  await saved;
+  check(!edit.extras.music);
+  $("undo").click();
+  await saved;
+  await openEditor(take);
+  check(!edit.extras.music.missing && edit.extras.music.volume === 0.6 && !edit.extras.music.muted);
+  await seek(0);
+  await monitorUpdate({ speed: 1, monitor: 0.2 });
+  await togglePlay();
+  await until(() => playing && position >= 1.5);
+  await togglePlay();
+  const musicExport = await exportVideo();
+  if (!musicExport?.outputPath) throw Error($("sheet").textContent);
+  $("sheet").close();
   await showLibrary();
   check(
-    metadata.exports.length === 2 &&
+    metadata.exports.length === 3 &&
       metadata.exports.every((item) => item.duration > 1.8 && item.height === 360),
   );
   const original = take.directory;

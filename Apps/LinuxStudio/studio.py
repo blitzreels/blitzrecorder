@@ -135,7 +135,12 @@ class Studio:
         self.speed, self.monitor = speed, volume
 
     def show(self):
-        if self.playing and self.monitor and self.audio and self.have_speakers is None:
+        if (
+            self.playing
+            and self.monitor
+            and (self.audio or self.style.get("musicPath"))
+            and self.have_speakers is None
+        ):
             try:
                 reply = subprocess.run(
                     ["pactl", "info"], timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -172,6 +177,7 @@ class Studio:
         extras = request.get("extras", {})
         style = self.engine(
             command="resolveDesktopScene",
+            directory=request.get("directory"),
             scene=request["scene"],
             extras=extras,
             zoomEvents=request.get("zoomEvents", []),
@@ -430,6 +436,8 @@ class Studio:
             self.take["directory"]
         ):
             raise ValueError("Open a recording first")
+        elif cmd == "importMusic":
+            return library.import_music(directory=Path(self.take["directory"]), source=Path(request["source"]))
         elif cmd == "setMonitor":
             self.monitor_options(request)
             if self.playing:
@@ -622,10 +630,13 @@ def main():
             return
         if options.smoke and cmd == "importVideo":
             request["source"] = str(fixture / "export.mp4")
-        elif cmd in ("importVideo", "chooseFolder"):
+        elif options.smoke and cmd == "importMusic":
+            request["source"] = str(fixture / "audio.m4a")
+        elif cmd in ("importVideo", "importMusic", "chooseFolder"):
             folder = cmd == "chooseFolder"
+            music = cmd == "importMusic"
             dialog = Gtk.FileChooserDialog(
-                title="Recordings folder" if folder else "Import video",
+                title="Recordings folder" if folder else "Add music" if music else "Import video",
                 transient_for=window,
                 action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN,
             )
@@ -636,8 +647,8 @@ def main():
                 dialog.set_current_folder(str(studio.root))
             else:
                 file_filter = Gtk.FileFilter()
-                file_filter.set_name("Videos")
-                file_filter.add_mime_type("video/*")
+                file_filter.set_name("Music" if music else "Videos")
+                file_filter.add_mime_type("audio/*" if music else "video/*")
                 dialog.add_filter(file_filter)
             source = dialog.get_filename() if dialog.run() == Gtk.ResponseType.OK else None
             dialog.destroy()
@@ -669,9 +680,12 @@ def main():
                 raise SystemExit("The WebKit edit test failed")
             with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
                 shutil.copyfileobj(source, output)
-            (second,) = fixture.glob("export-*.mp4")
-            with second.open("rb") as source, Path("studio-effects.mp4").open("xb") as output:
-                shutil.copyfileobj(source, output)
+            for index, name in [(2, "effects"), (3, "music")]:
+                with (
+                    (fixture / f"export-{index}.mp4").open("rb") as source,
+                    Path(f"studio-{name}.mp4").open("xb") as output,
+                ):
+                    shutil.copyfileobj(source, output)
         finally:
             sandbox.cleanup()
 

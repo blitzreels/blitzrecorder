@@ -5,6 +5,7 @@
 #include "capture_common.h"
 #include "mf_rgb32.h"
 #include "mf_sink.h"
+#include "music_track.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1488,6 +1489,43 @@ HRESULT writePcmAt(
     return result;
 }
 
+bool importDesktopMusic(const char* sourcePath, const char* outputPath) {
+    br::ComInit com;
+    if (FAILED(com.init(COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
+    struct MusicSession {
+        ~MusicSession() { MFShutdown(); }
+    } session;
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    if (openPcmReader(sourcePath, &reader) != S_OK || !reader) return false;
+    std::ofstream output(std::filesystem::path(br::utf8ToWide(outputPath)), std::ios::binary);
+    if (!output) return false;
+    output.seekp(44);
+    std::uint32_t bytes = 0;
+    for (;;) {
+        DWORD flags = 0;
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        HRESULT hr = reader->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, nullptr, &sample);
+        if (FAILED(hr)) return false;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return false;
+        BYTE* data = nullptr;
+        DWORD size = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &size))) return false;
+        const bool valid = size % 4 == 0 && size <= 4294967251u - bytes;
+        if (valid) output.write(reinterpret_cast<const char*>(data), size);
+        buffer->Unlock();
+        if (!valid || !output) return false;
+        bytes += size;
+    }
+    const auto header = musicHeader(bytes);
+    output.seekp(0);
+    output.write(reinterpret_cast<const char*>(header.data()), header.size());
+    output.close();
+    return bytes > 0 && output.good();
+}
+
 bool importAudioTrack(const char* sourcePath, const char* outputPath) {
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
     if (openPcmReader(sourcePath, &reader) != S_OK || !reader) return false;
@@ -1780,7 +1818,17 @@ int composeTakeFilesStyledCaptioned(
     const std::string takeDir = parentUtf8(hasScreen ? screenPath : cameraPath);
     const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
     const std::string systemAudio = br::joinUtf8Path(takeDir, "system-audio.m4a");
-    const bool wantAudio = (recipe.microphoneVolume > 0 && br::fileExistsUtf8(mic.c_str())) ||
+    MusicTrack music;
+    const bool wantMusic = recipe.musicVolume > 0 && !recipe.musicPath.empty();
+    if (wantMusic) {
+        if (!music.open(std::filesystem::path(br::utf8ToWide(recipe.musicPath.c_str())))) {
+            br::setLastError("Could not read the music track");
+            return 1;
+        }
+        const int64_t length = std::llround(recipe.editedDuration * 48000.);
+        music.seek(0, length, length);
+    }
+    const bool wantAudio = wantMusic || (recipe.microphoneVolume > 0 && br::fileExistsUtf8(mic.c_str())) ||
                            (recipe.systemVolume > 0 && br::fileExistsUtf8(systemAudio.c_str()));
     std::vector<br_kept_range> ranges;
     br::readKeptRangesHNS(takeDir.c_str(), ranges);
@@ -1799,11 +1847,22 @@ int composeTakeFilesStyledCaptioned(
         loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed, recipe.microphoneVolume, recipe.systemVolume);
     }
     size_t pcmOffset = 0;
-    if (wantAudio && mixed.empty()) {
+    if (wantAudio && mixed.empty() && !wantMusic) {
         br::setLastError("Could not decode audio for this edit");
         return 1;
     }
     const UINT32 pcmPerFrame = 48000 / fps;
+    std::vector<std::int16_t> frameSamples(pcmPerFrame * 2);
+    auto writeAudio = [&](std::int64_t time) -> HRESULT {
+        if (!wantMusic) return writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, time);
+        const size_t count = (std::min)(frameSamples.size(), mixed.size() - pcmOffset);
+        std::copy_n(mixed.begin() + pcmOffset, count, frameSamples.begin());
+        std::fill(frameSamples.begin() + count, frameSamples.end(), 0);
+        pcmOffset += count;
+        const int received = music.read(frameSamples.data(), pcmPerFrame, recipe.musicVolume);
+        if (received < 0) return E_FAIL;
+        return sink.writePCM16(frameSamples.data(), pcmPerFrame, time);
+    };
 
     GpuComposer gpu;
     bool useGpu = SUCCEEDED(gpu.init(
@@ -1901,7 +1960,7 @@ int composeTakeFilesStyledCaptioned(
         }
         applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
         if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
-            || FAILED(writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime))) {
+            || FAILED(writeAudio(outTime))) {
             br::setLastError("Could not write H.264/AAC output");
             return 1;
         }

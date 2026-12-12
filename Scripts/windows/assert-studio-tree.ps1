@@ -20,6 +20,7 @@ $files = @(
     "Sources/WindowsCapture/compose_export.h",
     "Sources/WindowsCapture/mf_player.cpp",
     "Sources/WindowsCapture/mf_player.h",
+    "Sources/WindowsCapture/music_track.h",
     "Sources/WindowsCapture/mf_rgb32.cpp",
     "Sources/WindowsCapture/mf_rgb32.h",
     "Sources/WindowsCapture/mf_sink.cpp",

@@ -450,7 +450,25 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
     if audio:
         graph.append(
             f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest,aresample=48000,"
-            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB"
+            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB[recorded]"
+        )
+        audio = ["[recorded]"]
+    if not still and monitor and style.get("musicPath") and style["musicVolume"] > 0:
+        music_source = len(inputs)
+        offset = max(0, start - sum(max(0, min(start, r["end"]) - r["start"]) for r in timeline["removedRanges"]))
+        total = timeline["editedDuration"]
+        remaining = max(1 / fps, total - offset)
+        seek = (round(offset * 48000) % style["musicFrames"]) / 48000
+        args += ["-stream_loop", "-1", "-ss", f"{seek:.8f}", "-i", style["musicPath"]]
+        graph.append(
+            f"[{music_source}:a]atrim=duration={remaining},asetpts=N/SR/TB+{offset}/TB,"
+            f"afade=t=out:st={max(0, total - 0.75)}:d={min(0.75, total)},"
+            f"volume={style['musicVolume']},asetpts=N/SR/TB[music]"
+        )
+        audio.append("[music]")
+    if audio:
+        graph.append(
+            f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest:normalize=0"
             + (f",atempo={speed}" if speed != 1 else "")
             + (f",volume={monitor}" if monitor != 1 else "")
             + "[audio]"

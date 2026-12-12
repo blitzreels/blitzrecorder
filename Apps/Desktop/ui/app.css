@@ -240,6 +240,8 @@ progress { width: 100%; accent-color: var(--accent) }
 .track .strip { flex: 1; height: 100%; position: relative; border-radius: 5px; overflow: hidden; margin-right: 12px }
 .strip.media { background-size: auto 100%; background-repeat: repeat-x; border: 1px solid #25c9ff55; background-color: #102730 }
 .strip.audio { background: #66e4bf15 }
+.strip.music { background: #aa7bff26; border: 1px solid #c193ff40; color: #d3baff; display: flex; align-items: center; padding-inline: 9px; font-size: 11px }
+.strip.music.muted { opacity: .5 }
 .strip canvas { width: 100%; height: 100% }
 .tick { position: absolute; top: 5px; color: var(--sub); font: 10px monospace }
 #markers { position: absolute; left: 146px; right: 12px; top: 0; bottom: 0; cursor: crosshair; touch-action: none }

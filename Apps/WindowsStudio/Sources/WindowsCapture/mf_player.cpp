@@ -5,6 +5,7 @@
 #include "capture_common.h"
 #include "mf_rgb32.h"
 #include "playback_tempo.h"
+#include "music_track.h"
 #include <chrono>
 
 #include "compose_export.h"
@@ -54,6 +55,8 @@ struct Player {
     VideoStream camera;
     AudioStream mic;
     AudioStream systemAudio;
+    MusicTrack music;
+    StereoTempo musicQueue;
     Microsoft::WRL::ComPtr<IAudioClient> render;
     Microsoft::WRL::ComPtr<IAudioRenderClient> renderClient;
     UINT32 renderBufferFrames = 0;
@@ -337,7 +340,15 @@ void pumpAudio(Player& player) {
         ? player.ranges[player.rangeIndex].take_end_hns : player.durationHns;
     prepareAudio(player.mic, available, player.clock.rate, end);
     prepareAudio(player.systemAudio, available, player.clock.rate, end);
-    const int count = (std::min)(available, (std::max)(player.mic.tempo.ready(), player.systemAudio.tempo.ready()));
+    while (player.music.active() && player.musicQueue.ready() < available) {
+        std::array<std::int16_t, 4096> block{};
+        const int received = player.music.read(block.data(), 2048, 1);
+        if (received < 1) break;
+        player.musicQueue.append(block.data(), received, player.clock.rate);
+        if (!player.music.active()) player.musicQueue.finish(player.clock.rate);
+    }
+    const int count = (std::min)(available, (std::max)({player.mic.tempo.ready(), player.systemAudio.tempo.ready(),
+                                                       player.musicQueue.ready()}));
     if (count < 1) return;
     BYTE* dest = nullptr;
     if (FAILED(player.renderClient->GetBuffer(count, &dest)) || !dest) return;
@@ -347,6 +358,7 @@ void pumpAudio(Player& player) {
                            player.systemAudio.reader && player.recipe.systemVolume > 0 ? 2.0 : 1.0;
     player.systemAudio.tempo.mix(samples, count, player.clock.monitor * player.recipe.systemVolume / divisor);
     player.mic.tempo.mix(samples, count, player.clock.monitor * player.recipe.microphoneVolume / divisor);
+    player.musicQueue.mix(samples, count, player.clock.monitor * player.recipe.musicVolume);
     player.renderClient->ReleaseBuffer(count, 0);
 }
 
@@ -355,6 +367,11 @@ void resetAudio(Player& player, int64_t hns) {
         player.render->Stop();
         player.render->Reset();
     }
+    player.musicQueue = {};
+    const auto limit = player.rangeIndex < player.ranges.size()
+        ? player.ranges[player.rangeIndex].take_end_hns : player.durationHns;
+    player.music.seek(editedFrame(hns, player.ranges), editedFrame(limit, player.ranges),
+                      editedFrame(player.durationHns, player.ranges));
     for (auto* stream : {&player.mic, &player.systemAudio}) {
         seekTo(stream->reader.Get(), hns);
         stream->tempo = {};
@@ -695,7 +712,15 @@ int playerTick(
 
 void playerSetRecipe(const StudioExportRecipe& recipe) {
     std::lock_guard<std::mutex> lock(gPlayerMu);
+    const bool changed = recipe.musicPath != gPlayer.recipe.musicPath;
     gPlayer.recipe = recipe;
+    if (changed) {
+        gPlayer.music = {};
+        if (!recipe.musicPath.empty() && !gPlayer.music.open(std::filesystem::path(br::utf8ToWide(recipe.musicPath.c_str())))) {
+            br::setLastError("Could not load background music");
+        }
+        resetAudio(gPlayer, (std::max)(int64_t{0}, static_cast<int64_t>(gPlayer.screen.lastTime)));
+    }
 }
 
 int playerSetStyle(const br_scene_style* style) {

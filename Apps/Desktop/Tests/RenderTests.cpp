@@ -1,6 +1,8 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/desktop_render.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
+#include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
 #include <cassert>
+#include <chrono>
 
 void checkPlaybackTempo() {
     PlaybackClock clock;
@@ -31,7 +33,38 @@ void checkPlaybackTempo() {
     }
 }
 
+void checkMusicTrack() {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("Music " + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".wav");
+    const auto header = musicHeader(16);
+    const std::int16_t data[8] = {600, -600, 800, -800, 1000, -1000, 1200, -1200};
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(header.data()), header.size());
+        file.write(reinterpret_cast<const char*>(data), sizeof(data));
+    }
+    const std::vector<br_kept_range> ranges{{0, 5000000}, {15000000, 30000000}};
+    assert(editedFrame(30000000, ranges) == 96000);
+    assert(editedFrame(15000000, ranges) == 24000);
+    assert(editedFrame(15100000, ranges) == 24480);
+    {
+        MusicTrack music;
+        assert(music.open(path));
+        music.seek(24003, 96000, 96000);
+        std::int16_t output[12] = {32700, -32700};
+        assert(music.read(output, 6, 0.5) == 6);
+        assert(output[0] == 32767 && output[1] == -32768);
+        assert(output[2] == 300 && output[3] == -300 && output[10] == 300);
+        music.seek(78000, 78001, 96000);
+        std::int16_t tail[2]{};
+        assert(music.read(tail, 4, 1) == 1 && tail[0] == 300 && tail[1] == -300);
+        assert(!music.active());
+    }
+    std::filesystem::remove(path);
+}
+
 int main() {
+    checkMusicTrack();
     checkPlaybackTempo();
     br_scene_style base{};
     base.canvas_width = 1920;

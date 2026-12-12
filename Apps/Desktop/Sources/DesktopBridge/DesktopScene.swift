@@ -119,6 +119,9 @@ enum DesktopScene {
             style["segments"] = segments
         }
         style["masks"] = try privacyMasks(extras) + browserMask(extras)
+        if let track = extras["music"] as? Fields {
+            style.merge(try DesktopMusic.render(request, track: track)) { _, value in value }
+        }
         style["cursor"] = extras["cursor"] as? Fields ?? [:]
         for key in ["microphoneVolume", "systemAudioVolume"] {
             style[key] = min(2, max(0, extras[key] as? Double ?? 1))

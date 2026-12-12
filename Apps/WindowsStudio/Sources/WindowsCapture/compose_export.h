@@ -8,6 +8,7 @@
 #include "desktop_render.h"
 
 bool validateDesktopCompositor();
+bool importDesktopMusic(const char* sourcePath, const char* outputPath);
 bool importDesktopVideo(const char* sourcePath, const char* outputDir);
 bool importAudioTrack(const char* sourcePath, const char* outputPath);
 

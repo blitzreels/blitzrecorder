@@ -207,6 +207,7 @@ function timeline() {
     ${has("screen") ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
     ${has("camera") ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
     ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
+    ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
     ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
     <i id="range" hidden></i><i id="playhead"></i></div></div></div>

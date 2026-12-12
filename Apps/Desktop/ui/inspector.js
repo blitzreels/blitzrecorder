@@ -180,6 +180,51 @@ function choices({ key, values, value }) {
     value,
   });
 }
+function musicPanel() {
+  const song = edit.extras.music;
+  const title = `<h3>Background music</h3>`;
+  if (!song) return title + `<button id="addMusic">${icon("plus")}Add music…</button>`;
+  return (
+    title +
+    `<div class="row">${icon("music")}<b class="ellipsis" title="${esc(song.title)}">${esc(song.title)}</b></div>
+    ${
+      song.missing
+        ? "<p>This track is missing. Choose it again or remove it.</p>"
+        : slider({ id: "musicVolume", label: "Volume", max: 100, value: song.volume * 100, unit: "%" })
+    }
+    <div class="row">
+      ${song.missing ? "" : `<button id="muteMusic">${song.muted ? "Unmute" : "Mute"}</button>`}
+      <button id="addMusic">Replace…</button><button id="removeMusic" class="quiet">Remove</button>
+    </div>`
+  );
+}
+function updateMusic(track) {
+  change(() => {
+    edit.extras.musicChanged = true;
+    if (track) edit.extras.music = track;
+    else delete edit.extras.music;
+  });
+  inspector();
+}
+async function addMusic() {
+  if (busy) return;
+  if (playing) await togglePlay();
+  const button = $("addMusic");
+  busy = true;
+  button.disabled = true;
+  const text = button.innerHTML;
+  button.textContent = "Adding music…";
+  try {
+    await saved;
+    const token = opening;
+    const track = await native({ cmd: "importMusic", ...project() });
+    if (track.file && token === opening && page() === "editor") updateMusic(track);
+  } finally {
+    busy = false;
+    button.disabled = false;
+    button.innerHTML = text;
+  }
+}
 function inspector() {
   const target = $("inspector");
   const isCapture = page() === "capture";
@@ -316,16 +361,16 @@ function inspector() {
     );
   }
   if (active === "audio")
-    markup =
-      sections(
-        ...["microphone", "systemAudio"].map((key) =>
-          take[key + "Path"]
-            ? `<h3>${key === "microphone" ? "Microphone" : "System audio"}</h3>
+    markup = sections(
+      ...["microphone", "systemAudio"].map((key) =>
+        take[key + "Path"]
+          ? `<h3>${key === "microphone" ? "Microphone" : "System audio"}</h3>
       ${range({ key: key + "Volume", label: "Volume", max: 200, scale: 100, object: extras, unit: "%" })}
       <button data-mute="${key}">${extras[key + "Volume"] ? "Mute" : "Unmute"}</button>`
-            : "",
-        ),
-      ) || "<p>No audio tracks in this recording.</p>";
+          : "",
+      ),
+      musicPanel(),
+    );
   if (active === "privacy") {
     const sources = [
       ...["screen", "camera"].filter(has).map((id) => ({ id, label: names[id] })),
@@ -488,6 +533,13 @@ function inspector() {
         inspector();
       }),
   );
+  if ($("addMusic")) click({ id: "addMusic", run: addMusic });
+  if ($("musicVolume"))
+    $("musicVolume").onchange = ({ target }) =>
+      updateMusic({ ...extras.music, volume: Number(target.value) / 100, muted: false });
+  if ($("muteMusic"))
+    $("muteMusic").onclick = () => updateMusic({ ...extras.music, muted: !extras.music.muted });
+  if ($("removeMusic")) $("removeMusic").onclick = () => updateMusic(null);
   if ($("browserShield")) {
     for (const id of ["browserShield", "bookmarks"]) {
       if ($(id))

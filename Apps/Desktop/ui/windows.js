@@ -3,9 +3,10 @@
 let liveTake;
 const win = ({ cmd, ...args }) => request({ nativeCommand: cmd, ...args });
 
-function winStyle({ scene, extras, zoomEvents = [], inputs, exporting = false }) {
+function winStyle({ scene, extras, directory, zoomEvents = [], inputs, exporting = false }) {
   return engine({
     command: "resolveDesktopScene",
+    directory,
     scene,
     extras,
     zoomEvents,

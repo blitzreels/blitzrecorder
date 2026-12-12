@@ -85,3 +85,19 @@ if len(sys.argv) > 2:
     if visible < 100 or expired > 20:
         raise SystemExit(f"Wrong caption timing or rendering, {visible} white pixels during and {expired} after")
     print("Verified mute, privacy mask on all 48 frames, a timed scene switch and burnt-in caption")
+
+
+if len(sys.argv) > 3:
+    song = array.array("h", subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", sys.argv[3], "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
+    ]))
+    if not 15500 <= len(song) <= 16500:
+        raise SystemExit(f"Music has wrong length ({len(song)} samples)")
+    reference = max(map(abs, samples[800:7200]))
+    for start in (800, 3600, 5400, 7600):
+        ratio = max(map(abs, song[start:start+1600])) / reference
+        if not 0.44 < ratio < 0.76:
+            raise SystemExit(f"Wrong music volume at {start/8000}s ({ratio:.2f} expected 0.6)")
+    if max(map(abs, song[15600:])) > reference * 0.18:
+        raise SystemExit("Expected music to fade out")
+    print("Verified the re-opened music track across the cut, its 60% volume, and final fade")

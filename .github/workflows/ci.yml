@@ -63,7 +63,7 @@ jobs:
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/agent-smoke.py" ./StudioBridgeCLI "$RUNNER_TEMP/Windows Take"
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio test_render
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
-          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -104,7 +104,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
-          python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4
+          python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4 studio-music.mp4
           python3 Apps/Desktop/Tests/compare-screens.py windows-interface linux-interface
 
   test:
