@@ -266,7 +266,7 @@ HRESULT DesktopDuplicator::acquireBGRA(UINT timeoutMs, std::vector<std::uint8_t>
     }
     context_->Unmap(staging_.Get(), 0);
 
-    compositeCursor(bgra.data(), copyW, copyH);
+    if (!separateCursor_) compositeCursor(bgra.data(), copyW, copyH);
     width = copyW;
     height = copyH;
     return S_OK;

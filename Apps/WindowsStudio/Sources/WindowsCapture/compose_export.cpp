@@ -50,6 +50,11 @@ struct alignas(16) SceneCBData {
     float cameraParams[4];  // srcW, srcH, cornerRadiusPx, enabled (0/1)
     float styleFlags[4];    // bgStyle (0..4), cameraShape (0=rect,1=circle), shadowEnabled, borderEnabled
     float zoomParams[4];    // zoomScale (>=1), zoomCenterX, zoomCenterY, 0
+    float layerParams[4];
+    float screenUV[4];
+    float cameraUV[4];
+    float pointerParams[4];
+    float clickParams[4];
     float camGrade[4];      // exposure EV, contrast, saturation, warmth
 };
 
@@ -64,6 +69,11 @@ cbuffer SceneCB : register(b0) {
     float4 cameraParams;
     float4 styleFlags;
     float4 zoomParams;
+    float4 layerParams;
+    float4 screenUV;
+    float4 cameraUV;
+    float4 pointerParams;
+    float4 clickParams;
     float4 camGrade;
 };
 
@@ -139,10 +149,42 @@ float3 evalBackground(float2 uv, float bgStyle) {
     return baseC;
 }
 
+float clickRing(float d, float age) {
+    if (age < 0.0 || age > 0.5) return 0.0;
+    float radius = 13.0 + 15.0 * saturate(age / 0.42);
+    float intensity = smoothstep(0.0, 0.025, age) * (1.0 - smoothstep(0.29, 0.5, age));
+    if (clickParams.w > 2.5) return intensity * 0.53 * (1.0 - smoothstep(20.0, 40.0, d));
+    return intensity * (1.0 - smoothstep(2.0, 3.75, abs(d - radius)));
+}
+
+float3 pointerOverlay(float2 uv, float3 rgb) {
+    float2 dimensions = float2(1080.0 * screenParams.x / max(1.0, screenParams.y), 1080.0);
+    float3 mint = float3(0.32, 1.0, 0.76);
+    if (clickParams.w > 0.5) {
+        float d = length((uv - clickParams.xy) * dimensions);
+        float weight = clickRing(d, clickParams.z);
+        if (clickParams.w > 1.5 && clickParams.w < 2.5)
+            weight = max(weight, clickRing(d, clickParams.z - 0.16));
+        rgb = lerp(rgb, mint, weight);
+    }
+    if (pointerParams.z > 0.0) {
+        float2 p = (uv - pointerParams.xy) * dimensions / pointerParams.z;
+        float triangle = max(max(-p.x, 0.70 * (p.x - p.y)), 0.88 * p.y + 0.44 * p.x - 19.8);
+        float2 local = p - float2(9.0, 19.0);
+        float stem = max(abs(dot(local, float2(0.91, -0.414))) - 2.25, abs(dot(local, float2(0.414, 0.91))) - 6.7);
+        float edge = min(triangle, stem);
+        float3 ink = pointerParams.w < 0.5 ? float3(0.06, 0.06, 0.06) :
+            (pointerParams.w < 1.5 ? float3(1, 1, 1) : mint);
+        float3 outline = pointerParams.w < 0.5 ? float3(1, 1, 1) : float3(0.08, 0.08, 0.08);
+        rgb = lerp(rgb, outline, 1.0 - smoothstep(0.9, 2.1, edge));
+        rgb = lerp(rgb, ink, 1.0 - smoothstep(-0.6, 0.6, edge));
+    }
+    return rgb;
+}
+
 float4 ps_main(VSOut input) : SV_TARGET {
     float2 p = input.uv * canvasSize.xy;
     float3 color = evalBackground(input.uv, styleFlags.x);
-    float shadowOn = styleFlags.z;
     float borderOn = styleFlags.w;
 
     // Layer 1: Screen
@@ -151,7 +193,7 @@ float4 ps_main(VSOut input) : SV_TARGET {
         float2 centerS = screenRect.xy + halfS;
         float radiusS = max(0.0, screenParams.z);
 
-        if (shadowOn > 0.5) {
+        if (layerParams.x > 0.5) {
             float dSh = sdRoundedBox(p - float2(0.0, 14.0), centerS, halfS, radiusS);
             float tSh = saturate(1.0 - smoothstep(-2.0, 30.0, dSh));
             color = lerp(color, float3(0.0, 0.0, 0.0), 0.52 * tSh * tSh);
@@ -161,7 +203,8 @@ float4 ps_main(VSOut input) : SV_TARGET {
         float maskS = 1.0 - smoothstep(-0.75, 0.75, dS);
         if (maskS > 0.001) {
             float2 localUv = (p - screenRect.xy) / screenRect.zw;
-            float2 sampledUv = coverUv(localUv, screenRect.z, screenRect.w, screenParams.x, screenParams.y);
+            float2 sampledUv = screenUV.z > 0.0 ? screenUV.xy + localUv * screenUV.zw :
+                coverUv(localUv, screenRect.z, screenRect.w, screenParams.x, screenParams.y);
             float zScale = max(1.0, zoomParams.x);
             if (zScale > 1.001) {
                 float2 zCenter = clamp(zoomParams.yz, float2(0.0, 0.0), float2(1.0, 1.0));
@@ -169,12 +212,12 @@ float4 ps_main(VSOut input) : SV_TARGET {
                 float2 clampedCenter = clamp(zCenter, halfSpan, float2(1.0, 1.0) - halfSpan);
                 sampledUv = saturate((sampledUv - 0.5) / zScale + clampedCenter);
             }
-            float3 texColor = screenTex.Sample(samp, sampledUv).rgb;
+            float3 texColor = pointerOverlay(sampledUv, screenTex.Sample(samp, sampledUv).rgb);
             if (borderOn > 0.5 && radiusS > 0.5) {
                 float rim = smoothstep(-1.6, -0.4, dS) * (1.0 - smoothstep(-0.4, 0.6, dS));
                 texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.11 * rim);
             }
-            color = lerp(color, texColor, maskS);
+            color = lerp(color, texColor, maskS * layerParams.z);
         }
     }
 
@@ -186,7 +229,7 @@ float4 ps_main(VSOut input) : SV_TARGET {
         float radiusC = max(0.0, cameraParams.z);
         float circleR = min(halfC.x, halfC.y);
 
-        if (shadowOn > 0.5) {
+        if (layerParams.y > 0.5) {
             float dSh = isCircle
                 ? sdCircle(p - float2(0.0, 10.0), centerC, circleR)
                 : sdRoundedBox(p - float2(0.0, 10.0), centerC, halfC, radiusC);
@@ -202,7 +245,8 @@ float4 ps_main(VSOut input) : SV_TARGET {
             float2 boxOrigin = isCircle ? (centerC - float2(circleR, circleR)) : cameraRect.xy;
             float2 boxSize = isCircle ? float2(circleR * 2.0, circleR * 2.0) : cameraRect.zw;
             float2 localUv = (p - boxOrigin) / boxSize;
-            float2 sampledUv = coverUv(localUv, boxSize.x, boxSize.y, cameraParams.x, cameraParams.y);
+            float2 sampledUv = cameraUV.z > 0.0 ? cameraUV.xy + localUv * cameraUV.zw :
+                coverUv(localUv, boxSize.x, boxSize.y, cameraParams.x, cameraParams.y);
             float3 texColor = cameraTex.Sample(samp, sampledUv).rgb;
             // Camera Color Grade (exposure EV, warmth, contrast, saturation)
             if (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001) {
@@ -218,7 +262,7 @@ float4 ps_main(VSOut input) : SV_TARGET {
                 float rim = smoothstep(-1.8, -0.5, dC) * (1.0 - smoothstep(-0.5, 0.6, dC));
                 texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.16 * rim);
             }
-            color = lerp(color, texColor, maskC);
+            color = lerp(color, texColor, maskC * layerParams.w);
         }
     }
 
@@ -829,6 +873,22 @@ struct GpuComposer {
         cbData.zoomParams[2] = static_cast<float>(style.zoom_center_x > 0.0 || style.zoom_center_y > 0.0 ? style.zoom_center_y : 0.5);
         cbData.zoomParams[3] = 0.0f;
 
+        cbData.layerParams[0] = style.resolved_layers ? float(style.screen_shadow) : cbData.styleFlags[2];
+        cbData.layerParams[1] = style.resolved_layers ? float(style.camera_shadow) : cbData.styleFlags[2];
+        cbData.layerParams[2] = style.resolved_layers ? float(style.screen_opacity) : 1.0f;
+        cbData.layerParams[3] = style.resolved_layers ? float(style.camera_opacity) : 1.0f;
+        for (int i = 0; i < 4; ++i) {
+            cbData.screenUV[i] = static_cast<float>(style.screen_uv[i]);
+            cbData.cameraUV[i] = static_cast<float>(style.camera_uv[i]);
+        }
+        cbData.pointerParams[0] = static_cast<float>(style.pointer_x);
+        cbData.pointerParams[1] = static_cast<float>(style.pointer_y);
+        cbData.pointerParams[2] = static_cast<float>(style.pointer_scale);
+        cbData.pointerParams[3] = static_cast<float>(style.pointer_ink);
+        cbData.clickParams[0] = static_cast<float>(style.click_x);
+        cbData.clickParams[1] = static_cast<float>(style.click_y);
+        cbData.clickParams[2] = static_cast<float>(style.click_age);
+        cbData.clickParams[3] = static_cast<float>(style.click_effect);
         cbData.camGrade[0] = static_cast<float>(style.cam_exposure);
         cbData.camGrade[1] = static_cast<float>(style.cam_contrast);
         cbData.camGrade[2] = static_cast<float>(style.cam_saturation);
@@ -1286,7 +1346,9 @@ void loadMixedTakePcm(
     const char* micPath,
     const char* systemPath,
     const std::vector<br_kept_range>& ranges,
-    std::vector<std::int16_t>& mixed
+    std::vector<std::int16_t>& mixed,
+    double micGain = 1.0,
+    double systemGain = 1.0
 ) {
     mixed.clear();
     Microsoft::WRL::ComPtr<IMFSourceReader> mic;
@@ -1294,8 +1356,11 @@ void loadMixedTakePcm(
     openPcmReader(micPath, &mic);
     openPcmReader(systemPath, &systemAudio);
     std::vector<std::int16_t> extra;
-    decodePcm16(mic.Get(), mixed);
-    decodePcm16(systemAudio.Get(), extra);
+    if (micGain > 0) decodePcm16(mic.Get(), mixed);
+    if (systemGain > 0) decodePcm16(systemAudio.Get(), extra);
+    const auto divisor = !mixed.empty() && !extra.empty() ? 2.0 : 1.0;
+    for (auto& sample : mixed) sample = scaledAudio(sample, micGain / divisor);
+    for (auto& sample : extra) sample = scaledAudio(sample, systemGain / divisor);
     mixPcm16(mixed, extra);
     keepPcmRanges(mixed, ranges);
 }
@@ -1318,6 +1383,73 @@ HRESULT writePcmAt(
     const HRESULT result = sink.writePCM16(mixed.data() + offset, take, timeHns);
     offset += static_cast<size_t>(take) * 2;
     return result;
+}
+
+bool importAudioTrack(const char* sourcePath, const char* outputPath) {
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    if (openPcmReader(sourcePath, &reader) != S_OK || !reader) return false;
+    AudioSink sink;
+    if (FAILED(sink.open(br::utf8ToWide(outputPath), 48000, 2))) return false;
+    LONGLONG origin = -1;
+    for (;;) {
+        DWORD flags = 0;
+        LONGLONG timestamp = 0;
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        HRESULT hr = reader->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, &timestamp, &sample);
+        if (FAILED(hr)) return false;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return false;
+        BYTE* data = nullptr;
+        DWORD bytes = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &bytes))) return false;
+        if (origin < 0) origin = timestamp;
+        hr = sink.writePCM16(reinterpret_cast<const std::int16_t*>(data), bytes / 4, timestamp - origin);
+        buffer->Unlock();
+        if (FAILED(hr)) return false;
+    }
+    return sink.frameCount() > 0 && SUCCEEDED(sink.finalize());
+}
+
+bool importDesktopVideo(const char* sourcePath, const char* outputDir) {
+    br::ComInit com;
+    if (FAILED(com.init(COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
+    struct MediaSession {
+        ~MediaSession() { MFShutdown(); }
+    } session;
+    Microsoft::WRL::ComPtr<IMFSourceReader> reader;
+    UINT width = 0, height = 0;
+    if (FAILED(openRGBReader(br::utf8ToWide(sourcePath), &reader, width, height)) || !reader ||
+        width < 2 || height < 2) return false;
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    const bool audio = SUCCEEDED(reader->GetNativeMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, &type));
+    reader->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, FALSE);
+    UINT fps = 30;
+    type.Reset();
+    if (SUCCEEDED(reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type))) {
+        UINT32 num = 0, den = 0;
+        if (SUCCEEDED(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &num, &den)) && num && den) {
+            fps = std::clamp(static_cast<UINT>(std::lround(double(num) / den)), 1u, 120u);
+        }
+    }
+    VideoSink sink;
+    if (FAILED(sink.open(br::joinPath(br::utf8ToWide(outputDir), L"screen.mp4"), width, height, fps))) return false;
+    std::vector<std::uint8_t> pixels;
+    LONGLONG origin = -1;
+    for (;;) {
+        LONGLONG timestamp = 0;
+        bool ended = false;
+        HRESULT hr = readBGRA(reader.Get(), width, height, pixels, timestamp, ended);
+        if (FAILED(hr)) return false;
+        if (ended) break;
+        if (origin < 0) origin = timestamp;
+        if (FAILED(sink.writeBGRA(pixels.data(), width * 4, timestamp - origin, 10000000 / fps))) return false;
+    }
+    if (!sink.frameCount() || FAILED(sink.finalize())) return false;
+    reader.Reset();
+    if (audio && !importAudioTrack(sourcePath, br::joinUtf8Path(outputDir, "audio.m4a").c_str())) return false;
+    return br::syncTakeSidecarsFromDisk(outputDir);
 }
 
 int composeTakeFiles(
@@ -1545,7 +1677,8 @@ int composeTakeFilesStyledCaptioned(
     const std::string takeDir = parentUtf8(hasScreen ? screenPath : cameraPath);
     const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
     const std::string systemAudio = br::joinUtf8Path(takeDir, "system-audio.m4a");
-    const bool wantAudio = br::fileExistsUtf8(mic.c_str()) || br::fileExistsUtf8(systemAudio.c_str());
+    const bool wantAudio = (recipe.microphoneVolume > 0 && br::fileExistsUtf8(mic.c_str())) ||
+                           (recipe.systemVolume > 0 && br::fileExistsUtf8(systemAudio.c_str()));
     std::vector<br_kept_range> ranges;
     br::readKeptRangesHNS(takeDir.c_str(), ranges);
     if (!(hasScreen && style->screen_enabled) && !(hasCamera && style->camera_enabled)) {
@@ -1560,7 +1693,7 @@ int composeTakeFilesStyledCaptioned(
 
     std::vector<std::int16_t> mixed;
     if (sink.hasAudio()) {
-        loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed);
+        loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed, recipe.microphoneVolume, recipe.systemVolume);
     }
     size_t pcmOffset = 0;
     if (wantAudio && mixed.empty()) {
@@ -1600,7 +1733,7 @@ int composeTakeFilesStyledCaptioned(
     std::vector<std::uint8_t> cameraBGRA;
     std::vector<std::uint8_t> composed;
     std::int64_t frame = 0;
-    size_t zoomIndex = 0;
+    int lastProgress = -1;
     size_t rangeIndex = 0;
     std::int64_t keptBefore = 0;
     LONGLONG primaryTime = -1;
@@ -1645,20 +1778,12 @@ int composeTakeFilesStyledCaptioned(
             br::setLastError("Camera decode failed during export");
             return 1;
         }
-        if (!recipe.zoom.empty()) {
-            const double seconds = target / 10000000.0;
-            while (zoomIndex < recipe.zoom.size() && seconds > recipe.zoom[zoomIndex].end) ++zoomIndex;
-            activeStyle.zoom_scale = 1;
-            activeStyle.zoom_center_x = activeStyle.zoom_center_y = 0.5;
-            if (zoomIndex < recipe.zoom.size() && seconds >= recipe.zoom[zoomIndex].start) {
-                const auto& z = recipe.zoom[zoomIndex];
-                const double t = std::clamp((std::min)(
-                    (seconds - z.start) / (std::max)(.001, z.peakStart - z.start),
-                    (z.end - seconds) / (std::max)(.001, z.end - z.peakEnd)), 0.0, 1.0);
-                const double weight = t * t * (3 - 2 * t);
-                activeStyle.zoom_scale += (z.scale - 1) * weight;
-                activeStyle.zoom_center_x += (z.x - .5) * weight;
-                activeStyle.zoom_center_y += (z.y - .5) * weight;
+        activeStyle = desktopStyleAt(*style, recipe, target / 10000000.0);
+        if (recipe.progress && recipe.editedDuration > 0) {
+            const int percent = (std::min)(99, static_cast<int>(outTime / (100000.0 * recipe.editedDuration)));
+            if (percent > lastProgress) {
+                recipe.progress(percent);
+                lastProgress = percent;
             }
         }
         const auto* cue = activeCaptionAt(captionCues, outTime);
@@ -1669,6 +1794,7 @@ int composeTakeFilesStyledCaptioned(
             br::setLastError("Studio composition failed", hr);
             return 1;
         }
+        applyPrivacyMasks(composed.data(), outW, outH, recipe);
         if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
             || FAILED(writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime))) {
             br::setLastError("Could not write H.264/AAC output");

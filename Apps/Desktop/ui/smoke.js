@@ -16,8 +16,12 @@ async function smoke() {
   }
   async function snapshot(name) {
     await document.fonts.ready;
+    check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
     await new Promise((resolve) => setTimeout(resolve, 220));
-    await native({ cmd: "snapshot", name });
+    await Promise.race([
+      native({ cmd: "snapshot", name }),
+      new Promise((_, reject) => setTimeout(() => reject(Error("Screenshot timed out for " + name)), 12000)),
+    ]);
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   await snapshot("Recordings");
@@ -92,6 +96,43 @@ async function smoke() {
   await until(() => $("revealExport") || $("retry"));
   if ($("retry")) throw Error($("sheet").textContent);
   $("sheet").close();
+  const camera = await preset({ id: "camera" });
+  document.querySelector('[data-tab="audio"]').click();
+  document.querySelector('[data-mute="microphone"]').click();
+  await saved;
+  check(edit.extras.microphoneVolume === 0);
+  document.querySelector('[data-tab="privacy"]').click();
+  $("addMask").click();
+  await saved;
+  change(() => {
+    edit.extras.segments = [{ time: 1.75, layout: extractLayout(camera) }];
+    edit.captions.isEnabled = true;
+    edit.captions.cues = [
+      { id: "2D8387D9-7E71-4E17-B632-2F3D0C576D71", start: 1.8, end: 2.8, text: "BlitzRecorder", words: [] },
+    ];
+  });
+  await saved;
+  await openEditor(take);
+  check(
+    edit.extras.masks.length === 1 && edit.extras.segments.length === 1 && edit.captions.cues.length === 1,
+  );
+  check(metadata.exports.length === 1);
+  await seek(2.2);
+  await until(() => {
+    if (!$("frame").complete || !$("frame").naturalWidth) return false;
+    ctx.drawImage($("frame"), 0, 0, 160, 90);
+    return [...ctx.getImageData(80, 45, 1, 1).data.slice(0, 3)].every((v) => v < 25);
+  });
+  const result = await exportVideo();
+  if (!result?.outputPath) throw Error($("sheet").textContent);
+  $("sheet").close();
+  await showLibrary();
+  check(metadata.exports.length === 2);
+  const original = take.directory;
+  $("import").click();
+  await until(() => !busy && $("edit") && take.directory !== original && duration > 1.8);
+  check(take.screenPath && take.microphonePath && !take.cameraPath && duration < 2.2);
+  await openEditor(library.find((item) => item.directory === original));
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });
   $("new").click();
   await until(() => page() === "capture" && $("record"));

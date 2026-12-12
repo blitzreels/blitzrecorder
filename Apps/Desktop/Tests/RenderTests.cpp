@@ -1,0 +1,46 @@
+#include "../../WindowsStudio/Sources/WindowsCapture/desktop_render.h"
+#include <cassert>
+
+int main() {
+    br_scene_style base{};
+    base.canvas_width = 1920;
+    base.canvas_height = 1080;
+    base.screen_enabled = base.camera_enabled = 1;
+    base.screen_w = 1;
+    base.camera_w = .2;
+    base.camera_x = .75;
+    StudioExportRecipe recipe;
+    recipe.smartCamera = true;
+    recipe.zoom.push_back({1, 1.5, 2, 2.5, .76, .35, 2});
+    auto camera = base;
+    camera.screen_enabled = 0;
+    recipe.scenes.push_back({3, camera});
+    auto track = std::make_shared<PointerTrack>();
+    track->samples.push_back({1, .2, .4, true, true, false, 1});
+    track->samples.push_back({1.05, .6, .4, true, true, true, 1});
+    track->samples.push_back({1.07, .9, .8, true, true, false, 2});
+    track->clicks.push_back(track->samples[1]);
+    recipe.pointer = track;
+    auto start = desktopStyleAt(base, recipe, .2);
+    assert(start.zoom_scale == 1 && start.pointer_scale == 0);
+    auto peak = desktopStyleAt(base, recipe, 1.5);
+    assert(peak.zoom_scale == 2 && std::abs(peak.camera_x - .05) < 1e-8);
+    assert(peak.pointer_x == .9 && peak.pointer_scale == 1.5 && peak.click_effect);
+    assert(desktopStyleAt(base, recipe, 1.0).pointer_x == .4);
+    assert(desktopStyleAt(base, recipe, 1.05).pointer_x == .6);
+    auto end = desktopStyleAt(base, recipe, 2.7);
+    assert(end.zoom_scale == 1 && !end.click_effect && end.camera_x == .75);
+    assert(!desktopStyleAt(base, recipe, 3.2).screen_enabled);
+    assert(desktopStyleAt(base, recipe, 2.0).screen_enabled);
+    recipe.masks.push_back({.25, .25, .5, .5});
+    recipe.masks.push_back({.85, .85, .7, .7});
+    std::vector<unsigned char> data(4 * 4 * 4, 255);
+    applyPrivacyMasks(data.data(), 4, 4, recipe);
+    for (unsigned i = 0; i < 16; ++i) {
+        bool hidden = i == 5 || i == 6 || i == 9 || i == 10 || i == 15;
+        assert(data[4 * i] == (hidden ? 0 : 255));
+        assert(data[4 * i + 3] == 255);
+    }
+    assert(scaledAudio(-21000, 2) == -32768 && scaledAudio(21000, 2) == 32767);
+    assert(scaledAudio(21000, 0) == 0 && scaledAudio(12000, .25) == 3000);
+}

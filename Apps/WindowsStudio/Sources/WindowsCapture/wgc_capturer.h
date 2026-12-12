@@ -25,6 +25,8 @@ public:
     UINT width() const { return width_; }
     UINT height() const { return height_; }
     bool isOpen() const { return session_ != nullptr; }
+    void requestSeparateCursor(bool value) { separateCursor_ = value; }
+    bool hasSeparateCursor() const { return cursorHidden_; }
 
 private:
     HRESULT pickMonitor(int monitorIndex, HMONITOR& monitor, UINT& width, UINT& height);
@@ -45,6 +47,8 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     int monitorIndex_ = 0;
+    bool separateCursor_ = false;
+    bool cursorHidden_ = false;
 };
 
 #endif

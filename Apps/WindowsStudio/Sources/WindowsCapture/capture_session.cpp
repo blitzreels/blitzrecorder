@@ -359,6 +359,8 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
 
     WgcCapturer wgc;
     DesktopDuplicator dxgi;
+    dxgi.requestSeparateCursor(options_.separateCursor);
+    wgc.requestSeparateCursor(options_.separateCursor);
     HWND window = static_cast<HWND>(hwnd);
     HRESULT hr = E_FAIL;
     bool useWgc = false;
@@ -376,9 +378,12 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     UINT height0 = 0;
     UINT areaPickerW = 0;
     UINT areaPickerH = 0;
+    LONG desktopX = 0, desktopY = 0;
     if (!window) {
         const std::vector<br::AttachedOutput> outputs = br::listAttachedOutputs();
         if (monitorIndex >= 0 && static_cast<size_t>(monitorIndex) < outputs.size()) {
+            desktopX = outputs[static_cast<size_t>(monitorIndex)].left;
+            desktopY = outputs[static_cast<size_t>(monitorIndex)].top;
             areaPickerW = outputs[static_cast<size_t>(monitorIndex)].width;
             areaPickerH = outputs[static_cast<size_t>(monitorIndex)].height;
         }
@@ -390,6 +395,8 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         double x;
         double y;
         bool clicked;
+        bool visible;
+        bool rendered;
     };
     std::vector<CursorRecSample> cursorSamples;
     bool prevLeftDown = false;
@@ -397,10 +404,12 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     if (window && IsWindow(window)) {
         GetWindowRect(window, &captureBounds);
     } else {
-        captureBounds.left = 0;
-        captureBounds.top = 0;
-        captureBounds.right = areaPickerW > 0 ? static_cast<LONG>(areaPickerW) : GetSystemMetrics(SM_CXSCREEN);
-        captureBounds.bottom = areaPickerH > 0 ? static_cast<LONG>(areaPickerH) : GetSystemMetrics(SM_CYSCREEN);
+        captureBounds.left = desktopX + cropX_;
+        captureBounds.top = desktopY + cropY_;
+        captureBounds.right = captureBounds.left + (cropW_ > 0 ? cropW_ :
+            areaPickerW > 0 ? static_cast<LONG>(areaPickerW) : GetSystemMetrics(SM_CXSCREEN));
+        captureBounds.bottom = captureBounds.top + (cropH_ > 0 ? cropH_ :
+            areaPickerH > 0 ? static_cast<LONG>(areaPickerH) : GetSystemMetrics(SM_CYSCREEN));
     }
 
     auto signalVideo = [&](HRESULT value) {
@@ -583,8 +592,10 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         }
         publishPreview(pixels == bgra.data() ? bgra : fitted, width, height);
         {
-            POINT pt{};
-            if (GetCursorPos(&pt)) {
+            CURSORINFO cursor{};
+            cursor.cbSize = sizeof(cursor);
+            if (GetCursorInfo(&cursor)) {
+                const POINT pt = cursor.ptScreenPos;
                 if (window && IsWindow(window)) {
                     GetWindowRect(window, &captureBounds);
                 }
@@ -593,10 +604,12 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 const double nx = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.x - captureBounds.left) / bw));
                 const double ny = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.y - captureBounds.top) / bh));
                 const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-                const bool clicked = leftDown && !prevLeftDown;
+                const bool visible = (cursor.flags & CURSOR_SHOWING) && PtInRect(&captureBounds, pt);
+                const bool rendered = useWgc ? wgc.hasSeparateCursor() : dxgi.hasSeparateCursor();
+                const bool clicked = visible && leftDown && !prevLeftDown;
                 prevLeftDown = leftDown;
                 const double sec = static_cast<double>(now) / 10'000'000.0;
-                cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked});
+                cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked, visible, rendered});
             }
         }
         if (!gotFrame) {
@@ -621,11 +634,13 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 std::snprintf(
                     row,
                     sizeof(row),
-                    "{\"time\":%.4f,\"x\":%.4f,\"y\":%.4f,\"clicked\":%s,\"visible\":true,\"rendered\":false,\"segment\":0}",
+                    "{\"time\":%.4f,\"x\":%.4f,\"y\":%.4f,\"clicked\":%s,\"visible\":%s,\"rendered\":%s,\"segment\":0}",
                     s.time,
                     s.x,
                     s.y,
-                    s.clicked ? "true" : "false"
+                    s.clicked ? "true" : "false",
+                    s.visible ? "true" : "false",
+                    s.rendered ? "true" : "false"
                 );
                 out << row;
             }

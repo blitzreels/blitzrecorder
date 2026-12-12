@@ -46,3 +46,27 @@ row = [color(frame=f, x=11, y=26) for f in (4, 27, 46)]
 if min(row[0]) < 185 or difference(first=row[0], second=row[1]) < 130 or difference(first=row[0], second=row[2]) > 75:
     raise SystemExit(f"Incorrect click zoom after the cut {list(map(list, row))}")
 print("Verified 48 frames at 24 fps with camera inset, timed zoom and non-silent AAC before and after the edit")
+
+if len(sys.argv) > 2:
+    effects = Path(sys.argv[2])
+    streams = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_streams", "-of", "json", effects
+    ]))["streams"]
+    if [stream["codec_type"] for stream in streams] != ["video"]:
+        raise SystemExit("Muted recording includes an audio track")
+    pixels = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", effects, "-vf", "scale=160:90",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ])
+    if len(pixels) != 48 * size:
+        raise SystemExit("Unexpected frame count on the second export")
+    for frame in range(48):
+        if max(color(frame=frame, x=80, y=45)) > 25:
+            raise SystemExit(f"Privacy mask is missing on frame {frame}")
+    if difference(first=color(frame=5, x=17, y=27), second=color(frame=5, x=110, y=27)) < 100:
+        raise SystemExit("Missing screen before scene switch")
+    if difference(first=color(frame=31, x=17, y=27), second=color(frame=31, x=110, y=27)) > 45:
+        raise SystemExit("Expected camera-only scene after the cut")
+    if not any(min(color(frame=30, x=x, y=y)) > 150 for y in range(55, 88) for x in range(31, 129)):
+        raise SystemExit("Caption was not burned into the edited video")
+    print("Verified mute, privacy mask on all 48 frames, a timed scene switch and burnt-in caption")

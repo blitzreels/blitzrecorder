@@ -572,7 +572,9 @@ def main():
 
             view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, snapshot_ready)
             return
-        if cmd in ("importVideo", "chooseFolder"):
+        if options.smoke and cmd == "importVideo":
+            request["source"] = str(fixture / "export.mp4")
+        elif cmd in ("importVideo", "chooseFolder"):
             folder = cmd == "chooseFolder"
             dialog = Gtk.FileChooserDialog(
                 title="Recordings folder" if folder else "Import video",
@@ -618,6 +620,9 @@ def main():
             if not ready:
                 raise SystemExit("The WebKit edit test failed")
             with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
+                shutil.copyfileobj(source, output)
+            (second,) = fixture.glob("export-*.mp4")
+            with second.open("rb") as source, Path("studio-effects.mp4").open("xb") as output:
                 shutil.copyfileobj(source, output)
         finally:
             sandbox.cleanup()

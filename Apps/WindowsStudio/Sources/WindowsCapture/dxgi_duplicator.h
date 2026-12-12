@@ -13,6 +13,8 @@
 class DesktopDuplicator {
 public:
     HRESULT open(int monitorIndex);
+    void requestSeparateCursor(bool value) { separateCursor_ = value; }
+    bool hasSeparateCursor() const { return separateCursor_ && pointerPos_.Visible && !pointerPixels_.empty(); }
     void close();
     HRESULT rebind();
 
@@ -50,6 +52,7 @@ private:
     UINT width_ = 0;
     UINT height_ = 0;
     int monitorIndex_ = 0;
+    bool separateCursor_ = false;
 };
 
 #endif

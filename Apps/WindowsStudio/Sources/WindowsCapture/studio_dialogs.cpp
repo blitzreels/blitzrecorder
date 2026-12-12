@@ -14,7 +14,8 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "shell32.lib")
 
-bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startDir) {
+static bool pickPath(void* ownerHwnd, std::string& outUtf8, const char* startDir, const wchar_t* title,
+                     const COMDLG_FILTERSPEC* filter) {
     br::ensureCom();
     IFileOpenDialog* dialog = nullptr;
     HRESULT hr = CoCreateInstance(
@@ -29,8 +30,9 @@ bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startD
     }
     DWORD options = 0;
     dialog->GetOptions(&options);
-    dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"Choose a recordings folder");
+    dialog->SetOptions(options | (filter ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM);
+    if (filter) dialog->SetFileTypes(1, filter);
+    dialog->SetTitle(title);
     if (startDir && startDir[0]) {
         IShellItem* folder = nullptr;
         const std::wstring wide = br::utf8ToWide(startDir);
@@ -66,6 +68,15 @@ bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startD
     outUtf8 = br::wideToUtf8(path);
     CoTaskMemFree(path);
     return !outUtf8.empty();
+}
+
+bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startDir) {
+    return pickPath(ownerHwnd, outUtf8, startDir, L"Choose a recordings folder", nullptr);
+}
+
+bool pickVideoFile(void* ownerHwnd, std::string& path) {
+    const COMDLG_FILTERSPEC types{L"Video", L"*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv"};
+    return pickPath(ownerHwnd, path, nullptr, L"Import video", &types);
 }
 
 namespace {

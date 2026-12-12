@@ -5,14 +5,10 @@
 #include "windows_capture.h"
 #include <vector>
 
-struct StudioZoomEvent {
-    double start, peakStart, peakEnd, end, x, y, scale;
-};
+#include "desktop_render.h"
 
-struct StudioExportRecipe {
-    int fps = 30;
-    std::vector<StudioZoomEvent> zoom;
-};
+bool importDesktopVideo(const char* sourcePath, const char* outputDir);
+bool importAudioTrack(const char* sourcePath, const char* outputPath);
 
 int exportComposedFixture(
     const char* outputDir,

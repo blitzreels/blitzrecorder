@@ -33,6 +33,8 @@ jobs:
       - name: Test shared engine on Linux
         run: |
           swift --version
+          c++ -std=c++17 -Wall -Wextra -Werror Apps/Desktop/Tests/RenderTests.cpp -o "$RUNNER_TEMP/render-check"
+          "$RUNNER_TEMP/render-check"
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
           swift test --package-path Apps/Desktop
@@ -60,16 +62,17 @@ jobs:
           cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/test_studio.py" .
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
-          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: linux-interface
-          path: ${{ runner.temp }}/BlitzRecorder-Linux/*.png
-          if-no-files-found: error
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/[CEMR]*.png
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         with:
           name: linux-studio-edit
-          path: ${{ runner.temp }}/BlitzRecorder-Linux/studio-edit.mp4
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/studio-*.mp4
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
@@ -91,7 +94,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
-          python3 Scripts/check-studio-edit.py studio-edit.mp4
+          python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4
 
   test:
     if: ${{ !inputs.desktop_ports_only }}
@@ -240,7 +243,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows-portable-edit
-          path: ${{ runner.temp }}/studio-edit.mp4
+          path: ${{ runner.temp }}/studio-*.mp4
           if-no-files-found: error
 
       - name: Upload portable zip
@@ -269,16 +272,18 @@ jobs:
         shell: pwsh
         run: .\Scripts\windows\assert-installer-launches.ps1 -InstallerPath build\windows-iss-check\BlitzRecorder-Windows-ci-check.exe
 
-      - name: Upload installed Studio edit
+      - name: Capture the Windows interface
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: windows-interface
           path: ${{ runner.temp }}/windows-interface/*.png
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
+          if-no-files-found: warn
+      - name: Upload installed app edits
+        uses: actions/upload-artifact@v7
         with:
           name: windows-studio-edit
-          path: ${{ runner.temp }}/studio-edit.mp4
+          path: ${{ runner.temp }}/studio-*.mp4
           if-no-files-found: error
 
       - name: Upload unsigned installer

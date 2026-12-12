@@ -38,6 +38,21 @@ typedef struct br_scene_style {
     double cam_contrast;          /* [-0.5..+0.5] */
     double cam_saturation;        /* [-1.0..+1.0] */
     double cam_warmth;            /* [-1.0..+1.0] */
+    int resolved_layers;
+    int screen_shadow;
+    int camera_shadow;
+    double screen_opacity;
+    double camera_opacity;
+    double screen_uv[4];
+    double camera_uv[4];
+    double pointer_x;
+    double pointer_y;
+    double pointer_scale;
+    int pointer_ink;
+    double click_x;
+    double click_y;
+    double click_age;
+    int click_effect;
 } br_scene_style;
 
 typedef struct br_caption_burn_options {

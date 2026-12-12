@@ -14,6 +14,7 @@
 
 struct CaptureOptions {
     bool screen = true;
+    bool separateCursor = false;
     int fps = 30;
     std::string cameraId;
     std::string microphoneId;

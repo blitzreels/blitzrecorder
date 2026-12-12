@@ -22,6 +22,7 @@
 
 #if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
 #include <WebView2.h>
+#include <winrt/Windows.Data.Json.h>
 #endif
 
 #include <algorithm>
@@ -46,8 +47,10 @@ using Microsoft::WRL::ComPtr;
 constexpr UINT_PTR kFrameTimerId = 101;
 constexpr UINT kFrameIntervalMs = 33;
 constexpr int kHotkeyRecordId = 9001;
+constexpr UINT kWmExportProgress = WM_APP + 41;
 constexpr UINT kWmExportDone = WM_APP + 42;
 constexpr UINT kWmTranscribeDone = WM_APP + 43;
+constexpr UINT kWmImportDone = WM_APP + 44;
 constexpr size_t kMaxFrameBytes = 7680ull * 4320ull * 4ull;
 
 using CreateCoreWebView2EnvironmentWithOptionsFn = HRESULT(STDAPICALLTYPE*)(
@@ -82,6 +85,7 @@ struct WebViewStudioState {
     ComPtr<IWICImagingFactory> wicFactory;
     std::vector<br::CaptureTarget> targets;
     bool smoke = false;
+    bool importing = false;
     bool globalShortcut = false;
     bool recording = false;
     bool previewActive = false;
@@ -96,6 +100,8 @@ struct WebViewStudioState {
     std::string activeMicPath;
     std::string activeSysPath;
     br_scene_style style{};
+    StudioExportRecipe recipe;
+    std::shared_ptr<const PointerTrack> pointer;
     std::vector<unsigned char> frameBuf;
     std::atomic<bool> exporting{false};
     std::mutex exportMu;
@@ -110,7 +116,7 @@ WebViewStudioState gWv;
 void traceStudioCheck(const std::string& stage) {
     if (!gWv.smoke) return;
     std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-check.txt", std::ios::app)
-        << stage << "\n";
+        << stage << " [" << GetTickCount64() << "]\n";
 }
 
 br_scene_style defaultStudioStyle() {
@@ -234,33 +240,117 @@ bool extractJsonBoolField(const std::string& json, const char* key, bool fallbac
     return fallback;
 }
 
-br_scene_style parseStyleFromJson(const std::string& json, const br_scene_style& fallback) {
-    br_scene_style s = fallback;
-    s.canvas_width = extractJsonIntField(json, "canvasWidth", s.canvas_width);
-    s.canvas_height = extractJsonIntField(json, "canvasHeight", s.canvas_height);
-    s.background_style = extractJsonIntField(json, "backgroundStyle", s.background_style);
-    s.screen_enabled = extractJsonBoolField(json, "screenEnabled", s.screen_enabled != 0) ? 1 : 0;
-    s.camera_enabled = extractJsonBoolField(json, "cameraEnabled", s.camera_enabled != 0) ? 1 : 0;
-    s.camera_shape = extractJsonIntField(json, "cameraShape", s.camera_shape);
-    s.shadow_enabled = extractJsonBoolField(json, "shadowEnabled", s.shadow_enabled != 0) ? 1 : 0;
-    s.screen_x = extractJsonDoubleField(json, "screenX", s.screen_x);
-    s.screen_y = extractJsonDoubleField(json, "screenY", s.screen_y);
-    s.screen_w = extractJsonDoubleField(json, "screenW", s.screen_w);
-    s.screen_h = extractJsonDoubleField(json, "screenH", s.screen_h);
-    s.camera_x = extractJsonDoubleField(json, "cameraX", s.camera_x);
-    s.camera_y = extractJsonDoubleField(json, "cameraY", s.camera_y);
-    s.camera_w = extractJsonDoubleField(json, "cameraW", s.camera_w);
-    s.camera_h = extractJsonDoubleField(json, "cameraH", s.camera_h);
-    s.screen_corner_radius = extractJsonDoubleField(json, "screenCornerRadius", s.screen_corner_radius);
-    s.camera_corner_radius = extractJsonDoubleField(json, "cameraCornerRadius", s.camera_corner_radius);
-    s.zoom_scale = extractJsonDoubleField(json, "zoomScale", s.zoom_scale);
-    s.zoom_center_x = extractJsonDoubleField(json, "zoomCenterX", s.zoom_center_x);
-    s.zoom_center_y = extractJsonDoubleField(json, "zoomCenterY", s.zoom_center_y);
-    s.cam_exposure = extractJsonDoubleField(json, "camExposure", s.cam_exposure);
-    s.cam_contrast = extractJsonDoubleField(json, "camContrast", s.cam_contrast);
-    s.cam_saturation = extractJsonDoubleField(json, "camSaturation", s.cam_saturation);
-    s.cam_warmth = extractJsonDoubleField(json, "camWarmth", s.cam_warmth);
+using winrt::Windows::Data::Json::JsonObject;
+
+br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults) {
+    auto s = defaults;
+    s.canvas_width = static_cast<int>(item.GetNamedNumber(L"canvasWidth", s.canvas_width));
+    s.canvas_height = static_cast<int>(item.GetNamedNumber(L"canvasHeight", s.canvas_height));
+    s.background_style = static_cast<int>(item.GetNamedNumber(L"backgroundStyle", s.background_style));
+    s.screen_enabled = item.GetNamedBoolean(L"screenEnabled", s.screen_enabled != 0);
+    s.camera_enabled = item.GetNamedBoolean(L"cameraEnabled", s.camera_enabled != 0);
+    s.camera_shape = static_cast<int>(item.GetNamedNumber(L"cameraShape", 0));
+    s.screen_x = item.GetNamedNumber(L"screenX", s.screen_x);
+    s.screen_y = item.GetNamedNumber(L"screenY", s.screen_y);
+    s.screen_w = item.GetNamedNumber(L"screenW", s.screen_w);
+    s.screen_h = item.GetNamedNumber(L"screenH", s.screen_h);
+    s.camera_x = item.GetNamedNumber(L"cameraX", s.camera_x);
+    s.camera_y = item.GetNamedNumber(L"cameraY", s.camera_y);
+    s.camera_w = item.GetNamedNumber(L"cameraW", s.camera_w);
+    s.camera_h = item.GetNamedNumber(L"cameraH", s.camera_h);
+    s.screen_corner_radius = item.GetNamedNumber(L"screenCornerRadius", s.screen_corner_radius);
+    s.camera_corner_radius = item.GetNamedNumber(L"cameraCornerRadius", s.camera_corner_radius);
+    s.zoom_scale = item.GetNamedNumber(L"zoomScale", 1.0);
+    s.zoom_center_x = item.GetNamedNumber(L"zoomCenterX", 0.5);
+    s.zoom_center_y = item.GetNamedNumber(L"zoomCenterY", 0.5);
+    s.cam_exposure = item.GetNamedNumber(L"camExposure", 0.0);
+    s.cam_contrast = item.GetNamedNumber(L"camContrast", 0.0);
+    s.cam_saturation = item.GetNamedNumber(L"camSaturation", 0.0);
+    s.cam_warmth = item.GetNamedNumber(L"camWarmth", 0.0);
+    s.resolved_layers = 1;
+    s.screen_shadow = item.GetNamedBoolean(L"screenShadowEnabled", false);
+    s.camera_shadow = item.GetNamedBoolean(L"cameraShadowEnabled", false);
+    s.screen_opacity = item.GetNamedNumber(L"screenOpacity", 1.0);
+    s.camera_opacity = item.GetNamedNumber(L"cameraOpacity", 1.0);
+    auto uv = [&](const wchar_t* key, double* target) {
+        if (!item.HasKey(key)) return;
+        const auto rect = item.GetNamedObject(key);
+        target[0] = rect.GetNamedNumber(L"x");
+        target[1] = rect.GetNamedNumber(L"y");
+        target[2] = rect.GetNamedNumber(L"width");
+        target[3] = rect.GetNamedNumber(L"height");
+    };
+    uv(L"screenUV", s.screen_uv);
+    uv(L"cameraUV", s.camera_uv);
     return s;
+}
+
+std::shared_ptr<PointerTrack> loadPointer(const std::string& directory) {
+    auto track = std::make_shared<PointerTrack>();
+    const auto path = std::filesystem::path(br::utf8ToWide(directory)) / L"cursor-track.json";
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return track;
+    std::string contents((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    try {
+        const auto root = JsonObject::Parse(winrt::to_hstring(contents));
+        const bool canDraw = root.GetNamedNumber(L"version", 1) == 2;
+        for (auto value : root.GetNamedArray(L"samples")) {
+            auto sample = value.GetObject();
+            auto x = sample.GetNamedNumber(L"x"), y = sample.GetNamedNumber(L"y");
+            auto t = sample.GetNamedNumber(L"time");
+            const bool visible = x >= 0 && x <= 1 && y >= 0 && y <= 1 && sample.GetNamedBoolean(L"visible", true);
+            const bool rendered = canDraw && sample.GetNamedBoolean(L"rendered", false);
+            const bool clicked = sample.GetNamedBoolean(L"clicked", false);
+            if (t < 0 || (!track->samples.empty() && t < track->samples.back().time)) continue;
+            track->samples.push_back({t, x, y, visible, rendered, clicked,
+                                      static_cast<int>(sample.GetNamedNumber(L"segment", 0))});
+            if (visible && clicked) track->clicks.push_back(track->samples.back());
+            if (rendered) track->hasPointer = true;
+        }
+    } catch (const winrt::hresult_error&) {
+        return std::make_shared<PointerTrack>();
+    }
+    return track;
+}
+
+StudioExportRecipe readRecipe(const JsonObject& root) {
+    StudioExportRecipe recipe;
+    recipe.fps = static_cast<int>(root.GetNamedNumber(L"exportFps", 30));
+    recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
+    recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
+    recipe.smartCamera = root.GetNamedBoolean(L"smartCamera", false);
+    recipe.editedDuration = root.GetNamedNumber(L"editedDuration", 0);
+    recipe.pointer = gWv.pointer;
+    if (root.HasKey(L"cursor")) {
+        const auto cursor = root.GetNamedObject(L"cursor");
+        recipe.smoothed = cursor.GetNamedBoolean(L"smoothed", true);
+        recipe.emphasize = cursor.GetNamedBoolean(L"emphasizesClicks", true);
+        recipe.pointerScale = std::clamp(cursor.GetNamedNumber(L"cursorScale", 1.5), 0.5, 3.0);
+        const auto ink = cursor.GetNamedString(L"ink", L"graphite");
+        recipe.ink = ink == L"snow" ? 1 : ink == L"mint" ? 2 : 0;
+        const auto effect = cursor.GetNamedString(L"effect", L"ring");
+        recipe.effect = effect == L"ripple" ? 1 : effect == L"halo" ? 2 : 0;
+    }
+    for (auto value : root.GetNamedArray(L"zoomEvents")) {
+        const auto z = value.GetObject();
+        recipe.zoom.push_back({z.GetNamedNumber(L"startTime"), z.GetNamedNumber(L"peakStart"),
+                               z.GetNamedNumber(L"peakEnd"), z.GetNamedNumber(L"endTime"),
+                               z.GetNamedNumber(L"centerX"), z.GetNamedNumber(L"centerY"),
+                               z.GetNamedNumber(L"targetScale")});
+    }
+    for (auto value : root.GetNamedArray(L"masks")) {
+        const auto mask = value.GetObject();
+        recipe.masks.push_back({mask.GetNamedNumber(L"x"), mask.GetNamedNumber(L"y"),
+                                mask.GetNamedNumber(L"width"), mask.GetNamedNumber(L"height")});
+    }
+    if (root.HasKey(L"segments")) {
+        for (auto value : root.GetNamedArray(L"segments")) {
+            const auto part = value.GetObject();
+            recipe.scenes.push_back({part.GetNamedNumber(L"time"),
+                                     readStyle(part.GetNamedObject(L"style"), defaultStudioStyle())});
+        }
+    }
+    return recipe;
 }
 
 void postJsonToUi(const std::string& json) {
@@ -581,6 +671,7 @@ bool openTakeIntoPlayer(const std::string& dir, unsigned int& outW, unsigned int
     gWv.activeMicPath = mic;
     gWv.activeSysPath = sys;
 
+    playerSetRecipe(gWv.recipe);
     br_player_set_style(&gWv.style);
     br_player_set_paused(1);
 
@@ -780,7 +871,9 @@ void inspectTake(const std::string& id, const std::string& dir) {
             + ",\"duration\":" + std::to_string(info.duration) + "}";
     }
     if (inputs.empty()) return reject(id, "This recording has no video.");
-    answer(id, "{\"inputs\":{" + inputs + "}}");
+    gWv.pointer = loadPointer(dir);
+    answer(id, "{\"inputs\":{" + inputs + "},\"hasPointer\":" + (gWv.pointer->hasPointer ? "true" : "false")
+        + ",\"hasClicks\":" + (!gWv.pointer->clicks.empty() ? "true" : "false") + "}");
 }
 
 void thumbnail(const std::string& id, const std::string& dir, const std::string& track) {
@@ -804,6 +897,7 @@ void snapshot(const std::string& id, const std::string& name) {
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
     const auto result = gWv.webview->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
         Callback<ICoreWebView2CapturePreviewCompletedHandler>([stream, path, id](HRESULT hr) -> HRESULT {
+            traceStudioCheck("Screenshot result " + id + " " + std::to_string(hr));
             STATSTG stat{};
             HGLOBAL memory = nullptr;
             if (SUCCEEDED(hr) && SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) &&
@@ -822,11 +916,13 @@ void snapshot(const std::string& id, const std::string& name) {
             reject(id, "Could not capture the test surface.");
             return S_OK;
         }).Get());
+    traceStudioCheck("Screenshot requested " + name + " " + std::to_string(result));
     if (FAILED(result)) reject(id, "Could not start the test capture.");
 }
 
 CaptureOptions captureOptions(const std::string& msg) {
     CaptureOptions options;
+    options.separateCursor = true;
     options.screen = extractJsonIntField(msg, "targetIndex", -1) >= 0;
     const auto fps = extractJsonIntField(msg, "fps", 30);
     options.fps = fps == 24 || fps == 60 ? fps : 30;
@@ -843,6 +939,7 @@ void handleWebMessage(const std::string& msg) {
 
     if (!nativeCmd.empty()) {
         if (nativeCmd == "studioReady" && gWv.smoke) {
+            traceStudioCheck(extractJsonStringField(msg, "result"));
             std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt")
                 << extractJsonStringField(msg, "result");
             PostMessageW(gWv.hwnd, WM_CLOSE, 0, 0);
@@ -853,6 +950,34 @@ void handleWebMessage(const std::string& msg) {
             return thumbnail(reqId, extractJsonStringField(msg, "directory"), extractJsonStringField(msg, "track"));
         }
         if (nativeCmd == "snapshot" && gWv.smoke) return snapshot(reqId, extractJsonStringField(msg, "name"));
+        if (nativeCmd == "importVideo") {
+            if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
+            std::string source;
+            if (gWv.smoke) {
+                source = br::joinUtf8Path(gWv.activeTakeDir, "export.mp4");
+            } else if (!pickVideoFile(gWv.hwnd, source)) {
+                return answer(reqId);
+            }
+            char takeDir[32768] = {};
+            if (!gWv.prepare || gWv.prepare(gWv.outputRoot.c_str(), 0, 0, 0, takeDir, sizeof(takeDir), gWv.ctx) != 0) {
+                return reject(reqId, "Could not create an import folder.");
+            }
+            gWv.importing = true;
+            const auto hwnd = gWv.hwnd;
+            std::thread([source, dir = std::string(takeDir), hwnd, reqId]() {
+                auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(reqId) + "\"");
+                if (importDesktopVideo(source.c_str(), dir.c_str())) {
+                    const auto title = std::filesystem::path(br::utf8ToWide(source)).stem().wstring();
+                    *reply += ",\"ok\":true,\"payload\":{\"takeDir\":\"" + jsonEscape(dir)
+                        + "\",\"title\":\"" + jsonEscape(br::wideToUtf8(title.c_str())) + "\"}}";
+                } else {
+                    br::removeTakeDirectory(dir.c_str());
+                    *reply += ",\"ok\":false,\"error\":\"Could not import this file. Try a video with H.264 and AAC.\"}";
+                }
+                if (PostMessageW(hwnd, kWmImportDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+            }).detach();
+            return;
+        }
         if (nativeCmd == "chooseFolder") {
             if (gWv.recording) return reject(reqId, "Stop recording before changing folders.");
             std::string selected;
@@ -882,7 +1007,10 @@ void handleWebMessage(const std::string& msg) {
             return;
         }
         if (nativeCmd == "setSceneStyle") {
-            gWv.style = parseStyleFromJson(msg, gWv.style);
+            const auto scene = JsonObject::Parse(winrt::to_hstring(msg));
+            gWv.style = readStyle(scene, defaultStudioStyle());
+            gWv.recipe = readRecipe(scene);
+            playerSetRecipe(gWv.recipe);
             br_player_set_style(&gWv.style);
             recomposePausedFrameIfOpen();
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"updated\":true}}");
@@ -895,7 +1023,7 @@ void handleWebMessage(const std::string& msg) {
             }
             const int targetIdx = extractJsonIntField(msg, "targetIndex", 0);
             const bool cam = extractJsonBoolField(msg, "camera", false);
-            gWv.style = parseStyleFromJson(msg, defaultStudioStyle());
+            gWv.style = readStyle(JsonObject::Parse(winrt::to_hstring(msg)), defaultStudioStyle());
             int monitorIdx = gWv.monitor;
             void* hwndTarget = nullptr;
             if (targetIdx >= 0 && static_cast<size_t>(targetIdx) < gWv.targets.size()) {
@@ -926,7 +1054,9 @@ void handleWebMessage(const std::string& msg) {
             }
             std::string dir = extractJsonStringField(msg, "directory");
             if (dir.empty()) dir = gWv.lastTake;
-            gWv.style = parseStyleFromJson(msg, gWv.style);
+            const auto scene = JsonObject::Parse(winrt::to_hstring(msg));
+            gWv.style = readStyle(scene, defaultStudioStyle());
+            gWv.recipe = readRecipe(scene);
             unsigned int w = 0, h = 0;
             if (!openTakeIntoPlayer(dir, w, h)) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
@@ -1093,7 +1223,7 @@ void handleWebMessage(const std::string& msg) {
             const bool sys = extractJsonBoolField(msg, "systemAudio", true);
             const bool mic = extractJsonBoolField(msg, "mic", true);
             const bool cam = extractJsonBoolField(msg, "camera", false);
-            gWv.style = parseStyleFromJson(msg, defaultStudioStyle());
+            gWv.style = readStyle(JsonObject::Parse(winrt::to_hstring(msg)), defaultStudioStyle());
 
             int monitorIdx = gWv.monitor;
             void* hwndTarget = nullptr;
@@ -1113,7 +1243,7 @@ void handleWebMessage(const std::string& msg) {
             if (mic) br::primeMicrophoneConsent();
             if (targetIdx >= 0) br::primeGraphicsCaptureConsent(monitorIdx, hwndTarget);
 
-            char takeDir[1024] = {};
+            char takeDir[32768] = {};
             if (!gWv.prepare || gWv.prepare(
                     gWv.outputRoot.c_str(),
                     mic ? 1 : 0,
@@ -1347,29 +1477,12 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
                 return;
             }
-            const br_scene_style exportStyle = parseStyleFromJson(msg, gWv.style);
-            StudioExportRecipe recipe;
-            recipe.fps = extractJsonIntField(msg, "exportFps", 30);
-            const auto key = msg.find("\"zoomEvents\"");
-            if (key != std::string::npos) {
-                size_t pos = msg.find('[', key);
-                const size_t end = msg.find(']', pos);
-                while (end != std::string::npos && (pos = msg.find('{', pos)) < end) {
-                    const size_t close = msg.find('}', pos);
-                    if (close >= end) break;
-                    const auto item = msg.substr(pos, close - pos + 1);
-                    recipe.zoom.push_back({
-                        extractJsonDoubleField(item, "startTime", 0),
-                        extractJsonDoubleField(item, "peakStart", 0),
-                        extractJsonDoubleField(item, "peakEnd", 0),
-                        extractJsonDoubleField(item, "endTime", 0),
-                        extractJsonDoubleField(item, "centerX", 0.5),
-                        extractJsonDoubleField(item, "centerY", 0.5),
-                        extractJsonDoubleField(item, "targetScale", 1)
-                    });
-                    pos = close + 1;
-                }
-            }
+            const auto root = JsonObject::Parse(winrt::to_hstring(msg));
+            const auto exportStyle = readStyle(root, defaultStudioStyle());
+            auto recipe = readRecipe(root);
+            recipe.progress = [](int percent) {
+                PostMessageW(gWv.hwnd, kWmExportProgress, static_cast<WPARAM>(percent), 0);
+            };
             const bool burnCaptions = extractJsonBoolField(msg, "burnCaptions", false);
             const int capStyle = extractJsonIntField(msg, "captionStyle", 0);
             const int capSize = extractJsonIntField(msg, "captionSize", 1);
@@ -1466,6 +1579,15 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             return 0;
+        case kWmImportDone: {
+            std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
+            gWv.importing = false;
+            postJsonToUi(*reply);
+            return 0;
+        }
+        case kWmExportProgress:
+            postJsonToUi("{\"event\":\"progress\",\"value\":" + std::to_string(wp / 100.0) + "}");
+            return 0;
         case kWmExportDone: {
             traceStudioCheck("Export finished");
             ExportResult res;
@@ -1499,8 +1621,8 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_CLOSE:
-            if (gWv.exporting.load() || gWv.transcribing.load()) {
-                postJsonToUi("{\"event\":\"mediaError\",\"error\":\"Wait for export or transcription to finish before closing Studio.\"}");
+            if (gWv.exporting.load() || gWv.transcribing.load() || gWv.importing) {
+                postJsonToUi("{\"event\":\"mediaError\",\"error\":\"Wait for the media job to finish before closing BlitzRecorder.\"}");
                 return 0;
             }
             UnregisterHotKey(hwnd, kHotkeyRecordId);
@@ -1593,6 +1715,11 @@ int runWebView2Studio(
 
     gWv.outputRoot = outputRoot ? outputRoot : "";
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
+    if (gWv.smoke) {
+        SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            L"--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
+            L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
+    }
     gWv.uiSource = uiUri;
     traceStudioCheck("Starting WebView2");
     gWv.monitor = initialMonitor;
@@ -1693,7 +1820,14 @@ int runWebView2Studio(
                                             if (SUCCEEDED(args->get_WebMessageAsJson(&raw)) && raw) {
                                                 std::string utf8 = br::wideToUtf8(raw);
                                                 CoTaskMemFree(raw);
-                                                handleWebMessage(utf8);
+                                                try {
+                                                    handleWebMessage(utf8);
+                                                } catch (const winrt::hresult_error&) {
+                                                    if (extractJsonStringField(utf8, "nativeCommand") == "exportTake") {
+                                                        gWv.exporting.store(false);
+                                                    }
+                                                    reject(extractJsonStringField(utf8, "requestId"), "Could not read the desktop edit.");
+                                                }
                                             }
                                             return S_OK;
                                         }

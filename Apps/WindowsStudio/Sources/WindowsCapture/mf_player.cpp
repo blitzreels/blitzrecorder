@@ -61,6 +61,7 @@ struct Player {
     bool hasCamera = false;
     bool hasCustomStyle = false;
     br_scene_style style{};
+    StudioExportRecipe recipe{};
     int64_t durationHns = 0;
     bool ended = false;
     bool audioPrimed = false;
@@ -308,11 +309,14 @@ void pumpAudio(Player& player, UINT32 maxFrames) {
         return;
     }
     std::memset(dest, 0, static_cast<size_t>(available) * kChannels * 2);
+    const double divisor = player.mic.reader && player.recipe.microphoneVolume > 0 &&
+                           player.systemAudio.reader && player.recipe.systemVolume > 0 ? 2.0 : 1.0;
+    double gain = 1;
     auto mixSamples = [&](const std::int16_t* src, UINT32 frames, BYTE*& cursor, UINT32& remaining) {
         const UINT32 take = (std::min)(remaining, frames);
         auto* dst = reinterpret_cast<std::int16_t*>(cursor);
         for (UINT32 i = 0; i < take * kChannels; ++i) {
-            const int mixed = static_cast<int>(dst[i]) + static_cast<int>(src[i]);
+            const int mixed = static_cast<int>(dst[i]) + scaledAudio(src[i], gain);
             dst[i] = static_cast<std::int16_t>((std::max)(-32768, (std::min)(32767, mixed)));
         }
         remaining -= take;
@@ -365,7 +369,9 @@ void pumpAudio(Player& player, UINT32 maxFrames) {
             buffer->Unlock();
         }
     };
+    gain = player.recipe.systemVolume / divisor;
     mix(player.systemAudio);
+    gain = player.recipe.microphoneVolume / divisor;
     mix(player.mic);
     player.renderClient->ReleaseBuffer(available, 0);
 }
@@ -419,10 +425,10 @@ bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount) {
     info.pixels.resize(info.width * info.height * 4);
     for (unsigned index = 0; index < cols; ++index) {
         const auto target = static_cast<LONGLONG>(info.duration * 1e7 * index / cols);
-        if (index && FAILED(seekTo(stream.reader.Get(), target))) return false;
+        if (index && info.duration > 20 && FAILED(seekTo(stream.reader.Get(), target))) return false;
         LONGLONG stamp = 0;
         bool ended = false;
-        for (int attempt = 0; attempt < 120; ++attempt) {
+        for (int attempt = 0; attempt < 180; ++attempt) {
             if (FAILED(readVideo(stream, stamp, ended)) || ended || stamp >= target) break;
         }
         if (stream.lastFrame.size() < static_cast<size_t>(stream.width) * stream.height * 4) return false;
@@ -614,21 +620,24 @@ int playerTick(
     if (gPlayer.hasCustomStyle) {
         unsigned outW = w;
         unsigned outH = h;
+        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, gPlayer.screen.lastTime / 10000000.0);
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
-        composeStyledBGRA(
+        const int rc = composeStyledBGRA(
             gPlayer.cameraPrimary ? nullptr : gPlayer.screen.lastFrame.data(),
             gPlayer.screen.width,
             gPlayer.screen.height,
             camPtr,
             camera.width,
             camera.height,
-            &gPlayer.style,
+            &activeStyle,
             bgra,
             maxBytes,
             &outW,
             &outH
         );
+        if (rc) return rc;
+        applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe);
     } else if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty()) {
         composePipBGRA(
             gPlayer.screen.lastFrame.data(),
@@ -661,6 +670,11 @@ int playerTick(
         *ended = 0;
     }
     return 0;
+}
+
+void playerSetRecipe(const StudioExportRecipe& recipe) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    gPlayer.recipe = recipe;
 }
 
 int playerSetStyle(const br_scene_style* style) {
@@ -704,21 +718,24 @@ int playerRecomposeFrame(
         unsigned outW = w;
         unsigned outH = h;
         const unsigned char* scrPtr = !gPlayer.cameraPrimary && !gPlayer.screen.lastFrame.empty() ? gPlayer.screen.lastFrame.data() : nullptr;
+        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, gPlayer.screen.lastTime / 10000000.0);
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
-        return composeStyledBGRA(
+        const int rc = composeStyledBGRA(
             scrPtr,
             gPlayer.screen.width,
             gPlayer.screen.height,
             camPtr,
             camera.width,
             camera.height,
-            &gPlayer.style,
+            &activeStyle,
             bgra,
             maxBytes,
             &outW,
             &outH
         );
+        if (!rc) applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe);
+        return rc;
     }
     if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty() && !gPlayer.screen.lastFrame.empty()) {
         return composePipBGRA(

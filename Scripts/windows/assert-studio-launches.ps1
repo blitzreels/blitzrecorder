@@ -52,7 +52,7 @@ try {
     $env:BR_STUDIO_SMOKE = "1"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
-    if (-not $p.WaitForExit(90000)) {
+    if (-not $p.WaitForExit(150000)) {
         Write-Host "Studio window $($p.MainWindowTitle) responding $($p.Responding)"
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Studio did not complete the WebView2 and Swift bridge handshake"
@@ -65,6 +65,7 @@ try {
     if ((Get-Item $export).Length -lt 1000) { throw "Studio MP4 is empty" }
     if ($env:RUNNER_TEMP) {
         Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
+        Copy-Item (Join-Path $fixture "export-2.mp4") (Join-Path $env:RUNNER_TEMP "studio-effects.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
         foreach ($name in @("Recordings", "Editor", "Motion", "Export", "Capture")) {
@@ -73,6 +74,11 @@ try {
     }
     Write-Host "WebView2 opened the fixture, decoded a preview, saved and reopened a cut, and exported MP4"
 } finally {
+    if ($env:RUNNER_TEMP) {
+        $diagnostics = Join-Path $env:RUNNER_TEMP "windows-interface"
+        New-Item -ItemType Directory -Force -Path $diagnostics | Out-Null
+        Get-ChildItem -Path $root -Filter "*.png" -File | Copy-Item -Destination $diagnostics -Force
+    }
     $trace = Join-Path $root "studio-check.txt"
     if (Test-Path $trace) { Get-Content $trace | Write-Host }
     $env:BR_STUDIO_SMOKE = $previousSmoke

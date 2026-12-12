@@ -10,6 +10,13 @@ function winStyle({ scene, extras, zoomEvents = [], inputs, exporting = false })
 async function windowsCommand({ cmd, args }) {
   const { directory, scene, extras, captions, cuts } = args;
   switch (cmd) {
+    case "importVideo": {
+      const result = await win({ cmd });
+      if (result.takeDir && result.title) {
+        await engine({ command: "renameRecording", directory: result.takeDir, title: result.title });
+      }
+      return result;
+    }
     case "metadata":
       return engine({ command: "desktopMetadata", directory });
     case "rename":
@@ -41,7 +48,7 @@ async function windowsCommand({ cmd, args }) {
           captionStyle: Number(captions.style === "background"),
         });
       }
-      return win({ cmd, directory, ...style });
+      return win({ cmd, directory, editedDuration: map.editedDuration, ...style });
     }
     case "startPreview":
     case "startRecording": {

@@ -537,6 +537,7 @@ async function boot() {
 window.addEventListener("DOMContentLoaded", () =>
   boot().catch((error) => {
     failure(error);
-    if (init?.smoke) send({ nativeCommand: "studioReady", result: String(error) });
+    if (init?.smoke || windowsHost)
+      send({ nativeCommand: "studioReady", result: String(error) + " " + error.stack });
   }),
 );

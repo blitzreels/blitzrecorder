@@ -248,8 +248,9 @@ HRESULT WgcCapturer::createPoolAndSession(HMONITOR monitor, HWND window) {
         return hr;
     }
     Microsoft::WRL::ComPtr<IGraphicsCaptureSession2> session2;
+    cursorHidden_ = false;
     if (SUCCEEDED(session.As(&session2))) {
-        session2->put_IsCursorCaptureEnabled(TRUE);
+        cursorHidden_ = SUCCEEDED(session2->put_IsCursorCaptureEnabled(separateCursor_ ? FALSE : TRUE)) && separateCursor_;
     }
     disableWgcBorder(session.Get());
     hr = session->StartCapture();
