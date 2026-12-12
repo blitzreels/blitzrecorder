@@ -1,7 +1,38 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/desktop_render.h"
+#include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include <cassert>
 
+void checkPlaybackTempo() {
+    PlaybackClock clock;
+    assert(!clock.valid(0, 1) && !clock.valid(2.5, 1) && !clock.valid(1, -1));
+    for (double rate : {.5, .75, 1., 1.25, 1.5, 2.}) {
+        assert(clock.valid(rate, .5));
+        clock.rate = rate;
+        clock.reset(1'500'000, 10'000);
+        assert(clock.target(110'000) == 1'500'000 + static_cast<int64_t>(rate * 100'000));
+        StereoTempo queue;
+        std::vector<std::int16_t> stereo(48000 * 2);
+        for (int i = 0; i < 48000; ++i) {
+            stereo[2 * i] = static_cast<std::int16_t>(std::lround(16000 * std::sin(i * 2 * 3.14159265359 * 440 / 48000)));
+            stereo[2 * i + 1] = -stereo[2 * i];
+        }
+        for (int i = 0; i < 48000; i += 773) queue.append(stereo.data() + i * 2, (std::min)(773, 48000 - i), rate);
+        queue.finish(rate);
+        assert(queue.ready() == static_cast<int>(48000 / rate));
+        std::vector<std::int16_t> played(queue.ready() * 2);
+        queue.mix(played.data(), queue.ready(), .5);
+        assert(queue.ready() == 0);
+        int crossings = 0;
+        for (size_t i = 2; i < played.size(); i += 2) {
+            assert(std::abs(played[i]) <= 8000 && played[i] == -played[i + 1]);
+            if (played[i - 2] < 0 && played[i] >= 0) ++crossings;
+        }
+        assert(std::abs(crossings * rate - 440) < 8);
+    }
+}
+
 int main() {
+    checkPlaybackTempo();
     br_scene_style base{};
     base.canvas_width = 1920;
     base.canvas_height = 1080;

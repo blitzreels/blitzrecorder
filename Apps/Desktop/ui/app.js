@@ -121,6 +121,8 @@ window.receiveStudioMessage = (data) => {
   } else if (data.event === "progress" && $("progress")) {
     $("progress").value = data.value;
     $("percent").textContent = Math.floor(data.value * 100) + "%";
+  } else if (data.event === "notice") {
+    notify(data.text);
   } else if (data.event === "mediaError") {
     placeholder({ glyph: "screen", title: "Preview unavailable", detail: data.error });
   }

@@ -12,6 +12,13 @@ function showRange() {
   if (!$("range")) return;
   $("range").hidden = !hasRange;
   $("delete").disabled = !hasRange;
+  $("rangeStatus").textContent = hasRange
+    ? `Selected ${precise(Math.min(markIn, markOut))} – ${precise(Math.max(markIn, markOut))} · ${precise(Math.abs(markOut - markIn))}`
+    : markIn !== null
+      ? `In ${precise(markIn)} · Press O to mark the end.`
+      : markOut !== null
+        ? `Out ${precise(markOut)} · Press I to mark the start.`
+        : "Drag to select a range. Press Delete to cut. Space to play. Ctrl Z to undo.";
   if (hasRange) {
     $("range").style.left = (100 * Math.min(markIn, markOut)) / duration + "%";
     $("range").style.width = (100 * Math.abs(markOut - markIn)) / duration + "%";
@@ -110,7 +117,14 @@ function updatePosition() {
     $("scrub").value = position;
     $("scrub").style.setProperty("--pct", (100 * position) / duration + "%");
   }
-  if ($("playhead")) $("playhead").style.left = (100 * position) / duration + "%";
+  if ($("playhead")) {
+    $("playhead").style.left = (100 * position) / duration + "%";
+    if (playing && zoom > 1) {
+      const area = $("scroll");
+      const x = $("playhead").getBoundingClientRect().left - area.getBoundingClientRect().left;
+      if (x > area.clientWidth - 18 || x < 146) area.scrollLeft += x - 158;
+    }
+  }
   const cap = edit.captions,
     cue = cap.isEnabled && cap.cues.find((c) => position >= c.start && position < c.end);
   $("caption").hidden = !cue;
@@ -135,7 +149,7 @@ function updatePosition() {
 async function togglePlay() {
   if (!playback || page() === "capture" || busy) return;
   if (!playing && position >= duration - 0.05) await seek(0);
-  playing = (await native({ cmd: "playPause", ...project() })).playing;
+  playing = (await native({ cmd: "playPause", ...project(), ...monitorOptions() })).playing;
   updatePosition();
 }
 async function seek(seconds) {
@@ -161,16 +175,7 @@ function timeline() {
       ${track ? tool({ id: "toggle" + track, glyph: visible ? "eye" : "privacy", label: (visible ? "Hide " : "Show ") + name }) : ""}</div>
       <div class="strip ${kind}">${body}</div></div>`;
   }
-  $("timeline").innerHTML = `<div id="resize"></div><div class="bar" id="transport">
-    <div class="row"><button id="split">${icon("edit")}Split</button><button id="delete">${icon("trash")}Delete</button>
-    <button id="start" title="Mark in (I)">In</button><button id="end" title="Mark out (O)">Out</button></div>
-    <div class="row">${tool({ id: "prev", glyph: "prev", label: "Previous frame" })}
-      <button id="play" aria-label="Play or pause"></button>${tool({ id: "next", glyph: "next", label: "Next frame" })}
-      <strong id="clock"></strong><small>/ ${precise(duration)}</small></div>
-    <div class="row"><small class="hint">Edited ${precise(map.editedDuration)}</small>
-      <label class="row zoom">${icon("zoom")}<input type="range" min="1" max="8" step=".25" id="zoom"
-        value="${zoom}" style="--pct:${((zoom - 1) / 7) * 100}%" aria-label="Timeline zoom"></label>
-      <button id="fit">Fit</button></div></div>
+  $("timeline").innerHTML = `<div id="resize"></div>${transport()}
     <div id="scroll"><div id="lanes" style="width:${zoom * 100}%">
     ${lane({
       name: "Source tracks",
@@ -184,7 +189,7 @@ function timeline() {
         .join(""),
     })}
     ${lane({ name: "Video", glyph: "library", kind: "media composite" })}
-    ${lane({ name: "Transcript", glyph: "text", short: true, body: esc(transcript?.text || "No transcript") })}
+    ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : `No transcript ${playback.peaks.length ? '<button id="generate">Generate transcript</button>' : ""}` })}
     ${lane({
       name: "Zoom",
       glyph: "zoom",
@@ -202,7 +207,7 @@ function timeline() {
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
     ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
     <i id="range" hidden></i><i id="playhead"></i></div></div></div>
-    <footer>Drag to select a range. Press Delete to cut. Space to play. Ctrl Z to undo.</footer>`;
+    <footer class="line"><span id="rangeStatus"></span><span>Edited ${precise(map.editedDuration)} · ${edit.extras.segments.length + 1} ${edit.extras.segments.length ? "clips" : "clip"}</span></footer>`;
   $("scroll").scrollLeft = scroll;
   $("scroll").scrollTop = top;
   $("undo").disabled = !historyBack.length;
@@ -249,26 +254,7 @@ function timeline() {
       },
     });
   }
-  click({ id: "play", run: togglePlay });
-  const fps = (playback.inputs.screen || playback.inputs.camera).fps;
-  click({ id: "prev", run: () => seek(position - 1 / fps) });
-  click({ id: "next", run: () => seek(position + 1 / fps) });
-  click({ id: "split", run: split });
-  click({
-    id: "start",
-    run: () => {
-      markIn = position;
-      showRange();
-    },
-  });
-  click({
-    id: "end",
-    run: () => {
-      markOut = position;
-      showRange();
-    },
-  });
-  click({ id: "delete", run: () => cutRange({ a: markIn, b: markOut }) });
+  bindTransport();
   click({
     id: "fit",
     run: () => {
@@ -322,6 +308,16 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (busy) return;
+  if (key === "?" && !recording) {
+    event.preventDefault();
+    shortcuts();
+    return;
+  }
+  if (mod && key === "," && !recording) {
+    event.preventDefault();
+    settings();
+    return;
+  }
   if (mod && key === "n") {
     event.preventDefault();
     newRecording();
@@ -353,10 +349,21 @@ document.addEventListener("keydown", (event) => {
   }
   if (key === "arrowleft" || key === "arrowright") {
     event.preventDefault();
-    seek(position + (key === "arrowleft" ? -1 : 1) * 0.1);
+    const direction = key === "arrowleft" ? -1 : 1;
+    (event.shiftKey ? seek(position + direction * 5) : stepFrame(direction)).catch(failure);
     return;
   }
   if (page() !== "editor") return;
+  if (mod && (key === "a" || key === "e")) {
+    event.preventDefault();
+    $(key === "a" ? "selectClip" : "export").click();
+    return;
+  }
+  if (!mod && key === "m") {
+    event.preventDefault();
+    $("monitorMute").click();
+    return;
+  }
   if (mod && key === "z") {
     event.preventDefault();
     undo(event.shiftKey);
@@ -368,6 +375,7 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (key === "escape") {
+    $("rangeMenu").open = false;
     clearRange();
     showRange();
     return;

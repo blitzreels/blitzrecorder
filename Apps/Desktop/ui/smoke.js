@@ -129,8 +129,13 @@ async function smoke() {
   await saved;
   check(zoomEvents()[0].targetScale === 1.65);
   document.querySelector('[data-tab="layout"]').click();
+  $("shortcuts").click();
+  check($("sheet").open && $("sheet").textContent.includes("Split at playhead"));
+  $("sheet").close();
   await seek(0.5);
+  $("rangeMenu").open = true;
   $("start").click();
+  check(!$("rangeMenu").open && markIn === 0.5);
   await seek(1.5);
   $("end").click();
   $("delete").click();
@@ -150,6 +155,13 @@ async function smoke() {
     Math.abs(map.editedDuration - 2) > 0.06
   )
     throw Error("Reopen mismatch " + JSON.stringify({ cuts: edit.cuts, config: config(), map }));
+  await monitorUpdate({ speed: 1.5, monitor: 0 });
+  await seek(0.3);
+  await togglePlay();
+  await until(() => playing && position >= 1.5);
+  await togglePlay();
+  check(!playing && monitorOptions().monitor === 0 && monitorOptions().speed === 1.5);
+  await seek(0);
   $("export").click();
   await until(() => $("saveVideo"));
   await snapshot("Export");

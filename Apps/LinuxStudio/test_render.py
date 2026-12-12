@@ -54,6 +54,40 @@ class RenderTest(unittest.TestCase):
         self.assertGreater(min(at(frame=18, x=96)), 240)
         self.assertLess(max(at(frame=23, x=18)), 10)
 
+    def test_monitor_speed_and_volume_are_preview_only(self):
+        audio = self.root / "mic.wav"
+        subprocess.run(
+            FFMPEG + ["-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=48000", str(audio)],
+            check=True,
+        )
+        args = dict(
+            take={"screenPath": str(self.video), "microphonePath": str(audio)},
+            style=self.style,
+            timeline=self.timeline,
+        )
+        muted = render_args(**args, preview=True, speed=2, monitor=0)
+        self.assertNotIn(str(audio), muted)
+        self.assertIn("realtime=speed=2", muted[muted.index("-filter_complex") + 1])
+        self.assertEqual(render_args(**args, speed=2, monitor=0), render_args(**args))
+        test = render_args(**args, preview=True, speed=2, monitor=0.25)
+        test = test[: test.index("[video]") + 1] + [
+            "-f",
+            "null",
+            "-",
+            "-map",
+            "[audio]",
+            "-ac",
+            "1",
+            "-f",
+            "s16le",
+            "pipe:1",
+        ]
+        samples = memoryview(subprocess.check_output(test)).cast("h")
+        self.assertTrue(23000 <= len(samples) <= 25000)
+        self.assertTrue(950 <= max(samples) <= 1100)
+        crossings = sum(a < 0 <= b for a, b in zip(samples, samples[1:]))
+        self.assertTrue(209 < crossings < 232)
+
     def test_blur_and_opacity(self):
         self.style["screenOpacity"] = 0.5
         self.style["masks"] = [dict(source="screen", style="blur", x=0.25, y=0, width=0.5, height=1, start=0.5)]

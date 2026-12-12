@@ -4,6 +4,8 @@
 
 #include "capture_common.h"
 #include "mf_rgb32.h"
+#include "playback_tempo.h"
+#include <chrono>
 
 #include "compose_export.h"
 
@@ -37,11 +39,14 @@ struct VideoStream {
     std::vector<std::uint8_t> lastFrame;
     LONGLONG lastTime = -1;
     LONGLONG seekTarget = -1;
+    LONGLONG validUntil = 0;
 };
 
 struct AudioStream {
     Microsoft::WRL::ComPtr<IMFSourceReader> reader;
-    std::vector<std::int16_t> leftover;
+    StereoTempo tempo;
+    LONGLONG start = 0;
+    bool ended = false;
 };
 
 struct Player {
@@ -66,7 +71,8 @@ struct Player {
     ProtectedFrame protectedScreen, protectedCamera;
     int64_t durationHns = 0;
     bool ended = false;
-    bool audioPrimed = false;
+    PlaybackClock clock;
+    bool paused = false;
     bool presentPending = false;
 };
 
@@ -218,25 +224,6 @@ HRESULT openRenderer(Player& player) {
     if (FAILED(hr)) {
         hr = tryInit(0, &pcm48);
     }
-    if (FAILED(hr)) {
-        Microsoft::WRL::ComPtr<IAudioClient> probe;
-        if (SUCCEEDED(device->Activate(
-                __uuidof(IAudioClient),
-                CLSCTX_ALL,
-                nullptr,
-                reinterpret_cast<void**>(probe.ReleaseAndGetAddressOf())
-            ))
-            && probe) {
-            WAVEFORMATEX* mix = nullptr;
-            if (SUCCEEDED(probe->GetMixFormat(&mix)) && mix) {
-                hr = tryInit(convertFlags, mix);
-                if (FAILED(hr)) {
-                    hr = tryInit(0, mix);
-                }
-                CoTaskMemFree(mix);
-            }
-        }
-    }
     if (FAILED(hr) || !player.render) {
         br::setLastError("could not open speakers for take playback", hr);
         player.render.Reset();
@@ -275,9 +262,10 @@ HRESULT readVideo(VideoStream& stream, LONGLONG& timestamp, bool& ended) {
             return FAILED(hr) ? hr : S_FALSE;
         }
         if (!sample) continue;
-        if (stream.seekTarget < 0) break;
         LONGLONG duration = 0;
         sample->GetSampleDuration(&duration);
+        stream.validUntil = timestamp + (std::max)(duration, 10000LL);
+        if (stream.seekTarget < 0) break;
         if (timestamp + (std::max)(duration, 10000LL) <= stream.seekTarget + 5000 && timestamp + 5000 < stream.seekTarget) {
             continue;
         }
@@ -300,98 +288,90 @@ HRESULT readVideo(VideoStream& stream, LONGLONG& timestamp, bool& ended) {
     );
 }
 
-void pumpAudio(Player& player, UINT32 maxFrames) {
-    if (!player.render || !player.renderClient || maxFrames < 48) {
-        return;
+int64_t wallTimeHns() {
+    using namespace std::chrono;
+    return duration_cast<duration<int64_t, std::ratio<1, 10000000>>>(steady_clock::now().time_since_epoch()).count();
+}
+
+void prepareAudio(AudioStream& stream, int frames, double rate, int64_t end) {
+    if (!stream.reader || stream.ended) return;
+    while (stream.tempo.ready() < frames) {
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        DWORD flags = 0;
+        LONGLONG timestamp = 0;
+        const HRESULT hr = stream.reader->ReadSample(
+            MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0, nullptr, &flags, &timestamp, &sample);
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || (end > 0 && timestamp >= end)) break;
+        if (!sample) continue;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) break;
+        BYTE* data = nullptr;
+        DWORD length = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &length)) || !data) break;
+        const int64_t count = length / (kChannels * 2);
+        auto boundary = [&](int64_t time) {
+            return std::clamp(((time - timestamp) * kRate + 9999999) / 10000000, int64_t{0}, count);
+        };
+        const auto first = boundary(stream.start);
+        const auto last = end > 0 ? boundary(end) : count;
+        if (first < last) {
+            const auto* samples = reinterpret_cast<const std::int16_t*>(data);
+            stream.tempo.append(samples + first * kChannels, static_cast<int>(last - first), rate);
+        }
+        buffer->Unlock();
+        if (last < count) break;
     }
+    if (stream.tempo.ready() < frames) {
+        stream.tempo.finish(rate);
+        stream.ended = true;
+    }
+}
+
+void pumpAudio(Player& player) {
+    if (player.paused || !player.render || !player.renderClient || player.clock.monitor <= 0) return;
     UINT32 padding = 0;
-    player.render->GetCurrentPadding(&padding);
-    UINT32 available = player.renderBufferFrames > padding ? player.renderBufferFrames - padding : 0;
-    if (available > maxFrames) {
-        available = maxFrames;
-    }
-    if (available < 48) {
-        return;
-    }
+    if (FAILED(player.render->GetCurrentPadding(&padding)) || padding >= player.renderBufferFrames) return;
+    const auto available = static_cast<int>(player.renderBufferFrames - padding);
+    if (available < 48) return;
+    const int64_t end = player.rangeIndex < player.ranges.size()
+        ? player.ranges[player.rangeIndex].take_end_hns : player.durationHns;
+    prepareAudio(player.mic, available, player.clock.rate, end);
+    prepareAudio(player.systemAudio, available, player.clock.rate, end);
+    const int count = (std::min)(available, (std::max)(player.mic.tempo.ready(), player.systemAudio.tempo.ready()));
+    if (count < 1) return;
     BYTE* dest = nullptr;
-    if (FAILED(player.renderClient->GetBuffer(available, &dest)) || !dest) {
-        return;
-    }
-    std::memset(dest, 0, static_cast<size_t>(available) * kChannels * 2);
+    if (FAILED(player.renderClient->GetBuffer(count, &dest)) || !dest) return;
+    std::memset(dest, 0, static_cast<size_t>(count) * kChannels * 2);
+    auto* samples = reinterpret_cast<std::int16_t*>(dest);
     const double divisor = player.mic.reader && player.recipe.microphoneVolume > 0 &&
                            player.systemAudio.reader && player.recipe.systemVolume > 0 ? 2.0 : 1.0;
-    double gain = 1;
-    auto mixSamples = [&](const std::int16_t* src, UINT32 frames, BYTE*& cursor, UINT32& remaining) {
-        const UINT32 take = (std::min)(remaining, frames);
-        auto* dst = reinterpret_cast<std::int16_t*>(cursor);
-        for (UINT32 i = 0; i < take * kChannels; ++i) {
-            const int mixed = static_cast<int>(dst[i]) + scaledAudio(src[i], gain);
-            dst[i] = static_cast<std::int16_t>((std::max)(-32768, (std::min)(32767, mixed)));
-        }
-        remaining -= take;
-        cursor += take * kChannels * 2;
-        return take;
-    };
-    auto mix = [&](AudioStream& stream) {
-        if (!stream.reader) {
-            return;
-        }
-        UINT32 remaining = available;
-        BYTE* cursor = dest;
-        if (!stream.leftover.empty()) {
-            const UINT32 leftoverFrames = static_cast<UINT32>(stream.leftover.size() / kChannels);
-            const UINT32 take = mixSamples(stream.leftover.data(), leftoverFrames, cursor, remaining);
-            stream.leftover.erase(
-                stream.leftover.begin(),
-                stream.leftover.begin() + static_cast<std::ptrdiff_t>(take) * kChannels
-            );
-        }
-        while (remaining > 0) {
-            Microsoft::WRL::ComPtr<IMFSample> sample;
-            DWORD flags = 0;
-            HRESULT hr = stream.reader->ReadSample(
-                static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
-                0,
-                nullptr,
-                &flags,
-                nullptr,
-                &sample
-            );
-            if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
-                return;
-            }
-            Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
-            if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) {
-                return;
-            }
-            BYTE* data = nullptr;
-            DWORD current = 0;
-            if (FAILED(buffer->Lock(&data, nullptr, &current)) || !data) {
-                return;
-            }
-            const UINT32 frames = current / (kChannels * 2);
-            auto* src = reinterpret_cast<const std::int16_t*>(data);
-            const UINT32 take = mixSamples(src, frames, cursor, remaining);
-            if (take < frames) {
-                stream.leftover.assign(src + take * kChannels, src + frames * kChannels);
-            }
-            buffer->Unlock();
-        }
-    };
-    gain = player.recipe.systemVolume / divisor;
-    mix(player.systemAudio);
-    gain = player.recipe.microphoneVolume / divisor;
-    mix(player.mic);
-    player.renderClient->ReleaseBuffer(available, 0);
+    player.systemAudio.tempo.mix(samples, count, player.clock.monitor * player.recipe.systemVolume / divisor);
+    player.mic.tempo.mix(samples, count, player.clock.monitor * player.recipe.microphoneVolume / divisor);
+    player.renderClient->ReleaseBuffer(count, 0);
+}
+
+void resetAudio(Player& player, int64_t hns) {
+    if (player.render) {
+        player.render->Stop();
+        player.render->Reset();
+    }
+    for (auto* stream : {&player.mic, &player.systemAudio}) {
+        seekTo(stream->reader.Get(), hns);
+        stream->tempo = {};
+        stream->start = hns;
+        stream->ended = false;
+    }
+    if (player.render && !player.paused) {
+        pumpAudio(player);
+        player.render->Start();
+    }
 }
 
 void applySeeks(Player& player, int64_t hns) {
     seekTo(player.screen.reader.Get(), hns);
     seekTo(player.camera.reader.Get(), hns);
-    seekTo(player.mic.reader.Get(), hns);
-    seekTo(player.systemAudio.reader.Get(), hns);
-    player.mic.leftover.clear();
-    player.systemAudio.leftover.clear();
+    resetAudio(player, hns);
+    player.clock.reset(hns, wallTimeHns());
     player.screen.lastTime = -1;
     player.camera.lastTime = -1;
     player.screen.seekTarget = hns;
@@ -569,6 +549,26 @@ int playerTick(
     }
     LONGLONG timestamp = gPlayer.screen.lastTime >= 0 ? gPlayer.screen.lastTime : 0;
     if (!gPlayer.presentPending) {
+        if (gPlayer.clock.enabled && !gPlayer.paused) {
+            int64_t target = gPlayer.clock.target(wallTimeHns());
+            while (gPlayer.rangeIndex < gPlayer.ranges.size()
+                   && target >= gPlayer.ranges[gPlayer.rangeIndex].take_end_hns) {
+                const auto pastEnd = target - gPlayer.ranges[gPlayer.rangeIndex].take_end_hns;
+                if (++gPlayer.rangeIndex >= gPlayer.ranges.size()) {
+                    gPlayer.ended = true;
+                    if (ended) *ended = 1;
+                    return 1;
+                }
+                target = gPlayer.ranges[gPlayer.rangeIndex].take_start_hns + pastEnd;
+                applySeeks(gPlayer, target);
+            }
+            if (gPlayer.screen.lastTime >= 0 && gPlayer.screen.validUntil > target) {
+                pumpAudio(gPlayer);
+                if (ended) *ended = 0;
+                return 2;
+            }
+            gPlayer.screen.seekTarget = target;
+        }
         bool videoEnded = false;
         HRESULT hr = readVideo(gPlayer.screen, timestamp, videoEnded);
         if (videoEnded || FAILED(hr) || gPlayer.screen.lastFrame.empty()) {
@@ -682,12 +682,7 @@ int playerTick(
     } else {
         std::memcpy(bgra, gPlayer.screen.lastFrame.data(), needed);
     }
-    UINT32 audioFrames = kRate / 30;
-    if (!gPlayer.audioPrimed) {
-        audioFrames = (kRate / 30) * 2;
-        gPlayer.audioPrimed = true;
-    }
-    pumpAudio(gPlayer, audioFrames);
+    pumpAudio(gPlayer);
     gPlayer.presentPending = false;
     if (takeHns) {
         *takeHns = timestamp;
@@ -832,7 +827,7 @@ int playerSeek(int64_t takeHns) {
     }
     applySeeks(gPlayer, target);
     gPlayer.ended = false;
-    gPlayer.audioPrimed = false;
+
     return 0;
 }
 
@@ -1109,15 +1104,35 @@ int playerClose() {
     return 0;
 }
 
+bool playerSetMonitor(double rate, double volume) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    if (!PlaybackClock::valid(rate, volume) || !gPlayer.screen.reader) return false;
+    const auto current = (std::max)(int64_t{0}, gPlayer.screen.lastTime);
+    const bool changed = rate != gPlayer.clock.rate || volume != gPlayer.clock.monitor;
+    gPlayer.clock.enabled = true;
+    gPlayer.clock.rate = rate;
+    gPlayer.clock.monitor = volume;
+    if (changed && !gPlayer.paused) {
+        resetAudio(gPlayer, current);
+        gPlayer.clock.reset(current, wallTimeHns());
+    }
+    return true;
+}
+
 int playerSetPaused(int paused) {
     std::lock_guard<std::mutex> lock(gPlayerMu);
-    if (!gPlayer.render) {
-        return 0;
-    }
+    gPlayer.paused = paused != 0;
     if (paused) {
-        gPlayer.render->Stop();
+        if (gPlayer.render) gPlayer.render->Stop();
         return 0;
     }
+    const auto current = (std::max)(int64_t{0}, gPlayer.screen.lastTime);
+    if (gPlayer.clock.enabled) {
+        resetAudio(gPlayer, current);
+        gPlayer.clock.reset(current, wallTimeHns());
+        return 0;
+    }
+    if (!gPlayer.render) return 0;
     const HRESULT hr = gPlayer.render->Start();
     if (FAILED(hr) && hr != AUDCLNT_E_NOT_STOPPED) {
         br::setLastError("could not resume take audio", hr);

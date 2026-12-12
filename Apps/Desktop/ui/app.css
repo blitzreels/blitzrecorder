@@ -329,3 +329,44 @@ body[data-page=editor] #stage { border-radius: 9px }
   #nav .navrow { padding-inline: 6px; gap: 7px }
   #navPreview { padding-inline: 5px }
 }
+
+#nav footer { padding: 3px 4px 0 }
+#rangeMenu { position: relative; font-size: 11px }
+#rangeMenu summary {
+  display: flex; padding: 4px 7px; gap: 5px; border-radius: 7px; background: #080809; cursor: pointer; align-items: center;
+}
+#rangeMenu summary::-webkit-details-marker { display:none }
+#rangeMenu .column {
+  position: absolute; background: #353535; border: 1px solid #ffffff36; padding: 5px; gap: 0;
+  bottom: calc(100% + 9px); width: 193px; border-radius: 11px; box-shadow: 0 6px 21px #000b; z-index: 20;
+}
+#rangeMenu button { justify-content: space-between; background: transparent; border-color: transparent }
+#rangeMenu button:hover { background: var(--selected) }
+#transport { gap: 8px }
+#transport .shuttle { background: #242424; border-radius: 20px; padding: 2px; gap: 0 }
+#transport svg { width: 14px; height: 14px }
+#transport #play svg { width: 16px; height: 16px }
+#transport .picker { flex: none }
+#transport #speed { min-height: 27px; padding-left: 8px; padding-right: 22px; background: #090909; font-size: 11px }
+#transport .picker svg { right: 6px; color: var(--sub) }
+#transport .adjustments { gap: 11px }
+#transport .zoom { border-left: 1px solid var(--line); padding-left: 11px }
+#transport .volume { gap: 4px }
+#transport .volume small { width: 35px; text-align: right }
+#transport .icon { width: 26px; padding: 0 }
+#transport #fit { gap: 4px }
+#clock { font-size: 12px }
+#generate { margin-left: 6px; font-size: 10px; height: 21px; min-height: 21px; padding: 0 6px; position: relative; z-index: 1 }
+.shortcutList { gap: 0 }
+.shortcutList > .line { border-bottom: 1px solid var(--line); padding-block: 4px }
+@media(max-width:1300px) {
+  #transport .row { gap: 4px }
+  #transport .shuttle { gap: 0 }
+  #transport .volume input { width: 57px }
+  #transport .adjustments { gap: 4px }
+}
+@media(max-width:1050px){
+  #transport .volume small, #transport #fit svg { display: none }
+  #transport .row { gap: 3px }
+  #transport button { padding: 0 5px; gap: 3px }
+}

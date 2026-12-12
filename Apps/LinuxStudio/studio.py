@@ -42,6 +42,9 @@ class Studio:
         self.cursor_points = []
         self.cursor_settings = None
         self.playing = False
+        self.speed = 1.0
+        self.monitor = 1.0
+        self.have_speakers = None
         self.position = 0
         self.bridge = subprocess.Popen([BRIDGE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
@@ -124,7 +127,24 @@ class Studio:
 
         threading.Thread(target=consume, daemon=True).start()
 
+    def monitor_options(self, request):
+        speed = float(request.get("speed", 1))
+        volume = float(request.get("monitor", 1))
+        if speed not in (0.5, 0.75, 1, 1.25, 1.5, 2) or not 0 <= volume <= 1:
+            raise ValueError("Invalid playback settings.")
+        self.speed, self.monitor = speed, volume
+
     def show(self):
+        if self.playing and self.monitor and self.audio and self.have_speakers is None:
+            try:
+                reply = subprocess.run(
+                    ["pactl", "info"], timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                self.have_speakers = reply.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                self.have_speakers = False
+            if not self.have_speakers:
+                self.send(dict(event="notice", text="No sound output available. Playing video only."))
         args = render_args(
             take=self.take,
             style=self.style,
@@ -132,6 +152,8 @@ class Studio:
             preview=True,
             start=self.position,
             still=not self.playing,
+            speed=self.speed,
+            monitor=self.monitor if self.have_speakers else 0,
         )
         self.stream_frames(args=args, playback=True, still=not self.playing)
 
@@ -385,6 +407,7 @@ class Studio:
             self.stop_stream()
             self.take = None
             self.position, self.playing = 0, False
+            self.have_speakers = None
             self.reload(request["directory"])
             self.inputs = library.describe(self.take)
             self.cursor_points = cursor.samples(self.take["directory"])
@@ -406,7 +429,12 @@ class Studio:
             self.take["directory"]
         ):
             raise ValueError("Open a recording first")
+        elif cmd == "setMonitor":
+            self.monitor_options(request)
+            if self.playing:
+                self.show()
         elif cmd == "playPause":
+            self.monitor_options(request)
             self.playing = not self.playing
             if self.playing:
                 self.show()

@@ -541,7 +541,7 @@ void updateFrameTimer() {
     if (!gWv.hwnd) return;
     const bool needTimer = gWv.recording || gWv.previewActive || (gWv.playbackOpen && gWv.playing);
     if (needTimer) {
-        SetTimer(gWv.hwnd, kFrameTimerId, kFrameIntervalMs, nullptr);
+        SetTimer(gWv.hwnd, kFrameTimerId, gWv.playing ? 12 : kFrameIntervalMs, nullptr);
     } else {
         KillTimer(gWv.hwnd, kFrameTimerId);
     }
@@ -1220,6 +1220,12 @@ void handleWebMessage(const std::string& msg) {
             );
             return;
         }
+        if (nativeCmd == "setMonitor") {
+            if (!playerSetMonitor(extractJsonDoubleField(msg, "speed", 1.0), extractJsonDoubleField(msg, "monitor", 1.0))) {
+                return reject(reqId, "Invalid playback settings.");
+            }
+            return answer(reqId);
+        }
         if (nativeCmd == "playPause") {
             if (!gWv.playbackOpen && !gWv.activeTakeDir.empty()) {
                 unsigned int w = 0, h = 0;
@@ -1232,6 +1238,10 @@ void handleWebMessage(const std::string& msg) {
             if (gWv.playbackEnded && !gWv.activeTakeDir.empty()) {
                 unsigned int w = 0, h = 0;
                 openTakeIntoPlayer(gWv.activeTakeDir, w, h);
+            }
+            if (!gWv.playing &&
+                !playerSetMonitor(extractJsonDoubleField(msg, "speed", 1.0), extractJsonDoubleField(msg, "monitor", 1.0))) {
+                return reject(reqId, "Could not start playback.");
             }
             gWv.playing = !gWv.playing;
             br_player_set_paused(gWv.playing ? 0 : 1);

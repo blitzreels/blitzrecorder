@@ -321,7 +321,9 @@ def privacy_layers(*, graph, source, stream, style, start):
     return stream
 
 
-def render_args(*, take, style, timeline, preview=False, start=0, still=False, live=None):
+def render_args(*, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1):
+    if not preview or live or still:
+        speed = monitor = 1
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
     if not (2 <= width <= 7680 and 2 <= height <= 7680 and width * height <= 7680 * 4320):
         raise ValueError("Invalid canvas size")
@@ -340,7 +342,9 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
                 args += source
             continue
         path = take.get(key + "Path")
-        if not path or (key in ("microphone", "systemAudio") and (still or not style.get(key + "Volume", 1))):
+        if not path or (
+            key in ("microphone", "systemAudio") and (still or not monitor or not style.get(key + "Volume", 1))
+        ):
             continue
         inputs[key] = len(inputs)
         args += ["-ss", str(start), "-i", path]
@@ -404,7 +408,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
             f"subtitles=captions.srt:force_style='FontSize={size},Alignment={alignment},BorderStyle={border}'"
         )
     if preview and not still and not live:
-        video.append("realtime")
+        video.append(f"realtime=speed={speed}")
     graph.append(f"{protected}{','.join(video)}[video]")
     audio = []
     for key in ("microphone", "systemAudio"):
@@ -415,7 +419,10 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
     if audio:
         graph.append(
             f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest,aresample=48000,"
-            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB[audio]"
+            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB"
+            + (f",atempo={speed}" if speed != 1 else "")
+            + (f",volume={monitor}" if monitor != 1 else "")
+            + "[audio]"
         )
     args += ["-filter_complex", ";".join(graph), "-map", "[video]"]
     if preview:

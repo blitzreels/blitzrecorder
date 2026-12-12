@@ -28,6 +28,7 @@ int playerOpenTake(
     double cameraWidth,
     double cameraHeight
 );
+bool playerSetMonitor(double rate, double volume);
 int playerTick(
     unsigned char* bgra,
     unsigned int maxBytes,
