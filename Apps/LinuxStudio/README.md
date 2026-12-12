@@ -1,29 +1,46 @@
 # BlitzRecorder for Linux
 
-Experimental Ubuntu 24.04 x86-64 build.
-Extract the tarball and run these commands inside the extracted folder.
+Ubuntu 24.04 x86-64 beta.
+
+Install the Debian package with `sudo apt install ./BlitzRecorder-Linux.deb`.
+Open BlitzRecorder from the application menu or run `blitzrecorder`.
+
+For the portable archive, extract it, install the runtime dependencies and launch the app.
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-utils xdg-utils
-./studio.py
+sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-utils xdg-utils \
+  python3-xlib x11-xserver-utils libxcomposite1 libxrender1 fonts-inter \
+  gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-pipewire xdg-desktop-portal
+./BlitzRecorder
 ```
 
-Record the full X11 desktop.
-Minimize Studio while recording to keep it out of the picture.
-The camera uses `/dev/video0`.
-Audio uses the default PulseAudio or PipeWire Pulse microphone and output monitor.
-Disable unavailable inputs before recording.
-Wayland sessions support editing existing takes only.
+## Recordings
 
-The library defaults to `~/Videos/BlitzRecorder`.
-Use `./studio.py --output /path/to/library` to open another library.
-For local transcription, install whisper-cli and set `WHISPER_MODEL` to a local model file.
+- New recordings go in `~/Videos/BlitzRecorder`. Change the location in Settings or use `--output /path/to/library`.
+- Import video copies the selected video into a new project with separate video and audio tracks.
+- Select Record or press Ctrl N to open the recorder. Choose a display, window, camera and audio sources.
+- On X11 the display preview uses XComposite to exclude the recorder. Actual desktop recording includes visible windows.
+  Leave automatic minimization on and press Ctrl Shift R to stop without bringing the recorder back into view.
+- On Wayland, choose a screen or window in the desktop portal. A working PipeWire and ScreenCast portal are required.
+  Support depends on the compositor. If the chooser fails, try an X11 session.
+- Pause stops capture. Resume starts a new part. Stop joins the parts, keeps the sources and opens the editor.
+- On X11, the screen file and pointer track are separate. Keep cursor-track.json alongside the screen video.
+  Motion controls let you smooth movement, highlight clicks, change pointer size and color, and zoom on clicks.
+  Wayland recordings use the cursor from the desktop portal and support manual zooms.
 
-MP4 export uses CPU H.264 at 24, 30 or 60 FPS with AAC when audio is available.
-A successful export replaces the take's previous `export.mp4`.
-Export uses the saved layout, rounded corners, shadows and any enabled click zooms from a cursor track.
-Linux capture does not yet record cursor clicks. Capture preview uses a fixed camera inset.
-Keep a backup when trying existing projects.
+## Editing
 
-From source, run `./build.sh` with Swift installed.
-Run `./.build/BlitzRecorder-Linux/studio.py` to launch the staged app.
+- In Motion, choose a zoom strength or add a zoom at the playhead. Smart camera moves the inset away from zoom targets.
+- Press Space to play, drag a range or mark it with I and O, then press Delete or X to cut.
+- Press S to split at the playhead. Pick a layout to change that segment. Track visibility applies across the recording.
+- Use Ctrl Z and Ctrl Shift Z for undo and redo. Changes save locally.
+- For local transcripts install whisper-cli and set WHISPER_MODEL to a local model file.
+- Export creates an H.264 MP4 with AAC when an audio track is enabled. Earlier exports remain in the recording folder.
+- Keep a copy of existing Mac projects. Some effects and app-specific settings do not transfer between platforms.
+  Privacy masks cover the exported video. Original recordings still contain the masked content.
+
+## Build
+
+Install Swift, a C compiler, libxcomposite-dev, libxrender-dev and dpkg-dev.
+Run `./build.sh` to generate both packages in `.build`.
+Use `./.build/BlitzRecorder-Linux/BlitzRecorder` to launch the staged build.

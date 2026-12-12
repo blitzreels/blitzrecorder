@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p .build
+work="$(mktemp -d .build/package.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+stage="$work/BlitzRecorder-Linux"
+mkdir -p "$stage/ui"
+cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrender -lX11
+install -m 755 "$1" "$stage/StudioBridgeCLI"
+install -m 755 studio.py BlitzRecorder "$stage/"
+install -m 644 media.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png "$stage/"
+install -m 644 ui/*.html ui/*.css ui/*.js "$stage/ui/"
+tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux
+mkdir -p .build/BlitzRecorder-Linux
+cp -R "$stage/." .build/BlitzRecorder-Linux/
+
+bundle="$work/deb"
+mkdir -p "$bundle/DEBIAN" "$bundle/opt" "$bundle/usr/bin" "$bundle/usr/share/applications"
+cp -R "$stage" "$bundle/opt/blitzrecorder"
+ln -s /opt/blitzrecorder/BlitzRecorder "$bundle/usr/bin/blitzrecorder"
+install -m 644 blitzrecorder.desktop "$bundle/usr/share/applications/"
+cat > "$bundle/DEBIAN/control" <<CONTROL
+Package: blitzrecorder
+Version: 0~beta.$(date -u +%Y%m%d%H%M)
+Architecture: $(dpkg --print-architecture)
+Maintainer: BlitzRecorder <support@blitzreels.com>
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, ffmpeg, pulseaudio-utils, xdg-utils, python3-xlib, x11-xserver-utils, libxcomposite1, libxrender1, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-pipewire, xdg-desktop-portal
+Recommends: fonts-inter
+Description: BlitzRecorder screen and camera recorder and video editor
+CONTROL
+dpkg-deb --root-owner-group -Zgzip --build "$bundle" .build/BlitzRecorder-Linux.deb

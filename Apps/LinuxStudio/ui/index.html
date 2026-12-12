@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'">
+  <title>BlitzRecorder</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="controls.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="capture.js"></script>
+  <script defer src="inspector.js"></script>
+  <script defer src="timeline.js"></script>
+  <script defer src="smoke.js"></script>
+</head>
+<body data-page="library">
+  <aside id="nav" aria-label="App navigation">
+    <strong class="brand"><img src="../AppIcon.png" alt="">BlitzRecorder</strong>
+    <button id="new" class="record"><i></i>Record<kbd>Ctrl N</kbd></button>
+    <h4>Library</h4>
+    <button id="recordings" class="navrow" data-icon="library">Recordings<small id="count"></small></button>
+    <button id="resume" class="navrow" data-icon="edit" hidden><span>Editor<small id="projectName"></small></span></button>
+    <h4>Folders</h4>
+    <button id="folder" class="navrow" data-icon="folder"><span id="root"></span></button>
+    <div class="grow"></div>
+    <div id="navPreview"></div>
+    <button id="settings" class="navrow" data-icon="settings">Settings</button>
+  </aside>
+  <main>
+    <header id="toolbar"></header>
+    <div id="workspace">
+      <aside id="left"></aside>
+      <section id="center">
+        <div id="heading"></div>
+        <div id="viewport">
+          <div id="stage">
+            <img id="frame" alt="Video preview" draggable="false" hidden>
+            <div id="pip" hidden><i></i></div>
+            <div id="guides" hidden></div>
+            <div id="caption" hidden></div>
+          </div>
+          <div id="placeholder"></div>
+        </div>
+        <div id="dock"></div>
+        <div id="detail"></div>
+      </section>
+      <aside id="inspector" hidden></aside>
+      <nav id="tools" aria-label="Editing tools" hidden></nav>
+    </div>
+    <div id="timeline" hidden></div>
+  </main>
+  <div id="toast" role="status" hidden></div>
+  <dialog id="sheet"></dialog>
+</body>
+</html>

@@ -1,0 +1,372 @@
+"use strict";
+
+let markIn = null,
+  markOut = null,
+  zoom = 1,
+  activeScene = 0;
+function clearRange() {
+  markIn = markOut = null;
+}
+function showRange() {
+  const hasRange = markIn !== null && markOut !== null && Math.abs(markOut - markIn) > 0.035;
+  if (!$("range")) return;
+  $("range").hidden = !hasRange;
+  $("delete").disabled = !hasRange;
+  if (hasRange) {
+    $("range").style.left = (100 * Math.min(markIn, markOut)) / duration + "%";
+    $("range").style.width = (100 * Math.abs(markOut - markIn)) / duration + "%";
+  }
+}
+function cutRange({ a, b }) {
+  if (a === null || b === null || Math.abs(a - b) < 0.035) return;
+  const start = Math.min(a, b),
+    end = Math.max(a, b);
+  if (start <= 0 && end >= duration - 0.01) return notify("Keep part of the recording.");
+  clearRange();
+  change(() =>
+    edit.cuts.push({ id: crypto.randomUUID(), start, end, kind: "manual", source: "user", isEnabled: true }),
+  );
+  inspector();
+}
+function split() {
+  if (
+    position < 0.04 ||
+    duration - position < 0.04 ||
+    edit.extras.segments.some((s) => Math.abs(s.time - position) < 0.04)
+  ) {
+    return notify("Move the playhead inside a clip to split it.");
+  }
+  change(() => {
+    edit.extras.segments.push({ time: position, layout: extractLayout(currentScene()) });
+    edit.extras.segments.sort((a, b) => a.time - b.time);
+  });
+  notify("Split at " + precise(position) + ". Layout changes apply to this segment.");
+}
+function positionCamera() {
+  if (!edit || page() === "library" || recording) {
+    $("pip").hidden = true;
+    return;
+  }
+  const scene = currentScene();
+  const pip = $("pip");
+  pip.hidden = sceneId() !== "pip" || !has("camera") || !has("screen");
+  if (pip.hidden) return;
+  const pad = scene.canvasPadding,
+    frame = scene.cameraFrame;
+  if (
+    page() === "editor" &&
+    edit.extras.smartCamera &&
+    zoomEvents().some((event) => position >= event.startTime && position < event.endTime)
+  ) {
+    pip.hidden = true;
+    return;
+  }
+  const toPct = (value) => 100 * value * (1 - 2 * pad) + "%";
+  Object.assign(pip.style, {
+    width: toPct(frame.width),
+    height: toPct(frame.height),
+    left: toPct(frame.x + pad / (1 - 2 * pad)),
+    top: toPct(frame.y + pad / (1 - 2 * pad)),
+  });
+}
+$("pip").onpointerdown = (event) => {
+  const pip = $("pip"),
+    bounds = $("stage").getBoundingClientRect();
+  const frame = currentScene().cameraFrame;
+  const resize = event.target.tagName === "I";
+  const scale = 1 - 2 * edit.scene.canvasPadding;
+  let next = { ...frame };
+  pip.setPointerCapture(event.pointerId);
+  pip.classList.add("drag");
+  pip.onpointermove = (e) => {
+    const dx = (e.clientX - event.clientX) / bounds.width / scale,
+      dy = (e.clientY - event.clientY) / bounds.height / scale;
+    if (resize) {
+      next.width = clamp({ value: frame.width + dx, min: 0.1, max: 1 - frame.x });
+      next.height = clamp({ value: frame.height + dy, min: 0.1, max: 1 - frame.y });
+    } else {
+      next.x = clamp({ value: frame.x + dx, max: 1 - frame.width });
+      next.y = clamp({ value: frame.y + dy, max: 1 - frame.height });
+    }
+    const pad = edit.scene.canvasPadding;
+    Object.assign(pip.style, {
+      left: 100 * (pad + next.x * scale) + "%",
+      top: 100 * (pad + next.y * scale) + "%",
+      width: 100 * next.width * scale + "%",
+      height: 100 * next.height * scale + "%",
+    });
+  };
+  pip.onlostpointercapture = () => {
+    pip.classList.remove("drag");
+    pip.onpointermove = null;
+    change(() => Object.assign(frame, next));
+  };
+};
+function updatePosition() {
+  if (!edit || page() === "capture") return;
+  if ($("play")) $("play").innerHTML = icon(playing ? "pause" : "play");
+  if ($("clock")) $("clock").textContent = precise(position);
+  if ($("scrub") && document.activeElement !== $("scrub")) {
+    $("scrub").value = position;
+    $("scrub").style.setProperty("--pct", (100 * position) / duration + "%");
+  }
+  if ($("playhead")) $("playhead").style.left = (100 * position) / duration + "%";
+  const cap = edit.captions,
+    cue = cap.isEnabled && cap.cues.find((c) => position >= c.start && position < c.end);
+  $("caption").hidden = !cue;
+  if (cue) {
+    $("caption").textContent = cue.text;
+    $("caption").className =
+      (cap.position === "top" ? "top " : "") + (cap.style === "background" ? "box" : "");
+    $("caption").style.fontSize =
+      { small: 4, medium: 5, large: 6.5 }[cap.size] *
+        Math.min(1, edit.scene.canvasHeight / edit.scene.canvasWidth) +
+      "cqw";
+  }
+  all("[data-word]").forEach((button) => {
+    const word = transcript?.words?.[Number(button.dataset.word)];
+    button.classList.toggle("hot", !!word && word.startTime <= position && position < word.endTime);
+  });
+  const sceneIndex = edit.extras.segments.filter((section) => section.time <= position).length;
+  if (sceneIndex !== activeScene && page() === "editor" && playback && tab === "layout") inspector();
+  activeScene = sceneIndex;
+  positionCamera();
+}
+async function togglePlay() {
+  if (!playback || page() === "capture" || busy) return;
+  if (!playing && position >= duration - 0.05) await seek(0);
+  playing = (await native({ cmd: "playPause", ...project() })).playing;
+  updatePosition();
+}
+async function seek(seconds) {
+  position = clamp({ value: seconds, max: duration });
+  updatePosition();
+  await native({ cmd: "seekTake", timeSec: position, ...project() });
+}
+function timeline() {
+  if (!playback || page() !== "editor") return;
+  const scroll = $("scroll")?.scrollLeft || 0;
+  const top = $("scroll")?.scrollTop || 0;
+  const numTicks = Math.max(3, Math.floor(((document.body.clientWidth - 380) * zoom) / 100));
+  const ticks = Array.from({ length: numTicks }, (_, i) => i);
+  const fraction = (time) => (100 * time) / duration + "%";
+  function lane({ name, glyph, kind = "", body = "", short = false, track }) {
+    const visible = track && currentScene()[track + "Enabled"];
+    return `<div class="track ${short ? "short" : ""}"><div class="row label">${icon(glyph)}${name}
+      ${track ? tool({ id: "toggle" + track, glyph: visible ? "eye" : "privacy", label: (visible ? "Hide " : "Show ") + name }) : ""}</div>
+      <div class="strip ${kind}">${body}</div></div>`;
+  }
+  $("timeline").innerHTML = `<div id="resize"></div><div class="bar" id="transport">
+    <div class="row"><button id="split">${icon("edit")}Split</button><button id="delete">${icon("trash")}Delete</button>
+    <button id="start" title="Mark in (I)">In</button><button id="end" title="Mark out (O)">Out</button></div>
+    <div class="row">${tool({ id: "prev", glyph: "prev", label: "Previous frame" })}
+      <button id="play" aria-label="Play or pause"></button>${tool({ id: "next", glyph: "next", label: "Next frame" })}
+      <strong id="clock"></strong><small>/ ${precise(duration)}</small></div>
+    <div class="row"><small class="hint">Edited ${precise(map.editedDuration)}</small>
+      <label class="row zoom">${icon("zoom")}<input type="range" min="1" max="8" step=".25" id="zoom"
+        value="${zoom}" style="--pct:${((zoom - 1) / 7) * 100}%" aria-label="Timeline zoom"></label>
+      <button id="fit">Fit</button></div></div>
+    <div id="scroll"><div id="lanes" style="width:${zoom * 100}%">
+    ${lane({
+      name: "Source tracks",
+      glyph: "library",
+      short: true,
+      body: ticks
+        .map(
+          (i) => `<span class="tick"
+      style="left:${(100 * i) / ticks.length}%">${precise((duration * i) / ticks.length)}</span>`,
+        )
+        .join(""),
+    })}
+    ${lane({ name: "Video", glyph: "library", kind: "media composite" })}
+    ${lane({ name: "Transcript", glyph: "text", short: true, body: esc(transcript?.text || "No transcript") })}
+    ${lane({
+      name: "Zoom",
+      glyph: "zoom",
+      short: true,
+      body: zoomEvents()
+        .map(
+          (event) => `<i class="diamond"
+      style="left:${fraction(event.peakStart)}"></i>`,
+        )
+        .join(""),
+    })}
+    ${has("screen") ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
+    ${has("camera") ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
+    ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
+    <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
+    ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
+    <i id="range" hidden></i><i id="playhead"></i></div></div></div>
+    <footer>Drag to select a range. Press Delete to cut. Space to play. Ctrl Z to undo.</footer>`;
+  $("scroll").scrollLeft = scroll;
+  $("scroll").scrollTop = top;
+  $("undo").disabled = !historyBack.length;
+  $("redo").disabled = !historyForward.length;
+  if ($("wave")) {
+    const ctx = $("wave").getContext("2d");
+    ctx.fillStyle = "#4bcda5";
+    const step = 1000 / playback.peaks.length;
+    playback.peaks.forEach((v, i) =>
+      ctx.fillRect(step * i, 22 - 20 * v, Math.max(1, step - 1), Math.max(1, 40 * v)),
+    );
+  }
+  for (const key of ["screen", "camera"]) {
+    if (!has(key)) continue;
+    const elements = all("." + key + ".media" + (key === "screen" || !has("screen") ? ", .composite" : ""));
+    const cacheKey = take.directory + ":" + key;
+    if (!thumbnails.has(cacheKey))
+      thumbnails.set(
+        cacheKey,
+        native({ cmd: "thumbnail", ...project(), track: key }).catch(() => null),
+      );
+    thumbnails.get(cacheKey).then((result) => {
+      if (!result) return;
+      elements.forEach((el) => {
+        if (result.filmstrip) el.style.backgroundSize = "100% 100%";
+        el.style.backgroundImage = `url("${result.image}")`;
+      });
+    });
+    click({
+      id: "toggle" + key,
+      run: () => {
+        const next = !currentScene()[key + "Enabled"],
+          other = key === "screen" ? "camera" : "screen";
+        const scenes = [edit.scene, ...edit.extras.segments.map((item) => item.layout)];
+        if (!next && scenes.some((item) => !item[other + "Enabled"]))
+          return notify("Keep one video track visible in each scene.");
+        change(() =>
+          scenes.forEach((item) => {
+            item[key + "Enabled"] = next;
+            item.layerOrder = ["screen", "camera"];
+          }),
+        );
+        inspector();
+      },
+    });
+  }
+  click({ id: "play", run: togglePlay });
+  const fps = (playback.inputs.screen || playback.inputs.camera).fps;
+  click({ id: "prev", run: () => seek(position - 1 / fps) });
+  click({ id: "next", run: () => seek(position + 1 / fps) });
+  click({ id: "split", run: split });
+  click({
+    id: "start",
+    run: () => {
+      markIn = position;
+      showRange();
+    },
+  });
+  click({
+    id: "end",
+    run: () => {
+      markOut = position;
+      showRange();
+    },
+  });
+  click({ id: "delete", run: () => cutRange({ a: markIn, b: markOut }) });
+  click({
+    id: "fit",
+    run: () => {
+      zoom = 1;
+      timeline();
+    },
+  });
+  $("zoom").onchange = (e) => {
+    zoom = Number(e.target.value);
+    timeline();
+  };
+  $("resize").onpointerdown = (e) => {
+    const target = e.target;
+    target.setPointerCapture(e.pointerId);
+    target.onpointermove = (event) =>
+      document.body.style.setProperty(
+        "--track-height",
+        clamp({ value: innerHeight - event.clientY, min: 145, max: innerHeight * 0.65 }) + "px",
+      );
+    target.onlostpointercapture = () => (target.onpointermove = null);
+  };
+  $("markers").onpointerdown = (event) => {
+    const target = $("markers");
+    const bounds = target.getBoundingClientRect();
+    const at = (e) => duration * clamp({ value: (e.clientX - bounds.left) / bounds.width });
+    const origin = at(event);
+    clearRange();
+    showRange();
+    target.setPointerCapture(event.pointerId);
+    target.onpointermove = (e) => {
+      if (Math.abs(e.clientX - event.clientX) > 3) {
+        markIn = origin;
+        markOut = at(e);
+        showRange();
+      }
+    };
+    target.onpointerup = (e) => {
+      target.onpointermove = null;
+      seek(at(e));
+    };
+  };
+  showRange();
+  updatePosition();
+}
+document.addEventListener("keydown", (event) => {
+  if ($("sheet").open || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
+  const key = event.key.toLowerCase(),
+    mod = event.ctrlKey || event.metaKey;
+  if (key === "escape" && busy && page() === "capture") {
+    cancelCountdown = true;
+    return;
+  }
+  if (busy) return;
+  if (mod && key === "n") {
+    event.preventDefault();
+    newRecording();
+    return;
+  }
+  if (mod && key === "1") {
+    event.preventDefault();
+    showLibrary();
+    return;
+  }
+  if (page() === "capture") {
+    if (key === "escape" && !recording) $("back").click();
+    if (mod && key === "r") {
+      event.preventDefault();
+      $(recording ? "stop" : "record").click();
+    }
+    return;
+  }
+  if (!playback) return;
+  if (key === " ") {
+    event.preventDefault();
+    togglePlay();
+    return;
+  }
+  if (key === "arrowleft" || key === "arrowright") {
+    event.preventDefault();
+    seek(position + (key === "arrowleft" ? -1 : 1) * 0.1);
+    return;
+  }
+  if (page() !== "editor") return;
+  if (mod && key === "z") {
+    event.preventDefault();
+    undo(event.shiftKey);
+    return;
+  }
+  if (mod && key === "s") {
+    event.preventDefault();
+    saved.then(() => notify("Changes saved"));
+    return;
+  }
+  if (key === "escape") {
+    clearRange();
+    showRange();
+    return;
+  }
+  const action = { i: "start", o: "end", delete: "delete", backspace: "delete", x: "delete", s: "split" }[
+    key
+  ];
+  if (!mod && action) {
+    event.preventDefault();
+    $(action).click();
+  }
+});

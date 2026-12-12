@@ -1,12 +1,15 @@
+import json
 import os
-from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import time
 import unittest
 import uuid
+from pathlib import Path
 
-from media import FFMPEG, probe, run
+from library import import_video
+from media import FFMPEG, Capture, probe, run
 from studio import Studio
 
 
@@ -16,58 +19,289 @@ class StudioTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.frame = threading.Event()
+        self.seconds = 0
         self.studio = Studio(root=self.root, send=self.receive)
         self.addCleanup(self.studio.close)
 
     def receive(self, event):
+        if event["event"] == "recordingTime":
+            self.seconds = event["seconds"]
         if event["event"] == "frame" and event["dataUrl"].startswith("data:image/jpeg;base64,/9j/"):
             self.frame.set()
+
+    def wait_for_media(self, seconds):
+        deadline = time.monotonic() + 12
+        while self.seconds < seconds:
+            if time.monotonic() >= deadline:
+                self.fail(f"Only {self.seconds:.2f} seconds recorded, expected {seconds}")
+            time.sleep(0.05)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_record_and_reopen(self):
         self.studio.handle(dict(nativeCommand="startRecording", mic=False, camera=False, systemAudio=False))
-        time.sleep(1.3)
+        self.wait_for_media(1.3)
         path = self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"]
-        self.assertTrue((Path(path)/"take.json").is_file())
+        self.assertTrue((Path(path) / "take.json").is_file())
         self.assertEqual(self.studio.engine(command="listTakes", root=str(self.root))[0]["directory"], path)
-        self.assertGreater(float(probe(Path(path)/"screen.mp4")["format"]["duration"]), 1)
+        self.assertGreater(float(probe(Path(path) / "screen.mp4")["format"]["duration"]), 1)
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_preview_pause_and_restore_scene(self):
+        scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="Shorts 9:16")
+        scene.update(canvasWidth=180, canvasHeight=320, canvasPadding=0.08, backgroundStyle="midnight")
+        request = dict(scene=scene, screen="desktop", camera=False, mic=False, systemAudio=False, fps=24)
+        self.studio.handle(dict(nativeCommand="startPreview", **request))
+        self.assertTrue(self.frame.wait(8))
+        self.studio.handle(dict(nativeCommand="startRecording", **request))
+        self.wait_for_media(0.8)
+        self.assertTrue(self.studio.handle(dict(nativeCommand="pauseRecording"))["paused"])
+        self.assertIsNone(self.studio.capture.part)
+        self.assertFalse(self.studio.handle(dict(nativeCommand="pauseRecording"))["paused"])
+        self.wait_for_media(self.studio.capture.completed + 0.8)
+        directory = self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"]
+        opened = self.studio.handle(dict(command="openTake", directory=directory))
+        cursor = json.loads((Path(directory) / "cursor-track.json").read_text())
+        self.assertEqual({p["segment"] for p in cursor["samples"]}, {0, 1})
+        self.assertEqual(opened["take"]["scene"]["canvasPadding"], 0.08)
+        self.assertEqual(opened["take"]["cuts"], [])
+        self.assertEqual(opened["take"]["scene"]["canvasWidth"], 180)
+        preview = self.studio.handle(dict(nativeCommand="openTakePlayback", directory=directory, scene=scene))
+        self.assertGreater(preview["durationSec"], 1.4)
+        self.assertEqual(preview["inputs"]["screen"]["fps"], 24)
+        result = self.studio.handle(dict(nativeCommand="exportTake", directory=directory, scene=scene))
+        video = probe(Path(result["outputPath"]))["streams"][0]
+        self.assertEqual((video["width"], video["height"]), (180, 320))
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires GStreamer")
+    def test_portal_media_pipe(self):
+        class TestPipe:
+            def stream(self, fps):
+                return subprocess.Popen(
+                    [
+                        "gst-launch-1.0",
+                        "-e",
+                        "-q",
+                        "videotestsrc",
+                        "is-live=true",
+                        "!",
+                        "videoconvert",
+                        "!",
+                        f"video/x-raw,format=I420,framerate={fps}/1",
+                        "!",
+                        "y4menc",
+                        "!",
+                        "fdsink",
+                        "fd=1",
+                    ],
+                    stdout=subprocess.PIPE,
+                )
+
+        capture = Capture(
+            root=self.root, request=dict(screen="portal", fps=30), portal=TestPipe(), send=self.receive
+        )
+        self.wait_for_media(0.6)
+        capture.finish()
+        self.assertGreater(float(probe(capture.directory / "screen.mp4")["format"]["duration"]), 0.4)
+
+    def test_import_edits_and_versions(self):
+        movie = self.root / "A demo.mp4"
+        run(
+            FFMPEG
+            + [
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:r=30:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                movie,
+            ]
+        )
+        directory = import_video(source=movie, root=self.root)["takeDir"]
+        path = Path(directory)
+        manifest = (path / "take.json").read_bytes()
+        run(FFMPEG + ["-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2", path / "camera.mp4"])
+        scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen")
+        scene.update(canvasWidth=320, canvasHeight=180, canvasPadding=0, backgroundStyle="midnight")
+        next_scene = self.studio.engine(command="applyPreset", preset="Webcam Fullscreen")
+        keys = ["cameraEnabled", "screenEnabled", "cameraFrame", "screenFrame", "layerOrder"]
+        extras = dict(
+            microphoneVolume=0,
+            masks=[dict(x=0, y=0, width=0.2, height=0.2)],
+            segments=[dict(time=1, layout={key: next_scene[key] for key in keys})],
+        )
+        captions = self.studio.handle(dict(command="openTake", directory=directory))["captions"]
+        state = dict(directory=directory, scene=scene, cuts=[], extras=extras, captions=captions)
+        self.studio.handle(dict(nativeCommand="openTakePlayback", **state))
+        self.studio.handle(dict(nativeCommand="saveEdit", **state))
+        self.studio.handle(dict(nativeCommand="closePlayback"))
+        self.assertEqual(self.studio.handle(dict(nativeCommand="metadata", directory=directory))["extras"], extras)
+        self.studio.handle(dict(nativeCommand="openTakePlayback", **state))
+        self.studio.handle(dict(nativeCommand="seekTake", timeSec=1.2))
+        first = self.studio.handle(dict(nativeCommand="exportTake", **state))
+        original = Path(first["outputPath"]).read_bytes()
+        self.assertEqual(len(probe(Path(first["outputPath"]))["streams"]), 1)
+        for t, channel in [(0.4, 2), (1.3, 0)]:
+            pixels = run(
+                FFMPEG
+                + [
+                    "-ss",
+                    str(t),
+                    "-i",
+                    first["outputPath"],
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-",
+                ]
+            )
+            self.assertLess(max(pixels[3 * 330 : 3 * 330 + 3]), 25)
+            self.assertGreater(pixels[(320 * 90 + 160) * 3 + channel], 210)
+        extras["microphoneVolume"] = 1
+        second = self.studio.handle(dict(nativeCommand="exportTake", **state))
+        self.assertNotEqual(first["outputPath"], second["outputPath"])
+        self.assertEqual(Path(first["outputPath"]).read_bytes(), original)
+        self.assertEqual(len(probe(Path(second["outputPath"]))["streams"]), 2)
+        self.assertEqual((path / "take.json").read_bytes(), manifest)
+        self.assertEqual(json.loads((path / "project.blitzrecorder.json").read_text())["title"], "A demo")
+
+    def test_cursor_and_smart_camera(self):
+        path = self.root / "motion"
+        path.mkdir()
+        for filename, color in (("screen", "black"), ("camera", "red")):
+            run(FFMPEG + ["-f", "lavfi", "-i", f"color=c={color}:s=640x360:r=24:d=2", path / f"{filename}.mp4"])
+        samples = [dict(time=0, x=0.25, y=0.25, clicked=True, rendered=True)]
+        (path / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=samples)))
+        scene = self.studio.engine(command="applyPreset", preset="Camera Inset", layout="YouTube 16:9")
+        scene.update(
+            canvasWidth=640,
+            canvasHeight=360,
+            canvasPadding=0,
+            backgroundStyle="black",
+            cameraFrame=dict(x=0.7, y=0.7, width=0.25, height=0.25),
+        )
+        state = dict(
+            directory=str(path),
+            scene=scene,
+            extras=dict(smartCamera=True, cursor=dict(ink="mint", cursorScale=2.5)),
+            zoomEvents=[
+                dict(
+                    startTime=0.5,
+                    peakStart=0.8,
+                    peakEnd=1.5,
+                    endTime=1.9,
+                    centerX=0.95,
+                    centerY=0.9,
+                    targetScale=1.7,
+                )
+            ],
+        )
+        opened = self.studio.handle(dict(nativeCommand="openTakePlayback", **state))
+        self.assertTrue(opened["hasPointer"] and opened["hasClicks"])
+        self.assertTrue(self.frame.wait(8))
+        output = self.studio.handle(dict(nativeCommand="exportTake", **state))["outputPath"]
+
+        def pixels(t):
+            return run(
+                FFMPEG
+                + ["-ss", str(t), "-i", output, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+            )
+
+        before = pixels(0.1)
+        during = pixels(1.1)
+        after = pixels(1.95)
+        pointer = [(y * 640 + x) * 3 + 1 for y in range(90, 112) for x in range(160, 178)]
+        self.assertGreater(max(before[i] for i in pointer), 150)
+        for frame, expected in ((before, True), (during, False), (after, True)):
+            self.assertEqual(frame[(640 * 297 + 530) * 3] > 170, expected)
+            self.assertEqual(frame[(640 * 297 + 110) * 3] > 170, not expected)
 
     def test_edit_and_export(self):
         path = self.root / "take-é"
         path.mkdir()
-        run(FFMPEG + ["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=3",
-                      "-f", "lavfi", "-i", "color=c=red:s=160x90:r=30:d=3",
-                      "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
-                      "-map", "0:v", path/"screen.mp4", "-map", "1:v", path/"camera.mp4",
-                      "-map", "2:a", path/"audio.m4a"])
+        run(
+            FFMPEG
+            + [
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:r=30:d=3",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=red:s=160x90:r=30:d=3",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=3",
+                "-map",
+                "0:v",
+                path / "screen.mp4",
+                "-map",
+                "1:v",
+                path / "camera.mp4",
+                "-map",
+                "2:a",
+                path / "audio.m4a",
+            ]
+        )
         scene = self.studio.engine(command="applyPreset", preset="Camera Inset")
-        cuts = [dict(id=str(uuid.uuid4()), start=.5, end=1.5, kind="manual", source="user", isEnabled=True)]
+        cuts = [dict(id=str(uuid.uuid4()), start=0.5, end=1.5, kind="manual", source="user", isEnabled=True)]
         self.studio.engine(command="saveProject", directory=str(path), scene=scene, cuts=cuts)
-        style = dict(directory=str(path), canvasWidth=320, canvasHeight=180, exportFps=24,
-                     screenX=0, screenY=0, screenW=1, screenH=1,
-                     cameraX=.5, cameraY=.5, cameraW=.5, cameraH=.5,
-                     cameraCornerRadius=24, shadowEnabled=True)
+        style = dict(
+            directory=str(path),
+            canvasWidth=320,
+            canvasHeight=180,
+            exportFps=24,
+            screenX=0,
+            screenY=0,
+            screenW=1,
+            screenH=1,
+            cameraX=0.5,
+            cameraY=0.5,
+            cameraW=0.5,
+            cameraH=0.5,
+            cameraCornerRadius=24,
+            shadowEnabled=True,
+        )
         result = self.studio.handle(dict(nativeCommand="openTakePlayback", **style))
         self.assertTrue(result["hasCamera"])
-        self.assertGreater(max(result["peaks"]), .05)
+        self.assertGreater(max(result["peaks"]), 0.05)
         self.assertTrue(self.frame.wait(5))
         self.frame.clear()
         self.studio.handle(dict(nativeCommand="seekTake", timeSec=2))
         self.assertTrue(self.frame.wait(5))
         self.assertAlmostEqual(self.studio.timeline["editedDuration"], 2, places=1)
-        events = [dict(startTime=i/100, peakStart=(i+.2)/100, peakEnd=(i+.6)/100,
-                       endTime=(i+.9)/100, targetScale=1.65, centerX=.65, centerY=.6) for i in range(201)]
+        events = [
+            dict(
+                startTime=i / 100,
+                peakStart=(i + 0.2) / 100,
+                peakEnd=(i + 0.6) / 100,
+                endTime=(i + 0.9) / 100,
+                targetScale=1.65,
+                centerX=0.65,
+                centerY=0.6,
+            )
+            for i in range(201)
+        ]
         self.studio.handle(dict(nativeCommand="exportTake", zoomEvents=events, **style))
-        output = path/"export.mp4"
+        output = path / "export.mp4"
         info = probe(output)
         self.assertEqual([x["codec_name"] for x in info["streams"]], ["h264", "aac"])
         self.assertEqual(info["streams"][0]["r_frame_rate"], "24/1")
-        self.assertAlmostEqual(float(info["format"]["duration"]), 2, delta=.08)
+        self.assertAlmostEqual(float(info["format"]["duration"]), 2, delta=0.08)
         image = run(FFMPEG + ["-i", output, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
         self.assertGreater(image[2], 220)
-        self.assertGreater(image[(320*135+240)*3], 220)
-        self.assertLess(image[(320*91+161)*3], 80)
-        self.assertRaises(ValueError, self.studio.handle, dict(command="openTake", directory=str(path.parent.parent)))
+        self.assertGreater(image[(320 * 135 + 240) * 3], 220)
+        self.assertLess(image[(320 * 91 + 161) * 3], 80)
+        self.assertRaises(
+            ValueError, self.studio.handle, dict(command="openTake", directory=str(path.parent.parent))
+        )
 
 
 if __name__ == "__main__":

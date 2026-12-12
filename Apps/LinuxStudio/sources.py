@@ -1,0 +1,210 @@
+import json
+import os
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+
+def query(args):
+    try:
+        return subprocess.check_output(args, stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return ""
+
+
+def x11():
+    return os.environ.get("DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland"
+
+
+def screens():
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or (not x11() and os.environ.get("WAYLAND_DISPLAY")):
+        return [dict(id="portal", label="Choose screen or window…")]
+    if not x11():
+        return []
+    items = [dict(id="desktop", label="Entire desktop")]
+    monitors = query(["xrandr", "--listmonitors"])
+    for name, w, h, x, y in re.findall(r"\d+: [*+]*(\S+) (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)", monitors):
+        items.append(
+            dict(
+                id=f"display:{name}", label=f"{name} · {w} × {h}", width=int(w), height=int(h), x=int(x), y=int(y)
+            )
+        )
+    try:
+        from Xlib import X, display
+
+        connection = display.Display()
+    except Exception:
+        return items
+    try:
+        root = connection.screen().root
+        items[0].update(width=connection.screen().width_in_pixels, height=connection.screen().height_in_pixels)
+        if len(items) == 2 and items[1]["width"] == items[0]["width"] and items[1]["height"] == items[0]["height"]:
+            items.pop()
+        clients = root.get_full_property(connection.intern_atom("_NET_CLIENT_LIST_STACKING"), X.AnyPropertyType)
+        for xid in reversed(clients.value if clients else []):
+            try:
+                window = connection.create_resource_object("window", xid)
+                if window.get_attributes().map_state != X.IsViewable:
+                    continue
+                title = window.get_full_property(connection.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
+                name = title.value.decode(errors="replace") if title else window.get_wm_name()
+                if not name or name == "BlitzRecorder":
+                    continue
+                geometry = window.get_geometry()
+                items.append(dict(id=f"window:{xid}", label=name, width=geometry.width, height=geometry.height))
+            except Exception:
+                continue
+    finally:
+        connection.close()
+    return items
+
+
+def devices():
+    cameras = []
+    for node in sorted(Path("/sys/class/video4linux").glob("video*")):
+        if (node / "index").read_text().strip() == "0":
+            cameras.append(dict(id=f"/dev/{node.name}", label=(node / "name").read_text().strip()))
+    audio = {"mic": [], "systemAudio": []}
+    try:
+        sources = json.loads(query(["pactl", "--format=json", "list", "sources"]) or "[]")
+    except json.JSONDecodeError:
+        sources = []
+    defaults = [query(["pactl", "get-default-source"]), query(["pactl", "get-default-sink"]) + ".monitor"]
+    for entry in sources:
+        name = entry["name"]
+        key = "systemAudio" if name.endswith(".monitor") else "mic"
+        audio[key].insert(
+            0 if name in defaults else len(audio[key]),
+            dict(id=name, label=entry.get("description", name).removeprefix("Monitor of ")),
+        )
+    return dict(screen=screens(), camera=cameras, **audio)
+
+
+def source_args(request, *, pipe=None, separate_cursor=False):
+    fps = request.get("fps", 30)
+    if fps not in (24, 30, 60):
+        raise ValueError("Unsupported recording frame rate")
+    inputs = {}
+    if pipe is not None:
+        inputs["screen.mp4"] = ["-f", "yuv4mpegpipe", "-i", f"pipe:{pipe}"]
+    elif target := request.get("screen", "desktop"):
+        display = os.environ.get("DISPLAY")
+        if not x11():
+            raise RuntimeError("Choose an X11 session to record your desktop.")
+        source = next((item for item in screens() if item["id"] == target), None)
+        if not source:
+            raise ValueError("Select an available screen or window.")
+        options = ["-f", "x11grab", "-framerate", str(fps)]
+        if separate_cursor:
+            options += ["-draw_mouse", "0"]
+        if target.startswith("window:"):
+            options += ["-window_id", target.split(":")[1]]
+        elif target.startswith("display:"):
+            options += ["-video_size", f"{source['width']}x{source['height']}"]
+            display += f"+{source['x']},{source['y']}"
+        inputs["screen.mp4"] = [*options, "-i", display]
+    if camera := request.get("camera"):
+        camera = "/dev/video0" if camera is True else camera
+        if not re.fullmatch(r"/dev/video\d+", camera):
+            raise ValueError("Select an available camera.")
+        inputs["camera.mp4"] = ["-f", "v4l2", "-i", camera]
+    if not inputs:
+        raise ValueError("Choose a screen or camera to record.")
+    for key, filename in (("mic", "audio.m4a"), ("systemAudio", "system-audio.m4a")):
+        if name := request.get(key):
+            if name is True:
+                name = "default" if key == "mic" else query(["pactl", "get-default-sink"]) + ".monitor"
+            inputs[filename] = ["-f", "pulse", "-i", name]
+    return inputs
+
+
+class CursorTrack:
+    def __init__(self, target):
+        self.done = threading.Event()
+        self.samples = []
+        self.target = target
+        self.source = next((s for s in screens() if s["id"] == target), None)
+        self.available = bool(self.source and self.source.get("width"))
+        self.worker = threading.Thread(target=self.sample, daemon=True)
+
+    def start(self, started):
+        self.started = started
+        self.worker.start()
+
+    def sample(self):
+        if not self.available:
+            return
+        from Xlib import X, display
+
+        connection = display.Display()
+        try:
+            target = self.source
+            window = connection.screen().root
+            if self.target.startswith("window:"):
+                window = connection.create_resource_object("window", int(self.target.split(":")[1]))
+            pressed = False
+            last = None
+            idle = None
+            while not self.done.is_set():
+                point = window.query_pointer()
+                down = bool(point.mask & (X.Button1Mask | X.Button3Mask))
+                x = (point.win_x - target.get("x", 0)) / target["width"]
+                y = (point.win_y - target.get("y", 0)) / target["height"]
+                visible = 0 <= x <= 1 and 0 <= y <= 1
+                now = time.monotonic() - self.started
+                clicked = visible and down and not pressed
+                if last != (x, y) or clicked:
+                    if idle:
+                        self.samples.append(idle)
+                        idle = None
+                    last = (x, y)
+                    self.samples.append(dict(time=now, x=x, y=y, visible=visible, clicked=clicked, rendered=True))
+                else:
+                    idle = dict(self.samples[-1], time=now, clicked=False)
+                pressed = down
+                self.done.wait(1 / 60)
+        finally:
+            connection.close()
+
+    def finish(self, directory):
+        self.done.set()
+        self.worker.join(timeout=1)
+        if self.samples:
+            (directory / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=self.samples)))
+
+
+class StopShortcut:
+    def __init__(self, callback):
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.listen, args=(callback,), daemon=True)
+        self.thread.start()
+
+    def listen(self, callback):
+        from select import select
+
+        try:
+            from Xlib import XK, X, display
+
+            connection = display.Display()
+        except Exception:
+            return
+        try:
+            root = connection.screen().root
+            code = connection.keysym_to_keycode(XK.string_to_keysym("r"))
+            for extra in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask):
+                root.grab_key(code, X.ControlMask | X.ShiftMask | extra, False, X.GrabModeAsync, X.GrabModeAsync)
+            connection.sync()
+            while not self.done.is_set():
+                if not connection.pending_events() and not select([connection], [], [], 0.25)[0]:
+                    continue
+                if connection.next_event().type == X.KeyPress:
+                    callback()
+                    return
+        finally:
+            connection.close()
+
+    def close(self):
+        self.done.set()
+        self.thread.join(timeout=1)

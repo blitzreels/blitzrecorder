@@ -1,23 +1,26 @@
 #!/usr/bin/python3
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-from media import Capture, FFMPEG, export, frames, levels, probe, render_args, run, source_args
+import cursor
+import library
+from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
+from portal import ScreenCast
+from sources import StopShortcut, devices, source_args, x11
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
-UI = HERE / "ui/studio.html"
+UI = HERE / "ui/index.html"
 if not BRIDGE.exists():
     BRIDGE = HERE / ".build/debug/StudioBridgeCLI"
-    UI = HERE.parent / "WindowsStudio/ui/studio.html"
 
 
 class Studio:
@@ -28,6 +31,14 @@ class Studio:
         self.smoke = smoke
         self.capture = self.stream = self.take = None
         self.style = {}
+        self.inputs = {}
+        self.preview_source = None
+        self.window_id = None
+        self.portal = None
+        self.shortcut = None
+        self.scratch = tempfile.TemporaryDirectory(prefix="blitzrecorder-", dir="/tmp")
+        self.cursor_points = []
+        self.cursor_settings = None
         self.playing = False
         self.position = 0
         self.bridge = subprocess.Popen([BRIDGE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -43,7 +54,7 @@ class Studio:
     def directory(self, path):
         target = Path(path).resolve()
         if not target.is_relative_to(self.root) or not target.is_dir():
-            raise ValueError("Choose a recording in the Studio library.")
+            raise ValueError("Choose a recording in the recording library.")
         return target
 
     def stop_stream(self):
@@ -52,9 +63,26 @@ class Studio:
             process.kill()
             process.wait()
 
-    def stream_frames(self, *, args, playback, still=False):
+        if self.preview_source:
+            self.preview_source.kill()
+            self.preview_source.wait()
+            self.preview_source = None
+
+    def stream_frames(self, *, args, playback, still=False, source=None):
         self.stop_stream()
-        process = subprocess.Popen(args, stdout=subprocess.PIPE)
+        prepare_filters(args=args, folder=self.scratch.name)
+        if source:
+            self.preview_source = (
+                source
+                if isinstance(source, subprocess.Popen)
+                else subprocess.Popen(source, stdout=subprocess.PIPE)
+            )
+        pipe = self.preview_source.stdout if self.preview_source else None
+        try:
+            process = subprocess.Popen(args, stdin=pipe, stdout=subprocess.PIPE)
+        finally:
+            if pipe:
+                pipe.close()
         self.stream = process
         start = self.position
         ranges = self.timeline["removedRanges"] if playback and not still else []
@@ -71,14 +99,22 @@ class Studio:
                         if time >= cut["start"] and start < cut["end"]:
                             time += cut["end"] - max(start, cut["start"])
                     self.position = time
-                self.send(dict(event="frame", mode="playback" if playback else "preview",
-                               timeSec=self.position, dataUrl=image))
+                self.send(
+                    dict(
+                        event="frame",
+                        mode="playback" if playback else "preview",
+                        timeSec=self.position,
+                        dataUrl=image,
+                    )
+                )
                 count += 1
             process.stdout.close()
             status = process.wait()
             if self.stream is process:
                 if status or not count:
-                    self.send(dict(event="mediaError", error="Cannot display frames. Check video and audio devices."))
+                    self.send(
+                        dict(event="mediaError", error="Cannot display frames. Check video and audio devices.")
+                    )
                 if playback and not still:
                     self.playing = False
                     self.position = 0
@@ -87,8 +123,14 @@ class Studio:
         threading.Thread(target=consume, daemon=True).start()
 
     def show(self):
-        args = render_args(take=self.take, style=self.style, timeline=self.timeline,
-                           preview=True, start=self.position, still=not self.playing)
+        args = render_args(
+            take=self.take,
+            style=self.style,
+            timeline=self.timeline,
+            preview=True,
+            start=self.position,
+            still=not self.playing,
+        )
         self.stream_frames(args=args, playback=True, still=not self.playing)
 
     def reload(self, path):
@@ -100,11 +142,90 @@ class Studio:
         self.timeline = self.engine(command="computeTimeMap", duration=duration, cuts=self.take["cuts"])
         self.audio = self.take.get("microphonePath") or self.take.get("systemAudioPath")
 
+    def compose(self, request, *, exporting=False):
+        if "scene" not in request:
+            return request
+        scene, extras = request["scene"], request.get("extras", {})
+        settings = scene.get("renderSettings", {})
+        height = settings.get("exportHeight") if exporting else 0
+        scale = height / min(scene["canvasWidth"], scene["canvasHeight"]) if height else 1
+        style = dict(
+            settings,
+            canvasWidth=2 * round(scene["canvasWidth"] * scale / 2),
+            canvasHeight=2 * round(scene["canvasHeight"] * scale / 2),
+            backgroundStyle=["black", "obsidian", "darkSlate", "midnight", "emeraldMesh"].index(
+                scene["backgroundStyle"]
+            ),
+            masks=extras.get("masks", []),
+            microphoneVolume=extras.get("microphoneVolume", 1),
+            systemAudioVolume=extras.get("systemAudioVolume", 1),
+            zoomEvents=request.get("zoomEvents", []),
+        )
+        aspects = {
+            key + "Aspect": value["width"] / value["height"]
+            for key, value in self.inputs.items()
+            if value.get("height")
+        }
+
+        if self.take and self.cursor_points and "screen" in self.inputs:
+            path = Path(self.scratch.name) / "motion.ass"
+            preferences = extras.get("cursor", {})
+            if self.cursor_settings != preferences:
+                script = cursor.cursor_script(
+                    points=self.cursor_points, source=self.inputs["screen"], settings=preferences
+                )
+                staging = path.with_suffix(".tmp")
+                staging.write_text(script)
+                staging.replace(path)
+                self.cursor_settings = preferences.copy()
+            style["cursorOverlay"] = path
+        style["smartCamera"] = extras.get("smartCamera", False)
+
+        def resolve(snapshot):
+            result = self.engine(command="resolveScene", scene=snapshot, **aspects)
+            layer_style = dict(style, screenEnabled=False, cameraEnabled=False)
+            for layer in result["layers"]:
+                key = layer["kind"]
+                layer_style[key + "Enabled"] = True
+                for axis, field in zip("XYWH", ("x", "y", "width", "height")):
+                    layer_style[key + axis] = layer["normalizedTarget"][field]
+                layer_style[key + "CornerRadius"] = scale * layer["cornerRadiusPixels"]
+                layer_style[key + "ShadowEnabled"] = layer["shadowEnabled"]
+                if key == "camera":
+                    layer_style["cameraShape"] = layer["isCircular"]
+            return layer_style
+
+        style = resolve(scene)
+        if extras.get("segments"):
+            segments = [dict(time=0, style=style.copy())]
+            for segment in extras["segments"]:
+                segments.append(dict(time=segment["time"], style=resolve({**scene, **segment["layout"]})))
+            style["segments"] = segments
+        return style
+
+    def close_portal(self):
+        if self.portal:
+            self.portal.close()
+            self.portal = None
+
     def finish(self):
+        if self.shortcut:
+            self.shortcut.close()
+            self.shortcut = None
         capture, self.capture = self.capture, None
-        capture.finish()
-        run([BRIDGE, "--finalize", capture.directory])
-        return {"takeDir": str(capture.directory)}
+        try:
+            capture.finish()
+        finally:
+            self.close_portal()
+        directory = capture.directory
+        if (directory / "screen.mp4").exists():
+            run([BRIDGE, "--finalize", directory])
+        else:
+            library.create_manifest(directory)
+        if scene := capture.request.get("scene"):
+            self.engine(command="saveProject", directory=str(directory), scene=scene, cuts=[])
+            library.update(library.project(directory), linuxEditor=capture.request.get("extras", {}))
+        return {"takeDir": str(directory)}
 
     def close(self):
         self.stop_stream()
@@ -112,9 +233,11 @@ class Studio:
             if self.capture:
                 self.finish()
         finally:
+            self.close_portal()
             self.bridge.stdin.close()
             self.bridge.wait()
             self.bridge.stdout.close()
+            self.scratch.cleanup()
 
     def handle(self, request):
         cmd = request.get("nativeCommand")
@@ -127,49 +250,183 @@ class Studio:
                 raise ValueError("Use local transcription")
             return self.engine(**request)
         if cmd == "getInit":
-            return dict(outputRoot=str(self.root), targets=[dict(index=0, label="Desktop (X11)")], smoke=self.smoke)
-        if cmd == "setSceneStyle":
-            self.style = request
-            if self.take and not self.playing:
+            return dict(
+                outputRoot=str(self.root),
+                devices=devices(),
+                smoke=self.smoke,
+                privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
+            )
+        if cmd == "devices":
+            return devices()
+        if cmd == "metadata":
+            return library.metadata(request)
+        if cmd == "thumbnail":
+            directory = Path(request["directory"])
+            names = ["camera"] if request.get("track") == "camera" else ["screen", "camera"]
+            path = next(
+                (
+                    p
+                    for name in names
+                    for ext in (".mp4", ".mov")
+                    if (p := directory / (name + ext)).is_file() and p.resolve().is_relative_to(directory)
+                ),
+                None,
+            )
+            return library.thumbnail(path, filmstrip=bool(request.get("track")))
+        if cmd == "rename":
+            title = request["title"].strip()
+            if not title:
+                raise ValueError("Enter a recording name.")
+            library.update(library.project(request["directory"]), title=title)
+        elif cmd == "saveEdit":
+            if not self.take or self.take["directory"] != request["directory"]:
+                raise ValueError("Open the recording before editing.")
+            self.engine(
+                command="saveProject", directory=request["directory"], scene=request["scene"], cuts=request["cuts"]
+            )
+            self.engine(command="saveCaptions", directory=request["directory"], captions=request["captions"])
+            library.update(library.project(request["directory"]), linuxEditor=request["extras"])
+            self.style = self.compose(request)
+            self.timeline = self.engine(
+                command="computeTimeMap", duration=self.timeline["takeDuration"], cuts=request["cuts"]
+            )
+            self.show()
+            return self.timeline
+        elif cmd == "setSceneStyle":
+            self.style = self.compose(request)
+            if self.take:
                 self.show()
         elif cmd == "startPreview":
             if self.capture:
                 raise RuntimeError("Already recording")
             self.stop_stream()
-            sources = source_args({"camera": request["camera"]})
-            args = FFMPEG + sum(sources.values(), [])
-            graph = "[0:v]fps=10,scale=800:-2[desktop]"
-            if request["camera"]:
-                graph += ";[1:v]scale=200:-2[cam];[desktop][cam]overlay=W-w-20:H-h-20"
+            wayland = request.get("screen") == "portal"
+            if wayland and not self.portal:
+                self.portal = ScreenCast()
+            if not wayland:
+                self.close_portal()
+            sources = source_args(
+                dict(screen=request.get("screen", "desktop"), camera=request.get("camera"), fps=24),
+                pipe=0 if wayland else None,
+            )
+            display = request.get("display") or {}
+            if wayland and self.portal.size:
+                display = dict(width=self.portal.size[0], height=self.portal.size[1])
+            self.inputs = {"screen": display}
+            source = None
+            if (
+                not wayland
+                and self.window_id
+                and display.get("width")
+                and "screen.mp4" in sources
+                and not display.get("id", "").startswith("window:")
+            ):
+                w, h = display["width"], display["height"]
+                ratio = min(1, 1280 / max(w, h))
+                sw, sh = [max(2, 2 * round(value * ratio / 2)) for value in (w, h)]
+                helper = HERE / "preview"
+                if not helper.is_file():
+                    helper = HERE / ".build/BlitzRecorder-Linux/preview"
+                source = [
+                    helper,
+                    str(self.window_id),
+                    str(display.get("x", 0)),
+                    str(display.get("y", 0)),
+                    str(w),
+                    str(h),
+                    str(sw),
+                    str(sh),
+                ]
+                sources["screen.mp4"] = [
+                    "-f",
+                    "rawvideo",
+                    "-pixel_format",
+                    "bgr0",
+                    "-video_size",
+                    f"{sw}x{sh}",
+                    "-framerate",
+                    "15",
+                    "-i",
+                    "pipe:0",
+                ]
+            self.style = self.compose(request)
+            args = render_args(
+                take={},
+                style=self.style,
+                timeline=dict(takeDuration=86400, removedRanges=[]),
+                preview=True,
+                live=sources,
+            )
+            if wayland and self.style["screenEnabled"]:
+                source = self.portal.stream(15)
+            self.stream_frames(
+                args=args, playback=False, source=source if self.style.get("screenEnabled", True) else None
+            )
+        elif cmd == "pauseRecording":
+            if not self.capture:
+                raise ValueError("No recording in progress.")
+            if self.capture.part:
+                self.capture.pause()
             else:
-                graph += ";[desktop]null"
-            args += ["-filter_complex", graph, "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
-            self.stream_frames(args=args, playback=False)
+                self.capture.resume()
+            return dict(paused=self.capture.part is None)
+        elif cmd == "switchScene":
+            if not self.capture:
+                raise ValueError("No recording in progress.")
+            elapsed = self.capture.elapsed()
+            extras = self.capture.request.setdefault("extras", {})
+            segments = extras.setdefault("segments", [])
+            if segments and elapsed - segments[-1]["time"] < 0.05:
+                segments.pop()
+            segments.append(dict(time=elapsed, layout=request["layout"]))
+            return dict(time=elapsed)
         elif cmd == "startRecording":
             if self.capture:
                 raise RuntimeError("Already recording")
             self.stop_stream()
-            self.capture = Capture(root=self.root, request=request)
+            if request.get("screen") == "portal" and not self.portal:
+                self.portal = ScreenCast()
+            if request.get("screen") != "portal":
+                self.close_portal()
+            try:
+                self.capture = Capture(root=self.root, request=request, portal=self.portal, send=self.send)
+            except Exception:
+                self.close_portal()
+                raise
+            if x11() and self.window_id:
+                self.shortcut = StopShortcut(lambda: self.send(dict(event="stopShortcut")))
             return {"takeDir": str(self.capture.directory)}
         elif cmd == "stopRecording":
             return self.finish()
         elif cmd == "closePlayback" or cmd == "stopPreview":
             self.stop_stream()
+            self.close_portal()
             self.playing = False
             self.take = None
         elif cmd == "openTakePlayback":
             self.stop_stream()
             self.take = None
             self.position, self.playing = 0, False
-            self.style = request
             self.reload(request["directory"])
+            self.inputs = library.describe(self.take)
+            self.cursor_points = cursor.samples(self.take["directory"])
+            self.cursor_settings = None
+            self.style = self.compose(request)
             self.show()
             peaks, self.db = levels(self.audio)
-            return dict(durationSec=self.timeline["takeDuration"], peaks=peaks,
-                        hasCamera=bool(self.take.get("cameraPath")))
+            return dict(
+                durationSec=self.timeline["takeDuration"],
+                peaks=peaks,
+                inputs=self.inputs,
+                hasCamera=bool(self.take.get("cameraPath")),
+                hasPointer=any(p["rendered"] for p in self.cursor_points),
+                hasClicks=any(p["click"] for p in self.cursor_points),
+            )
         elif cmd == "revealInExplorer":
             subprocess.Popen(["xdg-open", self.directory(request["path"])])
-        elif not self.take or not Path(request.get("directory", self.take["directory"])).samefile(self.take["directory"]):
+        elif not self.take or not Path(request.get("directory", self.take["directory"])).samefile(
+            self.take["directory"]
+        ):
             raise ValueError("Open a recording first")
         elif cmd == "playPause":
             self.playing = not self.playing
@@ -179,7 +436,7 @@ class Studio:
                 self.stop_stream()
             return dict(playing=self.playing)
         elif cmd == "seekTake":
-            self.position = max(0, min(request["timeSec"], self.timeline["takeDuration"] - 1/30))
+            self.position = max(0, min(request["timeSec"], self.timeline["takeDuration"] - 1 / 30))
             self.show()
         elif cmd == "reloadKeptRanges":
             self.reload(request["directory"])
@@ -187,9 +444,14 @@ class Studio:
         elif cmd == "detectSilence":
             if not self.db:
                 raise ValueError("Recording has no audio")
-            result = self.engine(command="detectSilenceCuts", directory=request["directory"], rmsDb=self.db,
-                                 frameDuration=.05, thresholdDb=request["thresholdDb"],
-                                 minimumDuration=request["minimumDuration"])
+            result = self.engine(
+                command="detectSilenceCuts",
+                directory=request["directory"],
+                rmsDb=self.db,
+                frameDuration=0.05,
+                thresholdDb=request["thresholdDb"],
+                minimumDuration=request["minimumDuration"],
+            )
             self.reload(request["directory"])
             self.show()
             return result
@@ -201,11 +463,36 @@ class Studio:
                 wav = str(Path(tmp) / "audio.wav")
                 run(FFMPEG + ["-i", self.audio, "-ar", "16000", "-ac", "1", wav])
                 run(["whisper-cli", "-m", model, "-f", wav, "-ojf", "-of", wav])
-                return self.engine(command="importWhisperJson", directory=request["directory"],
-                                   whisperJsonPath=wav+".json", duration=self.timeline["takeDuration"])
+                return self.engine(
+                    command="importWhisperJson",
+                    directory=request["directory"],
+                    whisperJsonPath=wav + ".json",
+                    duration=self.timeline["takeDuration"],
+                )
         elif cmd == "exportTake":
             self.reload(request["directory"])
-            return export(take=self.take, style=request, timeline=self.timeline)
+            style = self.compose(request, exporting=True)
+            captions = request.get("captions", {})
+            if captions.get("isEnabled") and captions.get("cues"):
+                self.engine(
+                    command="exportSrt",
+                    directory=request["directory"],
+                    captions=captions,
+                    cuts=self.take["cuts"],
+                    duration=self.timeline["takeDuration"],
+                )
+                style.update(
+                    burnCaptions=True,
+                    captionStyle=captions["style"] == "background",
+                    captionSize=["small", "medium", "large"].index(captions["size"]),
+                    captionPosition=captions["position"] == "top",
+                )
+            return export(
+                take=self.take,
+                style=style,
+                timeline=self.timeline,
+                progress=lambda value: self.send(dict(event="progress", value=value)),
+            )
         else:
             raise ValueError("Unknown command")
         return {}
@@ -213,41 +500,77 @@ class Studio:
 
 def main():
     import gi
+
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
     from gi.repository import GLib, Gtk, WebKit2
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--output", type=Path, default=Path.home() / "Videos/BlitzRecorder")
+
+    if os.environ.get("XDG_SESSION_TYPE") != "wayland":
+        gi.require_version("GdkX11", "3.0")
+        from gi.repository import GdkX11
+    preferences = (
+        Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "blitzrecorder" / "library.json"
+    )
+    parser = argparse.ArgumentParser(prog="BlitzRecorder")
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--smoke", type=Path, metavar="FIXTURE")
     options = parser.parse_args()
+    if not options.output:
+        options.output = Path(library.read(preferences).get("folder", Path.home() / "Videos/BlitzRecorder"))
     if options.smoke:
-        sandbox = tempfile.TemporaryDirectory(prefix="Studio Smoke ")
+        sandbox = tempfile.TemporaryDirectory(prefix="BlitzRecorder Test ")
         options.output = Path(sandbox.name)
-        fixture = options.output / "take-studio-smoke"
+        fixture = options.output / "take-sample"
         fixture.mkdir()
         for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
             shutil.copyfile(options.smoke / name, fixture / name)
+    GLib.set_application_name("BlitzRecorder")
+    GLib.set_prgname("blitzrecorder")
     window = Gtk.Window(title="BlitzRecorder")
+    icon = HERE / "AppIcon.png"
+    window.set_icon_from_file(str(icon if icon.is_file() else HERE.parent.parent / "Resources/AppIcon.png"))
+    window.set_size_request(850, 540)
     window.set_default_size(1380, 860)
     manager = WebKit2.UserContentManager()
     view = WebKit2.WebView.new_with_user_content_manager(manager)
     window.add(view)
+    if options.smoke:
+        view.get_settings().set_enable_write_console_messages_to_stdout(True)
     worker = ThreadPoolExecutor(max_workers=1)
+    thumbnails = ThreadPoolExecutor(max_workers=1)
     ready = False
 
     def deliver(data):
         if view.get_uri() == UI.as_uri():
-            view.evaluate_javascript(f"window.receiveStudioMessage({json.dumps(data)})", -1, None, None, None, None, None)
+            view.evaluate_javascript(
+                f"window.receiveStudioMessage({json.dumps(data)})", -1, None, None, None, None, None
+            )
         return False
 
     studio = Studio(root=options.output, send=lambda data: GLib.idle_add(deliver, data), smoke=bool(options.smoke))
 
     def respond(request):
         try:
-            reply = dict(ok=True, payload=studio.handle(request))
+            if request.get("nativeCommand") == "chooseFolder":
+                root = Path(request["source"]).resolve()
+                if not root.is_dir() or not os.access(root, os.W_OK):
+                    raise ValueError("Choose a folder you can write to.")
+                preferences.parent.mkdir(parents=True, exist_ok=True)
+                library.update(preferences, folder=str(root))
+                studio.root = root
+                payload = dict(folder=str(root))
+            elif request.get("nativeCommand") == "importVideo":
+                payload = library.import_video(source=Path(request["source"]), root=studio.root)
+            else:
+                payload = studio.handle(request)
+            reply = dict(ok=True, payload=payload)
         except Exception as exc:
+            if request.get("nativeCommand") == "startRecording":
+                GLib.idle_add(window.present)
             reply = dict(ok=False, error=str(exc))
             print(exc, file=sys.stderr)
+        if request.get("nativeCommand") == "stopRecording":
+            GLib.idle_add(window.present)
         studio.send(dict(requestId=request["requestId"], **reply))
 
     def message(manager, result):
@@ -257,20 +580,50 @@ def main():
         request = json.loads(result.get_js_value().to_string())
         if options.smoke and request.get("nativeCommand") == "studioReady":
             ready = request.get("result") == "ready"
-            print("Studio check", request.get("result"), flush=True)
+            print("BlitzRecorder check", request.get("result"), flush=True)
             Gtk.main_quit()
             return
-        worker.submit(respond, request)
+        cmd = request.get("nativeCommand")
+        if cmd in ("importVideo", "chooseFolder"):
+            folder = cmd == "chooseFolder"
+            dialog = Gtk.FileChooserDialog(
+                title="Recordings folder" if folder else "Import video",
+                transient_for=window,
+                action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN,
+            )
+            dialog.add_buttons(
+                "Cancel", Gtk.ResponseType.CANCEL, "Choose" if folder else "Import", Gtk.ResponseType.OK
+            )
+            if folder:
+                dialog.set_current_folder(str(studio.root))
+            else:
+                file_filter = Gtk.FileFilter()
+                file_filter.set_name("Videos")
+                file_filter.add_mime_type("video/*")
+                dialog.add_filter(file_filter)
+            source = dialog.get_filename() if dialog.run() == Gtk.ResponseType.OK else None
+            dialog.destroy()
+            if not source:
+                studio.send(dict(requestId=request["requestId"], ok=True, payload={}))
+                return
+            request["source"] = source
+        if cmd == "startRecording" and request.get("minimize") and not options.smoke:
+            window.iconify()
+
+        (thumbnails if cmd == "thumbnail" else worker).submit(respond, request)
 
     manager.connect("script-message-received::studio", message)
     manager.register_script_message_handler("studio")
     window.connect("destroy", Gtk.main_quit)
     view.load_uri(UI.as_uri())
     window.show_all()
+    if x11() and isinstance(window.get_window(), GdkX11.X11Window):
+        studio.window_id = window.get_window().get_xid()
     if options.smoke:
-        GLib.timeout_add_seconds(30, Gtk.main_quit)
+        GLib.timeout_add_seconds(150, Gtk.main_quit)
     Gtk.main()
     worker.shutdown(wait=True, cancel_futures=True)
+    thumbnails.shutdown(wait=True, cancel_futures=True)
     studio.close()
     if options.smoke:
         try:

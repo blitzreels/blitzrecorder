@@ -18,7 +18,7 @@ env:
 
 jobs:
   linux:
-    name: Linux Studio
+    name: BlitzRecorder for Linux
     needs: windows-fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -33,14 +33,15 @@ jobs:
       - name: Install Linux media and desktop dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils
-      - name: Build Linux Studio
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils \
+            libxcomposite-dev libxrender-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
+      - name: Build BlitzRecorder for Linux
         run: Apps/LinuxStudio/build.sh
       - uses: actions/download-artifact@v8
         with:
           name: windows-h264-fixture
           path: ${{ runner.temp }}/Windows Take
-      - name: Test packaged Studio with a virtual desktop
+      - name: Test packaged BlitzRecorder with a virtual desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           XDG_SESSION_TYPE: x11
@@ -51,7 +52,7 @@ jobs:
           cd BlitzRecorder-Linux
           cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/test_studio.py" .
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
-          xvfb-run -a dbus-run-session -- ./studio.py --smoke "$RUNNER_TEMP/Windows Take"
+          xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4
       - uses: actions/upload-artifact@v7
         with:
@@ -60,8 +61,10 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-studio-x64
-          path: Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz
+          name: blitzrecorder-linux-x64
+          path: |
+            Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz
+            Apps/LinuxStudio/.build/BlitzRecorder-Linux.deb
           if-no-files-found: error
 
   windows-edit:

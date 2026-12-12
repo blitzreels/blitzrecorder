@@ -3,12 +3,15 @@ import base64
 import datetime
 import json
 import math
-import os
-from pathlib import Path
+import signal
 import subprocess
 import tempfile
 import threading
+import time
 import uuid
+from pathlib import Path
+
+from sources import CursorTrack, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 BACKDROPS = ["000000", "101014", "232831", "101832", "0a4336"]
@@ -29,26 +32,80 @@ def probe(path):
     return data
 
 
-def source_args(request):
-    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
-        raise RuntimeError("Screen recording requires an X11 session. You can still edit existing takes.")
-    inputs = {"screen.mp4": ["-f", "x11grab", "-framerate", "30", "-i", os.environ["DISPLAY"]]}
-    if request.get("camera"):
-        inputs["camera.mp4"] = ["-f", "v4l2", "-i", "/dev/video0"]
-    if request.get("mic"):
-        inputs["audio.m4a"] = ["-f", "pulse", "-i", "default"]
-    if request.get("systemAudio"):
-        sink = run(["pactl", "get-default-sink"]).decode().strip()
-        inputs["system-audio.m4a"] = ["-f", "pulse", "-i", sink + ".monitor"]
-    return inputs
-
-
 class Capture:
-    def __init__(self, *, root, request):
-        inputs = source_args(request)
+    def __init__(self, *, root, request, portal, send):
+        self.portal = portal
+        self.request = request
+        self.completed = 0
+        self.send = send
+        self.part = CapturePart(root=root, request=request, portal=portal, on_time=self.report)
+        self.directory = self.part.directory
+        self.parts = [self.directory]
+
+    def report(self, seconds):
+        self.send(dict(event="recordingTime", seconds=self.completed + seconds))
+
+    def elapsed(self):
+        return self.completed + (self.part.elapsed if self.part else 0)
+
+    def pause(self):
+        self.part.finish()
+        self.completed += float(probe(self.part.files[0])["format"]["duration"])
+        self.part = None
+
+    def resume(self):
+        self.part = CapturePart(root=self.directory, request=self.request, portal=self.portal, on_time=self.report)
+        self.parts.append(self.part.directory)
+
+    def finish(self):
+        if self.part:
+            self.pause()
+        if len(self.parts) == 1:
+            return
+        names = [
+            name
+            for name in ("screen.mp4", "camera.mp4", "audio.m4a", "system-audio.m4a")
+            if (self.directory / name).exists()
+        ]
+        offset = 0
+        samples = []
+        for segment, part in enumerate(self.parts):
+            cursor = part / "cursor-track.json"
+            if cursor.exists():
+                for point in json.loads(cursor.read_text())["samples"]:
+                    samples.append({**point, "time": point["time"] + offset, "segment": segment})
+            offset += float(probe(part / names[0])["format"]["duration"])
+        with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+            for name in names:
+                manifest = Path(tmp) / "parts.txt"
+                manifest.write_text(
+                    "".join(f"file '../{(part / name).relative_to(self.directory)}'\n" for part in self.parts)
+                )
+                output = Path(tmp) / name
+                run(FFMPEG + ["-f", "concat", "-safe", "0", "-i", manifest, "-c", "copy", output])
+                probe(output)
+            for name in names:
+                (Path(tmp) / name).replace(self.directory / name)
+        if samples:
+            (self.directory / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=samples)))
+        for part in self.parts[1:]:
+            for name in [*names, "cursor-track.json"]:
+                (part / name).unlink(missing_ok=True)
+            part.rmdir()
+
+
+class CapturePart:
+    def __init__(self, *, root, request, portal, on_time):
+        self.source = portal.stream(request["fps"]) if portal else None
+        fd = self.source.stdout.fileno() if self.source else None
+        target = request.get("screen", "desktop")
+        self.cursor = CursorTrack(target) if target and not portal else None
+        inputs = source_args(request, pipe=fd, separate_cursor=bool(self.cursor and self.cursor.available))
         stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
         self.directory = root / f"take-{stamp}-{uuid.uuid4().hex[:8]}"
         self.directory.mkdir(parents=True)
+        self.started = time.monotonic()
+        self.request = request
         self.files = [self.directory / name for name in inputs]
         args = FFMPEG[:-1] + ["-stdin", "-progress", "pipe:1", "-stats_period", "0.2"]
         for source in inputs.values():
@@ -56,27 +113,67 @@ class Capture:
         for index, file in enumerate(self.files):
             args += ["-map", f"{index}:0"]
             if file.suffix == ".mp4":
-                args += ["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264",
-                         "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p"]
+                args += [
+                    "-vf",
+                    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                    "-fps_mode",
+                    "cfr",
+                    "-r",
+                    str(request.get("fps", 30)),
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-tune",
+                    "zerolatency",
+                    "-pix_fmt",
+                    "yuv420p",
+                ]
             else:
                 args += ["-c:a", "aac", "-ar", "48000", "-b:a", "192k"]
             args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
         self.errors = tempfile.TemporaryFile()
-        self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
+        self.process = subprocess.Popen(
+            args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.errors,
+            pass_fds=(fd,) if self.source else (),
+        )
+        if self.source:
+            self.source.stdout.close()
+        if self.cursor:
+            self.cursor.start(self.started)
         ready = threading.Event()
+        self.has_video = False
+        self.elapsed = 0
 
         def progress():
             for line in self.process.stdout:
+                if line.startswith(b"out_time_us=") and line.strip().split(b"=")[1].isdigit():
+                    self.elapsed = int(line.split(b"=")[1]) / 1e6
+                    on_time(self.elapsed)
                 if line.startswith(b"frame=") and int(line.split(b"=")[1]) > 0:
+                    self.has_video = True
                     ready.set()
             ready.set()
 
-        threading.Thread(target=progress, daemon=True).start()
-        if not ready.wait(12) or self.process.poll() is not None:
+        self.reader = threading.Thread(target=progress, daemon=True)
+        self.reader.start()
+        if not ready.wait(12) or not self.has_video or self.process.poll() is not None:
             self.finish()
             raise RuntimeError("No screen frames received. Check the selected inputs.")
 
     def finish(self):
+        if self.cursor:
+            self.cursor.finish(self.directory)
+        if self.source and self.source.poll() is None:
+            self.source.send_signal(signal.SIGINT)
+            try:
+                self.source.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.source.kill()
+                self.source.wait()
         if self.process.poll() is None:
             try:
                 self.process.stdin.write(b"q\n")
@@ -87,6 +184,7 @@ class Capture:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
+        self.reader.join()
         self.process.stdin.close()
         self.process.stdout.close()
         self.errors.seek(0)
@@ -104,47 +202,101 @@ def levels(path):
     raw = run(FFMPEG + ["-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
     samples = array.array("h", raw)
     width = max(1, math.ceil(len(samples) / 160))
-    peaks = [max(map(abs, samples[i:i+width])) / 32768 for i in range(0, len(samples), width)]
+    peaks = [max(map(abs, samples[i : i + width])) / 32768 for i in range(0, len(samples), width)]
     db = []
     for i in range(0, len(samples), 400):
-        block = samples[i:i+400]
-        power = sum(v*v for v in block) / len(block) / (32768**2)
+        block = samples[i : i + 400]
+        power = sum(v * v for v in block) / len(block) / (32768**2)
         db.append(10 * math.log10(max(1e-10, power)))
     return peaks, db
 
 
-def click_zoom(*, events, width, height, fps):
-    segments = []
-    for event in events:
-        start, peak, release, end, scale, x, y = (
-            float(event[key]) for key in ("startTime", "peakStart", "peakEnd", "endTime",
-                                          "targetScale", "centerX", "centerY"))
-        if not (0 <= start <= peak <= release <= end and 1 <= scale <= 3 and 0 <= x <= 1 and 0 <= y <= 1):
-            raise ValueError("Invalid click zoom event")
-        ramp = f"clip(min((it-{start})/{max(.001, peak-start)},({end}-it)/{max(.001, end-release)}),0,1)"
-        weight = f"(st(0,{ramp});ld(0)*ld(0)*(3-2*ld(0)))"
-        segments.append((start, [f"{base}+({value-base:.6f})*{weight}" if value != base else str(base)
-                                 for base, value in zip((1, .5, .5), (scale, x, y))]))
-    segments.sort(key=lambda segment: segment[0])
-
-    def expression(*, index, lower, upper):
+def expression(*, segments, index, clock):
+    def branch(*, lower, upper):
         if upper == lower + 1:
             return segments[lower][1][index]
         middle = (lower + upper) // 2
-        left = expression(index=index, lower=lower, upper=middle)
-        right = expression(index=index, lower=middle, upper=upper)
-        return f"if(lt(it,{segments[middle][0]}),{left},{right})"
+        left = branch(lower=lower, upper=middle)
+        right = branch(lower=middle, upper=upper)
+        return f"if(lt({clock},{segments[middle][0]}),{left},{right})"
 
-    z, cx, cy = [expression(index=i, lower=0, upper=len(segments)) for i in range(3)]
-    return (f"fps={fps},zoompan=z='{z}':x='iw*({cx})-iw/zoom/2':y='ih*({cy})-ih/zoom/2'"
-            f":d=1:s={width}x{height}:fps={fps}")
+    return branch(lower=0, upper=len(segments))
 
 
-def render_args(*, take, style, timeline, preview=False, start=0, still=False):
+def camera_position(*, style, x, width, canvas, offset):
+    if (
+        not style.get("smartCamera")
+        or not style.get("screenEnabled")
+        or style["screenW"] < 0.7
+        or width >= canvas / 2
+    ):
+        return str(x)
+    segments = []
+    for event in style.get("zoomEvents", []):
+        begin, peak, release, end = [
+            float(event[key]) - offset for key in ("startTime", "peakStart", "peakEnd", "endTime")
+        ]
+        if end <= 0:
+            continue
+        right = (x + width / 2) > canvas / 2
+        if right != (float(event["centerX"]) >= 0.5):
+            continue
+        ramp = f"clip(min((t-{begin})/{max(0.001, peak - begin)},({end}-t)/{max(0.001, end - release)}),0,1)"
+        travel = canvas - width - 2 * x
+        segments.append((begin, [f"{x}+{travel}*(st(0,{ramp});ld(0)*ld(0)*(3-2*ld(0)))"]))
+    segments.sort(key=lambda item: item[0])
+    return expression(segments=segments, index=0, clock="t") if segments else str(x)
+
+
+def click_zoom(*, events, width, height, fps, offset=0):
+    segments = []
+    for event in events:
+        start, peak, release, end, scale, x, y = (
+            float(event[key])
+            for key in ("startTime", "peakStart", "peakEnd", "endTime", "targetScale", "centerX", "centerY")
+        )
+        if not (0 <= start <= peak <= release <= end and 1 <= scale <= 3 and 0 <= x <= 1 and 0 <= y <= 1):
+            raise ValueError("Invalid click zoom event")
+        start, peak, release, end = [t - offset for t in (start, peak, release, end)]
+        ramp = f"clip(min((it-{start})/{max(0.001, peak - start)},({end}-it)/{max(0.001, end - release)}),0,1)"
+        weight = f"(st(0,{ramp});ld(0)*ld(0)*(3-2*ld(0)))"
+        segments.append(
+            (
+                start,
+                [
+                    f"{base}+({value - base:.6f})*{weight}" if value != base else str(base)
+                    for base, value in zip((1, 0.5, 0.5), (scale, x, y))
+                ],
+            )
+        )
+    segments.sort(key=lambda segment: segment[0])
+
+    z, cx, cy = [expression(segments=segments, index=i, clock="it") for i in range(3)]
+    return (
+        f"fps={fps},zoompan=z='{z}':x='iw*({cx})-iw/zoom/2':y='ih*({cy})-ih/zoom/2'"
+        f":d=1:s={width}x{height}:fps={fps}"
+    )
+
+
+def background(*, style, w, h, fps, duration):
+    index = style.get("backgroundStyle", 0)
+    bg = BACKDROPS[index]
+    if index == 0:
+        return f"color=c=black:s={w}x{h}:r={fps}:d={duration}[base]"
+    highlight = ["000000", "282831", "49556b", "235390", "19a78d"][index]
+    return (
+        f"gradients=s={w}x{h}:c0=0x{highlight}:c1=0x{bg}:c2=0x08090c:nb_colors=3:"
+        f"x0={w // 5}:y0=0:x1={w}:y1={h}:type=radial:r={fps}:d=1,"
+        f"trim=end_frame=1,loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),trim=duration={duration},"
+        "format=yuv420p[base]"
+    )
+
+
+def render_args(*, take, style, timeline, preview=False, start=0, still=False, live=None):
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
     if not (2 <= width <= 7680 and 2 <= height <= 7680 and width * height <= 7680 * 4320):
         raise ValueError("Invalid canvas size")
-    ratio = min(1, 960 / max(width, height)) if preview else 1
+    ratio = min(1, 1280 / max(width, height)) if preview else 1
     w, h = [max(2, round(value * ratio / 2) * 2) for value in (width, height)]
     fps = 15 if preview else style.get("exportFps", 30)
     if fps not in (15, 24, 30, 60):
@@ -152,82 +304,95 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
     args = FFMPEG + ["-filter_complex_threads", "2"]
     inputs = {}
     for key in ("screen", "camera", "microphone", "systemAudio"):
+        if live:
+            source = live.get(key + ".mp4")
+            if source and style.get(key + "Enabled", True):
+                inputs[key] = len(inputs)
+                args += source
+            continue
         path = take.get(key + "Path")
-        if not path or (still and key in ("microphone", "systemAudio")):
+        if not path or (key in ("microphone", "systemAudio") and (still or not style.get(key + "Volume", 1))):
             continue
         inputs[key] = len(inputs)
         args += ["-ss", str(start), "-i", path]
     duration = max(1 / fps, timeline["takeDuration"] - start)
-    bg = BACKDROPS[style.get("backgroundStyle", 0)]
-    graph = [f"color=c=0x{bg}:s={w}x{h}:r={fps}:d={duration}[base]"]
+    graph = [background(style=style, w=w, h=h, fps=fps, duration=duration)]
     base = "base"
-    for key in ("screen", "camera"):
-        if key not in inputs or not style.get(key + "Enabled", True):
+    scenes = style.get("segments") or [dict(time=0, style=style)]
+    layers = []
+    for i, segment in enumerate(scenes):
+        begin = max(0, segment["time"] - start)
+        end = scenes[i + 1]["time"] - start if i + 1 < len(scenes) else duration
+        if end <= 0 or (still and begin > 0):
             continue
-        x, y, sw, sh = [round(style[key + axis] * size / 2) * 2
-                        for axis, size in zip("XYWH", (w, h, w, h))]
-        if not (2 <= sw <= w * 2 and 2 <= sh <= h * 2):
-            raise ValueError("Invalid layer dimensions")
-        events = style.get("zoomEvents") if key == "screen" and not preview else None
-        zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not events else 1
-        tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
-        filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
-        if events:
-            filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps))
-        elif zoom > 1:
-            cx, cy = [style.get("zoomCenter" + axis, .5) for axis in "XY"]
-            filters.append(f"crop={sw}:{sh}:{round(cx*tw-sw/2)}:{round(cy*th-sh/2)}")
-        if key == "camera":
-            warmth = style.get("camWarmth", 0) * .14
-            gain = 2 ** style.get("camExposure", 0)
-            if warmth or gain != 1:
-                filters.append(f"colorchannelmixer=rr={gain*(1+warmth)}:gg={gain}:bb={gain*(1-warmth)}")
-            filters.append(f"eq=contrast={1+style.get('camContrast',0)*.5}:saturation={1+style.get('camSaturation',0)}")
-        graph.append(f"[{inputs[key]}:v]{','.join(filters)}[{key}]")
-        layer = key
-        circle = key == "camera" and style.get("cameraShape")
-        radius = min(sw / 2, sh / 2, max(0, style.get(key + "CornerRadius", 0) * ratio))
-        shadow = style.get("shadowEnabled", False)
-        if radius or circle or shadow:
-            if circle:
-                edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
-            else:
-                edge = (f"{radius}-hypot(max(0,abs(X+.5-W/2)-W/2+{radius}),"
-                        f"max(0,abs(Y+.5-H/2)-H/2+{radius}))") if radius else "1"
-            mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='255*clip({edge}+.5,0,1)'"
-            if shadow:
-                pad = max(4, round(28*ratio/2)*2)
-                graph += [f"{mask},split[{key}mask][{key}shade]",
-                          f"[{key}shade]pad=iw+{pad*2}:ih+{pad*2}:{pad}:{pad}:black,"
-                          f"gblur=sigma={pad/3},lut=y=val*0.52[{key}blur]",
-                          f"color=black:s={sw+pad*2}x{sh+pad*2}:r=1:d=1[{key}black]",
-                          f"[{key}black][{key}blur]alphamerge[{key}shadow]",
-                          f"[{base}][{key}shadow]overlay={x-pad}:{y-pad+round(pad*.4)}[{key}back]"]
-                base = key + "back"
-            else:
-                graph.append(f"{mask}[{key}mask]")
-            graph.append(f"[{key}][{key}mask]alphamerge[{key}masked]")
-            layer = key + "masked"
-        graph.append(f"[{base}][{layer}]overlay={x}:{y}:eof_action=repeat[{key}out]")
-        base = key + "out"
+        for key in ("screen", "camera"):
+            if key in inputs and segment["style"].get(key + "Enabled", True):
+                layers.append((key, segment["style"], begin, end if len(scenes) > 1 else None))
+    for key in ("screen", "camera"):
+        slots = [f"[input{i}]" for i, layer in enumerate(layers) if layer[0] == key]
+        if not slots:
+            continue
+        chain = f"[{inputs[key]}:v]"
+        if key == "screen" and (overlay := style.get("cursorOverlay")):
+            chain += f"setpts=PTS+{start}/TB,ass={overlay},setpts=PTS-{start}/TB,"
+        if len(slots) > 1:
+            graph.append(f"{chain}split={len(slots)}{''.join(slots)}")
+        else:
+            graph.append(f"{chain}null{slots[0]}")
+    for index, (key, layer_style, begin, end) in enumerate(layers):
+        stream = f"[input{index}]"
+        graph, base = add_layer(
+            graph=graph,
+            base=base,
+            style=layer_style,
+            key=key,
+            index=index,
+            begin=begin,
+            end=end,
+            stream=stream,
+            live=live,
+            start=start,
+            ratio=ratio,
+            w=w,
+            h=h,
+            fps=fps,
+        )
     if base == "base":
         raise ValueError("Enable a recorded video source before exporting or playing.")
-    removed = [f"gte(t,{r['start']-start})*lt(t,{r['end']-start})"
-               for r in timeline["removedRanges"] if r["end"] > start]
+    removed = [
+        f"gte(t,{r['start'] - start})*lt(t,{r['end'] - start})"
+        for r in timeline["removedRanges"]
+        if r["end"] > start
+    ]
     selection = "1" if still or not removed else "not(" + "+".join(removed) + ")"
     video = [f"select='{selection}'", f"setpts=N/({fps}*TB)"]
+    for mask in style.get("masks", []):
+        x, y, mw, mh = [
+            int(size * max(0, min(1, mask[field])))
+            for size, field in zip((w, h, w, h), ("x", "y", "width", "height"))
+        ]
+        video.insert(0, f"drawbox=x={x}:y={y}:w={max(2, mw)}:h={max(2, mh)}:color=black:t=fill")
     if not preview and style.get("burnCaptions"):
         size = [16, 22, 30][style["captionSize"]]
         alignment = 8 if style["captionPosition"] else 2
         border = 3 if style["captionStyle"] else 1
-        video.append(f"subtitles=captions.srt:force_style='FontSize={size},Alignment={alignment},BorderStyle={border}'")
-    if preview and not still:
+        video.append(
+            f"subtitles=captions.srt:force_style='FontSize={size},Alignment={alignment},BorderStyle={border}'"
+        )
+    if preview and not still and not live:
         video.append("realtime")
     graph.append(f"[{base}]{','.join(video)}[video]")
-    audio = [f"[{inputs[k]}:a]" for k in ("microphone", "systemAudio") if k in inputs]
+    audio = []
+    for key in ("microphone", "systemAudio"):
+        if key in inputs:
+            gain = min(2, max(0, float(style.get(key + "Volume", 1))))
+            graph.append(f"[{inputs[key]}:a]volume={gain}[{key}]")
+            audio.append(f"[{key}]")
     if audio:
-        graph.append(f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest,aresample=48000,"
-                     f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB[audio]")
+        graph.append(
+            f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest,aresample=48000,"
+            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB[audio]"
+        )
     args += ["-filter_complex", ";".join(graph), "-map", "[video]"]
     if preview:
         if still:
@@ -238,28 +403,119 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False):
     else:
         if audio:
             args += ["-map", "[audio]", "-c:a", "aac", "-b:a", "192k"]
-        args += ["-t", str(timeline["editedDuration"]), "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]
+        args += [
+            "-t",
+            str(timeline["editedDuration"]),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ]
     return args
 
 
-def export(*, take, style, timeline):
+def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start, ratio, w, h, fps):
+    x, y, sw, sh = [round(style[key + axis] * size / 2) * 2 for axis, size in zip("XYWH", (w, h, w, h))]
+    if not (2 <= sw <= w * 2 and 2 <= sh <= h * 2):
+        raise ValueError("Invalid layer dimensions")
+    events = style.get("zoomEvents") if key == "screen" else None
+    zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not events else 1
+    tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
+    filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
+    if events:
+        filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps, offset=start))
+    elif zoom > 1:
+        cx, cy = [style.get("zoomCenter" + axis, 0.5) for axis in "XY"]
+        filters.append(f"crop={sw}:{sh}:{round(cx * tw - sw / 2)}:{round(cy * th - sh / 2)}")
+    if key == "camera":
+        warmth = style.get("camWarmth", 0) * 0.14
+        gain = 2 ** style.get("camExposure", 0)
+        if warmth or gain != 1:
+            filters.append(f"colorchannelmixer=rr={gain * (1 + warmth)}:gg={gain}:bb={gain * (1 - warmth)}")
+        filters.append(
+            f"eq=contrast={1 + style.get('camContrast', 0) * 0.5}:saturation={1 + style.get('camSaturation', 0)}"
+        )
+    name = f"{key}{index}"
+    gate = f":enable='gte(t,{begin})*lt(t,{end})'" if end is not None else ""
+    graph.append(f"{stream}{','.join(filters)}[{name}]")
+    layer = name
+    circle = key == "camera" and style.get("cameraShape")
+    radius = min(sw / 2, sh / 2, max(0, style.get(key + "CornerRadius", 0) * ratio))
+    shadow = style.get(key + "ShadowEnabled", style.get("shadowEnabled", False))
+    left = camera_position(style=style, x=x, width=sw, canvas=w, offset=start) if key == "camera" else str(x)
+    if radius or circle or shadow:
+        if circle:
+            edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
+        else:
+            edge = (
+                (f"{radius}-hypot(max(0,abs(X+.5-W/2)-W/2+{radius}),max(0,abs(Y+.5-H/2)-H/2+{radius}))")
+                if radius
+                else "1"
+            )
+        mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='255*clip({edge}+.5,0,1)'"
+        if shadow:
+            pad = max(4, round(28 * ratio / 2) * 2)
+            graph += [
+                f"{mask},split[{name}mask][{name}shade]",
+                f"[{name}shade]pad=iw+{pad * 2}:ih+{pad * 2}:{pad}:{pad}:black,"
+                f"gblur=sigma={pad / 3},lut=y=val*0.52[{name}blur]",
+                f"color=black:s={sw + pad * 2}x{sh + pad * 2}:r=1:d=1[{name}black]",
+                f"[{name}black][{name}blur]alphamerge[{name}shadow]",
+                f"[{base}][{name}shadow]overlay='{left}-{pad}':{y - pad + round(pad * 0.4)}{gate}[{name}back]",
+            ]
+            base = name + "back"
+        else:
+            graph.append(f"{mask}[{name}mask]")
+        graph.append(f"[{name}][{name}mask]alphamerge[{name}masked]")
+        layer = name + "masked"
+    eof = "endall" if live else "repeat"
+    graph.append(f"[{base}][{layer}]overlay='{left}':{y}:eof_action={eof}{gate}[{name}out]")
+    base = name + "out"
+    return graph, base
+
+
+def prepare_filters(*, args, folder):
+    index = args.index("-filter_complex")
+    if len(args[index + 1]) > 64000:
+        graph = Path(folder) / "render.ffgraph"
+        graph.write_text(args[index + 1])
+        options = run(FFMPEG + ["-h", "full"])
+        option = "-filter_complex_script" if b"-filter_complex_script" in options else "-/filter_complex"
+        args[index : index + 2] = [option, graph]
+
+
+def export(*, take, style, timeline, progress=None):
     if timeline["editedDuration"] <= 0:
         raise ValueError("The entire recording is cut.")
     directory = Path(take["directory"])
     destination = directory / "export.mp4"
+    if destination.exists():
+        stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        destination = directory / f"export-{stamp}-{uuid.uuid4().hex[:4]}.mp4"
     args = render_args(take=take, style=style, timeline=timeline)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         output = Path(tmp) / "export.mp4"
-        index = args.index("-filter_complex")
-        if len(args[index+1]) > 64000:
-            graph = Path(tmp) / "render.ffgraph"
-            graph.write_text(args[index+1])
-            options = run(FFMPEG + ["-h", "full"])
-            option = "-filter_complex_script" if b"-filter_complex_script" in options else "-/filter_complex"
-            args[index:index+2] = [option, graph]
-        run(args + [output], cwd=directory)
+        prepare_filters(args=args, folder=tmp)
+        with (
+            tempfile.TemporaryFile() as errors,
+            subprocess.Popen(
+                args + ["-progress", "pipe:1", output], stdout=subprocess.PIPE, stderr=errors, cwd=directory
+            ) as process,
+        ):
+            for line in process.stdout:
+                if progress and line.startswith(b"out_time_us="):
+                    value = line.strip().split(b"=")[1]
+                    if value.isdigit():
+                        progress(min(0.99, int(value) / 1e6 / timeline["editedDuration"]))
+            if process.wait():
+                errors.seek(0)
+                raise RuntimeError(errors.read().decode(errors="replace")[-500:] or "Export failed")
         info = probe(output)
-        if abs(float(info["format"]["duration"]) - timeline["editedDuration"]) > .25:
+        if abs(float(info["format"]["duration"]) - timeline["editedDuration"]) > 0.25:
             raise ValueError("Export duration differs from the edited timeline")
         output.replace(destination)
     return {"outputPath": str(destination), "encoder": "H.264"}
@@ -270,6 +526,6 @@ def frames(process):
     while chunk := process.stdout.read1(65536):
         pending.extend(chunk)
         while (end := pending.find(b"\xff\xd9")) >= 0:
-            jpeg = pending[:end+2]
-            del pending[:end+2]
+            jpeg = pending[: end + 2]
+            del pending[: end + 2]
             yield "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()

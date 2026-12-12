@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BlitzRecorder
+Comment=Record your screen and camera and edit videos
+Exec=/usr/bin/blitzrecorder
+Icon=/opt/blitzrecorder/AppIcon.png
+Terminal=false
+StartupWMClass=blitzrecorder
+Categories=AudioVideo;Video;Recorder;
