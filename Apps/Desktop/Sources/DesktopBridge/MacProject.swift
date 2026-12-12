@@ -47,6 +47,7 @@ struct MacProject {
         let opacity = scene["sourceOpacities"] as? [String: Double] ?? [:]
         var result: Fields = ["layerOrder": layerNames(scene).map { $0.lowercased() },
                               "cameraShape": (layout["cameraMask"] as? String) == "circle" ? "circle" : "rectangle"]
+        result["pauseMessage"] = scene["pauseMessage"] as? String ?? ""
         for name in sourceNames {
             let key = name.lowercased()
             result[key + "Enabled"] = enabled.contains(name) && !hidden.contains(name)
@@ -91,6 +92,7 @@ struct MacProject {
             "smartCamera": timeline["cameraFollowsZoom"] as? Bool ?? false,
             "strength": intensity < 1.55 ? "subtle" : intensity >= 1.95 ? "strong" : "medium",
             "zoomEnabled": zoom["isEnabled"] as? Bool ?? true,
+            "textOverlays": timeline["textOverlays"] as? [Fields] ?? [],
             "manualZoom": Self.windows(for: zoom["keyframes"] as? [Fields] ?? [])
         ]
         if let path = editor["backgroundMusicPath"] as? String, !path.isEmpty {
@@ -127,13 +129,14 @@ struct MacProject {
             guard let event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }),
                   let scene = event["scene"] as? Fields else { continue }
             let changes = fields(scene).filter { key, value in
-                if ["screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
+                if ["pauseMessage", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
                     return true
                 }
                 return !Self.same(value, as: first[key])
             }
             segments.append(["time": time, "layout": changes])
         }
+        extras["pauseMessage"] = first.removeValue(forKey: "pauseMessage")
         extras["segments"] = segments
         extras["backdrop"] = first.removeValue(forKey: "backdrop")
         first["canvasWidth"] = dimensions.width

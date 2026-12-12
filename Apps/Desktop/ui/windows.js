@@ -57,6 +57,7 @@ async function windowsCommand({ cmd, args }) {
     }
     case "exportTake": {
       const style = await winStyle({ ...args, inputs: playback.inputs, exporting: true });
+      style.graphics = args.graphics;
       if (captions?.isEnabled && captions.cues.length) {
         const { cueCount } = await engine({ command: "exportSrt", directory, captions, cuts, duration });
         Object.assign(style, {

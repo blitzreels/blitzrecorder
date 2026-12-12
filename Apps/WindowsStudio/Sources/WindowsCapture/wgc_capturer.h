@@ -49,6 +49,7 @@ private:
     int monitorIndex_ = 0;
     bool separateCursor_ = false;
     bool cursorHidden_ = false;
+    bool printTestWindow_ = false;
 };
 
 #endif

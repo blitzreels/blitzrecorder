@@ -46,6 +46,7 @@ function split() {
   change(() => {
     const current = currentScene();
     const layout = extractLayout(current);
+    layout.pauseMessage = activePause() || "";
     if (current.backdrop) layout.backdrop = current.backdrop;
     edit.extras.segments.push({ time: position, layout });
     edit.extras.segments.sort((a, b) => a.time - b.time);
@@ -128,6 +129,7 @@ function updatePosition() {
       if (x > area.clientWidth - 18 || x < 146) area.scrollLeft += x - 158;
     }
   }
+  updateTitles();
   const cap = edit.captions,
     cue = cap.isEnabled && cap.cues.find((c) => position >= c.start && position < c.end);
   $("caption").hidden = !cue;
@@ -204,6 +206,7 @@ function timeline() {
         )
         .join(""),
     })}
+    ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="left:${fraction(item.start)};width:${fraction(item.end - item.start)}">${esc(item.text)}</span>`).join("") }) : ""}
     ${has("screen") && !prefs.collapsedTracks ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
     ${has("camera") && !prefs.collapsedTracks ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
     ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}

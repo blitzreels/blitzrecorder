@@ -75,13 +75,18 @@ enum DesktopScene {
         common["smartCamera"] = extras["smartCamera"] as? Bool ?? false
         common["zoomEvents"] = request["zoomEvents"] as? [Fields] ?? []
 
-        func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?) -> Fields {
+        func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?, message: String?) -> Fields {
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
             style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle)
             style["screenEnabled"] = false
             style["cameraEnabled"] = false
+            if let message, !message.isEmpty {
+                style["pauseMessage"] = message
+                style["layerOrder"] = [String]()
+                return style
+            }
             for layer in resolved.layers {
                 let key = layer.kind.rawValue
                 style[key + "Enabled"] = true
@@ -101,7 +106,7 @@ enum DesktopScene {
             return style
         }
 
-        var style = layout(scene, backdrop: backdrop)
+        var style = layout(scene, backdrop: backdrop, message: extras["pauseMessage"] as? String)
         if let sections = extras["segments"] as? [Fields], !sections.isEmpty {
             var segments: [Fields] = [["time": 0.0, "style": style]]
             var previous: Double = 0
@@ -113,7 +118,7 @@ enum DesktopScene {
                 let next: PortableSceneSnapshot = try DesktopBridge.decode(raw.merging(changes) { _, value in value })
                 if time == previous { segments.removeLast() }
                 let selection = changes["backdrop"] as? String ?? (changes["backgroundStyle"] == nil ? backdrop : nil)
-                segments.append(["time": time, "style": layout(next, backdrop: selection)])
+                segments.append(["time": time, "style": layout(next, backdrop: selection, message: changes["pauseMessage"] as? String)])
                 previous = time
             }
             style["segments"] = segments

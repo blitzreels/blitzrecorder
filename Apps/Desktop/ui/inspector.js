@@ -289,7 +289,7 @@ function inspector() {
     ${["Exposure", "Contrast", "Saturation", "Warmth"]
       .map((label) => range({ key: "cam" + label, label, min: -1, max: 1, step: 0.05, object: config() }))
       .join("")}`;
-  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>`;
+  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
   let markup;
   if (active === "layout")
     markup = isCapture
@@ -453,6 +453,7 @@ function inspector() {
   if (active === "text") {
     const cap = edit.captions;
     markup = sections(
+      titleControls(),
       `<h3>Transcript</h3><div id="words" class="column"></div>`,
       cap.cues.length
         ? `${sw({ key: "isEnabled", label: "Captions", object: cap })}${choices({ key: "style", values: ["outline", "background"], value: cap.style })}
@@ -471,6 +472,19 @@ function inspector() {
   target.innerHTML = (isCapture ? layerList() : "") + `<h2>${names[active]}</h2>` + markup;
   bindChoices();
   if ($("words")) showTranscript($("words"));
+  if ($("addTitle")) bindTitles();
+  if ($("pauseMessage"))
+    $("pauseMessage").onchange = (event) => {
+      const value = event.target.value.trim() || pauseTitle;
+      const target =
+        edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.extras;
+      if (page() === "capture") {
+        prefs.pauseMessage = value;
+        storePrefs();
+      }
+      change(() => (target.pauseMessage = value));
+      event.target.value = value;
+    };
   for (const { key, id, object, scale } of controls) {
     if ($(id)) $(id).onchange = (e) => change(() => (object[key] = Number(e.target.value) / scale));
   }

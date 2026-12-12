@@ -567,3 +567,13 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
   .shareExample { width:252px; margin-bottom:32px }
   .welcome > small:last-child { margin-top:4px }
 }
+
+#titles, #titles canvas { position:absolute; pointer-events:none }
+#titles { inset:0; overflow:hidden }
+.textControls input[type=color] { width:42px; padding: 3px }
+.textControls textarea { padding:9px; resize:vertical; line-height:1.45 }
+.textControls .picker, .textControls select, .times input { min-width:0; width:100% }
+.textControls details > .stack { padding-top:14px }
+.textClip { position:absolute; top:3px; bottom:3px; padding:3px 6px; background:#3f325b; color:#e7d5ff; border:1px solid #625083; border-radius:6px; font-size:11px }
+.picture.pause i,.picture.pause b { display:none }
+.picture.pause::after { position:absolute; content:""; top:38%; width:3px; height:26%; left:40%; background:currentColor; box-shadow:6px 0 currentColor }

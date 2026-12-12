@@ -13,6 +13,7 @@ const scenes = [
   { id: "split", label: "Split", preset: "Equal Split" },
   { id: "stack", label: "Split", preset: "Screen 50%" },
   { id: "camera", label: "Camera only", preset: "Webcam Fullscreen" },
+  { id: "pause", label: "Be right back", preset: "Screen Fullscreen" },
 ];
 const layoutName = () =>
   layouts[
@@ -36,6 +37,7 @@ function currentScene() {
   return part ? { ...edit.scene, ...part.layout } : edit.scene;
 }
 function sceneId() {
+  if (activePause()) return "pause";
   const s = currentScene();
   if (!s.cameraEnabled) return "screen";
   if (!s.screenEnabled) return "camera";
@@ -49,6 +51,7 @@ function has(key) {
 function sceneChoices(dock) {
   return scenes
     .filter((item) => {
+      if (item.id === "pause") return has("screen") || has("camera");
       if (item.id === "screen") return has("screen");
       if (item.id === "camera") return has("camera");
       if (!has("screen") || !has("camera")) return false;
@@ -70,7 +73,7 @@ async function preset({ id, layout = layoutName() }) {
   return engine({ command: "applyPreset", preset: item.preset, layout });
 }
 async function chooseScene({ id, layout = layoutName() }) {
-  const next = await preset({ id, layout });
+  const next = await preset({ id: id === "pause" && !has("screen") ? "camera" : id, layout });
   change(() => {
     if (layout !== layoutName()) {
       edit.scene.canvasWidth = next.canvasWidth;
@@ -78,6 +81,8 @@ async function chooseScene({ id, layout = layoutName() }) {
     }
     const target =
       edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.scene;
+    const control = target === edit.scene ? edit.extras : target;
+    control.pauseMessage = id === "pause" ? activePause() || prefs.pauseMessage || pauseTitle : "";
     Object.assign(target, extractLayout(next));
   });
   if (page() === "capture") captureChrome();
@@ -145,7 +150,7 @@ async function syncScene() {
         : sceneId()
       : "screen"
     : "camera";
-  if (id !== sceneId()) Object.assign(edit.scene, extractLayout(await preset({ id })));
+  if (!activePause() && id !== sceneId()) Object.assign(edit.scene, extractLayout(await preset({ id })));
 }
 function pickInput(id) {
   const selector = $(id);
@@ -398,8 +403,13 @@ async function record() {
     all("[data-scene]").forEach(
       (button) =>
         (button.onclick = async () => {
-          const next = await preset({ id: button.dataset.scene });
-          await native({ cmd: "switchScene", layout: extractLayout(next) });
+          const id = button.dataset.scene;
+          const next = await preset({ id: id === "pause" && !has("screen") ? "camera" : id });
+          const layout = {
+            ...extractLayout(next),
+            pauseMessage: id === "pause" ? prefs.pauseMessage || pauseTitle : "",
+          };
+          await native({ cmd: "switchScene", layout });
           all("[data-scene]").forEach((item) => item.classList.toggle("active", button === item));
         }),
     );

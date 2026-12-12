@@ -349,7 +349,27 @@ def privacy_layers(*, graph, source, stream, style, start):
     return stream
 
 
-def render_args(*, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1):
+def title_images(*, graphics, folder):
+    images = []
+    total = 0
+    for index, item in enumerate(graphics):
+        png = base64.b64decode(item["png"], validate=True)
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+            raise ValueError("Text could not be rendered.")
+        width = int.from_bytes(png[16:20], "big")
+        height = int.from_bytes(png[20:24], "big")
+        total += width * height
+        if not (0 < width <= 8192 and 0 < height <= 8192 and total <= 64 * 1024 * 1024):
+            raise ValueError("Reduce the text size or export resolution.")
+        path = Path(folder) / f"title-{index}.png"
+        path.write_bytes(png)
+        images.append({**item, "path": path})
+    return images
+
+
+def render_args(
+    *, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1, graphics=()
+):
     if not preview or live or still:
         speed = monitor = 1
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
@@ -390,7 +410,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         for key in segment["style"].get("layerOrder", ["screen", "camera"]):
             if key in inputs and segment["style"].get(key + "Enabled", True):
                 layers.append((key, segment["style"], begin, end if len(scenes) > 1 else None))
-    if not layers:
+    if not layers and not any(section["style"].get("pauseMessage") for section in scenes):
         raise ValueError("Enable a recorded video source before exporting or playing.")
     base = compose_backgrounds(
         graph=graph, inputs=inputs, args=args, intervals=intervals, w=w, h=h, fps=fps, duration=duration
@@ -424,6 +444,27 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
             h=h,
             fps=fps,
         )
+    for index, item in enumerate(graphics):
+        slot = len(inputs)
+        inputs[f"text{index}"] = slot
+        args += ["-framerate", str(fps), "-i", item["path"]]
+        start_time, end_time, fade = [float(item[key]) for key in ("start", "end", "fade")]
+        if not (0 <= start_time < end_time < 1e8 and 0 <= fade < 1e6):
+            raise ValueError("Check text start, end and fade.")
+        x, y = int(item["x"]), int(item["y"])
+        if abs(x) > w or abs(y) > h:
+            raise ValueError("Check the text position.")
+        enabled = f"gte(t,{start_time})*lt(t,{end_time})"
+        bitmap = f"[{slot}:v]format=rgba"
+        if fade:
+            fade = min(fade, (end_time - start_time) / 2)
+            bitmap += f",loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),trim=duration={end_time}"
+            bitmap += (
+                f",fade=t=in:st={start_time}:d={fade}:alpha=1,fade=t=out:st={end_time - fade}:d={fade}:alpha=1"
+            )
+        graph.append(f"{bitmap}[title{index}]")
+        graph.append(f"[{base}][title{index}]overlay=x={x}:y={y}:enable='{enabled}'[titled{index}]")
+        base = f"titled{index}"
     removed = [
         f"gte(t,{r['start'] - start})*lt(t,{r['end'] - start})"
         for r in timeline["removedRanges"]
@@ -439,7 +480,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         video.append(
             f"subtitles=captions.srt:force_style='FontSize={size},Alignment={alignment},BorderStyle={border}'"
         )
-    if preview and not still and not live:
+    if preview and not still and (not live or not layers):
         video.append(f"realtime=speed={speed}")
     graph.append(f"{protected}{','.join(video)}[video]")
     audio = []
@@ -577,12 +618,13 @@ def prepare_filters(*, args, folder):
         args[index : index + 2] = [option, graph]
 
 
-def export(*, take, style, timeline, progress=None):
+def export(*, take, style, timeline, progress=None, graphics=()):
     if timeline["editedDuration"] <= 0:
         raise ValueError("The entire recording is cut.")
     directory = Path(take["directory"])
-    args = render_args(take=take, style=style, timeline=timeline)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        images = title_images(graphics=graphics, folder=tmp)
+        args = render_args(take=take, style=style, timeline=timeline, graphics=images)
         output = Path(tmp) / "export.mp4"
         prepare_filters(args=args, folder=tmp)
         with (

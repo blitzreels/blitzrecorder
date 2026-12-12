@@ -102,6 +102,7 @@ struct WebViewStudioState {
     bool globalShortcut = false;
     bool recording = false;
     bool previewActive = false;
+    ULONGLONG previewDeadline = 0;
     bool playbackOpen = false;
     bool playing = false;
     bool playbackEnded = false;
@@ -328,6 +329,53 @@ std::shared_ptr<PointerTrack> loadPointer(const std::string& directory) {
         return std::make_shared<PointerTrack>();
     }
     return track;
+}
+
+bool loadTitles(const JsonObject& request, std::vector<TitleImage>& titles) {
+    if (!request.HasKey(L"graphics")) return true;
+    const auto graphics = request.GetNamedArray(L"graphics");
+    if (!graphics.Size()) return true;
+    ComPtr<IWICImagingFactory> factory;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) return false;
+    size_t pixelCount = 0;
+    for (const auto& value : graphics) {
+        const auto item = value.GetObject();
+        auto& title = titles.emplace_back();
+        title.start = item.GetNamedNumber(L"start");
+        title.end = item.GetNamedNumber(L"end");
+        title.fade = item.GetNamedNumber(L"fade");
+        const auto x = item.GetNamedNumber(L"x");
+        const auto y = item.GetNamedNumber(L"y");
+        if (!(title.start >= 0 && title.start < title.end && title.fade >= 0 &&
+              std::abs(x) <= 8192 && std::abs(y) <= 8192)) return false;
+        title.x = static_cast<int>(x);
+        title.y = static_cast<int>(y);
+        auto data = item.GetNamedString(L"png");
+        DWORD size = 0;
+        if (!CryptStringToBinaryW(data.c_str(), data.size(), CRYPT_STRING_BASE64, nullptr, &size, nullptr, nullptr) ||
+            !size || size > 32 * 1024 * 1024) return false;
+        std::vector<BYTE> png(size);
+        if (!CryptStringToBinaryW(data.c_str(), data.size(), CRYPT_STRING_BASE64, png.data(), &size, nullptr, nullptr)) return false;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> convert;
+        GUID codec{};
+        if (FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(png.data(), size)) ||
+            FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+            FAILED(decoder->GetContainerFormat(&codec)) || !IsEqualGUID(codec, GUID_ContainerFormatPng) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&title.width, &title.height))) return false;
+        if (!title.width || !title.height || title.width > 8192 || title.height > 8192) return false;
+        pixelCount += static_cast<size_t>(title.width) * title.height;
+        if (pixelCount > 64 * 1024 * 1024) return false;
+        const UINT bytes = title.width * title.height * 4;
+        title.pixels.resize(bytes);
+        if (FAILED(factory->CreateFormatConverter(&convert)) ||
+            FAILED(convert->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                       nullptr, 0, WICBitmapPaletteTypeCustom)) ||
+            FAILED(convert->CopyPixels(nullptr, title.width * 4, bytes, title.pixels.data()))) return false;
+    }
+    return true;
 }
 
 StudioExportRecipe readRecipe(const JsonObject& root) {
@@ -595,7 +643,14 @@ void pumpLiveOrPlaybackFrame() {
             }
         }
         if (rc == 0 && w >= 2 && h >= 2) {
+            gWv.previewDeadline = 0;
             pushFrameToUi(gWv.frameBuf.data(), w, h, "preview", 0.0);
+        } else if (gWv.previewDeadline && GetTickCount64() >= gWv.previewDeadline) {
+            gWv.previewDeadline = 0;
+            std::string message = br::lastErrorCStr();
+            if (message.empty()) message = "No preview frames. Restore the selected window or choose another source.";
+            if (gWv.smoke) traceStudioCheck("Preview: " + message);
+            postJsonToUi("{\"event\":\"mediaError\",\"error\":\"" + jsonEscape(message) + "\"}");
         }
         return;
     }
@@ -1153,6 +1208,7 @@ void handleWebMessage(const std::string& msg) {
             options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
             if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
                 gWv.previewActive = true;
+                gWv.previewDeadline = GetTickCount64() + 10000;
                 updateFrameTimer();
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"previewing\":true}}");
             } else {
@@ -1409,7 +1465,11 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
                 return;
             }
-            if (gWv.smoke) traceStudioCheck("Windows Graphics Capture recorded a frame from the test window.");
+            if (gWv.smoke) {
+                wchar_t backend[64]{};
+                GetEnvironmentVariableW(L"BR_TEST_WINDOW_BACKEND", backend, 64);
+                traceStudioCheck("Test window recording backend: " + br::wideToUtf8(backend));
+            }
             gWv.recording = true;
             gWv.lastTake = takeDir;
             updateFrameTimer();
@@ -1617,6 +1677,10 @@ void handleWebMessage(const std::string& msg) {
             const auto root = JsonObject::Parse(winrt::to_hstring(msg));
             const auto exportStyle = readStyle(root, defaultStudioStyle());
             auto recipe = readRecipe(root);
+            if (!loadTitles(root, recipe.titles)) {
+                gWv.exporting.store(false);
+                return reject(reqId, "Could not render the overlay text. Check the text or export resolution.");
+            }
             recipe.progress = [](int percent) {
                 PostMessageW(gWv.hwnd, kWmExportProgress, static_cast<WPARAM>(percent), 0);
             };
@@ -1625,7 +1689,7 @@ void handleWebMessage(const std::string& msg) {
             const int capSize = extractJsonIntField(msg, "captionSize", 1);
             const int capPos = extractJsonIntField(msg, "captionPosition", 0);
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, exportStyle, recipe, burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
+            std::thread([dir, exportStyle, recipe = std::move(recipe), burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
                 std::string screen = br::joinUtf8Path(dir, "screen.mp4");
                 if (!br::fileExistsUtf8(screen.c_str())) {
                     std::string mov = br::joinUtf8Path(dir, "screen.mov");

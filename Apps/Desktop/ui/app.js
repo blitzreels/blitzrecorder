@@ -59,6 +59,8 @@ const baseExtras = {
   segments: [],
   masks: [],
   manualZoom: [],
+  textOverlays: [],
+  pauseMessage: "",
   microphoneVolume: 1,
   systemAudioVolume: 1,
 };
@@ -117,6 +119,7 @@ window.receiveStudioMessage = (data) => {
     $("frame").src = data.dataUrl;
     $("frame").hidden = false;
     $("placeholder").replaceChildren();
+    if (data.mode === "preview") updateTitles();
     if (data.mode === "playback") {
       position = Math.min(duration, data.timeSec);
       updatePosition();
@@ -137,6 +140,7 @@ window.receiveStudioMessage = (data) => {
 
 function placeholder({ glyph, title, detail = "", action = "" }) {
   $("frame").hidden = true;
+  $("titles").replaceChildren();
   $("placeholder").innerHTML = `${icon(glyph)}<h2>${esc(title)}</h2><p>${esc(detail)}</p>${action}`;
 }
 function fitStage() {
@@ -204,6 +208,7 @@ function setPage(next) {
   $("guides").hidden = next !== "capture" || !guides;
   $("pip").hidden = $("caption").hidden = true;
   $("viewport").classList.remove("empty");
+  $("titles").replaceChildren();
   nav();
 }
 async function leave() {
@@ -252,6 +257,7 @@ async function selectRecording(item) {
     return;
   }
   $("viewport").classList.remove("empty");
+  $("titles").replaceChildren();
   await load(item);
 }
 async function load(item) {

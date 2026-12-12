@@ -54,6 +54,19 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertNil(DesktopBackground.code("image:other.jpg"))
     }
 
+    func testPauseSceneHasNoVisibleSourcesAndRestoresTheNextArrangement() throws {
+        let scene = try preset("Camera Inset")
+        let segments: [Fields] = [["time": 1.0, "layout": ["pauseMessage": "Stand by"]],
+                                  ["time": 1.5, "layout": ["pauseMessage": ""]]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene,
+                               "inputs": [:] as Fields, "extras": ["segments": segments]])
+        let states = try XCTUnwrap(render["segments"] as? [Fields]).compactMap { $0["style"] as? Fields }
+        XCTAssertEqual(states.count, 3)
+        XCTAssertEqual(states.compactMap { $0["cameraEnabled"] as? Bool }, [true, false, true])
+        XCTAssertEqual(states.compactMap { $0["screenEnabled"] as? Bool }, [true, false, true])
+        XCTAssertEqual(states.compactMap { $0["pauseMessage"] as? String }, ["Stand by"])
+    }
+
     func testSharedSceneResolution() throws {
         let scene = try preset("Camera Inset")
         let cameraOnly = try preset("Webcam Fullscreen")

@@ -1832,7 +1832,7 @@ int composeTakeFilesStyledCaptioned(
                            (recipe.systemVolume > 0 && br::fileExistsUtf8(systemAudio.c_str()));
     std::vector<br_kept_range> ranges;
     br::readKeptRangesHNS(takeDir.c_str(), ranges);
-    if (!(hasScreen && style->screen_enabled) && !(hasCamera && style->camera_enabled)) {
+    if (recipe.titles.empty() && !(hasScreen && style->screen_enabled) && !(hasCamera && style->camera_enabled)) {
         br::setLastError("No visible video track can be decoded");
         return 1;
     }
@@ -1958,6 +1958,7 @@ int composeTakeFilesStyledCaptioned(
             br::setLastError("Video composition failed", hr);
             return 1;
         }
+        blendTitles(composed.data(), outW, outH, seconds, recipe.titles);
         applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
         if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
             || FAILED(writeAudio(outTime))) {

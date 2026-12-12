@@ -43,12 +43,42 @@ struct PointerTrack {
     bool hasPointer = false;
 };
 
+struct TitleImage {
+    double start = 0, end = 0, fade = 0;
+    int x = 0, y = 0;
+    unsigned width = 0, height = 0;
+    std::vector<std::uint8_t> pixels;
+};
+
+inline void blendTitles(std::uint8_t* output, unsigned width, unsigned height, double time,
+                        const std::vector<TitleImage>& titles) {
+    for (const auto& title : titles) {
+        if (time < title.start || time >= title.end) continue;
+        const double fade = (std::min)(title.fade, (title.end - title.start) / 2);
+        const double opacity = fade > 0 ? (std::min)({1., (time - title.start) / fade, (title.end - time) / fade}) : 1;
+        const int right = (std::min)(static_cast<int>(width), title.x + static_cast<int>(title.width));
+        const int bottom = (std::min)(static_cast<int>(height), title.y + static_cast<int>(title.height));
+        for (int y = (std::max)(0, title.y); y < bottom; ++y) {
+            for (int x = (std::max)(0, title.x); x < right; ++x) {
+                const auto* src = title.pixels.data() + ((y - title.y) * title.width + x - title.x) * 4;
+                if (!src[3]) continue;
+                auto* dest = output + (y * width + x) * 4;
+                const auto alpha = static_cast<unsigned>(src[3] * opacity + .5);
+                for (int channel = 0; channel < 3; ++channel) {
+                    dest[channel] = static_cast<std::uint8_t>((src[channel] * alpha + dest[channel] * (255 - alpha) + 127) / 255);
+                }
+            }
+        }
+    }
+}
+
 struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
     std::vector<StudioZoomEvent> zoom;
     std::vector<SceneMarker> scenes;
     std::vector<CanvasMask> masks;
+    std::vector<TitleImage> titles;
     double microphoneVolume = 1;
     double systemVolume = 1;
     std::string musicPath;

@@ -509,6 +509,7 @@ class Studio:
                     captionPosition=captions["position"] == "top",
                 )
             return export(
+                graphics=request.get("graphics", []),
                 take=self.take,
                 style=style,
                 timeline=self.timeline,

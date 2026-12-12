@@ -101,3 +101,27 @@ if len(sys.argv) > 3:
     if max(map(abs, song[15600:])) > reference * 0.18:
         raise SystemExit("Expected music to fade out")
     print("Verified the re-opened music track across the cut, its 60% volume, and final fade")
+
+    frames = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", sys.argv[3], "-vf", "scale=160:90",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ])
+    if len(frames) != 48 * size:
+        raise SystemExit("Incorrect length after adding text")
+    def center(frame):
+        return [frames[j:j+3] for y in range(35, 55) for x in range(19, 141)
+                for j in [frame*size+(160*y+x)*3]]
+
+    def pink(frame):
+        return sum(r > 160 and b > 140 and g < 95 for i,(r,g,b) in enumerate(center(frame)) if i % 122 < 59)
+
+    def white(frame):
+        return sum(min(pixel) > 168 for pixel in center(frame))
+
+    pixels = frames
+    red, green, blue = color(frame=24, x=80, y=18)
+    if blue < 95 or blue < red + 25:
+        raise SystemExit(f"Pause card exposed the source instead of its background ({red}, {green}, {blue})")
+    if pink(7) < 10 or pink(24) > 5 or white(24) < 35 or white(43)>12:
+        raise SystemExit(f"Text or pause card timing incorrect: {pink(7)}, {pink(24)}, {white(24)}, {white(43)}")
+    print("Verified title before the cut, the pause card and a return to camera")

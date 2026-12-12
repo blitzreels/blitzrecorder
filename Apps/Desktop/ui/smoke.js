@@ -46,9 +46,10 @@ async function smoke() {
     await document.fonts.ready;
     check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
     await new Promise((resolve) => setTimeout(resolve, 220));
+    const view =
+      page() === "settings" ? $("preferences") : page() === "shared" ? $("sharedLibrary") : $("viewport");
     const repaint = windowsHost
       ? setInterval(() => {
-          const view = $("viewport");
           view.style.opacity = view.style.opacity === "0.999" ? "1" : "0.999";
         }, 140)
       : null;
@@ -58,7 +59,7 @@ async function smoke() {
     ]).catch((error) => screenshotErrors.push(name + ": " + error.message));
     if (repaint) {
       clearInterval(repaint);
-      $("viewport").style.opacity = "";
+      view.style.opacity = "";
     }
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
@@ -303,6 +304,33 @@ async function smoke() {
   await seek(0);
   await monitorUpdate({ speed: 1, monitor: 0.2 });
   await playAcrossCut();
+  await seek(0.25);
+  change(() => {
+    edit.extras.masks = [];
+    edit.captions.isEnabled = false;
+    edit.extras.segments = [
+      { time: 1.75, layout: { ...extractLayout(camera), pauseMessage: pauseTitle } },
+      { time: 2.45, layout: { ...extractLayout(camera), pauseMessage: "" } },
+    ];
+  });
+  document.querySelector('[data-tab="text"]').click();
+  $("addTitle").click();
+  await until(() => $("titleText"));
+  for (const [id, value] of Object.entries({
+    titleText: "Test title",
+    titlestart: "0.1",
+    titleend: "1.65",
+    textcolor: "#ff18ed",
+    textfade: "0.05",
+  })) {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("change"));
+  }
+  await saved;
+  await openEditor(take);
+  check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].text === "Test title");
+  await seek(2);
+  await until(() => $("titles").childElementCount === 1 && sceneId() === "pause");
   const musicExport = await exportVideo();
   if (!musicExport?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();

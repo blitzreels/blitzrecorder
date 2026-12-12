@@ -11,7 +11,9 @@ extension MacProject {
 
     private func updatedEvents(_ edit: Update) -> [Fields] {
         let segments = edit.extras["segments"] as? [Fields] ?? []
-        let parts: [Fields] = [["time": 0.0, "layout": edit.scene]] + segments
+        var first = edit.scene
+        first["pauseMessage"] = edit.extras["pauseMessage"]
+        let parts: [Fields] = [["time": 0.0, "layout": first]] + segments
         return parts.compactMap { part in
             guard let time = part["time"] as? Double, let changes = part["layout"] as? Fields,
                   var event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }) ?? events.first,
@@ -39,6 +41,12 @@ extension MacProject {
                 layout["layerOrder"] = order.map(\.capitalized).filter(sourceNames.contains) + other
             }
             layout["cameraMask"] = values["cameraShape"]
+            if let message = changes["pauseMessage"] as? String, !message.isEmpty {
+                scene["pauseMessage"] = message
+                enabled.removeAll { sourceNames.contains($0) }
+            } else {
+                scene.removeValue(forKey: "pauseMessage")
+            }
             scene["sceneLayout"] = layout
             scene["enabledSources"] = enabled
             scene["sourceOpacities"] = opacity
@@ -116,6 +124,7 @@ extension MacProject {
             item["enabled"] = item.removeValue(forKey: "isEnabled") ?? true
             return item
         }
+        if let titles = extras["textOverlays"] as? [Fields] { next["textOverlays"] = titles }
         if let captions = edit.captions { next["captions"] = captions }
         if let masks = extras["masks"] as? [Fields] { next["privacyMasks"] = try masks.map(updatedMask) }
         if let browser = extras["browserPrivacy"] as? Fields { next["chromePrivacy"] = browser }

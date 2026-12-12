@@ -64,6 +64,17 @@ void checkMusicTrack() {
 }
 
 int main() {
+    std::vector<TitleImage> titles{{1., 3., .5, -1, 0, 2, 1, {10, 10, 10, 255, 40, 100, 200, 255}}};
+    std::uint8_t titleFrame[8] = {};
+    blendTitles(titleFrame, 2, 1, .9, titles);
+    assert(titleFrame[2] == 0);
+    blendTitles(titleFrame, 2, 1, 1.25, titles);
+    assert(titleFrame[2] == 100 && titleFrame[6] == 0);
+    blendTitles(titleFrame, 2, 1, 2., titles);
+    assert(titleFrame[2] == 200);
+    titleFrame[2] = 0;
+    blendTitles(titleFrame, 2, 1, 3., titles);
+    assert(titleFrame[2] == 0);
     checkMusicTrack();
     checkPlaybackTempo();
     br_scene_style base{};
