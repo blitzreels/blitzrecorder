@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$StageDir,
-    [int]$TimeoutMs = 20000
+    [int]$TimeoutMs = 20000,
+    [string]$PythonPath = "python.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,7 +74,7 @@ try {
         }
     }
     if ($env:GITHUB_ACTIONS -eq "true") {
-        python (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\agent-smoke.py") $exe $fixture
+        & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\agent-smoke.py") $exe $fixture
         if ($LASTEXITCODE -ne 0) { throw "Local MCP project and frame test failed" }
     }
     Write-Host "WebView2 opened the fixture, decoded a preview, saved and reopened a cut, and exported MP4"

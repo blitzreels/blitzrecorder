@@ -16,7 +16,7 @@ class VideoSink {
 public:
     ~VideoSink() { finalize(); }
 
-    HRESULT open(const std::wstring& path, UINT width, UINT height, UINT fps, bool muxAudio = false);
+    HRESULT open(const std::wstring& path, UINT width, UINT height, UINT fps, bool muxAudio = false, UINT videoBitrate = 0);
     HRESULT writeBGRA(const std::uint8_t* bgra, UINT stride, std::int64_t timeHns, std::int64_t durationHns);
     HRESULT writePCM16(const std::int16_t* interleaved, UINT32 frames, std::int64_t timeHns);
     HRESULT finalize();

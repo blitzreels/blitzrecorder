@@ -4,7 +4,15 @@ let liveTake;
 const win = ({ cmd, ...args }) => request({ nativeCommand: cmd, ...args });
 
 function winStyle({ scene, extras, zoomEvents = [], inputs, exporting = false }) {
-  return engine({ command: "resolveDesktopScene", scene, extras, zoomEvents, inputs, exporting });
+  return engine({
+    command: "resolveDesktopScene",
+    scene,
+    extras,
+    zoomEvents,
+    inputs,
+    exporting,
+    editedDuration: exporting ? map.editedDuration : 0,
+  });
 }
 
 async function windowsCommand({ cmd, args }) {

@@ -310,7 +310,7 @@ HRESULT VideoSink::configure(BOOL hardware, bool nv12, UINT32 profile) {
     if (profile != 0) {
         output->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
     }
-    output->SetUINT32(MF_MT_AVG_BITRATE, width_ * height_ * fps_ / 4);
+    output->SetUINT32(MF_MT_AVG_BITRATE, bitrate_);
     output->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     setFrameSize(output.Get(), width_, height_);
     setFrameRate(output.Get(), fps_);
@@ -374,11 +374,13 @@ HRESULT VideoSink::configureAudio() {
     return writer_->SetInputMediaType(audioStream_, input.Get(), nullptr);
 }
 
-HRESULT VideoSink::open(const std::wstring& path, UINT width, UINT height, UINT fps, bool muxAudio) {
+HRESULT VideoSink::open(const std::wstring& path, UINT width, UINT height, UINT fps, bool muxAudio, UINT videoBitrate) {
     finalize();
     width_ = width & ~1u;
     height_ = height & ~1u;
     fps_ = fps == 0 ? 30 : fps;
+    bitrate_ = videoBitrate ? videoBitrate : static_cast<UINT>((std::min)(uint64_t{80000000},
+        static_cast<uint64_t>(width_) * height_ * fps_ / 4));
     nv12_ = true;
     frames_ = 0;
     finalized_ = false;

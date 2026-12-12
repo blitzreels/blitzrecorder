@@ -135,6 +135,15 @@ extension MacProject {
         var updatedSettings = settings
         let width = edit.scene["canvasWidth"] as? Int ?? dimensions.width
         let height = edit.scene["canvasHeight"] as? Int ?? dimensions.height
+        if let options = extras["exportRecipe"] as? Fields, options["changed"] as? Bool == true,
+           let config = edit.scene["renderSettings"] as? Fields {
+            let edge = config["exportHeight"] as? Int ?? 0
+            let scale = edge == 0 ? 1 : Double(edge) / Double(max(1, min(width, height)))
+            let output = DesktopExport(width: Int((Double(width) * scale).rounded()),
+                                       height: Int((Double(height) * scale).rounded()),
+                                       fps: config["exportFps"] as? Int ?? 30, settings: options, duration: 0)
+            state["exportRecipe"] = output.recipe
+        }
         updatedSettings["layout"] = height > width ? "Shorts 9:16" : width > height ? "YouTube 16:9" : "Square 1:1"
         return ["timelineEdits": next, "editorState": state, "settings": updatedSettings,
                 "sceneEvents": updatedEvents(edit), "updatedAt": ISO8601DateFormatter().string(from: Date())]

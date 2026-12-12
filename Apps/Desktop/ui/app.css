@@ -370,3 +370,10 @@ body[data-page=editor] #stage { border-radius: 9px }
   #transport .row { gap: 3px }
   #transport button { padding: 0 5px; gap: 3px }
 }
+
+.exportOptions .field { flex: auto }
+.exportOptions .seg button { flex: 1 }
+.exportSummary { padding-top: 13px; border-top: 1px solid var(--line) }
+.exportSummary p { font-size: 12px }
+#targetSize { width: 120px }
+dialog { overflow-y: auto }

@@ -177,6 +177,7 @@ class Studio:
             zoomEvents=request.get("zoomEvents", []),
             inputs=self.inputs,
             exporting=exporting,
+            editedDuration=self.timeline["editedDuration"] if exporting else 0,
         )
         if self.take and self.cursor_points and "screen" in self.inputs:
             path = Path(self.scratch.name) / "motion.ass"

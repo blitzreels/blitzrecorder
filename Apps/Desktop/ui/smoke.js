@@ -164,6 +164,13 @@ async function smoke() {
   await seek(0);
   $("export").click();
   await until(() => $("saveVideo"));
+  $("profile").value = "fast";
+  $("profile").dispatchEvent(new Event("change"));
+  await until(() => $("height")?.value === "1080" && exportPreferences().quality === "web");
+  await saved;
+  check(config().exportFps <= 30);
+  await customizeExport({ quality: "web", height: 0, fps: 24 });
+  await saved;
   await snapshot("Export");
   $("saveVideo").click();
   await until(() => $("revealExport") || $("retry"));
@@ -194,7 +201,13 @@ async function smoke() {
   check(
     edit.extras.masks.length === 1 && edit.extras.segments.length === 1 && edit.captions.cues.length === 1,
   );
-  check(metadata.exports.length === 1);
+  check(
+    metadata.exports.length === 1 &&
+      metadata.exports[0].quality === "web" &&
+      metadata.exports[0].width === 640 &&
+      metadata.exports[0].framesPerSecond === 24 &&
+      exportPreferences().quality === "web",
+  );
   await seek(2.2);
   await until(() => {
     if (!$("frame").complete || !$("frame").naturalWidth) return false;
@@ -205,7 +218,10 @@ async function smoke() {
   if (!result?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();
   await showLibrary();
-  check(metadata.exports.length === 2);
+  check(
+    metadata.exports.length === 2 &&
+      metadata.exports.every((item) => item.duration > 1.8 && item.height === 360),
+  );
   const original = take.directory;
   $("import").click();
   await until(() => !busy && $("edit") && playback);

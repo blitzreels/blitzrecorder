@@ -44,6 +44,7 @@ struct PointerTrack {
 
 struct StudioExportRecipe {
     int fps = 30;
+    int videoBitrate = 0;
     std::vector<StudioZoomEvent> zoom;
     std::vector<SceneMarker> scenes;
     std::vector<CanvasMask> masks;

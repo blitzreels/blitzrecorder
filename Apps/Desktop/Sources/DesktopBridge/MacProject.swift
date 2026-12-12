@@ -133,6 +133,14 @@ struct MacProject {
         let export = editor["exportRecipe"] as? Fields ?? [:]
         let fps = export["framesPerSecond"] as? Int ?? settings["framesPerSecond"] as? Int ?? 30
         var rendering: Fields = ["exportFps": [24, 30, 60].contains(fps) ? fps : 30]
+        if let resolution = export["resolution"] as? String {
+            rendering["exportHeight"] = ["720p": 720, "1080p": 1080, "1440p": 1440, "4K": 2160][resolution] ?? 0
+        }
+        if let quality = export["quality"] as? String {
+            var options: Fields = ["quality": quality == "web" ? "web" : "high", "preset": export["preset"] as? String ?? "custom"]
+            if let bytes = export["targetFileSize"] as? Double { options["targetMB"] = bytes / 1_000_000 }
+            extras["exportRecipe"] = options
+        }
         if let grades = timeline["cameraGrades"] as? [String: Fields],
            let grade = grades["Camera"] ?? grades["camera"] ?? (grades.count == 1 ? grades.values.first : nil) {
             for property in ["exposure", "contrast", "saturation", "warmth"] {

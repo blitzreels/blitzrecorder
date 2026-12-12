@@ -33,9 +33,10 @@ public enum DesktopBridge {
                 payload = try DesktopHosting.shared.handle(request)
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
-            case "desktopMetadata", "renameRecording", "saveDesktopEdit":
+            case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":
                 let project = try DesktopProject(request: request)
                 switch command {
+                case "recordDesktopExport": payload = try project.recordExport(request)
                 case "desktopMetadata": payload = try project.metadata()
                 case "renameRecording": payload = try project.rename(request)
                 default: payload = try project.save(request)
@@ -90,7 +91,7 @@ struct DesktopProject {
         return value
     }
 
-    private func write(_ data: Fields) throws -> Fields {
+    func write(_ data: Fields) throws -> Fields {
         let bytes = try JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
         try bytes.write(to: file, options: .atomic)
         return ["saved": true]
@@ -104,6 +105,7 @@ struct DesktopProject {
         let modified = try manager.attributesOfItem(atPath: fallback.path)[.modificationDate] as? Date ?? Date()
         let created = header?["createdAt"] as? String ?? state["createdAt"] as? String
             ?? ISO8601DateFormatter().string(from: modified)
+        let records = state["exports"] as? [Fields] ?? []
         var exports: [Fields] = []
         for name in try manager.contentsOfDirectory(atPath: directory.path)
             where name.hasPrefix("export") && name.hasSuffix(".mp4") {
@@ -111,7 +113,17 @@ struct DesktopProject {
                   attrs[.type] as? FileAttributeType == .typeRegular,
                   let date = attrs[.modificationDate] as? Date,
                   let bytes = attrs[.size] as? NSNumber else { continue }
-            exports.append(["name": name, "bytes": bytes, "created": date.timeIntervalSince1970])
+            var asset: Fields = ["name": name, "bytes": bytes, "created": date.timeIntervalSince1970]
+            if let record = records.last(where: { row in
+                row["name"] as? String == name && row["fileSizeBytes"] as? Int == bytes.intValue &&
+                ((row["createdAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+                    .map { abs($0.timeIntervalSince(date)) < 1.1 } ?? false)
+            }) {
+                for key in ["quality", "width", "height", "framesPerSecond", "duration", "videoBitrate", "format"] {
+                    asset[key] = record[key]
+                }
+            }
+            exports.append(asset)
         }
         exports.sort { ($0["created"] as? Double ?? 0) > ($1["created"] as? Double ?? 0) }
         let original: Fields = state["studioScene"] == nil ? state["settings"] as? Fields ?? [:] : [:]

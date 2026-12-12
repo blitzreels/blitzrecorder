@@ -63,6 +63,13 @@ enum DesktopScene {
         }
         let background: [PortableBackgroundStyle] = [.black, .obsidian, .darkSlate, .midnight, .emeraldMesh]
         var common = raw["renderSettings"] as? Fields ?? [:]
+        let fps = common["exportFps"] as? Int ?? 30
+        guard [24, 30, 60].contains(fps) else { throw DesktopError.invalid("Choose a supported frame rate.") }
+        let profile = DesktopExport(width: widthPx, height: heightPx, fps: fps,
+                                     settings: extras["exportRecipe"] as? Fields ?? [:],
+                                     duration: request["editedDuration"] as? Double ?? 0)
+        common["videoBitrate"] = profile.bitrate
+        common["estimateMB"] = profile.summary["estimateMB"]
         common["canvasWidth"] = widthPx
         common["canvasHeight"] = heightPx
         common["backgroundStyle"] = background.firstIndex(of: scene.backgroundStyle) ?? 0

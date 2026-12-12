@@ -85,18 +85,27 @@ jobs:
           if-no-files-found: error
 
   windows-edit:
-    name: Verify Windows export
-    needs: windows-x64
+    name: Verify Windows export and desktop screens
+    needs: [windows-x64, linux]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: windows-studio-edit
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-interface
+          path: windows-interface
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-interface
+          path: linux-interface
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
           python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4
+          python3 Apps/Desktop/Tests/compare-screens.py windows-interface linux-interface
 
   test:
     if: ${{ !inputs.desktop_ports_only }}

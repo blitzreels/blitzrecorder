@@ -1,0 +1,49 @@
+import Foundation
+import XCTest
+@testable import DesktopBridge
+
+final class ExportTests: XCTestCase {
+    func testProfilesMatchMacWebAndHigh() {
+        let web = DesktopExport(width: 1080, height: 1920, fps: 30, settings: ["quality": "web"], duration: 12)
+        XCTAssertEqual(web.bitrate, 5_000_000)
+        XCTAssertEqual(web.layout, "Shorts 9:16")
+        let high = DesktopExport(width: 1920, height: 1080, fps: 60, settings: [:], duration: 60)
+        XCTAssertEqual(high.bitrate, 20_000_000)
+        let archive = DesktopExport(width: 3840, height: 2160, fps: 60, settings: [:], duration: 1)
+        XCTAssertEqual(archive.bitrate, 70_000_000)
+        XCTAssertEqual(archive.resolution, "4K")
+        let target = DesktopExport(width: 1080, height: 1080, fps: 30, settings: ["targetMB": 12.0], duration: 12)
+        XCTAssertEqual(target.bitrate, 7_688_000)
+        XCTAssertEqual(target.recipe["targetFileSize"] as? Int64, 12_000_000)
+        let tiny = DesktopExport(width: 1920, height: 1080, fps: 30, settings: ["targetMB": 1.0], duration: 600)
+        XCTAssertEqual(tiny.bitrate, 400_000)
+    }
+
+    func testRecordingExportsIsIdempotentAndPreservesCaptureMetadata() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Export \(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("project.blitzrecorder.json")
+        let original: Fields = ["createdAt": "2026-03-19T13:12:34Z", "settings": ["framesPerSecond": 30], "exports": [["path": "unrelated.mov"]]]
+        try JSONSerialization.data(withJSONObject: original).write(to: file)
+        var args: Fields = ["directory": directory.path, "width": 640, "height": 360, "framesPerSecond": 24, "duration": 8.0,
+                            "settings": ["quality": "web"]]
+        for name in ["export.mp4", "export-2.mp4", "export-2026-12-11-211020-67ac.mp4"] {
+            args["name"] = name
+            try Data(repeating: 3, count: 100).write(to: directory.appendingPathComponent(name))
+            for _ in 0..<2 { _ = try DesktopProject(request: args).recordExport(args) }
+        }
+        let saved = try DesktopProject(request: args)
+        let records = try XCTUnwrap(saved.state["exports"] as? [Fields])
+        XCTAssertEqual(records.count, 4)
+        XCTAssertEqual(records[0]["path"] as? String, "unrelated.mov")
+        XCTAssertEqual((saved.state["settings"] as? Fields)?["framesPerSecond"] as? Int, 30)
+        let metadata = try saved.metadata()
+        XCTAssertEqual(metadata["created"] as? String, "2026-03-19T13:12:34Z")
+        let variants = try XCTUnwrap(metadata["exports"] as? [Fields])
+        XCTAssertEqual(variants.count, 3)
+        XCTAssertTrue(variants.allSatisfy { $0["framesPerSecond"] as? Int == 24 && $0["quality"] as? String == "web" })
+        args["name"] = "screen.mp4"
+        XCTAssertThrowsError(try saved.recordExport(args))
+    }
+}

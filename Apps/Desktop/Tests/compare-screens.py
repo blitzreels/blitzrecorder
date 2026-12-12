@@ -1,0 +1,47 @@
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+
+def read_screen(path):
+    with path.open("rb") as png:
+        header = png.read(24)
+        if not header.startswith(b"\x89PNG\r\n\x1a\n") or struct.unpack(">II", header[16:]) != (1380, 860):
+            raise ValueError(f"{path} is missing the 1380 by 860 viewport.")
+    return subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-i",
+            path,
+            "-vf",
+            "scale=345:215:flags=area",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+
+
+def compare(*, windows, linux):
+    limits = {"Recordings": 9, "Capture": 6, "Editor": 11, "Motion": 11, "Export": 8}
+    for screen, limit in limits.items():
+        first, second = [read_screen(path / f"{screen}.png") for path in (windows, linux)]
+        if len(first) != 345 * 215 * 3 or len(second) != len(first):
+            raise ValueError(f"Unable to decode both screenshots of {screen}.")
+        for picture in (first, second):
+            if sum(value >= 120 for value in picture) < 350:
+                raise ValueError(f"{screen} appears blank.")
+        delta = [abs(a - b) for a, b in zip(first, second)]
+        difference = sum(delta) / len(delta)
+        print(f"{screen} mean channel difference {difference:.2f} on a 0–255 scale")
+        if difference > limit:
+            raise ValueError(f"Inspect both {screen} screenshots for layout or rendering differences.")
+
+
+if __name__ == "__main__":
+    compare(windows=Path(sys.argv[1]), linux=Path(sys.argv[2]))

@@ -473,13 +473,20 @@ function libraryDetail() {
     info.innerHTML =
       metadata.exports
         .map(
-          (file) => `<div class="line"><span>${esc(file.name)}</span>
-      <small>${(file.bytes / 1e6).toFixed(2)} MB · ${esc(new Date(file.created * 1000).toLocaleString())}</small></div>`,
+          (
+            file,
+            i,
+          ) => `<div class="line"><div class="column grow"><span class="ellipsis">${esc(file.name)}</span>
+      <small>${esc(exportDescription(file))} · ${esc(new Date(file.created * 1000).toLocaleString())}</small></div>
+      <button id="shareVariant${i}">${icon("link")}Share</button></div>`,
         )
         .join("") || "<p>No exports yet.</p>";
     if (metadata.exports.length) {
       info.insertAdjacentHTML("beforeend", '<button id="exportsFolder">Show exports in folder</button>');
       click({ id: "exportsFolder", run: reveal });
+      metadata.exports.forEach((file, i) =>
+        click({ id: "shareVariant" + i, run: () => shareSheet({ file: file.name }) }),
+      );
     }
   }
   if (detailTab === "Notes") {

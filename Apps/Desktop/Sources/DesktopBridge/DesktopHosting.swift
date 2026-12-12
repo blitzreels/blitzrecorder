@@ -37,7 +37,7 @@ final class DesktopHosting: @unchecked Sendable {
         init(_ request: Fields) throws {
             guard let directory = request["directory"] as? String, !directory.isEmpty,
                   let name = request["name"] as? String,
-                  name.range(of: #"^export(?:-[0-9]+)?\.mp4$"#, options: .regularExpression) != nil else {
+                  name.range(of: #"^export(?:-[0-9]+|-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[a-f0-9]{4})?\.mp4$"#, options: .regularExpression) != nil else {
                 throw DesktopError.invalid("Choose a video exported by BlitzRecorder.")
             }
             let folder = URL(fileURLWithPath: directory, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()

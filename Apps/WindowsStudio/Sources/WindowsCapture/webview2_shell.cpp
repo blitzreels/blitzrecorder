@@ -71,6 +71,11 @@ struct ExportResult {
     bool ok = false;
     std::string outputPath;
     std::string encoder;
+    unsigned width = 0;
+    unsigned height = 0;
+    unsigned fps = 0;
+    int videoBitrate = 0;
+    double duration = 0;
     std::string error;
 };
 
@@ -327,6 +332,7 @@ std::shared_ptr<PointerTrack> loadPointer(const std::string& directory) {
 StudioExportRecipe readRecipe(const JsonObject& root) {
     StudioExportRecipe recipe;
     recipe.fps = static_cast<int>(root.GetNamedNumber(L"exportFps", 30));
+    recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0, 80000000.0));
     recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
     recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
     recipe.smartCamera = root.GetNamedBoolean(L"smartCamera", false);
@@ -1592,6 +1598,13 @@ void handleWebMessage(const std::string& msg) {
                     capOpts.enabled ? &capOpts : nullptr,
                     recipe
                 );
+                VideoInfo output;
+                if (rc == 0 && (!readVideoInfo(pending.c_str(), output, 0) || output.width < 2 || output.height < 2 ||
+                                output.fps <= 0 || output.duration <= 0 ||
+                                (recipe.editedDuration > 0 && std::abs(output.duration - recipe.editedDuration) > 0.25))) {
+                    br::setLastError("Could not verify the exported video. Check the source files and retry.");
+                    rc = 1;
+                }
                 if (rc == 0 && !MoveFileExW(br::utf8ToWide(pending).c_str(), br::utf8ToWide(out).c_str(),
                                              MOVEFILE_WRITE_THROUGH)) {
                     br::setLastError("Could not save the export. Check the recording folder and retry.", HRESULT_FROM_WIN32(GetLastError()));
@@ -1603,6 +1616,11 @@ void handleWebMessage(const std::string& msg) {
                     gWv.lastExport.requestId = reqId;
                     gWv.lastExport.ok = (rc == 0);
                     gWv.lastExport.outputPath = out;
+                    gWv.lastExport.width = output.width;
+                    gWv.lastExport.height = output.height;
+                    gWv.lastExport.fps = static_cast<unsigned>(std::lround(output.fps));
+                    gWv.lastExport.duration = output.duration;
+                    gWv.lastExport.videoBitrate = recipe.videoBitrate;
                     gWv.lastExport.encoder = br_last_video_encoder();
                     gWv.lastExport.error = (rc == 0) ? "" : br_capture_last_error();
                 }
@@ -1689,7 +1707,11 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 postJsonToUi(
                     "{\"requestId\":\"" + jsonEscape(res.requestId)
                     + "\",\"ok\":true,\"payload\":{\"outputPath\":\"" + jsonEscape(res.outputPath)
-                    + "\",\"encoder\":\"" + jsonEscape(res.encoder) + "\"}}"
+                    + "\",\"encoder\":\"" + jsonEscape(res.encoder)
+                    + "\",\"width\":" + std::to_string(res.width) + ",\"height\":" + std::to_string(res.height)
+                    + ",\"framesPerSecond\":" + std::to_string(res.fps)
+                    + ",\"videoBitrate\":" + std::to_string(res.videoBitrate)
+                    + ",\"duration\":" + std::to_string(res.duration) + "}}"
                 );
             } else {
                 postJsonToUi(

@@ -1721,7 +1721,7 @@ int composeTakeFilesStyledCaptioned(
         return 1;
     }
     const int fps = recipe.fps == 24 || recipe.fps == 60 ? recipe.fps : 30;
-    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio);
+    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio, recipe.videoBitrate);
     if (FAILED(hr)) {
         return 1;
     }

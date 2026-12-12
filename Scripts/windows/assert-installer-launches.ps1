@@ -32,10 +32,11 @@ if (-not (Test-Path $exe) -or -not (Test-Path $uninstaller)) {
     throw "installer did not create the app and uninstaller in $installDir"
 }
 
+$python = if ($env:GITHUB_ACTIONS -eq "true") { (Get-Command python.exe -CommandType Application).Source } else { "" }
 $originalPath = $env:PATH
 try {
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-    & (Join-Path $PSScriptRoot "assert-studio-launches.ps1") -StageDir $installDir
+    & (Join-Path $PSScriptRoot "assert-studio-launches.ps1") -StageDir $installDir -PythonPath $python
 } finally {
     $env:PATH = $originalPath
 }

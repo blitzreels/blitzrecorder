@@ -206,7 +206,7 @@ async function shareVideo({ file, title }) {
       name: asset.name,
       title,
       bytes: asset.bytes,
-      duration: map.editedDuration,
+      duration: asset.duration || map.editedDuration,
       modified: asset.created,
       requestKey,
     });

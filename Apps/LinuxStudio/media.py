@@ -3,12 +3,15 @@ import base64
 import datetime
 import json
 import math
+import os
+import shutil
 import signal
 import subprocess
 import tempfile
 import threading
 import time
 import uuid
+from fractions import Fraction
 from pathlib import Path
 
 from sources import CursorTrack, source_args
@@ -439,6 +442,8 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
             str(timeline["editedDuration"]),
             "-c:v",
             "libx264",
+            "-b:v",
+            str(max(400000, min(80000000, int(style.get("videoBitrate", 8000000))))),
             "-preset",
             "veryfast",
             "-pix_fmt",
@@ -529,10 +534,6 @@ def export(*, take, style, timeline, progress=None):
     if timeline["editedDuration"] <= 0:
         raise ValueError("The entire recording is cut.")
     directory = Path(take["directory"])
-    destination = directory / "export.mp4"
-    if destination.exists():
-        stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M%S")
-        destination = directory / f"export-{stamp}-{uuid.uuid4().hex[:4]}.mp4"
     args = render_args(take=take, style=style, timeline=timeline)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         output = Path(tmp) / "export.mp4"
@@ -554,8 +555,35 @@ def export(*, take, style, timeline, progress=None):
         info = probe(output)
         if abs(float(info["format"]["duration"]) - timeline["editedDuration"]) > 0.25:
             raise ValueError("Export duration differs from the edited timeline")
-        output.replace(destination)
-    return {"outputPath": str(destination), "encoder": "H.264"}
+        video = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
+        fps = round(Fraction(video["avg_frame_rate"]))
+        index = 1
+        while True:
+            destination = directory / ("export.mp4" if index == 1 else f"export-{index}.mp4")
+            try:
+                try:
+                    os.link(output, destination)
+                except FileExistsError:
+                    raise
+                except OSError:
+                    with destination.open("xb") as target, output.open("rb") as source:
+                        try:
+                            shutil.copyfileobj(source, target)
+                        except OSError:
+                            destination.unlink(missing_ok=True)
+                            raise
+                break
+            except FileExistsError:
+                index += 1
+    return dict(
+        outputPath=str(destination),
+        encoder="H.264",
+        width=video["width"],
+        height=video["height"],
+        framesPerSecond=fps,
+        duration=float(info["format"]["duration"]),
+        videoBitrate=style.get("videoBitrate", 8000000),
+    )
 
 
 def frames(process):
