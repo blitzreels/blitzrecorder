@@ -71,6 +71,12 @@ async function smoke() {
   $("includeCursor").click();
   check(!prefs.includeCursor);
   $("includeCursor").click();
+  document.querySelector('[data-pane="Transcription"]').click();
+  $("speechLanguage").value = "en";
+  $("speechLanguage").dispatchEvent(new Event("change"));
+  $("speechSource").value = "systemAudio";
+  $("speechSource").dispatchEvent(new Event("change"));
+  check(prefs.speechSource === "systemAudio" && prefs.speechLanguage === "en");
   document.querySelector('[data-pane="Appearance"]').click();
   $("silver").click();
   check(prefs.accent === "Graphite" && document.documentElement.dataset.finish === "Satin");
@@ -129,6 +135,20 @@ async function smoke() {
   $("toggleTracks").click();
   check($("togglescreen") && $("togglecamera"));
   await snapshot("Editor");
+  if (take.systemAudioPath) {
+    document.querySelector('[data-tab="text"]').click();
+    await transcribe();
+    check(transcript.words?.length && /country/i.test(transcript.text) && edit.captions.cues.length);
+    await openEditor(take);
+    check(/country/i.test(transcript.text) && edit.captions.cues.length > 0);
+    document.querySelector('[data-tab="audio"]').click();
+    document.querySelector('[data-mute="systemAudio"]').click();
+    await saved;
+    check(edit.extras.systemAudioVolume === 0);
+    document.querySelector('[data-tab="layout"]').click();
+  } else if (init.privateDisplay) {
+    throw Error("No system track available for the transcription check");
+  }
   $("ai").click();
   await until(() => $("sheet").open && $("projectPrompt"));
   check($("projectPrompt").value.includes("project_frame"));

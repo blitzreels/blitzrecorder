@@ -62,6 +62,47 @@ class Studio:
             raise ValueError("Choose a recording in the recording library.")
         return target
 
+    def speech_input(self, request):
+        path = self.directory(request["directory"])
+        if not self.take or not path.samefile(self.take["directory"]):
+            raise ValueError("Select the recording to transcribe.")
+        microphone = self.take.get("microphonePath")
+        system = self.take.get("systemAudioPath")
+        source = request.get("audioSource", "auto")
+        audio = {"microphone": microphone, "systemAudio": system, "auto": microphone or system}.get(source)
+        if not audio:
+            raise ValueError("This recording has no audio for the selected source. Change the source in Settings.")
+        return dict(directory=str(path), duration=self.timeline["takeDuration"], audio=audio)
+
+    def transcribe(self, *, request, worker):
+        executable = HERE / "whisper/whisper-cli"
+        model = Path(os.environ.get("WHISPER_MODEL") or HERE / "models/ggml-base.bin")
+        cli = str(executable) if executable.is_file() else shutil.which("whisper-cli")
+        if not cli or not model.is_file():
+            raise ValueError("Local transcription files are missing. Reinstall BlitzRecorder to restore them.")
+        language = request.get("language", "auto")
+        if language != "auto" and not (
+            2 <= len(language) <= 3 and language.isascii() and language.isalpha() and language.islower()
+        ):
+            raise ValueError("Choose a supported transcription language.")
+        if model.name.endswith(".en.bin"):
+            language = "en"
+        source = worker.submit(self.speech_input, request).result()
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = str(Path(tmp) / "audio.wav")
+            run(FFMPEG + ["-i", source["audio"], "-ar", "16000", "-ac", "1", wav])
+            run(
+                [cli, "-m", model, "-f", wav, "-l", language, "-ojf", "-of", wav, "-np"],
+                timeout=max(600, source["duration"] * 4),
+            )
+            return worker.submit(
+                self.engine,
+                command="importWhisperJson",
+                directory=source["directory"],
+                whisperJsonPath=wav + ".json",
+                duration=source["duration"],
+            ).result()
+
     def stop_stream(self):
         process, self.stream = self.stream, None
         if process and process.poll() is None:
@@ -476,20 +517,6 @@ class Studio:
             self.reload(request["directory"])
             self.show()
             return result
-        elif cmd == "transcribeTake":
-            model = os.environ.get("WHISPER_MODEL")
-            if not model or not self.audio:
-                raise ValueError("Transcription needs audio, whisper-cli and WHISPER_MODEL set to a local model.")
-            with tempfile.TemporaryDirectory() as tmp:
-                wav = str(Path(tmp) / "audio.wav")
-                run(FFMPEG + ["-i", self.audio, "-ar", "16000", "-ac", "1", wav])
-                run(["whisper-cli", "-m", model, "-f", wav, "-ojf", "-of", wav])
-                return self.engine(
-                    command="importWhisperJson",
-                    directory=request["directory"],
-                    whisperJsonPath=wav + ".json",
-                    duration=self.timeline["takeDuration"],
-                )
         elif cmd == "exportTake":
             self.reload(request["directory"])
             style = self.compose(request, exporting=True)
@@ -547,6 +574,9 @@ def main():
         fixture.mkdir()
         for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
             shutil.copyfile(options.smoke / name, fixture / name)
+        system = options.smoke / "system-audio.m4a"
+        if system.exists():
+            shutil.copyfile(system, fixture / system.name)
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
     window = Gtk.Window(title="BlitzRecorder")
@@ -561,6 +591,7 @@ def main():
         view.get_settings().set_enable_write_console_messages_to_stdout(True)
     worker = ThreadPoolExecutor(max_workers=1)
     thumbnails = ThreadPoolExecutor(max_workers=1)
+    speech = ThreadPoolExecutor(max_workers=1)
     ready = False
 
     def deliver(data):
@@ -582,6 +613,8 @@ def main():
                 library.update(preferences, folder=str(root))
                 studio.root = root
                 payload = dict(folder=str(root))
+            elif request.get("nativeCommand") == "transcribeTake":
+                payload = studio.transcribe(request=request, worker=worker)
             elif request.get("nativeCommand") == "importVideo":
                 payload = library.import_video(source=Path(request["source"]), root=studio.root)
             else:
@@ -666,7 +699,8 @@ def main():
         if cmd == "startRecording" and request.get("minimize") and not options.smoke:
             window.iconify()
 
-        (thumbnails if cmd == "thumbnail" else worker).submit(respond, request)
+        executor = {"thumbnail": thumbnails, "transcribeTake": speech}.get(cmd, worker)
+        executor.submit(respond, request)
 
     manager.connect("script-message-received::studio", message)
     manager.register_script_message_handler("studio")
@@ -676,8 +710,9 @@ def main():
     if x11() and isinstance(window.get_window(), GdkX11.X11Window):
         studio.window_id = window.get_window().get_xid()
     if options.smoke:
-        GLib.timeout_add_seconds(150, Gtk.main_quit)
+        GLib.timeout_add_seconds(220, Gtk.main_quit)
     Gtk.main()
+    speech.shutdown(wait=True, cancel_futures=True)
     worker.shutdown(wait=True, cancel_futures=True)
     thumbnails.shutdown(wait=True, cancel_futures=True)
     studio.close()

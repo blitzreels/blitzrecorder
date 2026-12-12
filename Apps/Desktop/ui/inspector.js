@@ -746,6 +746,93 @@ function inspector() {
       },
     });
 }
+const speechLanguages = Object.entries({
+  auto: "Automatic",
+  ar: "Arabic",
+  bg: "Bulgarian",
+  ca: "Catalan",
+  zh: "Chinese",
+  hr: "Croatian",
+  cs: "Czech",
+  da: "Danish",
+  nl: "Dutch",
+  en: "English",
+  et: "Estonian",
+  fi: "Finnish",
+  fr: "French",
+  de: "German",
+  el: "Greek",
+  he: "Hebrew",
+  hi: "Hindi",
+  hu: "Hungarian",
+  id: "Indonesian",
+  it: "Italian",
+  ja: "Japanese",
+  ko: "Korean",
+  lv: "Latvian",
+  lt: "Lithuanian",
+  ms: "Malay",
+  no: "Norwegian",
+  fa: "Persian",
+  pl: "Polish",
+  pt: "Portuguese",
+  ro: "Romanian",
+  ru: "Russian",
+  sk: "Slovak",
+  sl: "Slovenian",
+  es: "Spanish",
+  sv: "Swedish",
+  ta: "Tamil",
+  th: "Thai",
+  tr: "Turkish",
+  uk: "Ukrainian",
+  vi: "Vietnamese",
+}).map(([id, label]) => ({ id, label }));
+let speechJob = "";
+async function transcribe() {
+  if (speechJob) return;
+  const token = opening;
+  const directory = take.directory;
+  const current = () =>
+    take &&
+    playback &&
+    edit &&
+    pathKey(take.directory) === pathKey(directory) &&
+    ["editor", "library"].includes(page());
+  speechJob = directory;
+  const button = $("transcribe");
+  button.disabled = true;
+  button.textContent = "Transcribing…";
+  try {
+    await saved;
+    if (token !== opening || !current()) return;
+    const result = await native({
+      cmd: "transcribeTake",
+      directory,
+      language: prefs.speechLanguage || "auto",
+      audioSource: prefs.speechSource || "auto",
+    });
+    if (!current()) {
+      notify("Transcript saved");
+      return;
+    }
+    transcript = result.transcript;
+    mistakes = result.mistakes;
+    if (!edit.captions.cues.length && token === opening) {
+      change(() => (edit.captions.cues = result.cues));
+      await saved;
+    }
+    notify("Transcript ready");
+  } finally {
+    speechJob = "";
+    if (take && edit && playback) {
+      if (page() === "editor") {
+        inspector();
+        timeline();
+      } else if (page() === "library") libraryDetail();
+    }
+  }
+}
 function showTranscript(target) {
   const words = transcript?.words || [];
   target.innerHTML = `<div class="words">${
@@ -758,7 +845,7 @@ function showTranscript(target) {
           .join(" ")
       : esc(transcript?.text || "No transcript yet.")
   }</div>
-  <div class="row"><button id="transcribe" ${playback.peaks.length ? "" : "disabled"}>${transcript ? "Regenerate" : "Generate"} transcript</button></div>`;
+  <div class="row"><button id="transcribe" ${!speechJob && (take.microphonePath || take.systemAudioPath) ? "" : "disabled"}>${speechJob === take.directory ? "Transcribing…" : (transcript ? "Regenerate" : "Generate") + " transcript"}</button></div>`;
   let anchor = null;
   all("[data-word]").forEach(
     (button) =>
@@ -776,22 +863,5 @@ function showTranscript(target) {
         }
       }),
   );
-  click({
-    id: "transcribe",
-    run: async () => {
-      const button = $("transcribe");
-      button.disabled = true;
-      button.textContent = "Transcribing…";
-      try {
-        await saved;
-        const result = await native({ cmd: "transcribeTake", ...project() });
-        transcript = result.transcript;
-        mistakes = result.mistakes;
-        change(() => (edit.captions = result.captions));
-      } finally {
-        if (page() === "editor") inspector();
-        else libraryDetail();
-      }
-    },
-  });
+  click({ id: "transcribe", run: transcribe });
 }

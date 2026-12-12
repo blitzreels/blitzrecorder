@@ -302,6 +302,8 @@ Stop to edit. Use Recordings to reopen any take and Export to save an MP4.
 Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 "@
 
+& cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
+if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
 Write-Host "staged $(@(Get-ChildItem $StageDir -File).Count) files into $StageDir"
 
 if ($ZipPath) {

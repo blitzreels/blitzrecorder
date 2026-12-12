@@ -891,10 +891,6 @@ std::wstring findWhisperExe() {
     for (const auto& c : candidates) {
         if (std::filesystem::exists(c)) return c.wstring();
     }
-    wchar_t found[MAX_PATH] = {};
-    if (SearchPathW(nullptr, L"whisper-cli.exe", nullptr, MAX_PATH, found, nullptr) > 0) {
-        return std::wstring(found);
-    }
     return {};
 }
 
@@ -1558,26 +1554,39 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Transcription already in progress\"}");
                 return;
             }
-            std::string dir = extractJsonStringField(msg, "directory");
-            if (dir.empty()) dir = !gWv.activeTakeDir.empty() ? gWv.activeTakeDir : gWv.lastTake;
-            if (dir.empty()) {
+            auto reject = [&](const std::string& reason) {
                 gWv.transcribing.store(false);
-                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
+                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(reason) + "\"}");
+            };
+            const auto dir = extractJsonStringField(msg, "directory");
+            if (!gWv.playbackOpen || dir.empty() || dir != gWv.activeTakeDir) {
+                reject("Select the recording to transcribe.");
                 return;
             }
-            std::wstring whisperExe = findWhisperExe();
-            std::wstring modelPath = findWhisperModel();
+            const auto source = extractJsonStringField(msg, "audioSource");
+            const auto audioSrc = source == "systemAudio" || (source != "microphone" && gWv.activeMicPath.empty())
+                ? gWv.activeSysPath : gWv.activeMicPath;
+            if (audioSrc.empty() || !br::fileExistsUtf8(audioSrc.c_str())) {
+                reject("This recording has no audio for the selected source. Change the source in Settings.");
+                return;
+            }
+            const auto whisperExe = findWhisperExe();
+            const auto modelPath = findWhisperModel();
             if (whisperExe.empty() || modelPath.empty()) {
-                gWv.transcribing.store(false);
-                postJsonToUi(
-                    "{\"requestId\":\"" + jsonEscape(reqId)
-                    + "\",\"ok\":false,\"error\":\"Local Whisper not installed yet. Run Scripts/windows/fetch-whisper.ps1 to install whisper-cli.exe and ggml-base.en.bin under %LOCALAPPDATA%\\\\BlitzRecorder.\"}"
-                );
+                reject("Local transcription files are missing. Reinstall BlitzRecorder to restore them.");
                 return;
             }
+            auto language = extractJsonStringField(msg, "language");
+            if (language.empty()) language = "auto";
+            if (language != "auto" && (language.size() < 2 || language.size() > 3 ||
+                    language.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != std::string::npos)) {
+                reject("Choose a supported transcription language.");
+                return;
+            }
+            if (modelPath.find(L".en.bin") != std::wstring::npos) language = "en";
             const double durSec = static_cast<double>(br_player_duration_hns()) / 10000000.0;
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, whisperExe, modelPath, durSec, reqId, targetHwnd]() {
+            std::thread([dir, audioSrc, language, whisperExe, modelPath, durSec, reqId, targetHwnd]() {
                 auto finishWith = [&](const std::string& json) {
                     {
                         std::lock_guard<std::mutex> lock(gWv.transcribeMu);
@@ -1590,18 +1599,24 @@ void handleWebMessage(const std::string& msg) {
                     }
                 };
 
-                std::string audioSrc = br::joinUtf8Path(dir, "audio.m4a");
-                if (!br::fileExistsUtf8(audioSrc.c_str())) {
-                    audioSrc = br::joinUtf8Path(dir, "system-audio.m4a");
-                }
-                if (!br::fileExistsUtf8(audioSrc.c_str())) {
-                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Take has no audio track to transcribe\"}");
+                std::error_code error;
+                const auto folder = std::filesystem::temp_directory_path(error);
+                GUID guid{};
+                wchar_t id[40]{};
+                if (error || FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, id, 40)) {
+                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Cannot create temporary files for transcription.\"}");
                     return;
                 }
-
-                const std::string wavPath = br::joinUtf8Path(dir, ".whisper-input.wav");
-                const std::string outPrefix = br::joinUtf8Path(dir, ".whisper-out");
-                const std::string outJson = outPrefix + ".json";
+                const auto prefix = (folder / (std::wstring(L"BlitzRecorder-") + id)).wstring();
+                const std::string wavPath = br::wideToUtf8((prefix + L".wav").c_str());
+                const std::string outJson = br::wideToUtf8((prefix + L".json").c_str());
+                struct TemporaryAudio {
+                    std::wstring prefix;
+                    ~TemporaryAudio() {
+                        DeleteFileW((prefix + L".wav").c_str());
+                        DeleteFileW((prefix + L".json").c_str());
+                    }
+                } temporary{prefix};
                 if (br_export_wav_16k(audioSrc.c_str(), wavPath.c_str()) != 0) {
                     finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
                     return;
@@ -1609,7 +1624,7 @@ void handleWebMessage(const std::string& msg) {
 
                 std::wstring cmd = L"\"" + whisperExe + L"\" -m \"" + modelPath
                     + L"\" -f \"" + br::utf8ToWide(wavPath)
-                    + L"\" -ojf -of \"" + br::utf8ToWide(outPrefix) + L"\"";
+                    + L"\" -ojf -np -l " + br::utf8ToWide(language) + L" -of \"" + prefix + L"\"";
                 std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
                 cmdBuf.push_back(L'\0');
 
@@ -1617,7 +1632,7 @@ void handleWebMessage(const std::string& msg) {
                 si.cb = sizeof(si);
                 PROCESS_INFORMATION pi{};
                 BOOL ok = CreateProcessW(
-                    nullptr,
+                    whisperExe.c_str(),
                     cmdBuf.data(),
                     nullptr,
                     nullptr,
@@ -1629,17 +1644,19 @@ void handleWebMessage(const std::string& msg) {
                     &pi
                 );
                 if (!ok) {
-                    std::filesystem::remove(br::utf8ToWide(wavPath));
                     finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Failed to launch whisper-cli.exe\"}");
                     return;
                 }
-                WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
+                const auto timeout = static_cast<DWORD>(std::clamp(durSec * 4000, 600000.0, 86400000.0));
                 DWORD exitCode = 1;
-                GetExitCodeProcess(pi.hProcess, &exitCode);
+                if (WaitForSingleObject(pi.hProcess, timeout) == WAIT_OBJECT_0) {
+                    GetExitCodeProcess(pi.hProcess, &exitCode);
+                } else {
+                    TerminateProcess(pi.hProcess, 1);
+                    WaitForSingleObject(pi.hProcess, 5000);
+                }
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
-                std::filesystem::remove(br::utf8ToWide(wavPath));
-
                 if (exitCode != 0 || !br::fileExistsUtf8(outJson.c_str())) {
                     finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"whisper-cli.exe failed to produce transcript JSON\"}");
                     return;
@@ -1650,15 +1667,7 @@ void handleWebMessage(const std::string& msg) {
                 std::string bridgeReq = "{\"command\":\"importWhisperJson\",\"directory\":\"" + jsonEscape(dir)
                     + "\",\"whisperJsonPath\":\"" + jsonEscape(outJson)
                     + "\",\"duration\":" + durStr + "}";
-                std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
-                br_studio_invoke_bridge(bridgeReq.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
-                std::filesystem::remove(br::utf8ToWide(outJson));
-
-                std::string swiftReply(replyBuf.data());
-                if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
-                    swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
-                }
-                finishWith(swiftReply);
+                finishWith(bridgeReply(bridgeReq, reqId));
             }).detach();
             return;
         }

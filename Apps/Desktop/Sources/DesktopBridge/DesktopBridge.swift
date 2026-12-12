@@ -35,6 +35,16 @@ public enum DesktopBridge {
                 payload = try DesktopLibrary.list(request)
             case "desktopBackgrounds":
                 payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
+            case "importWhisperJson", "desktopCaptionCues":
+                let project = try DesktopProject(request: request)
+                if command == "importWhisperJson" {
+                    payload = try project.importSpeech(request)
+                } else {
+                    guard let transcript = try StudioBridge.openTake(at: project.directory).transcript else {
+                        throw DesktopError.invalid("Generate a transcript first.")
+                    }
+                    payload = ["cues": try object(CaptionGenerator.cues(transcript))]
+                }
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
             case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":
@@ -101,6 +111,33 @@ struct DesktopProject {
         return ["saved": true]
     }
 
+    func importSpeech(_ request: Fields) throws -> Fields {
+        guard let source = request["whisperJsonPath"] as? String,
+              let duration = request["duration"] as? Double, duration > 0 else {
+            throw DesktopError.invalid("Incomplete speech recognition data.")
+        }
+        let name = ["screen.mp4", "screen.mov", "camera.mp4", "camera.mov"].first {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+        guard let name else { throw DesktopError.invalid("The recording is unavailable.") }
+        let transcript = try WhisperTranscriptImporter.parse(
+            jsonData: Data(contentsOf: URL(fileURLWithPath: source)),
+            mediaPath: name,
+            fallbackDuration: duration
+        )
+        let cues = CaptionGenerator.cues(transcript)
+        guard !cues.isEmpty else {
+            throw DesktopError.invalid("No speech found. Check the audio source and language in Settings.")
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(transcript).write(to: directory.appendingPathComponent(TakeFolderLayout.transcriptName), options: .atomic)
+        let mistakes = MistakeDetection.find(.init(transcript: transcript)).mistakes.map(StudioMistakeSummary.init)
+        return ["transcript": try DesktopBridge.object(transcript), "mistakes": try DesktopBridge.object(mistakes),
+                "cues": try DesktopBridge.object(cues)]
+    }
+
     func metadata() throws -> Fields {
         let manager = FileManager.default
         let manifest = directory.appendingPathComponent(TakeFolderLayout.takeManifestName)
@@ -136,6 +173,9 @@ struct DesktopProject {
         let projectId = state["id"] as? String ?? header?["id"] as? String ?? directory.lastPathComponent
         var info: Fields = ["projectId": projectId, "created": created, "exports": exports, "extras": extras,
                             "original": original, "isMacProject": mac != nil]
+        if let captions = state["captions"] as? Fields, captions["cues"] is [Fields] {
+            info["captions"] = try DesktopBridge.object(DesktopBridge.decode(captions) as CaptionTrack)
+        }
         if let mac, state["studioScene"] == nil {
             info.merge(try mac.imported()) { _, value in value }
             info["original"] = [:] as Fields

@@ -37,6 +37,33 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(empty["matches"] as? [String], [])
     }
 
+    func testSpeechImportPreservesManualCaptionsAndPriorTranscriptOnSilence() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("camera.mp4"))
+        let file = root.appendingPathComponent("project.blitzrecorder.json")
+        let manual = Data(#"{"captions":{"cues":[],"isEnabled":false,"style":"outline","size":"small","position":"top"}}"#.utf8)
+        try manual.write(to: file)
+        let input = root.appendingPathComponent("whisper.json")
+        let transcript = root.appendingPathComponent("transcript.json")
+        let request: Fields = ["command": "importWhisperJson", "directory": root.path, "duration": 3,
+                               "whisperJsonPath": input.path]
+        try Data(#"{"transcription":[{"text":" Bonjour Bruxelles","offsets":{"from":100,"to":2100}}]}"#.utf8).write(to: input)
+        let payload = try call(request)
+        XCTAssertFalse(try XCTUnwrap(payload["cues"] as? [Fields]).isEmpty)
+        let stored = try Data(contentsOf: transcript)
+        XCTAssertTrue(String(decoding: stored, as: UTF8.self).contains("camera.mp4"))
+        try Data(#"{"transcription":[]}"#.utf8).write(to: input)
+        XCTAssertThrowsError(try call(request))
+        XCTAssertEqual(try Data(contentsOf: transcript), stored)
+        XCTAssertEqual(try Data(contentsOf: file), manual)
+        let metadata = try call(["command": "desktopMetadata", "directory": root.path])
+        XCTAssertEqual((metadata["captions"] as? Fields)?["cues"] as? [String], [])
+        let auto = try call(["command": "desktopCaptionCues", "directory": root.path])
+        XCTAssertEqual((auto["cues"] as? [Fields])?.first?["text"] as? String, "Bonjour Bruxelles")
+    }
+
     func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
         let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
         XCTAssertEqual(catalog.count, 36)

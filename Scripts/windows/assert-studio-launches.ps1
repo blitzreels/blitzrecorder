@@ -31,7 +31,7 @@ if ($p.ExitCode -ne 0) {
 }
 Write-Host "studio --help ok ($($p.Id))"
 
-foreach ($asset in @("ui\index.html", "WebView2Loader.dll")) {
+foreach ($asset in @("ui\index.html", "WebView2Loader.dll", "whisper\whisper-cli.exe", "models\ggml-base.bin")) {
     if (-not (Test-Path (Join-Path $StageDir $asset))) { throw "Missing $asset" }
 }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("Studio Smoke " + [guid]::NewGuid())
@@ -53,6 +53,7 @@ try {
     $export = Join-Path $fixture "export.mp4"
     Remove-Item $export
     if ($env:GITHUB_ACTIONS -eq "true") {
+        Copy-Item "$env:RUNNER_TEMP\system-audio.m4a" $fixture
         $script = (Resolve-Path (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\WindowSource.ps1")).Path
         $testWindow = Start-Process -FilePath (Join-Path $PSHOME "pwsh.exe") -PassThru -ArgumentList @(
             "-NoProfile", "-STA", "-File", "`"$script`""
@@ -70,7 +71,7 @@ try {
     $env:BR_STUDIO_SMOKE = "1"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
-    if (-not $p.WaitForExit(150000)) {
+    if (-not $p.WaitForExit(220000)) {
         Write-Host "Studio window $($p.MainWindowTitle) responding $($p.Responding)"
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Studio did not complete the WebView2 and Swift bridge handshake"

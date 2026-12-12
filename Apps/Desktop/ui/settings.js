@@ -297,16 +297,33 @@ function showPane(tab) {
   } else if (tab === "Transcription") {
     markup = group(
       settingRow({
-        title: "Local transcription",
-        detail:
-          "Generate a transcript from the microphone or system audio, then edit captions in Text. Audio stays on your computer.",
-        body: "",
+        title: "Whisper Base",
+        detail: "Transcribe and time captions on this computer. Your audio stays on this device.",
+        body: '<span class="quiet">Installed</span>',
       }),
       settingRow({
-        title: "Whisper",
-        detail:
-          "Use whisper-cli with a local model. Set WHISPER_MODEL to its path before starting BlitzRecorder.",
-        body: "",
+        title: "Audio source",
+        detail: "Automatic uses the microphone when available, otherwise system audio.",
+        body: picker({
+          id: "speechSource",
+          label: "Audio source",
+          value: prefs.speechSource || "auto",
+          values: [
+            { id: "auto", label: "Automatic" },
+            { id: "microphone", label: "Microphone" },
+            { id: "systemAudio", label: "System audio" },
+          ],
+        }),
+      }),
+      settingRow({
+        title: "Spoken language",
+        detail: "Choose the language for short clips or recordings with background sound.",
+        body: picker({
+          id: "speechLanguage",
+          label: "Spoken language",
+          value: prefs.speechLanguage || "auto",
+          values: speechLanguages,
+        }),
       }),
     );
   } else if (tab === "Accounts") {
@@ -357,6 +374,13 @@ function showPane(tab) {
         refresh();
       };
     });
+  }
+  for (const id of ["speechLanguage", "speechSource"]) {
+    if ($(id))
+      $(id).onchange = () => {
+        prefs[id] = $(id).value;
+        storePrefs();
+      };
   }
   for (const id of ["preview", "minimize", "hideToolbar", "includeCursor"])
     bind({
