@@ -533,7 +533,7 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 .captureConfig { padding: 2px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); gap: 3px }
 .captureConfig select { border: 0; min-height: 26px; font-size: 12px; background: transparent; padding-left: 4px; color: var(--sub) }
 .captureConfig .formatPicker select { padding-left: 27px }
-.captureConfig .divider { height: 16px; border-left: 1px solid var(--line); margin-right: 7px }
+.captureConfig .divider { cursor:default; background:none; width:0; height: 16px; border-left: 1px solid var(--line); margin-right: 7px }
 .captureConfig .warning { color: #ffb02c; line-height: 14px; padding: 1px 9px 1px 13px; font-weight: 600; border-left: 1px solid var(--line) }
 .captureConfig .warning::before { content:""; display:inline-block; width: 8px; height: 8px; background: currentColor; margin-right: 7px; border-radius: 50% }
 .capsule .record { min-width: min(14vw,184px); height: 55px; font-size: 16px }
@@ -542,4 +542,28 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 @media (max-height: 700px) {
   body[data-page=capture] #left { gap: 10px; padding-block: 9px }
   .devicePicker select { height: 36px }
+}
+
+.captureConfig .divider::after { display:none }
+.welcome { gap: 7px; padding: 26px }
+.welcome > small:last-child { margin-top: 21px }
+.welcome > p { font-size: 13px; max-width: 430px }
+.welcome h1 { font-size: 23px; letter-spacing: -.5px }
+.shareExample { width: 338px; max-width: 90%; position: relative; margin-bottom: 60px; isolation: isolate; color: white; pointer-events: none }
+.sampleVideo { border-radius: 17px; background: linear-gradient(135deg,#203741,#101014); box-shadow:0 12px 28px #0006; border: 1px solid #ffffff24; position: relative; aspect-ratio: 16/9; overflow: hidden }
+.sampleVideo img { width: 100%; height: 100%; object-fit: cover; opacity:.87 }
+.sampleVideo .row { position: absolute; inset: auto 0 0; padding: 45px 16px 21px; background:linear-gradient(transparent,#070708); text-align: left; font-size: 12px }
+.samplePlay, .sampleLink { position:absolute; left:50%; transform:translateX(-50%); background:#171719d9; border:1px solid #ffffff59; border-radius:30px }
+.samplePlay { height:56px; width:56px; top:calc(50% - 32px); display:grid; place-items:center }
+.samplePlay svg { fill:white; width:22px; height:22px; margin-left:3px }
+.sampleLink { bottom:-20px; white-space:nowrap; border-color:#ffffff21; padding: 8px 14px; color:#d5d5d6; backdrop-filter:blur(15px); box-shadow:0 10px 24px #0005 }
+.sampleLink b { color:#fff }
+#startSharing { width:300px; padding:5px 6px 5px 14px; margin-top:14px; background:var(--panel); border-radius:12px; border:1px solid var(--pressed); color:var(--sub) }
+#startSharing:focus-within { outline:2px solid var(--accent) }
+#startSharing input { flex:1; padding-inline:3px; background:transparent; color:var(--text); border:none; outline:none }
+#startSharing button { background:var(--accent); color:var(--on-accent); border-radius:100% }
+#startSharing button:disabled { background:var(--fill); color:var(--sub) }
+@media (max-height:650px) {
+  .shareExample { width:252px; margin-bottom:32px }
+  .welcome > small:last-child { margin-top:4px }
 }

@@ -6,8 +6,8 @@
 
 void checkPlaybackTempo() {
     PlaybackClock clock;
-    assert(!clock.valid(0, 1) && !clock.valid(2.5, 1) && !clock.valid(1, -1));
-    for (double rate : {.5, .75, 1., 1.25, 1.5, 2.}) {
+    assert(!clock.valid(0, 1) && !clock.valid(3, 1) && !clock.valid(1, -1));
+    for (double rate : {.5, .75, 1., 1.25, 1.5, 2., 2.5}) {
         assert(clock.valid(rate, .5));
         clock.rate = rate;
         clock.reset(1'500'000, 10'000);

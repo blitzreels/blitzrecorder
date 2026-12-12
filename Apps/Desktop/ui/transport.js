@@ -1,6 +1,6 @@
 "use strict";
 
-const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5];
 const monitorOptions = () => ({
   speed: speeds.includes(prefs.playbackSpeed) ? prefs.playbackSpeed : 1,
   monitor: clamp({ value: prefs.monitorVolume ?? 1 }),

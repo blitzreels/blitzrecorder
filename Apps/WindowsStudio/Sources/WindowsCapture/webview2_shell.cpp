@@ -96,6 +96,7 @@ struct WebViewStudioState {
     ComPtr<IWICImagingFactory> wicFactory;
     std::vector<br::CaptureTarget> targets;
     bool smoke = false;
+    DWORD captureTestPid = 0;
     bool importing = false;
     bool hosting = false;
     bool globalShortcut = false;
@@ -763,6 +764,13 @@ void recomposePausedFrameIfOpen() {
     }
 }
 
+bool isTestWindow(void* window) {
+    if (!window || !gWv.smoke || !gWv.captureTestPid) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(static_cast<HWND>(window), &pid);
+    return pid == gWv.captureTestPid;
+}
+
 std::string buildTargetsJson() {
     gWv.targets = br::listCaptureTargets(gWv.hwnd);
     const auto displays = br::listAttachedOutputs();
@@ -788,6 +796,7 @@ std::string buildTargetsJson() {
             + ",\"index\":" + std::to_string(i)
             + ",\"label\":\"" + jsonEscape(t.label)
             + "\",\"monitorIndex\":" + std::to_string(t.monitorIndex)
+            + ",\"isTestSource\":" + (isTestWindow(t.hwnd) ? "true" : "false")
             + ",\"isWindow\":" + (t.hwnd ? "true" : "false")
             + ",\"isArea\":" + (t.area ? "true" : "false") + "}";
     }
@@ -1096,6 +1105,7 @@ void handleWebMessage(const std::string& msg) {
                 + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
+                + ",\"privateDisplay\":" + (gWv.captureTestPid ? "true" : "false")
                 + ",\"canStopGlobally\":" + (gWv.globalShortcut ? "true" : "false")
                 + ",\"recording\":" + (gWv.recording ? "true" : "false")
                 + ",\"lastTake\":\"" + jsonEscape(gWv.lastTake)
@@ -1125,7 +1135,10 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Busy\"}");
                 return;
             }
-            const int targetIdx = extractJsonIntField(msg, "targetIndex", 0);
+            const int targetIdx = extractJsonIntField(msg, "targetIndex", -1);
+            if (targetIdx >= 0 && static_cast<size_t>(targetIdx) >= gWv.targets.size()) {
+                return reject(reqId, "Choose an available screen or window.");
+            }
             const bool cam = extractJsonBoolField(msg, "camera", false);
             gWv.style = readStyle(JsonObject::Parse(winrt::to_hstring(msg)), defaultStudioStyle());
             int monitorIdx = gWv.monitor;
@@ -1135,7 +1148,10 @@ void handleWebMessage(const std::string& msg) {
                 monitorIdx = t.monitorIndex;
                 hwndTarget = t.hwnd;
             }
-            if (startDesktopPreview(monitorIdx, hwndTarget, cam, captureOptions(msg)) == 0) {
+            if (gWv.smoke && (!isTestWindow(hwndTarget) || cam)) return reject(reqId, "Choose the isolated test window.");
+            auto options = captureOptions(msg);
+            options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
+            if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
                 gWv.previewActive = true;
                 updateFrameTimer();
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"previewing\":true}}");
@@ -1333,7 +1349,10 @@ void handleWebMessage(const std::string& msg) {
                 gWv.playbackOpen = false;
                 br_player_close();
             }
-            const int targetIdx = extractJsonIntField(msg, "targetIndex", 0);
+            const int targetIdx = extractJsonIntField(msg, "targetIndex", -1);
+            if (targetIdx >= 0 && static_cast<size_t>(targetIdx) >= gWv.targets.size()) {
+                return reject(reqId, "Choose an available screen or window.");
+            }
             const bool sys = extractJsonBoolField(msg, "systemAudio", true);
             const bool mic = extractJsonBoolField(msg, "mic", true);
             const bool cam = extractJsonBoolField(msg, "camera", false);
@@ -1354,6 +1373,9 @@ void handleWebMessage(const std::string& msg) {
                 }
             }
 
+            if (gWv.smoke && (!isTestWindow(hwndTarget) || mic || sys || cam)) {
+                return reject(reqId, "The test can record only its own window.");
+            }
             if (mic) br::primeMicrophoneConsent();
             if (targetIdx >= 0) br::primeGraphicsCaptureConsent(monitorIdx, hwndTarget);
 
@@ -1387,6 +1409,7 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
                 return;
             }
+            if (gWv.smoke) traceStudioCheck("Windows Graphics Capture recorded a frame from the test window.");
             gWv.recording = true;
             gWv.lastTake = takeDir;
             updateFrameTimer();
@@ -1880,6 +1903,9 @@ int runWebView2Studio(
     gWv.outputRoot = outputRoot ? outputRoot : "";
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     if (gWv.smoke) {
+        wchar_t pid[24] = {};
+        const DWORD length = GetEnvironmentVariableW(L"BR_CAPTURE_CHECK_PID", pid, 24);
+        if (length && length < 24) gWv.captureTestPid = wcstoul(pid, nullptr, 10);
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
             L"--force-device-scale-factor=1 --disable-gpu --disable-backgrounding-occluded-windows --disable-lcd-text --disable-renderer-backgrounding "
             L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");

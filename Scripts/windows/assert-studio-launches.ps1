@@ -38,6 +38,8 @@ $root = Join-Path ([IO.Path]::GetTempPath()) ("Studio Smoke " + [guid]::NewGuid(
 New-Item -ItemType Directory -Path $root | Out-Null
 $previousSmoke = $env:BR_STUDIO_SMOKE
 $previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
+$previousPID = $env:BR_CAPTURE_CHECK_PID
+$testWindow = $null
 try {
     $fixture = Join-Path $root "take-studio-smoke"
     $generator = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--export-fixture", "`"$fixture`"") -PassThru
@@ -50,6 +52,21 @@ try {
     }
     $export = Join-Path $fixture "export.mp4"
     Remove-Item $export
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        $script = (Resolve-Path (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\WindowSource.ps1")).Path
+        $testWindow = Start-Process -FilePath (Join-Path $PSHOME "pwsh.exe") -PassThru -ArgumentList @(
+            "-NoProfile", "-STA", "-File", "`"$script`""
+        )
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        while ($testWindow.MainWindowTitle -ne "BlitzRecorder capture check") {
+            if ($testWindow.HasExited -or [DateTime]::UtcNow -gt $deadline) {
+                throw "The isolated test window could not open."
+            }
+            Start-Sleep -Milliseconds 150
+            $testWindow.Refresh()
+        }
+        $env:BR_CAPTURE_CHECK_PID = [string]$testWindow.Id
+    }
     $env:BR_STUDIO_SMOKE = "1"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
@@ -87,6 +104,8 @@ try {
     }
     $trace = Join-Path $root "studio-check.txt"
     if (Test-Path $trace) { Get-Content $trace | Write-Host }
+    if ($testWindow -and !$testWindow.HasExited) { Stop-Process -Id $testWindow.Id -Force -ErrorAction SilentlyContinue }
+    $env:BR_CAPTURE_CHECK_PID = $previousPID
     $env:BR_STUDIO_SMOKE = $previousSmoke
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue

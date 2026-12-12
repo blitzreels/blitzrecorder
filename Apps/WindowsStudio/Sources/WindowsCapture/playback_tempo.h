@@ -22,7 +22,7 @@ struct PlaybackClock {
     }
 
     static bool valid(double rate, double monitor) {
-        return (rate == .5 || rate == .75 || rate == 1 || rate == 1.25 || rate == 1.5 || rate == 2) &&
+        return (rate == .5 || rate == .75 || rate == 1 || rate == 1.25 || rate == 1.5 || rate == 2 || rate == 2.5) &&
                monitor >= 0 && monitor <= 1;
     }
 };

@@ -470,7 +470,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
     if audio:
         graph.append(
             f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest:normalize=0"
-            + (f",atempo={speed}" if speed != 1 else "")
+            + (",atempo=2,atempo=1.25" if speed == 2.5 else f",atempo={speed}" if speed != 1 else "")
             + (f",volume={monitor}" if monitor != 1 else "")
             + "[audio]"
         )

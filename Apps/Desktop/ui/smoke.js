@@ -78,8 +78,12 @@ async function smoke() {
   await showShared();
   check(page() === "shared" && $("signIn") && $("workspace").hidden);
   await snapshot("Shared");
-  $("signIn").click();
-  check($("sheet").open && $("credential").type === "email");
+  check($("hostingEmail").type === "email" && $("signIn").disabled);
+  $("hostingEmail").value = "example@example.invalid";
+  $("hostingEmail").dispatchEvent(new Event("input"));
+  check(!$("signIn").disabled);
+  connectToHosting({ next: showShared, email: "example@example.invalid" });
+  check($("sheet").open && $("credential").autocomplete === "one-time-code");
   $("sheet").close();
   await browseFolder("");
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
@@ -330,11 +334,15 @@ async function smoke() {
   $("back").click();
   await until(() => page() === "editor" && $("split") && !busy);
   if (init.privateDisplay) {
+    const target = windowsHost
+      ? (await native({ cmd: "devices" })).screen.find((item) => item.isTestSource)?.id
+      : "desktop";
+    if (!target) throw Error("The isolated capture source is not available");
     Object.assign(prefs, {
       delay: 0,
       preview: true,
       minimize: false,
-      devices: { screen: "desktop", camera: "", mic: "", systemAudio: "" },
+      devices: { screen: target, camera: "", mic: "", systemAudio: "" },
     });
     $("new").click();
     await until(() => page() === "capture" && $("record") && !$("frame").hidden && $("frame").complete);
@@ -345,7 +353,18 @@ async function smoke() {
     check(!$("left").hidden && !$("inspector").hidden && $("stage").clientHeight > $("stage").clientWidth);
     $("record").click();
     await until(() => $("stop"));
-    await until(() => recordedSeconds >= 1.3 && $("elapsed").textContent !== "00:00");
+    await until(() => recordedSeconds >= 0.65);
+    $("pause").click();
+    await until(() => paused && !$("pause").disabled);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const pausedAt = recordedSeconds;
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    check(Math.abs(recordedSeconds - pausedAt) < 0.1);
+    $("pause").click();
+    await until(() => !paused && !$("pause").disabled);
+    await until(
+      () => recordedSeconds >= Math.max(1.3, pausedAt + 0.65) && $("elapsed").textContent !== "00:00",
+    );
     $("stop").click();
     await until(() => page() === "editor" && $("split") && take.id !== "take-sample");
     await until(
@@ -353,10 +372,22 @@ async function smoke() {
     );
     check(edit.scene.canvasHeight === 1920 && duration > 1);
     document.querySelector('[data-tab="motion"]').click();
-    check(playback.hasPointer && $("smoothed") && $("cursorScale"));
-    document.querySelector('[data-ink="mint"]').click();
-    await saved;
-    check(edit.extras.cursor.ink === "mint");
+    if (!windowsHost || playback.hasPointer) {
+      check(playback.hasPointer && $("smoothed") && $("cursorScale"));
+      document.querySelector('[data-ink="mint"]').click();
+      await saved;
+      check(edit.extras.cursor.ink === "mint");
+    }
+    if (windowsHost) {
+      const probe = document.createElement("canvas");
+      probe.width = 9;
+      probe.height = 16;
+      const ctx = probe.getContext("2d");
+      ctx.drawImage($("frame"), 0, 0, 9, 16);
+      const [red, green, blue] = ctx.getImageData(4, 8, 1, 1).data;
+      if (green < 100 || green - red < 50 || green - blue < 15)
+        throw Error(`The test window did not appear in the saved recording (${red}, ${green}, ${blue})`);
+    }
     console.log("Recorded and reopened a vertical desktop take through the capture controls");
   }
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));

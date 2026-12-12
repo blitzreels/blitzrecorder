@@ -44,24 +44,73 @@ function connectToHosting({ next, email = "" }) {
     }
   };
 }
+function shareWelcome({ container, recording }) {
+  const example = recording || library[0];
+  const title = example?.title || "Your recording";
+  container.innerHTML = `<div class="emptyLibrary welcome">
+    <div class="shareExample" aria-hidden="true">
+      <div class="sampleVideo"><img alt="" id="welcomeThumbnail" hidden>
+      <span class="samplePlay">${icon("play")}</span>
+      <div class="row"><strong class="ellipsis grow">${esc(title)}</strong>
+      ${recording && duration ? timecode(duration) : ""}</div></div>
+      <div class="sampleLink row">${icon("link")}<span>blitzrecorder.com/s/<b>k3f9x2</b></span>${icon("check")} Copied</div>
+    </div>
+    <h1>Send a recording as a link</h1>
+    <p>Viewers press play in any browser. No download, no account.</p>
+    <form class="row" id="startSharing">${icon("mail")}
+      <input id="hostingEmail" aria-label="Email" type="email" placeholder="you@example.com" maxlength="254" required autocomplete="email">
+      <button id="signIn" class="icon" title="Send code" aria-label="Send code">${icon("next")}</button>
+    </form>
+    <small id="emailStatus" role="status">We’ll email you a sign-in code. No password needed.</small>
+    <small>Videos stay on this device until you choose to upload an export.</small>
+  </div>`;
+  const image = $("welcomeThumbnail");
+  if (example)
+    clipPreview(example.directory).then((item) => {
+      if (!item?.image || !image.isConnected) return;
+      image.src = item.image;
+      image.hidden = false;
+    });
+  const button = $("signIn");
+  const field = $("hostingEmail");
+  const status = $("emailStatus");
+  button.disabled = true;
+  field.oninput = () => (button.disabled = !field.validity.valid);
+  $("startSharing").onsubmit = async (event) => {
+    event.preventDefault();
+    if (button.disabled || !field.validity.valid) return;
+    button.disabled = field.disabled = true;
+    status.textContent = "Sending sign-in code…";
+    try {
+      const sent = await hosting({ action: "requestCode", email: field.value.trim() });
+      if (!field.isConnected) return;
+      status.textContent = "Check your email for the code.";
+      connectToHosting({ next: showShared, email: sent.email });
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = field.disabled = false;
+    }
+  };
+}
 async function showShared() {
   if (busy || recording) return;
+  const selected = playback ? take : null;
   await leave();
   const ticket = opening;
   playback = null;
   setPage("shared");
   $("toolbar").innerHTML =
-    `<h2 class="grow">Shared</h2>${tool({ id: "reloadShared", glyph: "refresh", label: "Refresh shared videos" })}`;
+    `<h2 class="grow">Shared</h2><button id="import">${icon("import")}Import video…</button>${tool({ id: "reloadShared", glyph: "refresh", label: "Refresh shared videos" })}`;
   click({ id: "reloadShared", run: showShared });
+  click({ id: "import", run: importVideo });
   const container = $("sharedLibrary");
   container.innerHTML = '<div class="emptyLibrary"><p>Checking your account…</p></div>';
   const account = await hosting({ action: "session" });
   if (ticket !== opening) return;
   if (!account.signedIn) {
-    container.innerHTML = `<div class="emptyLibrary">${icon("link")}<h2>Shared recordings</h2>
-      <p>Sign in to see videos you’ve shared and copy their watch links.</p>
-      <button class="accent" id="signIn">Sign in</button></div>`;
-    click({ id: "signIn", run: () => connectToHosting({ next: showShared }) });
+    $("reloadShared").hidden = true;
+    shareWelcome({ container, recording: selected });
     return;
   }
   $("toolbar").insertAdjacentHTML(

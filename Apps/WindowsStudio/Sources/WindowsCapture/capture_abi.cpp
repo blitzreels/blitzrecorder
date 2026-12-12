@@ -27,6 +27,7 @@ public:
         stop();
         running_.store(true);
         wantCamera_ = includeCamera;
+        recipe_ = options.previewRecipe;
         if (options.screen) screenThread_ = std::thread([this, monitorIndex, hwnd]() {
             br::RoInit ro;
             ro.init();
@@ -122,6 +123,8 @@ public:
                 ch = camH_;
             }
         }
+        if (!scr.empty()) applyPrivacyMasks(scr.data(), sw, sh, recipe_, 0, MaskTarget::screen);
+        if (!cam.empty()) applyPrivacyMasks(cam.data(), cw, ch, recipe_, 0, MaskTarget::camera);
         unsigned outW = 0, outH = 0;
         const int rc = composeStyledBGRA(
             scr.empty() ? nullptr : scr.data(),
@@ -136,6 +139,7 @@ public:
             &outW,
             &outH
         );
+        if (rc == 0) applyPrivacyMasks(bgra, outW, outH, recipe_, 0);
         if (width) *width = outW;
         if (height) *height = outH;
         return rc;
@@ -143,6 +147,7 @@ public:
 
 private:
     std::atomic<bool> running_{false};
+    StudioExportRecipe recipe_;
     bool wantCamera_ = false;
     std::thread screenThread_;
     std::thread cameraThread_;

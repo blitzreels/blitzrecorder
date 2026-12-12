@@ -59,6 +59,36 @@ function displayDate(value) {
     year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
   });
 }
+async function importVideo() {
+  if (busy || recording) return;
+  busy = true;
+  const previous = page();
+  let selected;
+  try {
+    await leave();
+    if (previous === "library") placeholder({ glyph: "import", title: "Importing video…" });
+    const result = await native({ cmd: "importVideo" });
+    if (result.takeDir) {
+      selected = result.takeDir;
+      filter = "";
+      collection = "All";
+      duration = 0;
+      take = { directory: selected };
+      await assignFolder(selected);
+    }
+  } finally {
+    busy = false;
+    if (selected || previous === "library") await showLibrary();
+  }
+}
+function clipPreview(directory) {
+  if (!thumbnails.has(directory)) {
+    const preview = native({ cmd: "thumbnail", directory }).catch(() => null);
+    thumbnails.set(directory, preview);
+    if (thumbnails.size > 180) thumbnails.delete(thumbnails.keys().next().value);
+  }
+  return thumbnails.get(directory);
+}
 async function showLibrary() {
   if (recording || busy) return;
   const selected = take?.directory || lastProject?.directory;
@@ -138,27 +168,7 @@ async function showLibrary() {
   );
   if ($("unpinFolder")) click({ id: "unpinFolder", run: unpinFolder });
   click({ id: "refresh", run: showLibrary });
-  click({
-    id: "import",
-    run: async () => {
-      busy = true;
-      placeholder({ glyph: "import", title: "Importing video…" });
-      try {
-        const result = await native({ cmd: "importVideo" });
-        filter = "";
-        collection = "All";
-        if (result.takeDir) {
-          $("heading").replaceChildren();
-          duration = 0;
-          take = { directory: result.takeDir };
-          await assignFolder(result.takeDir);
-        }
-      } finally {
-        busy = false;
-        await showLibrary();
-      }
-    },
-  });
+  click({ id: "import", run: importVideo });
   listClips();
   await selectRecording(
     filtered().find((item) => pathKey(item.directory) === pathKey(selected)) || filtered()[0],
@@ -179,12 +189,7 @@ function listClips() {
           const img = entry.target;
           observer.unobserve(img);
           const directory = img.dataset.path;
-          if (!thumbnails.has(directory))
-            thumbnails.set(
-              directory,
-              native({ cmd: "thumbnail", directory }).catch(() => null),
-            );
-          thumbnails.get(directory).then((result) => {
+          clipPreview(directory).then((result) => {
             if (result) img.src = result.image;
           });
         }
@@ -244,7 +249,9 @@ function libraryDetail() {
     <small>${timecode(duration)}</small>${segment({
       key: "libraryspeed",
       value: monitorOptions().speed,
-      values: speeds.map((id) => ({ id, label: id + "×" })),
+      values: speeds
+        .filter((id) => ![0.75, 1.25].includes(id) || id === monitorOptions().speed)
+        .map((id) => ({ id, label: id + "×" })),
     })}`;
   all("[data-libraryspeed]").forEach((button) => {
     button.onclick = async () => {

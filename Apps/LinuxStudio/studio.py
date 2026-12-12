@@ -130,7 +130,7 @@ class Studio:
     def monitor_options(self, request):
         speed = float(request.get("speed", 1))
         volume = float(request.get("monitor", 1))
-        if speed not in (0.5, 0.75, 1, 1.25, 1.5, 2) or not 0 <= volume <= 1:
+        if speed not in (0.5, 0.75, 1, 1.25, 1.5, 2, 2.5) or not 0 <= volume <= 1:
             raise ValueError("Invalid playback settings.")
         self.speed, self.monitor = speed, volume
 

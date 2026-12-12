@@ -106,6 +106,8 @@ class RenderTest(unittest.TestCase):
             style=self.style,
             timeline=self.timeline,
         )
+        fast = render_args(**args, preview=True, speed=2.5)
+        self.assertIn("atempo=2,atempo=1.25", fast[fast.index("-filter_complex") + 1])
         muted = render_args(**args, preview=True, speed=2, monitor=0)
         self.assertNotIn(str(audio), muted)
         self.assertIn("realtime=speed=2", muted[muted.index("-filter_complex") + 1])

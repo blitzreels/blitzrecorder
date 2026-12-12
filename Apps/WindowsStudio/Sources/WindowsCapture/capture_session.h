@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "mf_camera.h"
+#include "desktop_render.h"
 
 struct CaptureOptions {
     bool screen = true;
@@ -19,6 +20,7 @@ struct CaptureOptions {
     std::string cameraId;
     std::string microphoneId;
     std::string outputId;
+    StudioExportRecipe previewRecipe;
 };
 
 int startDesktopPreview(int monitor, void* window, bool camera, const CaptureOptions& options);
