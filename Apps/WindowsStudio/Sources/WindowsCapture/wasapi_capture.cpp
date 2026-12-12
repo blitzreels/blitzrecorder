@@ -20,7 +20,41 @@ WAVEFORMATEX* asWave(std::vector<BYTE>& bytes) {
 
 }  // namespace
 
-HRESULT WasapiCapture::open(Kind kind) {
+std::vector<WasapiCapture::Device> WasapiCapture::devices(Kind kind) {
+    std::vector<Device> result;
+    Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator)))) {
+        return result;
+    }
+    const EDataFlow flow = kind == Kind::Loopback ? eRender : eCapture;
+    Microsoft::WRL::ComPtr<IMMDeviceCollection> collection;
+    if (FAILED(enumerator->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &collection))) return result;
+    Microsoft::WRL::ComPtr<IMMDevice> current;
+    enumerator->GetDefaultAudioEndpoint(flow, eConsole, &current);
+    LPWSTR defaultId = nullptr;
+    if (current) current->GetId(&defaultId);
+    UINT count = 0;
+    collection->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+        Microsoft::WRL::ComPtr<IMMDevice> device;
+        Microsoft::WRL::ComPtr<IPropertyStore> props;
+        if (FAILED(collection->Item(i, &device)) || FAILED(device->OpenPropertyStore(STGM_READ, &props))) continue;
+        PROPVARIANT value{};
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(device->GetId(&id)) && SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &value))
+            && value.vt == VT_LPWSTR && value.pwszVal) {
+            Device entry{br::wideToUtf8(id), br::wideToUtf8(value.pwszVal)};
+            if (defaultId && wcscmp(id, defaultId) == 0) result.insert(result.begin(), std::move(entry));
+            else result.push_back(std::move(entry));
+        }
+        PropVariantClear(&value);
+        CoTaskMemFree(id);
+    }
+    CoTaskMemFree(defaultId);
+    return result;
+}
+
+HRESULT WasapiCapture::open(Kind kind, const std::string& id) {
     close();
     Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
     HRESULT hr = CoCreateInstance(
@@ -35,7 +69,9 @@ HRESULT WasapiCapture::open(Kind kind) {
     }
 
     IMMDevice* raw = nullptr;
-    hr = static_cast<HRESULT>(br::defaultAudioDevice(enumerator.Get(), kind == Kind::Loopback ? 1 : 0, reinterpret_cast<void**>(&raw)));
+    hr = id.empty() ? static_cast<HRESULT>(br::defaultAudioDevice(enumerator.Get(), kind == Kind::Loopback ? 1 : 0,
+                                                                reinterpret_cast<void**>(&raw)))
+                    : enumerator->GetDevice(br::utf8TextToWide(id.c_str()).c_str(), &raw);
     device_.Attach(raw);
     if (FAILED(hr) || !device_) {
         br::setLastError(

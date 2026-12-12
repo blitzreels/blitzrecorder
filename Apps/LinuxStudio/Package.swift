@@ -5,6 +5,7 @@ let package = Package(
     name: "LinuxStudio",
     platforms: [.macOS(.v13)],
     dependencies: [
+        .package(path: "../Desktop"),
         .package(path: "../../Packages/BlitzRecorderEngine"),
         .package(path: "../../Packages/BlitzRecorderDomain")
     ],
@@ -13,6 +14,7 @@ let package = Package(
             name: "StudioBridgeCLI",
             dependencies: [
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine"),
+                .product(name: "DesktopBridge", package: "Desktop"),
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain")
             ]
         )

@@ -289,9 +289,14 @@ static bool extractDomainScene(const std::string& json, std::string& out) {
 }
 
 static bool writeProjectSidecar(const char* takeDir, bool microphone, bool systemAudio, bool camera) {
-    std::string sources = "    {\n      \"path\" : \"screen.mp4\",\n      \"role\" : \"screen\"\n    }";
+    std::string sources;
+    if (!camera || fileExistsUtf8(joinUtf8Path(takeDir, "screen.mp4").c_str()) ||
+        !fileExistsUtf8(joinUtf8Path(takeDir, "camera.mp4").c_str())) {
+        sources = "    {\n      \"path\" : \"screen.mp4\",\n      \"role\" : \"screen\"\n    }";
+    }
     if (camera) {
-        sources += ",\n    {\n      \"path\" : \"camera.mp4\",\n      \"role\" : \"camera\"\n    }";
+        if (!sources.empty()) sources += ",\n";
+        sources += "    {\n      \"path\" : \"camera.mp4\",\n      \"role\" : \"camera\"\n    }";
     }
     if (microphone) {
         sources += ",\n    {\n      \"path\" : \"audio.m4a\",\n      \"role\" : \"microphone\"\n    }";
@@ -308,6 +313,14 @@ static bool writeProjectSidecar(const char* takeDir, bool microphone, bool syste
     }
     const std::string existing = readUtf8File(takeDir, "project.blitzrecorder.json");
     if (!existing.empty()) {
+        const auto key = existing.find("\"sources\"");
+        const auto start = existing.find('[', key);
+        std::string oldSources;
+        if (key != std::string::npos && extractBalanced(existing, start, ']', oldSources)) {
+            auto updated = existing;
+            updated.replace(start, oldSources.size(), "[\n" + sources + "\n  ]");
+            return writeUtf8File(joinUtf8Path(takeDir, "project.blitzrecorder.json").c_str(), updated);
+        }
         extractCutsArray(existing, cuts);
         extractDomainScene(existing, scene);
     }

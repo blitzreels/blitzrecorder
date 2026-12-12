@@ -30,7 +30,7 @@ bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startD
     DWORD options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    dialog->SetTitle(L"Open BlitzRecorder take");
+    dialog->SetTitle(L"Choose a recordings folder");
     if (startDir && startDir[0]) {
         IShellItem* folder = nullptr;
         const std::wstring wide = br::utf8ToWide(startDir);

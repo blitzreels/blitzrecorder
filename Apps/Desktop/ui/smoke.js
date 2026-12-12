@@ -14,9 +14,17 @@ async function smoke() {
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
   }
+  async function snapshot(name) {
+    await document.fonts.ready;
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await native({ cmd: "snapshot", name });
+  }
+  await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
+  await snapshot("Recordings");
   check(page() === "library" && take.cameraPath && take.microphonePath && duration > 2.8);
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
+  await snapshot("Editor");
   const scene = await preset({ id: "pip" });
   scene.canvasWidth = 640;
   scene.canvasHeight = 360;
@@ -49,6 +57,7 @@ async function smoke() {
   if (row[44] < 170 || row[46] < 170 || row[512] > 100 || row[514] < 130)
     throw Error("Preview pixels differ");
   document.querySelector('[data-tab="motion"]').click();
+  await snapshot("Motion");
   document.querySelector('[data-strength="strong"]').click();
   await saved;
   check(zoomEvents()[0].targetScale === 2.2);
@@ -78,10 +87,17 @@ async function smoke() {
   check(edit.cuts[0]?.end === 1.5 && config().exportFps === 24 && map.editedDuration > 1.9);
   $("export").click();
   await until(() => $("saveVideo"));
+  await snapshot("Export");
   $("saveVideo").click();
   await until(() => $("revealExport") || $("retry"));
   if ($("retry")) throw Error($("sheet").textContent);
   $("sheet").close();
+  Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });
+  $("new").click();
+  await until(() => page() === "capture" && $("record"));
+  await snapshot("Capture");
+  $("back").click();
+  await until(() => page() === "editor" && $("split") && !busy);
   if (init.privateDisplay) {
     Object.assign(prefs, {
       delay: 0,

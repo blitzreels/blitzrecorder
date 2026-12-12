@@ -57,6 +57,7 @@ struct Player {
     double camY = 0.68;
     double camW = 0.28;
     double camH = 0.28;
+    bool cameraPrimary = false;
     bool hasCamera = false;
     bool hasCustomStyle = false;
     br_scene_style style{};
@@ -383,6 +384,60 @@ void applySeeks(Player& player, int64_t hns) {
 
 }  // namespace
 
+bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount) {
+    if (!path || !path[0]) return false;
+    br::ensureCom();
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
+    struct MediaSession {
+        ~MediaSession() { MFShutdown(); }
+    } session;
+    VideoStream stream;
+    if (FAILED(openVideo(path, stream)) || !stream.reader || !stream.width || !stream.height) return false;
+    info.width = stream.width;
+    info.height = stream.height;
+    Microsoft::WRL::ComPtr<IMFMediaType> type;
+    if (SUCCEEDED(stream.reader->GetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type))) {
+        UINT32 num = 0, den = 0;
+        if (SUCCEEDED(MFGetAttributeRatio(type.Get(), MF_MT_FRAME_RATE, &num, &den)) && den > 0) {
+            info.fps = static_cast<double>(num) / den;
+        }
+    }
+    PROPVARIANT value{};
+    if (SUCCEEDED(stream.reader->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &value))) {
+        if (value.vt == VT_UI8) info.duration = static_cast<double>(value.uhVal.QuadPart) / 1e7;
+        if (value.vt == VT_I8) info.duration = static_cast<double>(value.hVal.QuadPart) / 1e7;
+        PropVariantClear(&value);
+    }
+    if (!thumbnailCount) return true;
+    const unsigned cols = thumbnailCount > 1 ? 14 : 1;
+    const unsigned w = cols == 1 ? 256 : 96, h = cols == 1 ? 144 : 54;
+    const double ratio = (std::min)(double(stream.width) / w, double(stream.height) / h);
+    const double left = (stream.width - w * ratio) * 0.5;
+    const double top = (stream.height - h * ratio) * 0.5;
+    info.width = cols * w;
+    info.height = h;
+    info.pixels.resize(info.width * info.height * 4);
+    for (unsigned index = 0; index < cols; ++index) {
+        const auto target = static_cast<LONGLONG>(info.duration * 1e7 * index / cols);
+        if (index && FAILED(seekTo(stream.reader.Get(), target))) return false;
+        LONGLONG stamp = 0;
+        bool ended = false;
+        for (int attempt = 0; attempt < 120; ++attempt) {
+            if (FAILED(readVideo(stream, stamp, ended)) || ended || stamp >= target) break;
+        }
+        if (stream.lastFrame.size() < static_cast<size_t>(stream.width) * stream.height * 4) return false;
+        for (unsigned y = 0; y < h; ++y) {
+            const unsigned sy = static_cast<unsigned>(top + y * ratio);
+            for (unsigned x = 0; x < w; ++x) {
+                const unsigned sx = static_cast<unsigned>(left + x * ratio);
+                std::memcpy(&info.pixels[(y * info.width + index * w + x) * 4],
+                            &stream.lastFrame[(sy * stream.width + sx) * 4], 4);
+            }
+        }
+    }
+    return true;
+}
+
 int playerOpen(const char* videoPath, const br_kept_range* ranges, int rangeCount) {
     return playerOpenTake(videoPath, nullptr, nullptr, nullptr, ranges, rangeCount, 0.68, 0.68, 0.28, 0.28);
 }
@@ -408,7 +463,8 @@ int playerOpenTake(
     br::ensureCom();
     std::lock_guard<std::mutex> lock(gPlayerMu);
     br::setLastError("");
-    hr = openVideo(screenPath, gPlayer.screen);
+    gPlayer.cameraPrimary = (!screenPath || !screenPath[0]) && cameraPath && cameraPath[0];
+    hr = openVideo(gPlayer.cameraPrimary ? cameraPath : screenPath, gPlayer.screen);
     if (FAILED(hr)) {
         return 1;
     }
@@ -428,7 +484,7 @@ int playerOpenTake(
             PropVariantClear(&durVar);
         }
     }
-    gPlayer.hasCamera = SUCCEEDED(openVideo(cameraPath, gPlayer.camera)) && gPlayer.camera.reader;
+    gPlayer.hasCamera = !gPlayer.cameraPrimary && SUCCEEDED(openVideo(cameraPath, gPlayer.camera)) && gPlayer.camera.reader;
     std::string warn;
     auto noteAudio = [&](const char* path, const char* label, AudioStream& stream) {
         if (!path || !path[0]) {
@@ -558,16 +614,15 @@ int playerTick(
     if (gPlayer.hasCustomStyle) {
         unsigned outW = w;
         unsigned outH = h;
-        const unsigned char* camPtr = (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty())
-            ? gPlayer.camera.lastFrame.data()
-            : nullptr;
+        const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
+        const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
         composeStyledBGRA(
-            gPlayer.screen.lastFrame.data(),
+            gPlayer.cameraPrimary ? nullptr : gPlayer.screen.lastFrame.data(),
             gPlayer.screen.width,
             gPlayer.screen.height,
             camPtr,
-            gPlayer.camera.width,
-            gPlayer.camera.height,
+            camera.width,
+            camera.height,
             &gPlayer.style,
             bgra,
             maxBytes,
@@ -648,17 +703,16 @@ int playerRecomposeFrame(
     if (gPlayer.hasCustomStyle) {
         unsigned outW = w;
         unsigned outH = h;
-        const unsigned char* scrPtr = !gPlayer.screen.lastFrame.empty() ? gPlayer.screen.lastFrame.data() : nullptr;
-        const unsigned char* camPtr = (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty())
-            ? gPlayer.camera.lastFrame.data()
-            : nullptr;
+        const unsigned char* scrPtr = !gPlayer.cameraPrimary && !gPlayer.screen.lastFrame.empty() ? gPlayer.screen.lastFrame.data() : nullptr;
+        const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
+        const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
         return composeStyledBGRA(
             scrPtr,
             gPlayer.screen.width,
             gPlayer.screen.height,
             camPtr,
-            gPlayer.camera.width,
-            gPlayer.camera.height,
+            camera.width,
+            camera.height,
             &gPlayer.style,
             bgra,
             maxBytes,

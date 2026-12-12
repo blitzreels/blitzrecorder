@@ -1,6 +1,7 @@
 import BlitzRecorderDomain
 import BlitzRecorderEngine
 import Foundation
+import DesktopBridge
 
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--finalize" {
     let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
@@ -18,6 +19,6 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--finalize" {
     try TakeJSON.write(project, to: directory.appendingPathComponent(TakeFolderLayout.projectName))
 } else {
     while let line = readLine() {
-        FileHandle.standardOutput.write(Data((StudioBridge.handleJSON(line) + "\n").utf8))
+        FileHandle.standardOutput.write(Data((DesktopBridge.handleJSON(line) + "\n").utf8))
     }
 }

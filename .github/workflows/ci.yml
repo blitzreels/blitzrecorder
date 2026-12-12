@@ -12,6 +12,12 @@ on:
       - "Web/**"
       - ".github/workflows/blitzrecorder-web.yml"
   workflow_dispatch:
+    inputs:
+      desktop_ports_only:
+        description: Run Windows and Linux including cross-platform media checks
+        required: false
+        default: false
+        type: boolean
 
 env:
   PREFERRED_XCODE_VERSIONS: "26.5 26.0"
@@ -29,11 +35,12 @@ jobs:
           swift --version
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
+          swift test --package-path Apps/Desktop
 
       - name: Install Linux media and desktop dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils \
+          sudo apt-get install -y --no-install-recommends ffmpeg python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils \
             libxcomposite-dev libxrender-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
       - name: Build BlitzRecorder for Linux
         run: Apps/LinuxStudio/build.sh
@@ -54,6 +61,11 @@ jobs:
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-interface
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: linux-studio-edit
@@ -82,6 +94,7 @@ jobs:
           python3 Scripts/check-studio-edit.py studio-edit.mp4
 
   test:
+    if: ${{ !inputs.desktop_ports_only }}
     name: Swift Tests And Unsigned Builds
     runs-on: macos-latest
     timeout-minutes: 45
@@ -110,6 +123,7 @@ jobs:
           swift test --package-path Packages/BlitzRecorderCore
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
+          swift test --package-path Apps/Desktop
           swift test --package-path Packages/BlitzRecorderTransport
           swift build --package-path Apps/WindowsStudio
 
@@ -205,6 +219,7 @@ jobs:
         run: |
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
+          swift test --package-path Apps/Desktop
 
       - name: Build Windows Studio
         shell: pwsh
@@ -256,6 +271,11 @@ jobs:
 
       - name: Upload installed Studio edit
         uses: actions/upload-artifact@v7
+        with:
+          name: windows-interface
+          path: ${{ runner.temp }}/windows-interface/*.png
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-studio-edit
           path: ${{ runner.temp }}/studio-edit.mp4

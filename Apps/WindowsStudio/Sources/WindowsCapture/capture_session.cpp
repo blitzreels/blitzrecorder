@@ -93,7 +93,7 @@ int CaptureSession::start(
     loopbackHr_ = 0;
     micHr_ = 0;
 
-    videoThread_ = std::thread(&CaptureSession::videoMain, this, directory, monitorIndex, hwnd);
+    if (options_.screen) videoThread_ = std::thread(&CaptureSession::videoMain, this, directory, monitorIndex, hwnd);
     if (camera) {
         cameraThread_ = std::thread(&CaptureSession::cameraMain, this, br::joinPath(directory, L"camera.mp4"));
     }
@@ -167,6 +167,12 @@ int CaptureSession::start(
         }
         lock.lock();
     }
+    if (!options_.screen && (!cameraReady_ || FAILED(cameraHr_))) {
+        lock.unlock();
+        br::setLastError("Camera unavailable. Check your selected camera and Windows permissions.");
+        stop();
+        return 1;
+    }
     if (!videoReady_ || FAILED(videoHr_)) {
         lock.unlock();
         const bool denied = videoHr_ == static_cast<long>(0x80070005L)
@@ -210,6 +216,32 @@ int CaptureSession::start(
         br::setLastError(warning);
     }
     return 0;
+}
+
+std::int64_t CaptureSession::sampleTime() {
+    std::lock_guard<std::mutex> lock(clockMu_);
+    if (pausedHns_) return -1;
+    auto now = br::qpcHns();
+    if (!startHns_) startHns_ = now;
+    return now - startHns_;
+}
+
+bool CaptureSession::togglePause() {
+    std::lock_guard<std::mutex> lock(clockMu_);
+    auto now = br::qpcHns();
+    if (!pausedHns_) {
+        pausedHns_ = now;
+        return true;
+    }
+    startHns_ += now - pausedHns_;
+    pausedHns_ = 0;
+    return false;
+}
+
+double CaptureSession::seconds() {
+    std::lock_guard<std::mutex> lock(clockMu_);
+    if (!startHns_) return 0;
+    return static_cast<double>((pausedHns_ ? pausedHns_ : br::qpcHns()) - startHns_) / 1e7;
 }
 
 int CaptureSession::stop() {
@@ -389,10 +421,10 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         return;
     }
 
-    const std::int64_t frameDuration = 10'000'000 / 30;
+    const std::int64_t frameDuration = 10'000'000 / options_.fps;
     std::vector<std::uint8_t> bgra;
     std::vector<std::uint8_t> fitted;
-    std::int64_t origin = 0;
+    std::int64_t nextFrame = 0;
     const ULONGLONG firstFrameDeadline = GetTickCount64() + 60000;
     ULONGLONG silentGiveUp = GetTickCount64() + 60000;
     bool gotFrame = false;
@@ -493,7 +525,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         const UINT outW = cropW >= 16 ? static_cast<UINT>(cropW) : width;
         const UINT outH = cropH >= 16 ? static_cast<UINT>(cropH) : height;
         if (!sinkOpen) {
-            const HRESULT openHr = sink.open(br::joinPath(directory, L"screen.mp4"), outW, outH, 30);
+            const HRESULT openHr = sink.open(br::joinPath(directory, L"screen.mp4"), outW, outH, options_.fps);
             if (FAILED(openHr)) {
                 signalVideo(openHr);
                 break;
@@ -501,7 +533,6 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
             sinkOpen = true;
             width0 = outW;
             height0 = outH;
-            origin = br::qpcHns();
         }
         const std::uint8_t* pixels = bgra.data();
         UINT stride = width * 4;
@@ -538,8 +569,10 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
             width = width0;
             height = height0;
         }
-        const std::int64_t now = br::qpcHns();
-        const HRESULT writeHr = sink.writeBGRA(pixels, stride, now - origin, frameDuration);
+        const std::int64_t now = sampleTime();
+        if (now < 0 || now + frameDuration / 5 < nextFrame) continue;
+        nextFrame = (std::max)(nextFrame + frameDuration, now + frameDuration * 4 / 5);
+        const HRESULT writeHr = sink.writeBGRA(pixels, stride, now, frameDuration);
         if (FAILED(writeHr)) {
             if (timedOut) {
                 br::setLastError("H.264 screen write failed", writeHr);
@@ -562,7 +595,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
                 const bool clicked = leftDown && !prevLeftDown;
                 prevLeftDown = leftDown;
-                const double sec = static_cast<double>(now - origin) / 10'000'000.0;
+                const double sec = static_cast<double>(now) / 10'000'000.0;
                 cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked});
             }
         }
@@ -618,22 +651,26 @@ void CaptureSession::cameraMain(std::wstring path) {
         }
         cameraReady_ = true;
         cameraHr_ = value;
+        if (!options_.screen) {
+            videoReady_ = true;
+            videoHr_ = value;
+        }
         readyCv_.notify_all();
     };
     if (SUCCEEDED(hr)) {
-        hr = camera_.open();
+        hr = camera_.open(options_.cameraId);
     }
     if (FAILED(hr)) {
         signal(hr);
         return;
     }
-    if (!waitForVideoReady()) {
+    if (options_.screen && !waitForVideoReady()) {
         signal(HRESULT_FROM_WIN32(ERROR_CANCELLED));
         return;
     }
 
-    const std::int64_t frameDuration = 10'000'000 / 30;
-    std::int64_t origin = 0;
+    const std::int64_t frameDuration = 10'000'000 / options_.fps;
+    std::int64_t nextFrame = 0;
     std::vector<std::uint8_t> bgra;
     while (running_.load()) {
         UINT width = 0;
@@ -648,19 +685,26 @@ void CaptureSession::cameraMain(std::wstring path) {
             continue;
         }
         if (!sinkOpen) {
-            hr = sink.open(path, width, height, 30);
+            hr = sink.open(path, width, height, options_.fps);
             if (FAILED(hr)) {
                 signal(hr);
                 return;
             }
             sinkOpen = true;
-            origin = br::qpcHns();
-            signal(S_OK);
         }
-        const std::int64_t now = br::qpcHns();
-        sink.writeBGRA(bgra.data(), width * 4, now - origin, frameDuration);
+        const std::int64_t now = sampleTime();
+        if (now < 0 || now + frameDuration / 5 < nextFrame) continue;
+        nextFrame = (std::max)(nextFrame + frameDuration, now + frameDuration * 4 / 5);
+        hr = sink.writeBGRA(bgra.data(), width * 4, now, frameDuration);
+        if (FAILED(hr)) {
+            signal(hr);
+            break;
+        }
+        if (!options_.screen) videoLooping_ = true;
+        signal(S_OK);
         publishCameraPreview(bgra, width, height);
     }
+    if (!options_.screen) videoLooping_ = false;
     if (sinkOpen) {
         sink.finalize();
     }
@@ -674,7 +718,8 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
     AudioSink sink;
     bool sinkOpen = false;
     if (SUCCEEDED(hr)) {
-        hr = capture.open(loopback ? WasapiCapture::Kind::Loopback : WasapiCapture::Kind::Microphone);
+        hr = capture.open(loopback ? WasapiCapture::Kind::Loopback : WasapiCapture::Kind::Microphone,
+                          loopback ? options_.outputId : options_.microphoneId);
     }
     if (SUCCEEDED(hr)) {
         hr = capture.start();
@@ -707,9 +752,10 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
     }
     while (running_.load()) {
         {
-            std::lock_guard<std::mutex> lock(readyMu_);
+            std::unique_lock<std::mutex> lock(readyMu_);
             if (videoReady_) {
                 if (FAILED(videoHr_)) {
+                    lock.unlock();
                     signal(HRESULT_FROM_WIN32(ERROR_CANCELLED));
                     if (mmcss) {
                         AvRevertMmThreadCharacteristics(mmcss);
@@ -731,7 +777,6 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
         }
         return;
     }
-    const std::int64_t origin = br::qpcHns();
     std::vector<std::int16_t> pcm;
     bool gotPcm = false;
     while (running_.load()) {
@@ -752,8 +797,9 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
                 }
                 sinkOpen = true;
             }
-            const std::int64_t now = br::qpcHns();
-            sink.writePCM16(pcm.data(), frames, now - origin);
+            const std::int64_t now = sampleTime();
+            if (now < 0) continue;
+            sink.writePCM16(pcm.data(), frames, now);
             if (!gotPcm) {
                 gotPcm = true;
                 signal(S_OK);

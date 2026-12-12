@@ -12,9 +12,23 @@
 
 #include "mf_camera.h"
 
+struct CaptureOptions {
+    bool screen = true;
+    int fps = 30;
+    std::string cameraId;
+    std::string microphoneId;
+    std::string outputId;
+};
+
+int startDesktopPreview(int monitor, void* window, bool camera, const CaptureOptions& options);
+int startDesktopCapture(const char* directory, int monitor, int systemAudio, int mic, int camera, void* window,
+                        int x, int y, int width, int height, const CaptureOptions& options);
+bool toggleCapturePause();
+double captureSeconds();
+
 class CaptureSession {
 public:
-    CaptureSession() = default;
+    explicit CaptureSession(const CaptureOptions& options) : options_(options) {}
     CaptureSession(const CaptureSession&) = delete;
     CaptureSession& operator=(const CaptureSession&) = delete;
     ~CaptureSession() { stop(); }
@@ -32,6 +46,9 @@ public:
         int cropH
     );
     int stop();
+    bool togglePause();
+    double seconds();
+    bool hasScreen() const { return options_.screen; }
     int copyPreview(unsigned char* bgra, unsigned int maxBytes, unsigned int* width, unsigned int* height);
     bool videoLooping() const { return videoLooping_.load(); }
 
@@ -43,6 +60,11 @@ private:
     void publishCameraPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height);
     bool waitForVideoReady();
 
+    const CaptureOptions options_;
+    std::mutex clockMu_;
+    std::int64_t startHns_ = 0;
+    std::int64_t pausedHns_ = 0;
+    std::int64_t sampleTime();
     std::atomic<bool> running_{false};
     std::atomic<bool> videoLooping_{false};
     std::thread videoThread_;

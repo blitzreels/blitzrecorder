@@ -19,6 +19,8 @@ from sources import StopShortcut, devices, source_args, x11
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
 UI = HERE / "ui/index.html"
+if not UI.exists():
+    UI = HERE.parent / "Desktop/ui/index.html"
 if not BRIDGE.exists():
     BRIDGE = HERE / ".build/debug/StudioBridgeCLI"
 
@@ -145,28 +147,15 @@ class Studio:
     def compose(self, request, *, exporting=False):
         if "scene" not in request:
             return request
-        scene, extras = request["scene"], request.get("extras", {})
-        settings = scene.get("renderSettings", {})
-        height = settings.get("exportHeight") if exporting else 0
-        scale = height / min(scene["canvasWidth"], scene["canvasHeight"]) if height else 1
-        style = dict(
-            settings,
-            canvasWidth=2 * round(scene["canvasWidth"] * scale / 2),
-            canvasHeight=2 * round(scene["canvasHeight"] * scale / 2),
-            backgroundStyle=["black", "obsidian", "darkSlate", "midnight", "emeraldMesh"].index(
-                scene["backgroundStyle"]
-            ),
-            masks=extras.get("masks", []),
-            microphoneVolume=extras.get("microphoneVolume", 1),
-            systemAudioVolume=extras.get("systemAudioVolume", 1),
+        extras = request.get("extras", {})
+        style = self.engine(
+            command="resolveDesktopScene",
+            scene=request["scene"],
+            extras=extras,
             zoomEvents=request.get("zoomEvents", []),
+            inputs=self.inputs,
+            exporting=exporting,
         )
-        aspects = {
-            key + "Aspect": value["width"] / value["height"]
-            for key, value in self.inputs.items()
-            if value.get("height")
-        }
-
         if self.take and self.cursor_points and "screen" in self.inputs:
             path = Path(self.scratch.name) / "motion.ass"
             preferences = extras.get("cursor", {})
@@ -179,28 +168,6 @@ class Studio:
                 staging.replace(path)
                 self.cursor_settings = preferences.copy()
             style["cursorOverlay"] = path
-        style["smartCamera"] = extras.get("smartCamera", False)
-
-        def resolve(snapshot):
-            result = self.engine(command="resolveScene", scene=snapshot, **aspects)
-            layer_style = dict(style, screenEnabled=False, cameraEnabled=False)
-            for layer in result["layers"]:
-                key = layer["kind"]
-                layer_style[key + "Enabled"] = True
-                for axis, field in zip("XYWH", ("x", "y", "width", "height")):
-                    layer_style[key + axis] = layer["normalizedTarget"][field]
-                layer_style[key + "CornerRadius"] = scale * layer["cornerRadiusPixels"]
-                layer_style[key + "ShadowEnabled"] = layer["shadowEnabled"]
-                if key == "camera":
-                    layer_style["cameraShape"] = layer["isCircular"]
-            return layer_style
-
-        style = resolve(scene)
-        if extras.get("segments"):
-            segments = [dict(time=0, style=style.copy())]
-            for segment in extras["segments"]:
-                segments.append(dict(time=segment["time"], style=resolve({**scene, **segment["layout"]})))
-            style["segments"] = segments
         return style
 
     def close_portal(self):
@@ -223,8 +190,13 @@ class Studio:
         else:
             library.create_manifest(directory)
         if scene := capture.request.get("scene"):
-            self.engine(command="saveProject", directory=str(directory), scene=scene, cuts=[])
-            library.update(library.project(directory), linuxEditor=capture.request.get("extras", {}))
+            self.engine(
+                command="saveDesktopEdit",
+                directory=str(directory),
+                scene=scene,
+                cuts=[],
+                extras=capture.request.get("extras", {}),
+            )
         return {"takeDir": str(directory)}
 
     def close(self):
@@ -253,13 +225,14 @@ class Studio:
             return dict(
                 outputRoot=str(self.root),
                 devices=devices(),
+                canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
             )
         if cmd == "devices":
             return devices()
         if cmd == "metadata":
-            return library.metadata(request)
+            return self.engine(command="desktopMetadata", directory=request["directory"])
         if cmd == "thumbnail":
             directory = Path(request["directory"])
             names = ["camera"] if request.get("track") == "camera" else ["screen", "camera"]
@@ -274,18 +247,18 @@ class Studio:
             )
             return library.thumbnail(path, filmstrip=bool(request.get("track")))
         if cmd == "rename":
-            title = request["title"].strip()
-            if not title:
-                raise ValueError("Enter a recording name.")
-            library.update(library.project(request["directory"]), title=title)
+            return self.engine(command="renameRecording", directory=request["directory"], title=request["title"])
         elif cmd == "saveEdit":
             if not self.take or self.take["directory"] != request["directory"]:
                 raise ValueError("Open the recording before editing.")
             self.engine(
-                command="saveProject", directory=request["directory"], scene=request["scene"], cuts=request["cuts"]
+                command="saveDesktopEdit",
+                directory=request["directory"],
+                scene=request["scene"],
+                cuts=request["cuts"],
+                captions=request["captions"],
+                extras=request["extras"],
             )
-            self.engine(command="saveCaptions", directory=request["directory"], captions=request["captions"])
-            library.update(library.project(request["directory"]), linuxEditor=request["extras"])
             self.style = self.compose(request)
             self.timeline = self.engine(
                 command="computeTimeMap", duration=self.timeline["takeDuration"], cuts=request["cuts"]
@@ -584,6 +557,21 @@ def main():
             Gtk.main_quit()
             return
         cmd = request.get("nativeCommand")
+        if options.smoke and cmd == "snapshot":
+            name = request["name"]
+            if name not in ("Recordings", "Editor", "Motion", "Export", "Capture"):
+                return
+
+            def snapshot_ready(webview, result):
+                try:
+                    webview.get_snapshot_finish(result).write_to_png(name + ".png")
+                    reply = dict(ok=True, payload={})
+                except Exception as exc:
+                    reply = dict(ok=False, error=str(exc))
+                studio.send(dict(requestId=request["requestId"], **reply))
+
+            view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, snapshot_ready)
+            return
         if cmd in ("importVideo", "chooseFolder"):
             folder = cmd == "chooseFolder"
             dialog = Gtk.FileChooserDialog(

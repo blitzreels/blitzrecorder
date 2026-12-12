@@ -1,4 +1,5 @@
 import Foundation
+import DesktopBridge
 import BlitzRecorderDomain
 import BlitzRecorderEngine
 import WindowsCapture
@@ -167,7 +168,7 @@ enum BlitzRecorderWindows {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
             if trimmed == "quit" || trimmed == "exit" { return }
-            print(StudioBridge.handleJSON(trimmed))
+            print(DesktopBridge.handleJSON(trimmed))
             fflush(stdout)
         }
     }
@@ -389,6 +390,10 @@ enum BlitzRecorderWindows {
 
     static func defaultOutputRoot() -> String {
         #if os(Windows)
+        if let folder = UserDefaults.standard.string(forKey: "recordingsFolder"),
+           FileManager.default.fileExists(atPath: folder) {
+            return folder
+        }
         if let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first {
             return nativePath(movies.appendingPathComponent("BlitzRecorder", isDirectory: true))
         }
@@ -470,7 +475,8 @@ func studioBridgeHandler(
 ) -> Int32 {
     _ = ctx
     guard let requestJSON, let outJSON, outCap > 1 else { return 1 }
-    let reply = StudioBridge.handleJSON(String(cString: requestJSON))
+    let request = String(cString: requestJSON)
+    let reply = DesktopBridge.handleJSON(request)
     let bytes = Array(reply.utf8CString)
     let count = min(Int(outCap), bytes.count)
     for index in 0..<count {

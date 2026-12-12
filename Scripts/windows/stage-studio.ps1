@@ -119,13 +119,14 @@ if (Test-Path $ico) {
     Copy-Item $ico (Join-Path $StageDir "BlitzRecorder.ico") -Force
 }
 
-$uiDir = Join-Path $PackageRoot "ui"
-if (Test-Path $uiDir) {
-    Copy-Item -Path $uiDir -Destination (Join-Path $StageDir "ui") -Recurse -Force
-}
+$uiDir = Join-Path $PackageRoot "..\Desktop\ui"
+$stagedUi = Join-Path $StageDir "ui"
+New-Item -ItemType Directory -Force -Path $stagedUi | Out-Null
+Get-ChildItem -Path "$uiDir\*" -Include "*.html", "*.js", "*.css" -File | Copy-Item -Destination $stagedUi -Force
+Copy-Item (Join-Path $PackageRoot "..\..\Resources\AppIcon.png") (Join-Path $StageDir "AppIcon.png") -Force
 
 $wv2Dll = Join-Path $PackageRoot ".build\webview2\bin\$vsArch\WebView2Loader.dll"
-if (-not (Test-Path (Join-Path $StageDir "ui\studio.html"))) { throw "Missing Studio UI" }
+if (-not (Test-Path (Join-Path $StageDir "ui\index.html"))) { throw "Missing Studio UI" }
 Copy-Item $wv2Dll (Join-Path $StageDir "WebView2Loader.dll") -Force
 
 $system32 = Join-Path $env:SystemRoot "System32"

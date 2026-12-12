@@ -30,7 +30,7 @@ if ($p.ExitCode -ne 0) {
 }
 Write-Host "studio --help ok ($($p.Id))"
 
-foreach ($asset in @("ui\studio.html", "WebView2Loader.dll")) {
+foreach ($asset in @("ui\index.html", "WebView2Loader.dll")) {
     if (-not (Test-Path (Join-Path $StageDir $asset))) { throw "Missing $asset" }
 }
 $root = Join-Path ([IO.Path]::GetTempPath()) ("Studio Smoke " + [guid]::NewGuid())
@@ -65,6 +65,11 @@ try {
     if ((Get-Item $export).Length -lt 1000) { throw "Studio MP4 is empty" }
     if ($env:RUNNER_TEMP) {
         Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
+        $images = Join-Path $env:RUNNER_TEMP "windows-interface"
+        New-Item -ItemType Directory -Force -Path $images | Out-Null
+        foreach ($name in @("Recordings", "Editor", "Motion", "Export", "Capture")) {
+            Copy-Item (Join-Path $root "$name.png") $images -Force
+        }
     }
     Write-Host "WebView2 opened the fixture, decoded a preview, saved and reopened a cut, and exported MP4"
 } finally {

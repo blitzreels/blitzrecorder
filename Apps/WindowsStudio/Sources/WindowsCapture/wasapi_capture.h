@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <vector>
+#include <string>
 
 #include <windows.h>
 #include <mmdeviceapi.h>
@@ -15,7 +16,9 @@ class WasapiCapture {
 public:
     enum class Kind { Loopback, Microphone };
 
-    HRESULT open(Kind kind);
+    struct Device { std::string id; std::string label; };
+    static std::vector<Device> devices(Kind kind);
+    HRESULT open(Kind kind, const std::string& id = {});
     void close();
     HRESULT start();
     void stop();

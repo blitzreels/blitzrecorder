@@ -125,7 +125,36 @@ HRESULT CameraReader::tryOpenActivate(IMFActivate* activate) {
     return S_OK;
 }
 
-HRESULT CameraReader::open() {
+std::vector<CameraReader::Device> CameraReader::devices() {
+    std::vector<Device> result;
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return result;
+    {
+        Microsoft::WRL::ComPtr<IMFAttributes> attrs;
+        if (SUCCEEDED(MFCreateAttributes(&attrs, 1))) {
+            attrs->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+            IMFActivate** list = nullptr;
+            UINT32 count = 0;
+            if (SUCCEEDED(MFEnumDeviceSources(attrs.Get(), &list, &count))) {
+                for (UINT32 i = 0; i < count; ++i) {
+                    WCHAR *name = nullptr, *symbol = nullptr;
+                    UINT32 length = 0;
+                    list[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &length);
+                    list[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &symbol, &length);
+                    if (name && symbol && !looksLikeIrOrHelloCamera(name)) {
+                        result.push_back({br::wideToUtf8(symbol), br::wideToUtf8(name)});
+                    }
+                    CoTaskMemFree(name);
+                    CoTaskMemFree(symbol);
+                }
+            }
+            releaseActivates(list, count);
+        }
+    }
+    MFShutdown();
+    return result;
+}
+
+HRESULT CameraReader::open(const std::string& id) {
     close();
     HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
@@ -159,6 +188,17 @@ HRESULT CameraReader::open() {
         WCHAR* name = nullptr;
         UINT32 nameLen = 0;
         devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &name, &nameLen);
+        if (!id.empty()) {
+            WCHAR* symbol = nullptr;
+            UINT32 length = 0;
+            devices[i]->GetAllocatedString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &symbol, &length);
+            const bool match = symbol && br::wideToUtf8(symbol) == id;
+            CoTaskMemFree(symbol);
+            if (!match) {
+                CoTaskMemFree(name);
+                continue;
+            }
+        }
         Slot slot;
         slot.activate = devices[i];
         slot.ir = looksLikeIrOrHelloCamera(name);

@@ -23,11 +23,11 @@ class LivePreviewSession {
 public:
     ~LivePreviewSession() { stop(); }
 
-    int start(int monitorIndex, void* hwnd, bool includeCamera) {
+    int start(int monitorIndex, void* hwnd, bool includeCamera, const CaptureOptions& options) {
         stop();
         running_.store(true);
         wantCamera_ = includeCamera;
-        screenThread_ = std::thread([this, monitorIndex, hwnd]() {
+        if (options.screen) screenThread_ = std::thread([this, monitorIndex, hwnd]() {
             br::RoInit ro;
             ro.init();
             WgcCapturer wgc;
@@ -60,10 +60,10 @@ public:
             dxgi.close();
         });
         if (includeCamera) {
-            cameraThread_ = std::thread([this]() {
+            cameraThread_ = std::thread([this, id = options.cameraId]() {
                 br::ComInit com;
                 com.init(COINIT_MULTITHREADED);
-                if (FAILED(camera_.open())) {
+                if (FAILED(camera_.open(id))) {
                     return;
                 }
                 std::vector<std::uint8_t> frame;
@@ -177,6 +177,23 @@ int br_capture_start(
     int crop_width,
     int crop_height
 ) {
+    return startDesktopCapture(output_dir, monitor_index, include_system_audio, include_mic, include_camera, hwnd,
+                               crop_x, crop_y, crop_width, crop_height, {});
+}
+
+bool toggleCapturePause() {
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    return gSession && gSession->togglePause();
+}
+
+double captureSeconds() {
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    return gSession ? gSession->seconds() : 0;
+}
+
+int startDesktopCapture(const char* output_dir, int monitor_index, int include_system_audio, int include_mic,
+                        int include_camera, void* hwnd, int crop_x, int crop_y, int crop_width, int crop_height,
+                        const CaptureOptions& options) {
     // Release live pre-record preview before opening exclusive webcam/capture handles.
     br_preview_stop();
 
@@ -195,7 +212,7 @@ int br_capture_start(
         }
     } startingGuard;
 
-    auto session = std::make_unique<CaptureSession>();
+    auto session = std::make_unique<CaptureSession>(options);
     const int rc = session->start(
         output_dir,
         monitor_index,
@@ -239,13 +256,17 @@ int br_capture_stop(void) {
     } else {
         br::setLastError("");
     }
-    if (!takeDir.empty()) {
+    if (!takeDir.empty() && session) {
         const std::string screen = br::joinUtf8Path(takeDir, "screen.mp4");
         const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
         const std::int64_t screenBytes = br::fileSizeUtf8(screen.c_str());
         const std::int64_t micBytes = br::fileSizeUtf8(mic.c_str());
         br::syncTakeSidecarsFromDisk(takeDir.c_str());
-        if (screenBytes < 4096) {
+        if (!session->hasScreen() && br::fileSizeUtf8(br::joinUtf8Path(takeDir, "camera.mp4").c_str()) < 512) {
+            br::setLastError("No camera video was recorded. Check the selected camera.");
+            return 1;
+        }
+        if (session->hasScreen() && screenBytes < 512) {
             br::setLastError("Take is missing screen.mp4. Allow Screen recording in Windows Settings > Privacy.");
             br::openSettingsUri(L"ms-settings:privacy-graphicscapture");
             return 1;
@@ -273,6 +294,10 @@ int br_capture_copy_preview(
 }
 
 int br_preview_start(int monitor_index, void* hwnd, int include_camera) {
+    return startDesktopPreview(monitor_index, hwnd, include_camera != 0, {});
+}
+
+int startDesktopPreview(int monitor_index, void* hwnd, bool include_camera, const CaptureOptions& options) {
     std::unique_ptr<LivePreviewSession> oldPreview;
     {
         std::lock_guard<std::mutex> lock(gSessionMu);
@@ -284,7 +309,7 @@ int br_preview_start(int monitor_index, void* hwnd, int include_camera) {
     oldPreview.reset();
 
     auto next = std::make_unique<LivePreviewSession>();
-    next->start(monitor_index, hwnd, include_camera != 0);
+    next->start(monitor_index, hwnd, include_camera, options);
     std::lock_guard<std::mutex> lock(gSessionMu);
     if (gSession || gStarting) {
         return 1;

@@ -24,29 +24,6 @@ def project(directory):
     return Path(directory) / "project.blitzrecorder.json"
 
 
-def metadata(take):
-    directory = Path(take["directory"])
-    state = read(project(directory))
-    extras = state.get("linuxEditor", {})
-    exports = [
-        dict(name=p.name, bytes=p.stat().st_size, created=p.stat().st_mtime)
-        for p in directory.glob("export*.mp4")
-        if p.is_file()
-    ]
-    manifest = directory / "take.json"
-    original = state.get("settings", {}) if "studioScene" not in state else {}
-    return dict(
-        extras=extras,
-        original=original,
-        exports=sorted(exports, key=lambda x: -x["created"]),
-        created=read(manifest).get("createdAt")
-        or state.get("createdAt")
-        or datetime.datetime.fromtimestamp(
-            manifest.stat().st_mtime if manifest.exists() else directory.stat().st_mtime
-        ).isoformat(),
-    )
-
-
 def thumbnail(path, *, filmstrip=False):
     if not path:
         raise ValueError("This video track is unavailable.")

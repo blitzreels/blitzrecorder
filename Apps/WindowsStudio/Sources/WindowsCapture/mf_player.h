@@ -3,6 +3,17 @@
 #if defined(_WIN32)
 
 #include "windows_capture.h"
+#include <vector>
+
+struct VideoInfo {
+    unsigned width = 0;
+    unsigned height = 0;
+    double fps = 0.0;
+    double duration = 0.0;
+    std::vector<unsigned char> pixels;
+};
+
+bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount);
 
 int playerOpen(const char* videoPath, const br_kept_range* ranges, int rangeCount);
 int playerOpenTake(

@@ -2,16 +2,23 @@
 
 const pending = new Map();
 let serial = 0;
-const send = (data) => window.webkit.messageHandlers.studio.postMessage(JSON.stringify(data));
+const windowsHost = window.chrome?.webview;
+const send = (data) =>
+  windowsHost
+    ? windowsHost.postMessage(data)
+    : window.webkit.messageHandlers.studio.postMessage(JSON.stringify(data));
+windowsHost?.addEventListener("message", ({ data }) => window.receiveStudioMessage(data));
 function request(payload) {
   return new Promise((resolve, reject) => {
-    const requestId = ++serial;
+    const requestId = String(++serial);
     pending.set(requestId, { resolve, reject });
     send({ ...payload, requestId });
   });
 }
-const native = ({ cmd, ...args }) => request({ nativeCommand: cmd, ...args });
-const engine = (args) => request({ command: args.command, ...args });
+const native = ({ cmd, ...args }) =>
+  windowsHost ? windowsCommand({ cmd, args }) : request({ nativeCommand: cmd, ...args });
+const engine = (args) => request(args.command === "listTakes" ? { ...args, root: init.outputRoot } : args);
+const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 const page = () => document.body.dataset.page;
 const project = () => ({ directory: take.directory });
 const prefs = JSON.parse(localStorage.getItem("preferences") || "{}");
@@ -81,7 +88,7 @@ window.receiveStudioMessage = (data) => {
     if ($("elapsed")) $("elapsed").textContent = timecode(recordedSeconds);
     return;
   }
-  if (data.event === "stopShortcut") {
+  if (data.event === "stopShortcut" || data.event === "captureStopped") {
     $("stop")?.click();
     return;
   }
@@ -148,7 +155,7 @@ function nav() {
   $("resume").hidden = !lastProject;
   $("resume").classList.toggle("active", page() === "editor");
   $("projectName").textContent = lastProject?.title || "";
-  $("root").textContent = init.outputRoot.split("/").pop();
+  $("root").textContent = folderName(init.outputRoot);
   $("folder").title = init.outputRoot;
   $("navPreview").innerHTML = page() === "capture" ? "" : previewSwitch();
   if (page() !== "capture") bindPreview();
@@ -484,7 +491,7 @@ function settings() {
     <button id="chooseFolder">Change folder…</button></div>
     ${toggle({ id: "hide", label: "Minimize when recording starts", on: prefs.minimize !== false })}
     ${picker({ id: "delay", label: "Countdown", value: prefs.delay ?? 3, values: [0, 3, 5, 10].map((id) => ({ id, label: id ? id + " second countdown" : "No countdown" })) })}
-    <p>Press Ctrl N to set up a recording. On X11, Ctrl Shift R stops it from any window. Use Space to play or pause and Ctrl Z to undo an edit.</p>
+    <p>Press Ctrl N to set up a recording. ${init.canStopGlobally ? "Ctrl Shift R stops a recording from any window." : "Use Stop to finish recording."} Use Space to play or pause and Ctrl Z to undo an edit.</p>
     <button data-close>Done</button></div>`);
   click({ id: "openFolder", run: folder });
   click({

@@ -1,0 +1,154 @@
+import BlitzRecorderDomain
+import BlitzRecorderEngine
+import Foundation
+
+typealias Fields = [String: Any]
+
+enum DesktopError: LocalizedError {
+    case invalid(String)
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let message): return message
+        }
+    }
+}
+
+public enum DesktopBridge {
+    public static func handleJSON(_ input: String) -> String {
+        do {
+            let raw = Data(input.utf8)
+            guard let request = try JSONSerialization.jsonObject(with: raw) as? Fields,
+                  let command = request["command"] as? String else {
+                throw DesktopError.invalid("Invalid desktop request.")
+            }
+            let payload: Fields
+            switch command {
+            case "setRecordingsFolder":
+                guard let folder = request["folder"] as? String, FileManager.default.fileExists(atPath: folder) else {
+                    throw DesktopError.invalid("Choose a recordings folder.")
+                }
+                UserDefaults.standard.set(folder, forKey: "recordingsFolder")
+                payload = ["folder": folder]
+            case "resolveDesktopScene":
+                payload = try DesktopScene.resolve(request)
+            case "desktopMetadata", "renameRecording", "saveDesktopEdit":
+                let project = try DesktopProject(request: request)
+                switch command {
+                case "desktopMetadata": payload = try project.metadata()
+                case "renameRecording": payload = try project.rename(request)
+                default: payload = try project.save(request)
+                }
+            default:
+                return StudioBridge.handleJSON(input)
+            }
+            return try reply(["ok": true, "payload": payload])
+        } catch {
+            return (try? reply(["ok": false, "error": error.localizedDescription]))
+                ?? #"{"ok":false,"error":"Invalid desktop response."}"#
+        }
+    }
+
+    private static func reply(_ fields: Fields) throws -> String {
+        String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes]), as: UTF8.self)
+    }
+
+    static func decode<T: Decodable>(_ raw: Any?) throws -> T {
+        guard let raw else { throw DesktopError.invalid("Incomplete recording data.") }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: raw, options: .fragmentsAllowed))
+    }
+
+    static func object<T: Encodable>(_ value: T) throws -> Any {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try JSONSerialization.jsonObject(with: encoder.encode(value))
+    }
+}
+
+struct DesktopProject {
+    let directory: URL
+    let file: URL
+    let state: Fields
+
+    init(request: Fields) throws {
+        guard let path = request["directory"] as? String, !path.isEmpty else {
+            throw DesktopError.invalid("Select a recording.")
+        }
+        directory = URL(fileURLWithPath: path, isDirectory: true)
+        file = directory.appendingPathComponent(TakeFolderLayout.projectName)
+        state = try Self.read(file) ?? ["version": 1, "sources": []]
+    }
+
+    private static func read(_ file: URL) throws -> Fields? {
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Fields else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return value
+    }
+
+    private func write(_ data: Fields) throws -> Fields {
+        let bytes = try JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
+        try bytes.write(to: file, options: .atomic)
+        return ["saved": true]
+    }
+
+    func metadata() throws -> Fields {
+        let manager = FileManager.default
+        let manifest = directory.appendingPathComponent(TakeFolderLayout.takeManifestName)
+        let header = try Self.read(manifest)
+        let fallback = header == nil ? directory : manifest
+        let modified = try manager.attributesOfItem(atPath: fallback.path)[.modificationDate] as? Date ?? Date()
+        let created = header?["createdAt"] as? String ?? state["createdAt"] as? String
+            ?? ISO8601DateFormatter().string(from: modified)
+        var exports: [Fields] = []
+        for name in try manager.contentsOfDirectory(atPath: directory.path)
+            where name.hasPrefix("export") && name.hasSuffix(".mp4") {
+            guard let attrs = try? manager.attributesOfItem(atPath: directory.appendingPathComponent(name).path),
+                  attrs[.type] as? FileAttributeType == .typeRegular,
+                  let date = attrs[.modificationDate] as? Date,
+                  let bytes = attrs[.size] as? NSNumber else { continue }
+            exports.append(["name": name, "bytes": bytes, "created": date.timeIntervalSince1970])
+        }
+        exports.sort { ($0["created"] as? Double ?? 0) > ($1["created"] as? Double ?? 0) }
+        let original: Fields = state["studioScene"] == nil ? state["settings"] as? Fields ?? [:] : [:]
+        let extras = state["desktopEditor"] as? Fields ?? state["linuxEditor"] as? Fields ?? [:]
+        return ["created": created, "exports": exports, "extras": extras, "original": original]
+    }
+
+    func rename(_ request: Fields) throws -> Fields {
+        guard let title = (request["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { throw DesktopError.invalid("Enter a recording name.") }
+        var root = state
+        root["title"] = title
+        return try write(root)
+    }
+
+    func save(_ request: Fields) throws -> Fields {
+        let scene: PortableSceneSnapshot = try DesktopBridge.decode(request["scene"])
+        let cuts: [TimelineCut] = try DesktopBridge.decode(request["cuts"])
+        guard let extras = request["extras"] as? Fields else {
+            throw DesktopError.invalid("Incomplete edit settings.")
+        }
+        var root = state
+        root["scene"] = try DesktopBridge.object(scene.portableLayout)
+        root["studioScene"] = try DesktopBridge.object(scene)
+        root["cuts"] = try DesktopBridge.object(cuts)
+        root["desktopEditor"] = extras
+        root.removeValue(forKey: "linuxEditor")
+        if let raw = request["captions"] {
+            guard (raw as? Fields)?["cues"] is [Fields] else {
+                throw DesktopError.invalid("Incomplete captions.")
+            }
+            let captions: CaptionTrack = try DesktopBridge.decode(raw)
+            let encoded = try DesktopBridge.object(captions)
+            root["captions"] = encoded
+            if var edits = root["edits"] as? Fields {
+                edits["captions"] = encoded
+                root["edits"] = edits
+            }
+        }
+        return try write(root)
+    }
+}

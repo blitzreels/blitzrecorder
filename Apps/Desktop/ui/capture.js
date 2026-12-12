@@ -22,7 +22,14 @@ const layoutName = () =>
         ? 2
         : 1
   ].id;
-const layoutKeys = ["screenFrame", "cameraFrame", "cameraShape", "screenEnabled", "cameraEnabled", "layerOrder"];
+const layoutKeys = [
+  "screenFrame",
+  "cameraFrame",
+  "cameraShape",
+  "screenEnabled",
+  "cameraEnabled",
+  "layerOrder",
+];
 const extractLayout = (scene) => Object.fromEntries(layoutKeys.map((key) => [key, copy(scene[key])]));
 function currentScene() {
   const part = edit.extras.segments.filter((section) => section.time <= position).at(-1);
@@ -69,7 +76,8 @@ async function chooseScene({ id, layout = layoutName() }) {
       edit.scene.canvasWidth = next.canvasWidth;
       edit.scene.canvasHeight = next.canvasHeight;
     }
-    const target = edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.scene;
+    const target =
+      edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.scene;
     Object.assign(target, extractLayout(next));
   });
   if (page() === "capture") captureChrome();
@@ -171,7 +179,7 @@ function inputs() {
 }
 function captureChrome() {
   $("toolbar").innerHTML = `<div class="row">${tool({ id: "back", glyph: "back", label: "Back" })}
-    <button class="quiet" id="destination">${icon("folder")}<span class="compact">${esc(init.outputRoot.split("/").pop())}</span></button></div>
+    <button class="quiet" id="destination">${icon("folder")}<span class="compact">${esc(folderName(init.outputRoot))}</span></button></div>
     <div class="row">${formatOptions()}${picker({
       id: "fps",
       label: "Recording frame rate",
@@ -185,7 +193,7 @@ function captureChrome() {
   $("dock").innerHTML = `<div class="capsule row"><div id="scenes">${sceneChoices(true)}</div>
     <button id="record" class="record"><i></i>Record</button></div>`;
   $("record").disabled = !capture.screen && !capture.camera;
-  $("record").title = capture.screen === "portal" ? "Record" : "Record · Ctrl Shift R to stop from any window";
+  $("record").title = !init.canStopGlobally ? "Record" : "Record · Ctrl Shift R to stop from any window";
   $("fps").onchange = () => {
     prefs.fps = capture.fps = config().exportFps = Number($("fps").value);
     storePrefs();

@@ -136,6 +136,7 @@ let package = Package(
         .executable(name: "BlitzRecorderWindows", targets: ["BlitzRecorderWindows"])
     ],
     dependencies: [
+        .package(path: "../Desktop"),
         .package(path: "../../Packages/BlitzRecorderDomain"),
         .package(path: "../../Packages/BlitzRecorderEngine")
     ],
@@ -160,6 +161,7 @@ let package = Package(
             name: "BlitzRecorderWindows",
             dependencies: [
                 "WindowsCapture",
+                .product(name: "DesktopBridge", package: "Desktop"),
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")
             ],
