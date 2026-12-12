@@ -169,10 +169,10 @@ float3 pointerOverlay(float2 uv, float3 rgb) {
     }
     if (pointerParams.z > 0.0) {
         float2 p = (uv - pointerParams.xy) * dimensions / pointerParams.z;
-        float triangle = max(max(-p.x, 0.70 * (p.x - p.y)), 0.88 * p.y + 0.44 * p.x - 19.8);
+        float arrowHead = max(max(-p.x, 0.70 * (p.x - p.y)), 0.88 * p.y + 0.44 * p.x - 19.8);
         float2 local = p - float2(9.0, 19.0);
         float stem = max(abs(dot(local, float2(0.91, -0.414))) - 2.25, abs(dot(local, float2(0.414, 0.91))) - 6.7);
-        float edge = min(triangle, stem);
+        float edge = min(arrowHead, stem);
         float3 ink = pointerParams.w < 0.5 ? float3(0.06, 0.06, 0.06) :
             (pointerParams.w < 1.5 ? float3(1, 1, 1) : mint);
         float3 outline = pointerParams.w < 0.5 ? float3(1, 1, 1) : float3(0.08, 0.08, 0.08);
@@ -525,7 +525,7 @@ struct GpuComposer {
     std::vector<std::uint8_t> blackCam;
 
     bool matches(UINT canvasW, UINT canvasH, UINT srcScreenW, UINT srcScreenH, UINT cameraW, UINT cameraH) const {
-        return device && width == canvasW && height == canvasH
+        return cameraSRV && width == canvasW && height == canvasH
             && screenW == (std::max)(2u, srcScreenW) && screenH == (std::max)(2u, srcScreenH)
             && camW == (std::max)(2u, cameraW) && camH == (std::max)(2u, cameraH);
     }
@@ -590,6 +590,9 @@ struct GpuComposer {
             &errors
         );
         if (FAILED(hr)) {
+            const auto* detail = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "No shader diagnostic";
+            std::fprintf(stderr, "BlitzRecorder shader compilation failed: %s\n", detail);
+            br::setLastError(detail, hr);
             return hr;
         }
         hr = D3DCompile(
@@ -606,6 +609,9 @@ struct GpuComposer {
             &errors
         );
         if (FAILED(hr)) {
+            const auto* detail = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "No shader diagnostic";
+            std::fprintf(stderr, "BlitzRecorder shader compilation failed: %s\n", detail);
+            br::setLastError(detail, hr);
             return hr;
         }
         hr = device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs);
@@ -1075,6 +1081,22 @@ HRESULT writeVideo(
 }
 
 }  // namespace
+
+bool validateDesktopCompositor() {
+    GpuComposer gpu;
+    if (FAILED(gpu.init(320, 180, 160, 90))) return false;
+    auto style = makeLegacyStyle(320, 180, true, .68, .68, .28, .28);
+    style.pointer_scale = 1.5;
+    style.pointer_ink = 2;
+    style.pointer_x = .5;
+    style.pointer_y = .5;
+    std::vector<std::uint8_t> screen(320 * 180 * 4, 192);
+    std::vector<std::uint8_t> camera(160 * 90 * 4, 64);
+    std::vector<std::uint8_t> result;
+    return SUCCEEDED(gpu.composeStyled(screen.data(), camera.data(), style, false, result))
+        && result.size() == screen.size() && result[(20 * 320 + 20) * 4] == 192
+        && result[(146 * 320 + 256) * 4] == 64;
+}
 
 int exportComposedFixture(
     const char* outputDir,

@@ -126,7 +126,7 @@ Get-ChildItem -Path "$uiDir\*" -Include "*.html", "*.js", "*.css", "*.woff2", "I
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\AppIcon.png") (Join-Path $StageDir "AppIcon.png") -Force
 
 $wv2Dll = Join-Path $PackageRoot ".build\webview2\bin\$vsArch\WebView2Loader.dll"
-if (-not (Test-Path (Join-Path $StageDir "ui\index.html"))) { throw "Missing Studio UI" }
+if (-not (Test-Path (Join-Path $StageDir "ui\index.html"))) { throw "Missing BlitzRecorder interface" }
 Copy-Item $wv2Dll (Join-Path $StageDir "WebView2Loader.dll") -Force
 
 $system32 = Join-Path $env:SystemRoot "System32"
@@ -291,17 +291,17 @@ start "" "%~dp0BlitzRecorderWindows.exe"
 Set-Content -Path (Join-Path $StageDir "READ_ME.txt") -Encoding ASCII -Value @"
 BlitzRecorder for Windows 11 x64.
 Double-click BlitzRecorder.cmd (or BlitzRecorderWindows.exe).
-First take: Screen + Mic. Leave Camera off.
-Takes land in the folder shown as Ready (usually Videos\BlitzRecorder\take-*).
-Grant Screen recording + Microphone when Windows asks.
+Keep the full folder together. Microsoft Edge WebView2 Runtime is required.
+Click Record, choose your screen, camera and audio devices, then start recording.
+Stop to edit. Use Recordings to reopen any take and Export to save an MP4.
+Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 "@
 
 Write-Host "staged $(@(Get-ChildItem $StageDir -File).Count) files into $StageDir"
 
 if ($ZipPath) {
     Set-Content -Path (Join-Path $StageDir "UNSIGNED.txt") -Encoding ASCII -Value @"
-This zip is an unsigned CI drop, not the signed GitHub installer.
-SmartScreen: More info -> Run anyway.
+This is an unsigned CI test build of BlitzRecorder for Windows x64.
 "@
     $zipDir = Split-Path $ZipPath
     if ($zipDir) {

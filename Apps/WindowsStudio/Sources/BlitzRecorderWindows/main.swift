@@ -72,7 +72,7 @@ enum BlitzRecorderWindows {
             br_attach_parent_console()
             #endif
             print(String(cString: br_capture_last_error()))
-            print("falling back to console. Type start / stop / quit.")
+            exit(EXIT_FAILURE)
         }
 
         runConsole()

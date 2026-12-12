@@ -311,7 +311,7 @@ require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/winui_shell.c
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/win32_shell.cpp" "gState.starting"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/winui_shell.cpp" "excludeWindowFromCapture(gUi.preview)"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/win32_shell.cpp" "Ready — takes in "
-require_literal_in_file "Scripts/windows/stage-studio.ps1" "folder shown as Ready"
+require_literal_in_file "Scripts/windows/stage-studio.ps1" "Change the recordings location in Settings."
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/win32_shell.cpp" "excludeWindowFromCapture(gState.preview)"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/studio_dialogs.cpp" "excludeWindowFromCapture(overlay)"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/wasapi_capture.cpp" "(std::min)(index + 1, nativeFrames - 1)"

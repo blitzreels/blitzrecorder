@@ -22,6 +22,8 @@
 
 #if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
 #include <WebView2.h>
+#include "winrt_compat.h"
+#include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
 #endif
 
@@ -1771,13 +1773,20 @@ int runWebView2Studio(
 
     bool envReady = false;
     bool envFailed = false;
+    std::filesystem::path profile;
+    wchar_t localApp[MAX_PATH]{};
+    const DWORD size = GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
+    if (!gWv.smoke && size > 0 && size < MAX_PATH) {
+        profile = std::filesystem::path(localApp) / L"BlitzRecorder" / L"Browser";
+    }
     HRESULT hr = createEnv(
         nullptr,
-        nullptr,
+        profile.empty() ? nullptr : profile.c_str(),
         nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [&](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(result) || !env) {
+                    br::setLastError("Could not start Microsoft Edge WebView2", result);
                     envFailed = true;
                     PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     return S_OK;
@@ -1787,6 +1796,7 @@ int runWebView2Studio(
                     Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                         [&](HRESULT ctrlHr, ICoreWebView2Controller* controller) -> HRESULT {
                             if (FAILED(ctrlHr) || !controller) {
+                                br::setLastError("Could not open the editor window", ctrlHr);
                                 envFailed = true;
                                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
                                 return S_OK;

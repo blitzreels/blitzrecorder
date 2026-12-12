@@ -1,8 +1,9 @@
-# BlitzRecorder Windows Studio
+# BlitzRecorder for Windows
 
-The Windows app runs the shared Studio editor in WebView2.
-The full editor requires the Microsoft Edge WebView2 Runtime.
-WinUI and Win32 are limited fallback windows.
+Windows and Linux use the same recording library, capture controls and editor in `Apps/Desktop/ui`.
+The Windows build requires Microsoft Edge WebView2 Runtime.
+If WebView2 fails, the app explains how to restore the editor.
+The headless recorder remains available with `--headless`.
 
 ## Media support
 

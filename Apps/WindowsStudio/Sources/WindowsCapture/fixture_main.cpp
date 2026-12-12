@@ -8,6 +8,7 @@ int main() {
 
 #include "windows_capture.h"
 #include "capture_common.h"
+#include "compose_export.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -43,6 +44,10 @@ int main(int argc, char** argv) {
     const char* directory = argv[1];
     CreateDirectoryW(br::utf8ToWide(directory).c_str(), nullptr);
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (!validateDesktopCompositor()) return fail("D3D11 renderer validation failed");
+    std::puts("Validated D3D11 screen and camera layers");
 
     const int exported = br_export_composed_fixture(
         directory,

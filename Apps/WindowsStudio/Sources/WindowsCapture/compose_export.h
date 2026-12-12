@@ -7,6 +7,7 @@
 
 #include "desktop_render.h"
 
+bool validateDesktopCompositor();
 bool importDesktopVideo(const char* sourcePath, const char* outputDir);
 bool importAudioTrack(const char* sourcePath, const char* outputPath);
 
