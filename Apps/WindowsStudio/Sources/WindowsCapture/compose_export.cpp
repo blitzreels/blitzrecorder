@@ -182,12 +182,7 @@ float3 pointerOverlay(float2 uv, float3 rgb) {
     return rgb;
 }
 
-float4 ps_main(VSOut input) : SV_TARGET {
-    float2 p = input.uv * canvasSize.xy;
-    float3 color = evalBackground(input.uv, styleFlags.x);
-    float borderOn = styleFlags.w;
-
-    // Layer 1: Screen
+float3 paintScreen(float2 p, float3 color, float borderOn) {
     if (screenParams.w > 0.5 && screenRect.z > 1.0 && screenRect.w > 1.0) {
         float2 halfS = screenRect.zw * 0.5;
         float2 centerS = screenRect.xy + halfS;
@@ -221,7 +216,10 @@ float4 ps_main(VSOut input) : SV_TARGET {
         }
     }
 
-    // Layer 2: Camera
+    return color;
+}
+
+float3 paintCamera(float2 p, float3 color, float borderOn) {
     if (cameraParams.w > 0.5 && cameraRect.z > 1.0 && cameraRect.w > 1.0) {
         float2 halfC = cameraRect.zw * 0.5;
         float2 centerC = cameraRect.xy + halfC;
@@ -266,6 +264,21 @@ float4 ps_main(VSOut input) : SV_TARGET {
         }
     }
 
+    return color;
+}
+
+float4 ps_main(VSOut input) : SV_TARGET {
+    float2 p = input.uv * canvasSize.xy;
+    float3 color = evalBackground(input.uv, styleFlags.x);
+    float borderOn = styleFlags.w;
+
+    if (zoomParams.w > 0.5) {
+        color = paintCamera(p, color, borderOn);
+        color = paintScreen(p, color, borderOn);
+    } else {
+        color = paintScreen(p, color, borderOn);
+        color = paintCamera(p, color, borderOn);
+    }
     return float4(color, 1.0);
 }
 )";
@@ -877,7 +890,7 @@ struct GpuComposer {
         cbData.zoomParams[0] = static_cast<float>((std::max)(1.0, style.zoom_scale));
         cbData.zoomParams[1] = static_cast<float>(style.zoom_center_x > 0.0 || style.zoom_center_y > 0.0 ? style.zoom_center_x : 0.5);
         cbData.zoomParams[2] = static_cast<float>(style.zoom_center_x > 0.0 || style.zoom_center_y > 0.0 ? style.zoom_center_y : 0.5);
-        cbData.zoomParams[3] = 0.0f;
+        cbData.zoomParams[3] = style.camera_behind ? 1.0f : 0.0f;
 
         cbData.layerParams[0] = style.resolved_layers ? float(style.screen_shadow) : cbData.styleFlags[2];
         cbData.layerParams[1] = style.resolved_layers ? float(style.camera_shadow) : cbData.styleFlags[2];
@@ -1739,7 +1752,7 @@ int composeTakeFilesStyledCaptioned(
     activeStyle.canvas_height = static_cast<int>(outH);
 
     if (!useGpu) {
-        br::setLastError("Could not initialize the Studio compositor");
+        br::setLastError("Could not initialize the video renderer");
         return 1;
     }
     std::vector<BurnCaptionCue> captionCues;
@@ -1755,6 +1768,7 @@ int composeTakeFilesStyledCaptioned(
     std::vector<std::uint8_t> cameraBGRA;
     std::vector<std::uint8_t> composed;
     std::int64_t frame = 0;
+    ProtectedFrame protectedScreen, protectedCamera;
     int lastProgress = -1;
     size_t rangeIndex = 0;
     std::int64_t keptBefore = 0;
@@ -1809,14 +1823,15 @@ int composeTakeFilesStyledCaptioned(
             }
         }
         const auto* cue = activeCaptionAt(captionCues, outTime);
-        hr = gpu.composeStyled(screenBGRA.empty() ? nullptr : screenBGRA.data(),
-                               cameraBGRA.empty() ? nullptr : cameraBGRA.data(),
-                               activeStyle, true, composed, cue, capStyle, capSize, capPos);
+        const double seconds = target / 10000000.0;
+        const auto* screen = protectedScreen.render(screenBGRA, screenW, screenH, recipe, seconds, MaskTarget::screen);
+        const auto* camera = protectedCamera.render(cameraBGRA, camW, camH, recipe, seconds, MaskTarget::camera);
+        hr = gpu.composeStyled(screen, camera, activeStyle, true, composed, cue, capStyle, capSize, capPos);
         if (FAILED(hr)) {
-            br::setLastError("Studio composition failed", hr);
+            br::setLastError("Video composition failed", hr);
             return 1;
         }
-        applyPrivacyMasks(composed.data(), outW, outH, recipe);
+        applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
         if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
             || FAILED(writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, outTime))) {
             br::setLastError("Could not write H.264/AAC output");

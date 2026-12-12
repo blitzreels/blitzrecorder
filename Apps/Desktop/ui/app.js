@@ -340,9 +340,9 @@ async function load(item) {
     mistakes = opened.mistakes;
     clicks = zoom.events;
     edit = {
-      scene: take.scene,
-      cuts: take.cuts,
-      captions: opened.captions,
+      scene: { ...take.scene, ...info.scene },
+      cuts: info.cuts ?? take.cuts,
+      captions: info.captions ?? opened.captions,
       extras: { ...copy(baseExtras), ...info.extras },
     };
     edit.extras.cursor = { ...baseExtras.cursor, ...info.extras?.cursor };
@@ -376,7 +376,11 @@ async function load(item) {
             ),
         );
     }
-    edit.scene.renderSettings = { ...defaults, ...edit.scene.renderSettings };
+    edit.scene.renderSettings = { ...defaults, ...edit.scene.renderSettings, ...info.renderSettings };
+    for (const layer of [edit.scene, ...edit.extras.segments.map((item) => item.layout)]) {
+      if (!take.cameraPath) layer.cameraEnabled = false;
+      if (!take.screenPath) layer.screenEnabled = false;
+    }
     fitStage();
     const media = await native({ cmd: "openTakePlayback", ...payload() });
     if (token !== opening) return;

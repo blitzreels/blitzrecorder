@@ -18,6 +18,8 @@
 #include <objbase.h>
 #include <shellapi.h>
 #include <wincodec.h>
+#include <wincrypt.h>
+#pragma comment(lib, "crypt32.lib")
 #include <wrl.h>
 
 #if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
@@ -270,6 +272,10 @@ br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults)
     s.cam_saturation = item.GetNamedNumber(L"camSaturation", 0.0);
     s.cam_warmth = item.GetNamedNumber(L"camWarmth", 0.0);
     s.resolved_layers = 1;
+    if (item.HasKey(L"layerOrder")) {
+        const auto layers = item.GetNamedArray(L"layerOrder");
+        s.camera_behind = layers.Size() >= 2 && layers.GetStringAt(0) == L"camera";
+    }
     s.screen_shadow = item.GetNamedBoolean(L"screenShadowEnabled", false);
     s.camera_shadow = item.GetNamedBoolean(L"cameraShadowEnabled", false);
     s.screen_opacity = item.GetNamedNumber(L"screenOpacity", 1.0);
@@ -342,8 +348,13 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     }
     for (auto value : root.GetNamedArray(L"masks")) {
         const auto mask = value.GetObject();
+        const auto source = mask.GetNamedString(L"source", L"canvas");
+        const auto target = source == L"camera" ? MaskTarget::camera :
+                            source == L"screen" ? MaskTarget::screen : MaskTarget::canvas;
         recipe.masks.push_back({mask.GetNamedNumber(L"x"), mask.GetNamedNumber(L"y"),
-                                mask.GetNamedNumber(L"width"), mask.GetNamedNumber(L"height")});
+                                mask.GetNamedNumber(L"width"), mask.GetNamedNumber(L"height"), target,
+                                mask.GetNamedNumber(L"start", 0), mask.GetNamedNumber(L"end", 0),
+                                mask.GetNamedString(L"style", L"cover") == L"blur"});
     }
     if (root.HasKey(L"segments")) {
         for (auto value : root.GetNamedArray(L"segments")) {
@@ -894,30 +905,34 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" && name != "Export") {
         return reject(id, "Unexpected screenshot.");
     }
-    ComPtr<IStream> stream;
-    if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return reject(id, "Cannot create image stream.");
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
-    const auto result = gWv.webview->CapturePreview(COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
-        Callback<ICoreWebView2CapturePreviewCompletedHandler>([stream, path, id](HRESULT hr) -> HRESULT {
-            traceStudioCheck("Screenshot result " + id + " " + std::to_string(hr));
-            STATSTG stat{};
-            HGLOBAL memory = nullptr;
-            if (SUCCEEDED(hr) && SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) &&
-                SUCCEEDED(GetHGlobalFromStream(stream.Get(), &memory))) {
-                if (const auto* bytes = static_cast<const char*>(GlobalLock(memory))) {
-                    std::ofstream file(path, std::ios::binary);
-                    file.write(bytes, static_cast<std::streamsize>(stat.cbSize.QuadPart));
-                    file.close();
-                    GlobalUnlock(memory);
-                    if (file.good()) {
-                        answer(id);
-                        return S_OK;
+    const auto result = gWv.webview->CallDevToolsProtocolMethod(
+        L"Page.captureScreenshot", LR"({"format":"png","fromSurface":true,"captureBeyondViewport":false})",
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+            [path, id](HRESULT hr, LPCWSTR response) -> HRESULT {
+                traceStudioCheck("Screenshot result " + id + " " + std::to_string(hr));
+                JsonObject json{nullptr};
+                if (SUCCEEDED(hr) && response && JsonObject::TryParse(response, json)) {
+                    const auto data = json.GetNamedString(L"data", L"");
+                    DWORD bytes = 0;
+                    if (CryptStringToBinaryW(data.c_str(), data.size(), CRYPT_STRING_BASE64, nullptr,
+                                             &bytes, nullptr, nullptr) && bytes > 1000 && bytes < 32000000) {
+                        std::vector<BYTE> png(bytes);
+                        if (CryptStringToBinaryW(data.c_str(), data.size(), CRYPT_STRING_BASE64, png.data(),
+                                                 &bytes, nullptr, nullptr) && png[0] == 137 && png[1] == 'P') {
+                            std::ofstream file(path, std::ios::binary);
+                            file.write(reinterpret_cast<const char*>(png.data()), bytes);
+                            file.close();
+                            if (file.good()) {
+                                answer(id);
+                                return S_OK;
+                            }
+                        }
                     }
                 }
-            }
-            reject(id, "Could not capture the test surface.");
-            return S_OK;
-        }).Get());
+                reject(id, "Could not capture the test surface.");
+                return S_OK;
+            }).Get());
     traceStudioCheck("Screenshot requested " + name + " " + std::to_string(result));
     if (FAILED(result)) reject(id, "Could not start the test capture.");
 }
@@ -1719,7 +1734,7 @@ int runWebView2Studio(
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     if (gWv.smoke) {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            L"--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
+            L"--disable-gpu --disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
             L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
     }
     gWv.uiSource = uiUri;

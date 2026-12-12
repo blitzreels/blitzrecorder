@@ -257,6 +257,7 @@ class Studio:
                 scene=request["scene"],
                 cuts=request["cuts"],
                 captions=request["captions"],
+                zoomEvents=request.get("zoomEvents", []),
                 extras=request["extras"],
             )
             self.style = self.compose(request)

@@ -152,9 +152,9 @@ function inspector() {
     extras = edit.extras;
   const controls = [];
   const bindings = [];
-  function range({ key, label, min, max, step = 1, unit = "", scale = 1, object = scene }) {
-    controls.push({ key, object, scale });
-    return slider({ id: key, label, min, max, step, unit, value: object[key] * scale });
+  function range({ key, id = key, label, min, max, step = 1, unit = "", scale = 1, object = scene }) {
+    controls.push({ key, id, object, scale });
+    return slider({ id, label, min, max, step, unit, value: object[key] * scale });
   }
   function sw({ key, label, object = scene }) {
     bindings.push({ key, object });
@@ -166,6 +166,37 @@ function inspector() {
     return `<h3>${names[key]}</h3>${choices({ key: "mode-" + key, values: ["fit", "fill"], value: scene[mode] })}
       ${range({ key: key + "CornerRadius", label: "Corners", max: 120, unit: " px" })}
       ${sw({ key: key + "ShadowEnabled", label: "Shadow" })}
+      <details class="framing"><summary>Crop &amp; opacity</summary>
+      ${["x", "y"]
+        .map((axis) => {
+          const axisName = axis === "x" ? "horizontal" : "vertical";
+          const amount = key + "CropAmount",
+            offset = key + "CropPosition";
+          return (
+            range({
+              id: amount + axis,
+              key: axis,
+              label: "Crop " + axisName,
+              max: 85,
+              scale: 100,
+              object: scene[amount],
+              unit: "%",
+            }) +
+            range({
+              id: offset + axis,
+              key: axis,
+              label: "Position " + axisName,
+              min: -100,
+              max: 100,
+              scale: 100,
+              object: scene[offset],
+              unit: "%",
+            })
+          );
+        })
+        .join("")}
+      ${range({ key: key + "Opacity", label: "Opacity", min: 1, max: 100, scale: 100, unit: "%" })}
+      <button id="resetCrop${key}" class="quiet">Reset crop &amp; opacity</button></details>
       ${key === "camera" ? toggle({ id: "circle", label: "Circle camera", on: current.cameraShape === "circle" }) : ""}`;
   }
   const bg = `<div class="line"><h3>Background</h3><small>${["Black", "Obsidian", "Dark slate", "Midnight", "Emerald mesh"][backgrounds.indexOf(scene.backgroundStyle)]}</small></div>
@@ -264,29 +295,59 @@ function inspector() {
             : "",
         ),
       ) || "<p>No audio tracks in this recording.</p>";
-  if (active === "privacy")
+  if (active === "privacy") {
+    const sources = [
+      ...["screen", "camera"].filter(has).map((id) => ({ id, label: names[id] })),
+      ...(metadata.isMacProject ? [] : [{ id: "canvas", label: "Entire canvas" }]),
+    ];
     markup = sections(
       `<h3>Hide part of the video</h3>
-    <p>Black out a region for the entire video. The original source files stay unchanged.</p>
-    <button id="addMask">${icon("plus")}Add privacy mask</button>`,
-      ...extras.masks.map(
-        (
-          mask,
-          index,
-        ) => `<div class="line"><h3>Mask ${index + 1}</h3><button data-removemask="${index}">Remove</button></div>
-      ${Object.keys(mask)
-        .map((key) =>
-          slider({
-            id: "mask" + index + key,
-            label: key[0].toUpperCase() + key.slice(1),
-            max: 100,
-            value: mask[key] * 100,
-            unit: "%",
-          }),
-        )
-        .join("")}`,
-      ),
+      <p>Choose a layer to follow its crop and zoom. Mark a range with I and O to limit the mask in time.</p>
+      <button id="addMask">${icon("plus")}Add privacy mask</button>`,
+      has("screen")
+        ? `${toggle({ id: "browserShield", label: "Blur browser toolbar", on: extras.browserPrivacy?.options.enabled })}
+      ${extras.browserPrivacy?.options.enabled ? toggle({ id: "bookmarks", label: "Include bookmarks", on: extras.browserPrivacy.options.bookmarks }) : ""}`
+        : "",
+      ...extras.masks.map((mask, index) => {
+        const from = mask.start ?? 0,
+          to = mask.end || duration;
+        return `<div class="line"><h3>Mask ${index + 1}</h3>
+          <button data-removemask="${index}" class="quiet">Remove</button></div>
+          <div class="line">
+          ${picker({ id: "maskSource" + index, label: "Layer", values: sources, value: mask.source || "canvas" })}
+          ${picker({
+            id: "maskStyle" + index,
+            label: "Style",
+            values: [
+              { id: "cover", label: "Black box" },
+              { id: "blur", label: "Blur" },
+            ],
+            value: mask.style || "cover",
+          })}
+          </div>
+          ${["x", "y", "width", "height"]
+            .map((key) =>
+              range({
+                key,
+                object: mask,
+                id: "mask" + index + key,
+                label: { x: "Left", y: "Top", width: "Width", height: "Height" }[key],
+                min: key.length === 1 ? 0 : 1,
+                max: key.length === 1 ? 99 : 100,
+                scale: 100,
+                unit: "%",
+              }),
+            )
+            .join("")}
+          <div class="timing">
+          <label>From (s)<input type="number" step="0.01" value="${Number(from.toFixed(3))}" min="0" max="${to}" id="maskStart${index}"></label>
+          <label>To (s)<input type="number" step="0.01" value="${Number(to.toFixed(3))}" min="${from}" max="${duration}" id="maskEnd${index}"></label>
+          </div>
+          <div class="line"><button class="quiet" id="showMask${index}">Show mask</button>
+          <button class="quiet" id="rangeMask${index}">Use selection</button></div>`;
+      }),
     );
+  }
   if (active === "cleanup")
     markup = sections(
       `<h3>Silence</h3>${slider({ id: "threshold", label: "Threshold", min: -70, max: -15, value: -40, unit: " dB" })}
@@ -333,13 +394,24 @@ function inspector() {
   target.innerHTML = (isCapture ? layerList() : "") + `<h2>${names[active]}</h2>` + markup;
   bindChoices();
   if ($("words")) showTranscript($("words"));
-  for (const { key, object, scale } of controls) {
-    if ($(key)) $(key).onchange = (e) => change(() => (object[key] = Number(e.target.value) / scale));
+  for (const { key, id, object, scale } of controls) {
+    if ($(id)) $(id).onchange = (e) => change(() => (object[key] = Number(e.target.value) / scale));
   }
   for (const { key, object } of bindings) {
     if ($(key))
       $(key).onclick = () => {
         change(() => (object[key] = !object[key]));
+        inspector();
+      };
+  }
+  for (const source of ["screen", "camera"]) {
+    const reset = $("resetCrop" + source);
+    if (reset)
+      reset.onclick = () => {
+        change(() => {
+          for (const field of ["CropAmount", "CropPosition"]) scene[source + field] = { x: 0, y: 0 };
+          scene[source + "Opacity"] = 1;
+        });
         inspector();
       };
   }
@@ -388,17 +460,69 @@ function inspector() {
         inspector();
       }),
   );
-  if ($("addMask"))
+  if ($("browserShield")) {
+    for (const id of ["browserShield", "bookmarks"]) {
+      if ($(id))
+        $(id).onclick = () => {
+          const key = id === "bookmarks" ? "bookmarks" : "enabled";
+          change(() => {
+            extras.browserPrivacy ??= {
+              options: { enabled: false, bookmarks: false, extraHeight: 0 },
+              samples: [],
+            };
+            const options = extras.browserPrivacy.options;
+            options[key] = !options[key];
+          });
+          inspector();
+        };
+    }
+  }
+  if ($("addMask")) {
+    function maskRange() {
+      if (markIn == null || markOut == null || Math.abs(markOut - markIn) < 0.035) return null;
+      return { start: Math.min(markIn, markOut), end: Math.max(markIn, markOut) };
+    }
     $("addMask").onclick = () => {
-      change(() => extras.masks.push({ x: 0.25, y: 0.4, width: 0.5, height: 0.2 }));
+      const area = maskRange() || { start: 0, end: duration };
+      const source = current.screenEnabled && has("screen") ? "screen" : has("camera") ? "camera" : "canvas";
+      change(() =>
+        extras.masks.push({
+          id: crypto.randomUUID(),
+          source,
+          style: "cover",
+          ...area,
+          x: 0.25,
+          y: 0.4,
+          width: 0.5,
+          height: 0.2,
+        }),
+      );
       inspector();
+      $("maskSource" + (extras.masks.length - 1)).scrollIntoView({ block: "nearest" });
     };
-  extras.masks.forEach((mask, i) =>
-    Object.keys(mask).forEach((key) => {
-      const control = $("mask" + i + key);
-      if (control) control.onchange = (e) => change(() => (mask[key] = Number(e.target.value) / 100));
-    }),
-  );
+    extras.masks.forEach((mask, i) => {
+      for (const field of ["Source", "Style"]) {
+        $("mask" + field + i).onchange = (e) => change(() => (mask[field.toLowerCase()] = e.target.value));
+      }
+      for (const field of ["Start", "End"]) {
+        $("mask" + field + i).onchange = () => {
+          const start = $("maskStart" + i).valueAsNumber,
+            end = $("maskEnd" + i).valueAsNumber;
+          if (!(start >= 0 && end > start && end <= duration + 0.001))
+            notify("Set a range inside the recording.");
+          else change(() => Object.assign(mask, { start, end: Math.min(duration, end) }));
+          inspector();
+        };
+      }
+      $("rangeMask" + i).onclick = () => {
+        const area = maskRange();
+        if (!area) return notify("Mark the start with I and the end with O.");
+        change(() => Object.assign(mask, area));
+        inspector();
+      };
+      $("showMask" + i).onclick = () => seek(((mask.start || 0) + (mask.end || duration)) / 2);
+    });
+  }
   if (active === "motion") {
     const art = all(".effect .mini");
     thumbnails.get(take.directory)?.then((result) => {

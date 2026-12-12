@@ -292,6 +292,35 @@ def background(*, style, w, h, fps, duration):
     )
 
 
+def privacy_layers(*, graph, source, stream, style, start):
+    for index, mask in enumerate(style.get("masks", [])):
+        if mask.get("source", "canvas") != source:
+            continue
+        x, y, mw, mh = [max(0.0, min(1.0, float(mask[field]))) for field in ("x", "y", "width", "height")]
+        left = f"trunc(iw*{x}/2)*2"
+        top = f"trunc(ih*{y}/2)*2"
+        width = f"ceil(iw*{min(1.0, x + mw)}/2)*2-({left})"
+        height = f"ceil(ih*{min(1.0, y + mh)}/2)*2-({top})"
+        begin, end = float(mask.get("start", 0)), float(mask.get("end", 0))
+        if end > 0 and end <= start:
+            continue
+        enabled = f"gte(t,{begin - start})"
+        if end > 0:
+            enabled += f"*lt(t,{end - start})"
+        name = f"privacy{source}{index}"
+        gate = f":enable='{enabled}'"
+        if mask.get("style") == "blur":
+            graph.append(f"{stream}split=2[{name}base][{name}region]")
+            graph.append(f"[{name}region]crop={width}:{height}:{left}:{top},gblur=sigma=24:steps=3[{name}blur]")
+            graph.append(
+                f"[{name}base][{name}blur]overlay={left.replace('iw', 'main_w')}:{top.replace('ih', 'main_h')}{gate}[{name}]"
+            )
+        else:
+            graph.append(f"{stream}drawbox=x={left}:y={top}:w={width}:h={height}:color=black:t=fill{gate}[{name}]")
+        stream = f"[{name}]"
+    return stream
+
+
 def render_args(*, take, style, timeline, preview=False, start=0, still=False, live=None):
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
     if not (2 <= width <= 7680 and 2 <= height <= 7680 and width * height <= 7680 * 4320):
@@ -325,14 +354,14 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         end = scenes[i + 1]["time"] - start if i + 1 < len(scenes) else duration
         if end <= 0 or (still and begin > 0):
             continue
-        for key in ("screen", "camera"):
+        for key in segment["style"].get("layerOrder", ["screen", "camera"]):
             if key in inputs and segment["style"].get(key + "Enabled", True):
                 layers.append((key, segment["style"], begin, end if len(scenes) > 1 else None))
     for key in ("screen", "camera"):
         slots = [f"[input{i}]" for i, layer in enumerate(layers) if layer[0] == key]
         if not slots:
             continue
-        chain = f"[{inputs[key]}:v]"
+        chain = privacy_layers(graph=graph, source=key, stream=f"[{inputs[key]}:v]", style=style, start=start)
         if key == "screen" and (overlay := style.get("cursorOverlay")):
             chain += f"setpts=PTS+{start}/TB,ass={overlay},setpts=PTS-{start}/TB,"
         if len(slots) > 1:
@@ -366,12 +395,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
     ]
     selection = "1" if still or not removed else "not(" + "+".join(removed) + ")"
     video = [f"select='{selection}'", f"setpts=N/({fps}*TB)"]
-    for mask in style.get("masks", []):
-        x, y, mw, mh = [
-            int(size * max(0, min(1, mask[field])))
-            for size, field in zip((w, h, w, h), ("x", "y", "width", "height"))
-        ]
-        video.insert(0, f"drawbox=x={x}:y={y}:w={max(2, mw)}:h={max(2, mh)}:color=black:t=fill")
+    protected = privacy_layers(graph=graph, source="canvas", stream=f"[{base}]", style=style, start=start)
     if not preview and style.get("burnCaptions"):
         size = [16, 22, 30][style["captionSize"]]
         alignment = 8 if style["captionPosition"] else 2
@@ -381,7 +405,7 @@ def render_args(*, take, style, timeline, preview=False, start=0, still=False, l
         )
     if preview and not still and not live:
         video.append("realtime")
-    graph.append(f"[{base}]{','.join(video)}[video]")
+    graph.append(f"{protected}{','.join(video)}[video]")
     audio = []
     for key in ("microphone", "systemAudio"):
         if key in inputs:
@@ -426,6 +450,11 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not events else 1
     tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
     filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
+    if uv := style.get(key + "UV"):
+        ux, uy, uw, uh = [float(uv[k]) for k in ("x", "y", "width", "height")]
+        if not (0 <= ux < 1 and 0 <= uy < 1 and 0 < uw <= 1 and 0 < uh <= 1):
+            raise ValueError("Invalid source crop")
+        filters = [f"crop=iw*{uw}:ih*{uh}:iw*{ux}:ih*{uy}:exact=1", f"scale={tw}:{th}", "setsar=1"]
     if events:
         filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps, offset=start))
     elif zoom > 1:
@@ -447,7 +476,8 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     radius = min(sw / 2, sh / 2, max(0, style.get(key + "CornerRadius", 0) * ratio))
     shadow = style.get(key + "ShadowEnabled", style.get("shadowEnabled", False))
     left = camera_position(style=style, x=x, width=sw, canvas=w, offset=start) if key == "camera" else str(x)
-    if radius or circle or shadow:
+    opacity = min(1.0, max(0.0, style.get(key + "Opacity", 1)))
+    if radius or circle or shadow or opacity < 1:
         if circle:
             edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
         else:
@@ -456,7 +486,7 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
                 if radius
                 else "1"
             )
-        mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='255*clip({edge}+.5,0,1)'"
+        mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='{round(255 * opacity)}*clip({edge}+.5,0,1)'"
         if shadow:
             pad = max(4, round(28 * ratio / 2) * 2)
             graph += [

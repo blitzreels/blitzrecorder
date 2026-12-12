@@ -62,6 +62,7 @@ struct Player {
     bool hasCustomStyle = false;
     br_scene_style style{};
     StudioExportRecipe recipe{};
+    ProtectedFrame protectedScreen, protectedCamera;
     int64_t durationHns = 0;
     bool ended = false;
     bool audioPrimed = false;
@@ -620,11 +621,15 @@ int playerTick(
     if (gPlayer.hasCustomStyle) {
         unsigned outW = w;
         unsigned outH = h;
-        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, gPlayer.screen.lastTime / 10000000.0);
+        const double seconds = gPlayer.screen.lastTime / 10000000.0;
+        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
-        const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
+        const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
+            gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);
+        const auto* camPtr = gPlayer.protectedCamera.render(
+            camera.lastFrame, camera.width, camera.height, gPlayer.recipe, seconds, MaskTarget::camera);
         const int rc = composeStyledBGRA(
-            gPlayer.cameraPrimary ? nullptr : gPlayer.screen.lastFrame.data(),
+            scrPtr,
             gPlayer.screen.width,
             gPlayer.screen.height,
             camPtr,
@@ -637,7 +642,7 @@ int playerTick(
             &outH
         );
         if (rc) return rc;
-        applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe);
+        applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe, seconds);
     } else if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty()) {
         composePipBGRA(
             gPlayer.screen.lastFrame.data(),
@@ -717,10 +722,13 @@ int playerRecomposeFrame(
     if (gPlayer.hasCustomStyle) {
         unsigned outW = w;
         unsigned outH = h;
-        const unsigned char* scrPtr = !gPlayer.cameraPrimary && !gPlayer.screen.lastFrame.empty() ? gPlayer.screen.lastFrame.data() : nullptr;
-        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, gPlayer.screen.lastTime / 10000000.0);
+        const double seconds = gPlayer.screen.lastTime / 10000000.0;
+        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
-        const auto* camPtr = camera.lastFrame.empty() ? nullptr : camera.lastFrame.data();
+        const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
+            gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);
+        const auto* camPtr = gPlayer.protectedCamera.render(
+            camera.lastFrame, camera.width, camera.height, gPlayer.recipe, seconds, MaskTarget::camera);
         const int rc = composeStyledBGRA(
             scrPtr,
             gPlayer.screen.width,
@@ -734,7 +742,7 @@ int playerRecomposeFrame(
             &outW,
             &outH
         );
-        if (!rc) applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe);
+        if (!rc) applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe, seconds);
         return rc;
     }
     if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty() && !gPlayer.screen.lastFrame.empty()) {

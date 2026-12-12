@@ -114,7 +114,14 @@ struct DesktopProject {
         exports.sort { ($0["created"] as? Double ?? 0) > ($1["created"] as? Double ?? 0) }
         let original: Fields = state["studioScene"] == nil ? state["settings"] as? Fields ?? [:] : [:]
         let extras = state["desktopEditor"] as? Fields ?? state["linuxEditor"] as? Fields ?? [:]
-        return ["created": created, "exports": exports, "extras": extras, "original": original]
+        let mac = MacProject(state)
+        var info: Fields = ["created": created, "exports": exports, "extras": extras,
+                            "original": original, "isMacProject": mac != nil]
+        if let mac, state["studioScene"] == nil {
+            info.merge(try mac.imported()) { _, value in value }
+            info["original"] = [:] as Fields
+        }
+        return info
     }
 
     func rename(_ request: Fields) throws -> Fields {
@@ -135,6 +142,7 @@ struct DesktopProject {
         root["scene"] = try DesktopBridge.object(scene.portableLayout)
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)
+        _ = try DesktopScene.privacyMasks(extras)
         root["desktopEditor"] = extras
         root.removeValue(forKey: "linuxEditor")
         if let raw = request["captions"] {
@@ -148,6 +156,13 @@ struct DesktopProject {
                 edits["captions"] = encoded
                 root["edits"] = edits
             }
+        }
+        if let mac = MacProject(state), let fields = root["studioScene"] as? Fields,
+           let savedCuts = root["cuts"] as? [Fields] {
+            let update = MacProject.Update(scene: fields, extras: extras, cuts: savedCuts,
+                                           captions: root["captions"] as? Fields,
+                                           zoomEvents: request["zoomEvents"] as? [Fields] ?? [])
+            root.merge(try mac.changes(update)) { _, value in value }
         }
         return try write(root)
     }

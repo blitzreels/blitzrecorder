@@ -39,6 +39,7 @@ typedef struct br_scene_style {
     double cam_saturation;        /* [-1.0..+1.0] */
     double cam_warmth;            /* [-1.0..+1.0] */
     int resolved_layers;
+    int camera_behind;
     int screen_shadow;
     int camera_shadow;
     double screen_opacity;

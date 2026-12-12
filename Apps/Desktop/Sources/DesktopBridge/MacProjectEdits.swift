@@ -1,0 +1,142 @@
+import Foundation
+
+extension MacProject {
+    struct Update {
+        let scene: Fields
+        let extras: Fields
+        let cuts: [Fields]
+        let captions: Fields?
+        let zoomEvents: [Fields]
+    }
+
+    private func updatedEvents(_ edit: Update) -> [Fields] {
+        let segments = edit.extras["segments"] as? [Fields] ?? []
+        let parts: [Fields] = [["time": 0.0, "layout": edit.scene]] + segments
+        return parts.compactMap { part in
+            guard let time = part["time"] as? Double, let changes = part["layout"] as? Fields,
+                  var event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }) ?? events.first,
+                  var scene = event["scene"] as? Fields else { return nil }
+            let values = edit.scene.merging(changes) { _, value in value }
+            if event["time"] as? Double != time {
+                event["transition"] = ["curve": "linear", "duration": 0.0] as Fields
+            }
+            event["time"] = time
+            var layout = scene["sceneLayout"] as? Fields ?? [:]
+            var enabled = (scene["enabledSources"] as? [String] ?? []).filter { !sourceNames.contains($0) }
+            var opacity = scene["sourceOpacities"] as? [String: Double] ?? [:]
+            for name in sourceNames {
+                let key = name.lowercased()
+                if values[key + "Enabled"] as? Bool == true { enabled.append(name) }
+                if let level = values[key + "Opacity"] as? Double { opacity[name] = level }
+                guard let frame = values[key + "Frame"] as? Fields else { continue }
+                layout[key + "Frame"] = frame
+                let edge = min((values["canvasWidth"] as? Double ?? 1920) * (frame["width"] as? Double ?? 1),
+                               (values["canvasHeight"] as? Double ?? 1080) * (frame["height"] as? Double ?? 1))
+                if let radius = values[key + "CornerRadius"] as? Double, edge > 0 { scene[key + "CornerRadius"] = radius / edge }
+            }
+            if let order = values["layerOrder"] as? [String] {
+                let other = (layout["layerOrder"] as? [String] ?? []).filter { !sourceNames.contains($0) }
+                layout["layerOrder"] = order.map(\.capitalized).filter(sourceNames.contains) + other
+            }
+            layout["cameraMask"] = values["cameraShape"]
+            scene["sceneLayout"] = layout
+            scene["enabledSources"] = enabled
+            scene["sourceOpacities"] = opacity
+            let previous = scene["canvasBackgroundStyle"] as? String ?? ""
+            if let color = values["backgroundStyle"] as? String, (backgrounds[previous] ?? "midnight") != color {
+                scene["canvasBackgroundStyle"] = ["obsidian": "graphite", "darkSlate": "slate", "emeraldMesh": "aurora"][color] ?? color
+            }
+            for key in copiedKeys where values[key] != nil { scene[key] = values[key] }
+            event["scene"] = scene
+            return event
+        }
+    }
+
+    private func updatedMask(_ mask: Fields) throws -> Fields {
+        guard let source = mask["source"] as? String, ["screen", "camera"].contains(source),
+              let x = mask["x"] as? Double, let y = mask["y"] as? Double,
+              let width = mask["width"] as? Double, let height = mask["height"] as? Double else {
+            throw DesktopError.invalid("Choose Screen or Camera for each privacy mask before saving a Mac project.")
+        }
+        let id = (mask["id"] as? String).flatMap(UUID.init(uuidString:))?.uuidString ?? UUID().uuidString
+        let old = (timeline["privacyMasks"] as? [Fields] ?? []).first { ($0["id"] as? String)?.uppercased() == id }
+        let end = mask["end"] as? Double ?? 0
+        var record = old ?? [:]
+        record["id"] = id
+        record["source"] = source.capitalized
+        record["frame"] = [[x, y], [min(width, 1 - x), min(height, 1 - y)]]
+        record["start"] = mask["start"] as? Double ?? 0
+        record["end"] = end > 0 ? end : Double.greatestFiniteMagnitude
+        record["style"] = mask["style"] as? String == "blur" ? "Blur" : "Cover"
+        return record
+    }
+
+    private func updatedZoom(_ edit: Update) -> Fields {
+        var zoom = timeline["zoom"] as? Fields ?? [:]
+        let original = Self.windows(for: zoom["keyframes"] as? [Fields] ?? [])
+        let manual = edit.extras["manualZoom"] as? [Fields] ?? []
+        let auto = (edit.scene["renderSettings"] as? Fields)?["autoZoom"] as? Bool ?? false
+        let isEnabled = edit.extras["zoomEnabled"] as? Bool ?? true
+        if !auto && (manual as NSArray).isEqual(to: original) && !zoom.isEmpty {
+            zoom["isEnabled"] = isEnabled
+            return zoom
+        }
+        let changes = auto && isEnabled ? edit.zoomEvents : manual
+        var keys: [Fields] = []
+        for event in changes {
+            let scale = event["targetScale"] as? Double ?? 1
+            let target = ["x": event["centerX"] as? Double ?? 0.5, "y": event["centerY"] as? Double ?? 0.5]
+            for field in ["startTime", "peakStart", "peakEnd", "endTime"] {
+                guard let time = event[field] as? Double else { continue }
+                let amount = field.hasPrefix("peak") ? min(0.75, max(0, 1 - 1 / max(1, scale))) : 0
+                keys.append(["id": UUID().uuidString, "time": time, "amount": amount,
+                             "position": target, "easing": "easeInOut"])
+            }
+        }
+        zoom["keyframes"] = keys.sorted { ($0["time"] as? Double ?? 0) < ($1["time"] as? Double ?? 0) }
+        zoom["isEnabled"] = isEnabled
+        zoom["generatedFromCursor"] = auto
+        zoom["intensity"] = ["subtle": 1.4, "medium": 1.7, "strong": 2.2][edit.extras["strength"] as? String ?? ""] ?? 1.7
+        return zoom
+    }
+
+    func changes(_ edit: Update) throws -> Fields {
+        var next = timeline
+        let extras = edit.extras
+        next["cuts"] = edit.cuts.map { cut in
+            var item = cut
+            item["enabled"] = item.removeValue(forKey: "isEnabled") ?? true
+            return item
+        }
+        if let captions = edit.captions { next["captions"] = captions }
+        if let masks = extras["masks"] as? [Fields] { next["privacyMasks"] = try masks.map(updatedMask) }
+        if let browser = extras["browserPrivacy"] as? Fields { next["chromePrivacy"] = browser }
+        if var cursor = extras["cursor"] as? Fields {
+            cursor["scale"] = cursor.removeValue(forKey: "cursorScale") ?? 1.5
+            next["cursorStyle"] = cursor
+        }
+        next["zoom"] = updatedZoom(edit)
+        next["cameraFollowsZoom"] = extras["smartCamera"]
+        let recordedTimes = Set(events.compactMap { $0["time"] as? Double })
+        let originalSplits = Set(timeline["videoSplits"] as? [Double] ?? [])
+        next["videoSplits"] = (extras["segments"] as? [Fields] ?? []).compactMap { $0["time"] as? Double }
+            .filter { originalSplits.contains($0) || !recordedTimes.contains($0) }
+        var state = editor
+        var levels = state["audioLevels"] as? Fields ?? [:]
+        var muted = state["mutedAudioSources"] as? [String] ?? []
+        for (key, name) in [("microphone", "Microphone"), ("systemAudio", "System Audio")] {
+            guard let volume = extras[key + "Volume"] as? Double else { continue }
+            muted.removeAll { $0 == name }
+            if volume == 0 { muted.append(name) } else { levels[key] = volume }
+        }
+        state["audioLevels"] = levels
+        state["mutedAudioSources"] = muted
+        state["hiddenVideoSources"] = (state["hiddenVideoSources"] as? [String] ?? []).filter { !sourceNames.contains($0) }
+        var updatedSettings = settings
+        let width = edit.scene["canvasWidth"] as? Int ?? dimensions.width
+        let height = edit.scene["canvasHeight"] as? Int ?? dimensions.height
+        updatedSettings["layout"] = height > width ? "Shorts 9:16" : width > height ? "YouTube 16:9" : "Square 1:1"
+        return ["timelineEdits": next, "editorState": state, "settings": updatedSettings,
+                "sceneEvents": updatedEvents(edit), "updatedAt": ISO8601DateFormatter().string(from: Date())]
+    }
+}

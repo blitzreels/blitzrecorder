@@ -17,6 +17,24 @@ static bool isDwarf(const wchar_t* arg) {
     return _wcsicmp(arg, L"-debug:dwarf") == 0 || _wcsicmp(arg, L"/debug:dwarf") == 0;
 }
 
+static std::wstring quotedArgument(const std::wstring& argument) {
+    if (!argument.empty() && argument.find_first_of(L" \t\"") == std::wstring::npos) return argument;
+    std::wstring result = L"\"";
+    std::size_t escapes = 0;
+    for (wchar_t ch : argument) {
+        if (ch == L'\\') {
+            ++escapes;
+            continue;
+        }
+        result.append(ch == L'"' ? 2 * escapes + 1 : escapes, L'\\');
+        result.push_back(ch);
+        escapes = 0;
+    }
+    result.append(2 * escapes, L'\\');
+    result.push_back(L'"');
+    return result;
+}
+
 int wmain(int argc, wchar_t** argv) {
     wchar_t found[MAX_PATH] = {};
     if (!SearchPathW(nullptr, L"link.exe", nullptr, MAX_PATH, found, nullptr)) {
@@ -25,12 +43,12 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     std::vector<std::wstring> args;
-    args.push_back(found);
+    args.push_back(quotedArgument(found));
     for (int i = 1; i < argc; ++i) {
         if (isDwarf(argv[i])) {
             continue;
         }
-        args.push_back(argv[i]);
+        args.push_back(quotedArgument(argv[i]));
     }
 
     std::vector<const wchar_t*> ptrs;

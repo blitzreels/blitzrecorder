@@ -2,6 +2,45 @@ import BlitzRecorderDomain
 import Foundation
 
 enum DesktopScene {
+    static func privacyMasks(_ extras: Fields) throws -> [Fields] {
+        guard extras["masks"] != nil else { return [] }
+        guard let masks = extras["masks"] as? [Fields] else {
+            throw DesktopError.invalid("Could not read the recording’s privacy masks.")
+        }
+        for mask in masks {
+            let start = mask["start"] as? Double ?? 0
+            let end = mask["end"] as? Double ?? 0
+            guard let x = mask["x"] as? Double, x >= 0, x < 1,
+                  let y = mask["y"] as? Double, y >= 0, y < 1,
+                  let width = mask["width"] as? Double, width > 0, width <= 1,
+                  let height = mask["height"] as? Double, height > 0, height <= 1,
+                  start >= 0, end == 0 || end > start,
+                  ["canvas", "screen", "camera"].contains(mask["source"] as? String ?? "canvas"),
+                  ["cover", "blur"].contains(mask["style"] as? String ?? "cover") else {
+                throw DesktopError.invalid("Check the position and duration of the privacy masks.")
+            }
+        }
+        return masks
+    }
+
+    private static func browserMask(_ extras: Fields) throws -> [Fields] {
+        guard let browser = extras["browserPrivacy"] as? Fields, let options = browser["options"] as? Fields,
+              options["enabled"] as? Bool == true else { return [] }
+        let samples = browser["samples"] as? [Fields] ?? []
+        let parts = options["bookmarks"] as? Bool == true ? 112.0 : 78.0
+        let height = parts * max(0.25, 1 + (options["extraHeight"] as? Double ?? 0) / 80)
+        var depth = samples.isEmpty ? height / 1000 : 0
+        for record in samples {
+            guard let h = record["height"] as? Double, h > 0, let crop = record["crop"] as? [[Double]],
+                  crop.count == 2, crop.allSatisfy({ $0.count == 2 }), crop[1][1] > 0 else {
+                throw DesktopError.invalid("Could not read the recorded browser toolbar area.")
+            }
+            depth = max(depth, (height / h - crop[0][1]) / crop[1][1])
+        }
+        guard depth > 0 else { return [] }
+        return [["source": "screen", "style": "blur", "x": 0.0, "y": 0.0, "width": 1.0, "height": min(1, depth)]]
+    }
+
     static func resolve(_ request: Fields) throws -> Fields {
         guard let raw = request["scene"] as? Fields else { throw DesktopError.invalid("Missing scene layout.") }
         let scene: PortableSceneSnapshot = try DesktopBridge.decode(raw)
@@ -33,6 +72,8 @@ enum DesktopScene {
         func layout(_ snapshot: PortableSceneSnapshot) -> Fields {
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
             var style = common
+            style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
+            style["backgroundStyle"] = background.firstIndex(of: snapshot.backgroundStyle) ?? 0
             style["screenEnabled"] = false
             style["cameraEnabled"] = false
             for layer in resolved.layers {
@@ -45,8 +86,10 @@ enum DesktopScene {
                 style[key + "CornerRadius"] = scale * layer.cornerRadiusPixels
                 style[key + "ShadowEnabled"] = layer.shadowEnabled
                 style[key + "Opacity"] = layer.opacity
-                style[key + "UV"] = ["x": layer.sourceUV.x, "y": layer.sourceUV.y,
-                                     "width": layer.sourceUV.width, "height": layer.sourceUV.height]
+                if aspects[layer.kind] != nil {
+                    style[key + "UV"] = ["x": layer.sourceUV.x, "y": layer.sourceUV.y,
+                                         "width": layer.sourceUV.width, "height": layer.sourceUV.height]
+                }
                 if layer.kind == .camera { style["cameraShape"] = layer.isCircular ? 1 : 0 }
             }
             return style
@@ -68,7 +111,7 @@ enum DesktopScene {
             }
             style["segments"] = segments
         }
-        style["masks"] = extras["masks"] as? [Fields] ?? []
+        style["masks"] = try privacyMasks(extras) + browserMask(extras)
         style["cursor"] = extras["cursor"] as? Fields ?? [:]
         for key in ["microphoneVolume", "systemAudioVolume"] {
             style[key] = min(2, max(0, extras[key] as? Double ?? 1))

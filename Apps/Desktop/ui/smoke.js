@@ -14,6 +14,7 @@ async function smoke() {
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
   }
+  const screenshotErrors = [];
   async function snapshot(name) {
     await document.fonts.ready;
     check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
@@ -21,7 +22,7 @@ async function smoke() {
     await Promise.race([
       native({ cmd: "snapshot", name }),
       new Promise((_, reject) => setTimeout(() => reject(Error("Screenshot timed out for " + name)), 12000)),
-    ]);
+    ]).catch((error) => screenshotErrors.push(name + ": " + error.message));
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   await snapshot("Recordings");
@@ -104,6 +105,11 @@ async function smoke() {
   document.querySelector('[data-tab="privacy"]').click();
   $("addMask").click();
   await saved;
+  check(edit.extras.masks[0].source === "screen");
+  $("maskSource0").value = "canvas";
+  $("maskSource0").dispatchEvent(new Event("change"));
+  await saved;
+  check(edit.extras.masks[0].source === "canvas");
   change(() => {
     edit.extras.segments = [{ time: 1.75, layout: extractLayout(camera) }];
     edit.captions.isEnabled = true;
@@ -168,5 +174,6 @@ async function smoke() {
     check(edit.extras.cursor.ink === "mint");
     console.log("Recorded and reopened a vertical desktop take through the capture controls");
   }
+  if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
 }

@@ -270,3 +270,9 @@ header .picker select { width: auto }
 body[data-page=editor] #center { padding: 12px; background: #09090a }
 body[data-page=editor] #stage { border-radius: 9px }
 .strip { font-size: 11px; color: var(--sub) }
+
+.framing summary { color: var(--sub); cursor: pointer; font-size: 12px }
+.framing[open] > * + * { margin-top: 12px }
+.timing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.timing label { display: grid; gap: 5px; font-size: 12px; color: var(--sub) }
+.timing input { min-width: 0; width: 100%; color: var(--text); font-variant-numeric: tabular-nums }

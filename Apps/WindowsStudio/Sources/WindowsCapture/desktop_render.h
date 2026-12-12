@@ -16,8 +16,18 @@ struct SceneMarker {
     br_scene_style style;
 };
 
+enum class MaskTarget { canvas, screen, camera };
+
 struct CanvasMask {
     double x, y, width, height;
+    MaskTarget target = MaskTarget::canvas;
+    double start = 0;
+    double end = 0;
+    bool blur = false;
+
+    bool applies(MaskTarget layer, double time) const {
+        return target == layer && time >= start && (end <= 0 || time < end);
+    }
 };
 
 struct PointerSample {
@@ -138,14 +148,49 @@ inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExp
     return style;
 }
 
-inline void applyPrivacyMasks(unsigned char* pixels, unsigned width, unsigned height, const StudioExportRecipe& recipe) {
+inline void blurRegion(unsigned char* pixels, unsigned width, unsigned height, unsigned stride, unsigned radius) {
+    std::vector<unsigned char> temp(static_cast<std::size_t>(width) * height * 4);
+    auto pass = [radius](const unsigned char* src, unsigned char* dest, unsigned length, unsigned lines,
+                         unsigned srcStep, unsigned srcLine, unsigned destStep, unsigned destLine) {
+        for (unsigned j = 0; j < lines; ++j) {
+            unsigned sums[3]{};
+            unsigned front = 0, back = 0;
+            for (unsigned i = 0; i < length; ++i) {
+                while (front < length && front <= i + radius) {
+                    const auto* p = src + j * srcLine + front++ * srcStep;
+                    for (int c = 0; c < 3; ++c) sums[c] += p[c];
+                }
+                while (back + radius < i) {
+                    const auto* p = src + j * srcLine + back++ * srcStep;
+                    for (int c = 0; c < 3; ++c) sums[c] -= p[c];
+                }
+                auto* out = dest + j * destLine + i * destStep;
+                for (int c = 0; c < 3; ++c) out[c] = static_cast<unsigned char>(sums[c] / (front - back));
+                out[3] = 255;
+            }
+        }
+    };
+    for (int i = 0; i < 3; ++i) {
+        pass(pixels, temp.data(), width, height, 4, stride, 4, 4 * width);
+        pass(temp.data(), pixels, height, width, 4 * width, 4, stride, 4);
+    }
+}
+
+inline void applyPrivacyMasks(unsigned char* pixels, unsigned width, unsigned height, const StudioExportRecipe& recipe,
+                              double time, MaskTarget target = MaskTarget::canvas) {
     if (!pixels) return;
-    for (auto mask : recipe.masks) {
+    for (const auto& mask : recipe.masks) {
+        if (!mask.applies(target, time)) continue;
         auto left = static_cast<unsigned>(width * std::clamp(mask.x, 0.0, 1.0));
         auto top = static_cast<unsigned>(height * std::clamp(mask.y, 0.0, 1.0));
         auto right = static_cast<unsigned>(std::ceil(width * std::clamp(mask.x + mask.width, 0.0, 1.0)));
         auto bottom = static_cast<unsigned>(std::ceil(height * std::clamp(mask.y + mask.height, 0.0, 1.0)));
         if (right <= left || bottom <= top) continue;
+        if (mask.blur) {
+            blurRegion(pixels + (top * width + left) * 4, right - left, bottom - top, width * 4,
+                       (std::max)(8u, (std::min)(width, height) / 40));
+            continue;
+        }
         for (auto y = top; y < bottom; ++y) {
             auto* p = pixels + (y * width + left) * 4;
             for (auto x = left; x < right; ++x, p += 4) {
@@ -155,6 +200,22 @@ inline void applyPrivacyMasks(unsigned char* pixels, unsigned width, unsigned he
         }
     }
 }
+
+struct ProtectedFrame {
+    std::vector<unsigned char> scratch;
+
+    const unsigned char* render(const std::vector<unsigned char>& original, unsigned width, unsigned height,
+                                const StudioExportRecipe& recipe, double time, MaskTarget target) {
+        if (original.empty() || original.size() < static_cast<std::size_t>(width) * height * 4) return nullptr;
+        for (const auto& mask : recipe.masks) {
+            if (!mask.applies(target, time)) continue;
+            scratch = original;
+            applyPrivacyMasks(scratch.data(), width, height, recipe, time, target);
+            return scratch.data();
+        }
+        return original.data();
+    }
+};
 
 inline std::int16_t scaledAudio(int sample, double gain) {
     return static_cast<std::int16_t>(std::clamp(std::lround(sample * gain), -32768L, 32767L));

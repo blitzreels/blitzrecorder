@@ -59,8 +59,8 @@ jobs:
           cd "$RUNNER_TEMP"
           tar -xzf "$GITHUB_WORKSPACE/Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz"
           cd BlitzRecorder-Linux
-          cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/test_studio.py" .
-          xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio
+          cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/"test_{studio,render}.py .
+          xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio test_render
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4
       - uses: actions/upload-artifact@v7

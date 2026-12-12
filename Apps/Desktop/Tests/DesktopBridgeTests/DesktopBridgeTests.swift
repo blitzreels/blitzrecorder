@@ -63,4 +63,84 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertThrowsError(try call(save))
         XCTAssertEqual(data, try Data(contentsOf: project))
     }
+
+    func testOpeningAndSavingMacSceneSequenceProtectsBothTracks() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("project.blitzrecorder.json")
+        let camera: Fields = ["x": 0.1, "y": 0.7, "width": 0.3, "height": 0.2]
+        let full: Fields = ["x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0]
+        let layout: Fields = ["screenFrame": full, "cameraFrame": camera,
+                              "layerOrder": ["Screen", "Camera"], "cameraMask": "circle"]
+        let first: Fields = ["enabledSources": ["Camera", "Screen"], "sceneLayout": layout,
+                             "canvasBackgroundStyle": "ocean", "cameraCornerRadius": 0.08,
+                             "screenCropAmount": ["x": 0.25, "y": 0], "sourceOpacities": ["Camera": 0.8]]
+        var second = first
+        second["enabledSources"] = ["Camera"]
+        let events: [Fields] = [["time": 0.0, "scene": first], ["time": 2.0, "scene": second]]
+        let cut: Fields = ["id": UUID().uuidString, "start": 2.1, "end": 2.7,
+                           "kind": "manual", "source": "user", "enabled": true]
+        let mask: Fields = ["id": UUID().uuidString, "style": "Blur", "source": "Camera",
+                            "frame": [[0.1, 0.2], [0.4, 0.25]], "start": 0.3, "end": 2.5]
+        let keys: [Fields] = [0.0, 0.5, 0.5, 0.0].enumerated().map { index, amount in
+            ["id": UUID().uuidString, "time": Double(index) / 2, "amount": amount,
+             "position": ["x": 0.8, "y": 0.45], "easing": "easeInOut"]
+        }
+        let zoom: Fields = ["keyframes": keys, "intensity": 2.0, "generatedFromCursor": false, "isEnabled": true]
+        let timeline: Fields = ["cuts": [cut], "privacyMasks": [mask], "future": ["preserved"], "zoom": zoom,
+                                "videoSplits": [1.0], "cameraFollowsZoom": true]
+        let editor: Fields = ["mutedAudioSources": ["Microphone"], "audioLevels": ["systemAudio": 0.6]]
+        let raw: Fields = ["version": 1, "sceneEvents": events, "timelineEdits": timeline, "editorState": editor,
+                           "settings": ["layout": "Shorts 9:16"], "sources": []]
+        try JSONSerialization.data(withJSONObject: raw).write(to: file)
+        let metadata = try call(["command": "desktopMetadata", "directory": directory.path])
+        let scene = try preset("Camera Inset").merging(try XCTUnwrap(metadata["scene"] as? Fields)) { _, v in v }
+        XCTAssertEqual(scene["canvasWidth"] as? Int, 1080)
+        XCTAssertEqual(scene["canvasHeight"] as? Int, 1920)
+        XCTAssertEqual(scene["cameraShape"] as? String, "circle")
+        XCTAssertEqual(scene["cameraOpacity"] as? Double, 0.8)
+        let extras = try XCTUnwrap(metadata["extras"] as? Fields)
+        XCTAssertEqual(extras["microphoneVolume"] as? Double, 0)
+        XCTAssertEqual(extras["systemAudioVolume"] as? Double, 0.6)
+        XCTAssertEqual((extras["manualZoom"] as? [Fields])?.first?["targetScale"] as? Double, 2)
+        let masks = try XCTUnwrap(extras["masks"] as? [Fields])
+        XCTAssertEqual(masks.first?["source"] as? String, "camera")
+        XCTAssertEqual(masks.first?["style"] as? String, "blur")
+        let paint = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras])
+        let parts = try XCTUnwrap(paint["segments"] as? [Fields])
+        XCTAssertEqual(parts.count, 3)
+        XCTAssertEqual((parts.last?["style"] as? Fields)?["screenEnabled"] as? Bool, false)
+        XCTAssertEqual((parts.first?["style"] as? Fields)?["screenEnabled"] as? Bool, true)
+        let cuts = try XCTUnwrap(metadata["cuts"] as? [Fields])
+        XCTAssertEqual(cuts.first?["isEnabled"] as? Bool, true)
+        _ = try call(["command": "saveDesktopEdit", "directory": directory.path, "scene": scene,
+                      "extras": extras, "cuts": cuts])
+        let updated = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Fields)
+        let saved = try XCTUnwrap(updated["timelineEdits"] as? Fields)
+        XCTAssertEqual(saved["future"] as? [String], ["preserved"])
+        XCTAssertEqual((saved["cuts"] as? [Fields])?.first?["enabled"] as? Bool, true)
+        XCTAssertEqual((saved["privacyMasks"] as? [Fields])?.first?["style"] as? String, "Blur")
+        XCTAssertEqual((saved["privacyMasks"] as? [Fields])?.first?["frame"] as? [[Double]], [[0.1, 0.2], [0.4, 0.25]])
+        let restoredZoom = try XCTUnwrap(saved["zoom"] as? Fields)
+        XCTAssertEqual((restoredZoom["keyframes"] as? [Fields])?.first?["id"] as? String, keys.first?["id"] as? String)
+        let reopened = try XCTUnwrap(try MacProject(updated)?.imported())
+        XCTAssertEqual((reopened["scene"] as? Fields)?["backgroundStyle"] as? String, "midnight")
+        XCTAssertEqual((reopened["cuts"] as? [Fields])?.first?["id"] as? String, cut["id"] as? String)
+    }
+
+    func testInvalidPrivacyDataFailsClosed() throws {
+        let scene = try preset("Screen Fullscreen")
+        let request: Fields = ["command": "resolveDesktopScene", "scene": scene,
+                               "extras": ["masks": [["source": "missing", "style": "cover"]]]]
+        XCTAssertThrowsError(try call(request))
+        let crop = [[0.0, 0], [1, 0.5]]
+        let browser: Fields = ["options": ["enabled": true, "bookmarks": true],
+                               "samples": [["height": 1000, "crop": crop] as Fields]]
+        let style = try call(["command": "resolveDesktopScene", "scene": scene,
+                              "extras": ["browserPrivacy": browser]])
+        let shield = try XCTUnwrap((style["masks"] as? [Fields])?.first)
+        XCTAssertEqual(shield["height"] as? Double, 0.224)
+        XCTAssertEqual(shield["source"] as? String, "screen")
+    }
 }

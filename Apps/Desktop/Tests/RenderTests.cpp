@@ -35,12 +35,24 @@ int main() {
     recipe.masks.push_back({.25, .25, .5, .5});
     recipe.masks.push_back({.85, .85, .7, .7});
     std::vector<unsigned char> data(4 * 4 * 4, 255);
-    applyPrivacyMasks(data.data(), 4, 4, recipe);
+    applyPrivacyMasks(data.data(), 4, 4, recipe, 0);
     for (unsigned i = 0; i < 16; ++i) {
         bool hidden = i == 5 || i == 6 || i == 9 || i == 10 || i == 15;
         assert(data[4 * i] == (hidden ? 0 : 255));
         assert(data[4 * i + 3] == 255);
     }
+    ProtectedFrame frame;
+    recipe.masks = {{0, 0, .5, .5, MaskTarget::screen, .2, 1, false},
+                    {.5, 0, .5, 1, MaskTarget::camera, 0, 3, true}};
+    auto raw = std::vector<unsigned char>(4 * 4 * 4, 255);
+    raw[4 * 3] = 0;
+    assert(frame.render(raw, 4, 4, recipe, .1, MaskTarget::screen) == raw.data());
+    assert(frame.render(raw, 4, 4, recipe, .2, MaskTarget::screen)[0] == 0);
+    assert(frame.render(raw, 4, 4, recipe, 1, MaskTarget::screen) == raw.data());
+    assert(raw[0] == 255);
+    auto blurred = frame.render(raw, 4, 4, recipe, 1, MaskTarget::camera);
+    assert(blurred[4 * 3] == blurred[4 * 2] && blurred[4 * 3] > 0 && blurred[4 * 3] < 255);
+    assert(blurred[0] == 255 && raw[4 * 3] == 0);
     assert(scaledAudio(-21000, 2) == -32768 && scaledAudio(21000, 2) == 32767);
     assert(scaledAudio(21000, 0) == 0 && scaledAudio(12000, .25) == 3000);
 }
