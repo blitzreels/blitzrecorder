@@ -155,8 +155,7 @@ function nav() {
   $("resume").hidden = !lastProject;
   $("resume").classList.toggle("active", page() === "editor");
   $("projectName").textContent = lastProject?.title || "";
-  $("root").textContent = folderName(init.outputRoot);
-  $("folder").title = init.outputRoot;
+  renderFolders();
   $("navPreview").innerHTML = page() === "capture" ? "" : previewSwitch();
   if (page() !== "capture") bindPreview();
 }
@@ -192,14 +191,18 @@ const describe = (item) =>
   ]
     .filter(Boolean)
     .join(" · ");
-const filtered = () => library.filter((item) => item.title.toLowerCase().includes(filter.toLowerCase()));
+const filtered = () =>
+  library.filter((item) => inFolder(item) && item.title.toLowerCase().includes(filter.toLowerCase()));
 async function showLibrary() {
   if (recording || busy) return;
   const selected = take?.directory || lastProject?.directory;
   await leave();
   library = await engine({ command: "listTakes" });
   setPage("library");
-  $("toolbar").innerHTML = `<h2 class="grow">Recordings</h2>${segment({
+  $("toolbar").innerHTML =
+    `<h2 class="grow ellipsis">${esc(activeFolder ? components(activeFolder).join(" › ") : "Recordings")}</h2>
+  ${activeFolder && !library.some(inFolder) && !folderIndex.paths.some((path) => path !== activeFolder && inside({ name: path, parent: activeFolder })) ? '<button id="unpinFolder">Remove empty folder</button>' : ""}
+  ${segment({
     key: "view",
     value: prefs.view || "list",
     values: [
@@ -214,7 +217,7 @@ async function showLibrary() {
   $("search").oninput = (event) => {
     filter = event.target.value;
     listClips();
-    if (!filtered().includes(take)) selectRecording(filtered()[0]);
+    if (!filtered().some((item) => item.directory === take?.directory)) selectRecording(filtered()[0]);
   };
   all("[data-view]").forEach(
     (button) =>
@@ -224,6 +227,7 @@ async function showLibrary() {
         listClips();
       }),
   );
+  if ($("unpinFolder")) click({ id: "unpinFolder", run: unpinFolder });
   click({ id: "refresh", run: showLibrary });
   click({
     id: "import",
@@ -233,7 +237,12 @@ async function showLibrary() {
       try {
         const result = await native({ cmd: "importVideo" });
         filter = "";
-        if (result.takeDir) take = { directory: result.takeDir };
+        if (result.takeDir) {
+          $("heading").replaceChildren();
+          duration = 0;
+          take = { directory: result.takeDir };
+          await assignFolder(result.takeDir);
+        }
       } finally {
         busy = false;
         await showLibrary();
@@ -274,7 +283,7 @@ function listClips() {
     button.className = "clip";
     button.title = item.title;
     button.dataset.path = item.directory;
-    button.innerHTML = `<img alt=""><span><strong>${esc(item.title)}</strong><small>${esc(describe(item))}</small></span>`;
+    button.innerHTML = `<img alt=""><span><strong>${esc(scopedTitle(item))}</strong><small>${esc(describe(item))}</small></span>`;
     button.onclick = () => selectRecording(item);
     button.ondblclick = () => openEditor(item);
     list.append(button);
@@ -412,8 +421,10 @@ async function load(item) {
 function libraryDetail() {
   $("heading").innerHTML = `<div class="line"><div class="grow"><h1 class="ellipsis">${esc(take.title)}</h1>
     <small>${esc(new Date(metadata.created).toLocaleString())} · ${precise(map.editedDuration)}</small></div>
+    ${tool({ id: "organize", glyph: "organize", label: "Rename or move to folder" })}
     ${tool({ id: "reveal", glyph: "folder", label: "Show recording folder" })}
     <button id="edit" class="big">${icon("edit")}Edit recording</button></div>`;
+  click({ id: "organize", run: arrangeRecording });
   click({ id: "reveal", run: reveal });
   click({ id: "edit", run: () => openEditor(take) });
   $("dock").innerHTML = `<button id="play" aria-label="Play or pause">${icon("play")}</button>
@@ -440,22 +451,7 @@ function libraryDetail() {
     info.innerHTML = `<p>${esc(describe(take))} · ${sourceInfo()}</p><div class="row"><button id="rename">Rename…</button>
       <button id="showFiles">Show folder</button></div>`;
     click({ id: "showFiles", run: reveal });
-    click({
-      id: "rename",
-      run: () => {
-        modal(`<div class="stack"><h2>Rename recording</h2><input id="name" aria-label="Name" value="${esc(take.title)}"></div>
-        <div class="actions"><button data-close>Cancel</button><button class="accent" id="renameNow">Save</button></div>`);
-        click({
-          id: "renameNow",
-          run: async () => {
-            await native({ cmd: "rename", ...project(), title: $("name").value });
-            $("sheet").close();
-            filter = "";
-            await showLibrary();
-          },
-        });
-      },
-    });
+    click({ id: "rename", run: arrangeRecording });
   }
   if (detailTab === "Exports") {
     info.innerHTML =
@@ -505,6 +501,7 @@ function settings() {
       const result = await native({ cmd: "chooseFolder" });
       if (!result.folder) return;
       init.outputRoot = result.folder;
+      activeFolder = "";
       filter = "";
       take = lastProject = null;
       $("sheet").close();
@@ -531,9 +528,9 @@ async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
   click({ id: "new", run: newRecording });
-  click({ id: "recordings", run: showLibrary });
+  click({ id: "recordings", run: () => browseFolder("") });
   click({ id: "resume", run: () => openEditor(lastProject) });
-  click({ id: "folder", run: folder });
+  click({ id: "newFolder", run: createFolder });
   click({ id: "settings", run: settings });
   await showLibrary();
   if (init.smoke) await smoke();

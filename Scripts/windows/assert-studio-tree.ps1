@@ -63,6 +63,7 @@ if (-not $NativeOnly) {
         "Sources/WindowsCapture/winrt_compat.h",
         "../Desktop/ui/index.html",
         "../Desktop/ui/app.js",
+        "../Desktop/ui/folders.js",
         "../Desktop/ui/app.css",
         "../Desktop/Sources/DesktopBridge/DesktopBridge.swift",
         "cmake/winui_probe.cpp"

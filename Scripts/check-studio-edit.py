@@ -67,6 +67,18 @@ if len(sys.argv) > 2:
         raise SystemExit("Missing screen before scene switch")
     if difference(first=color(frame=31, x=17, y=27), second=color(frame=31, x=110, y=27)) > 45:
         raise SystemExit("Expected camera-only scene after the cut")
-    if not any(min(color(frame=30, x=x, y=y)) > 150 for y in range(55, 88) for x in range(31, 129)):
-        raise SystemExit("Caption was not burned into the edited video")
+    region = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", effects,
+        "-vf", r"select=eq(n\,30)+eq(n\,46),crop=400:144:120:216",
+        "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ])
+    box = 400 * 144 * 3
+    if len(region) != box * 2:
+        raise SystemExit("Could not decode the full-resolution caption region")
+    def white_pixels(offset):
+        return sum(min(region[i:i+3]) >= 200 for i in range(offset, offset+box, 3))
+    visible = white_pixels(0)
+    expired = white_pixels(box)
+    if visible < 100 or expired > 20:
+        raise SystemExit(f"Wrong caption timing or rendering, {visible} white pixels during and {expired} after")
     print("Verified mute, privacy mask on all 48 frames, a timed scene switch and burnt-in caption")

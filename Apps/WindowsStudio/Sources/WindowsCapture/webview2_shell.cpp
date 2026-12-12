@@ -1734,7 +1734,7 @@ int runWebView2Studio(
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     if (gWv.smoke) {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            L"--disable-gpu --disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
+            L"--disable-gpu --disable-backgrounding-occluded-windows --disable-lcd-text --disable-renderer-backgrounding "
             L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
     }
     gWv.uiSource = uiUri;

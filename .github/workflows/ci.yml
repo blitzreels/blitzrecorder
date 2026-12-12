@@ -70,6 +70,7 @@ jobs:
           path: ${{ runner.temp }}/BlitzRecorder-Linux/[CEMR]*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: linux-studio-edit
           path: ${{ runner.temp }}/BlitzRecorder-Linux/studio-*.mp4

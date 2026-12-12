@@ -19,12 +19,48 @@ async function smoke() {
     await document.fonts.ready;
     check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
     await new Promise((resolve) => setTimeout(resolve, 220));
+    const repaint = windowsHost
+      ? setInterval(() => {
+          const view = $("viewport");
+          view.style.opacity = view.style.opacity === "0.999" ? "1" : "0.999";
+        }, 140)
+      : null;
     await Promise.race([
       native({ cmd: "snapshot", name }),
       new Promise((_, reject) => setTimeout(() => reject(Error("Screenshot timed out for " + name)), 12000)),
     ]).catch((error) => screenshotErrors.push(name + ": " + error.message));
+    if (repaint) {
+      clearInterval(repaint);
+      $("viewport").style.opacity = "";
+    }
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
+  const sampleDirectory = take.directory;
+  $("newFolder").click();
+  $("folderName").value = "Product demos";
+  $("createFolder").requestSubmit();
+  await until(() => $("first") && activeFolder === "Product demos");
+  $("recordings").click();
+  await until(() => $("organize") && !activeFolder);
+  $("organize").click();
+  $("name").value = "Recording walkthrough";
+  $("destinationFolder").value = "Product demos";
+  $("renameNow").click();
+  await until(
+    () =>
+      activeFolder === "Product demos" &&
+      take?.title === "Product demos - Recording walkthrough" &&
+      $("edit") &&
+      !$("frame").hidden &&
+      $("frame").complete,
+  );
+  check(
+    take.directory === sampleDirectory &&
+      filtered().length === 1 &&
+      folderItem(take).title === "Recording walkthrough",
+  );
+  await browseFolder("");
+  await until(() => !activeFolder && $("edit") && !$("frame").hidden && $("frame").complete);
   await snapshot("Recordings");
   check(page() === "library" && take.cameraPath && take.microphonePath && duration > 2.8);
   $("edit").click();
@@ -89,7 +125,13 @@ async function smoke() {
   await saved;
   await showLibrary();
   await openEditor(take);
-  check(edit.cuts[0]?.end === 1.5 && config().exportFps === 24 && map.editedDuration > 1.9);
+  if (
+    edit.cuts[0]?.start !== 0.5 ||
+    edit.cuts[0]?.end !== 1.5 ||
+    config().exportFps !== 24 ||
+    Math.abs(map.editedDuration - 2) > 0.06
+  )
+    throw Error("Reopen mismatch " + JSON.stringify({ cuts: edit.cuts, config: config(), map }));
   $("export").click();
   await until(() => $("saveVideo"));
   await snapshot("Export");
@@ -136,7 +178,7 @@ async function smoke() {
   check(metadata.exports.length === 2);
   const original = take.directory;
   $("import").click();
-  await until(() => !busy && $("edit") && take.directory !== original && duration > 1.8);
+  await until(() => !busy && $("edit") && take.screenPath && take.directory !== original && duration > 1.8);
   check(take.screenPath && take.microphonePath && !take.cameraPath && duration < 2.2);
   await openEditor(library.find((item) => item.directory === original));
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });

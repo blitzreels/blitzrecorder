@@ -36,6 +36,7 @@ struct VideoStream {
     UINT height = 0;
     std::vector<std::uint8_t> lastFrame;
     LONGLONG lastTime = -1;
+    LONGLONG seekTarget = -1;
 };
 
 struct AudioStream {
@@ -264,18 +265,25 @@ HRESULT readVideo(VideoStream& stream, LONGLONG& timestamp, bool& ended) {
         return S_FALSE;
     }
     Microsoft::WRL::ComPtr<IMFSample> sample;
-    DWORD flags = 0;
-    HRESULT hr = stream.reader->ReadSample(
-        static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM),
-        0,
-        nullptr,
-        &flags,
-        &timestamp,
-        &sample
-    );
-    if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
-        ended = true;
-        return S_FALSE;
+    HRESULT hr = S_OK;
+    for (;;) {
+        DWORD flags = 0;
+        hr = stream.reader->ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags,
+                                       &timestamp, sample.ReleaseAndGetAddressOf());
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM)) {
+            ended = true;
+            return FAILED(hr) ? hr : S_FALSE;
+        }
+        if (!sample) continue;
+        if (stream.seekTarget < 0) break;
+        LONGLONG duration = 0;
+        sample->GetSampleDuration(&duration);
+        if (timestamp + (std::max)(duration, 10000LL) <= stream.seekTarget + 5000 && timestamp + 5000 < stream.seekTarget) {
+            continue;
+        }
+        timestamp = (std::max)(timestamp, stream.seekTarget);
+        stream.seekTarget = -1;
+        break;
     }
     Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
     hr = sample->ConvertToContiguousBuffer(&buffer);
@@ -386,6 +394,8 @@ void applySeeks(Player& player, int64_t hns) {
     player.systemAudio.leftover.clear();
     player.screen.lastTime = -1;
     player.camera.lastTime = -1;
+    player.screen.seekTarget = hns;
+    player.camera.seekTarget = hns;
     player.presentPending = false;
 }
 
@@ -803,7 +813,8 @@ int playerSeek(int64_t takeHns) {
         }
         if (gPlayer.rangeIndex >= gPlayer.ranges.size()) {
             gPlayer.rangeIndex = gPlayer.ranges.size() - 1;
-            target = gPlayer.ranges.back().take_start_hns;
+            target = (std::max)(gPlayer.ranges.back().take_start_hns,
+                                gPlayer.ranges.back().take_end_hns - int64_t{10000});
         } else if (target < gPlayer.ranges[gPlayer.rangeIndex].take_start_hns) {
             target = gPlayer.ranges[gPlayer.rangeIndex].take_start_hns;
         }

@@ -141,7 +141,12 @@ async function togglePlay() {
 async function seek(seconds) {
   position = clamp({ value: seconds, max: duration });
   updatePosition();
-  await native({ cmd: "seekTake", timeSec: position, ...project() });
+  const requested = position;
+  await native({ cmd: "seekTake", timeSec: requested, ...project() });
+  if (!playing && Math.abs(requested - position) < 0.05) {
+    position = requested;
+    updatePosition();
+  }
 }
 function timeline() {
   if (!playback || page() !== "editor") return;
@@ -324,7 +329,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (mod && key === "1") {
     event.preventDefault();
-    showLibrary();
+    if (!recording) browseFolder("");
     return;
   }
   if (page() === "capture") {

@@ -179,7 +179,7 @@ function inputs() {
 }
 function captureChrome() {
   $("toolbar").innerHTML = `<div class="row">${tool({ id: "back", glyph: "back", label: "Back" })}
-    <button class="quiet" id="destination">${icon("folder")}<span class="compact">${esc(folderName(init.outputRoot))}</span></button></div>
+    <button class="quiet" id="destination">${icon("folder")}<span class="compact">${esc(activeFolder || folderName(init.outputRoot))}</span></button></div>
     <div class="row">${formatOptions()}${picker({
       id: "fps",
       label: "Recording frame rate",
@@ -345,6 +345,7 @@ async function stopRecording() {
     recording = busy = false;
     lockCapture(false);
     filter = "";
+    await assignFolder(takeDir).catch(failure);
     library = await engine({ command: "listTakes" });
     await openEditor({ directory: takeDir });
   } catch (error) {

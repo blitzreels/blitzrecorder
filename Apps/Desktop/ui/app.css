@@ -25,7 +25,7 @@
   --line: #ffffff19;
   --fill: #ffffff0f;
   --selected: #ffffff1a;
-  --sidebar: clamp(150px, 11vw, 196px);
+  --sidebar: clamp(158px, 10.1vw, 202px);
   --inputs: 232px;
   --inspector: clamp(290px, 28vw, 480px);
   --track-height: clamp(210px, 36vh, 385px);
@@ -109,7 +109,7 @@ output { min-width: 48px; padding: 3px 7px; border-radius: 6px; background: var(
 #nav { width: var(--sidebar); background: linear-gradient(#383535,#33302f); border-right: 1px solid #0006; padding: 0 10px 12px; gap: 2px }
 .brand { height: 52px; padding-left: 5px; font-size: 14px; letter-spacing: -.25px }
 .brand img { width: 28px; height: 28px }
-#new { justify-content: flex-start; padding: 0 13px; gap: 12px }
+#new { justify-content: flex-start; padding: 0 12px; gap: 10px }
 #new kbd, #count { margin-left: auto }
 #new kbd { color: #fff }
 .navrow { text-align: left; justify-content: flex-start; min-height: 35px; padding: 5px 9px; gap: 10px; font-size: 13px }
@@ -119,6 +119,7 @@ output { min-width: 48px; padding: 3px 7px; border-radius: 6px; background: var(
 .brand { display: flex }
 #navPreview { padding: 10px 9px; border-top: 1px solid var(--line) }
 #navPreview .line { font-size: 12px }
+#navPreview .switch { flex: none }
 header { height: 52px; padding: 0 14px; background: #1d1d1e; border-bottom: 1px solid var(--line); flex: none }
 header .title { flex: 1; font-weight: 620; font-size: 14px }
 #left, #inspector, #tools, #detail { min-height: 0; overflow-y: auto }
@@ -158,6 +159,8 @@ body[data-page=library] #viewport.empty { background: transparent }
 #inspector section, .group { display: flex; flex-direction: column; gap: 13px; padding: 16px 0; border-bottom: 1px solid var(--line) }
 #inspector section:last-child { border-bottom: 0 }
 #inspector .seg button { padding: 0 5px }
+#inspector .choice span:not(.picture) { white-space: normal; line-height: 1.24 }
+#inspector .choice .picture { flex: none }
 #inspector p, #detail p { font-size: 12px }
 .effect strong, .effect small { display: block }
 .effect strong { font-size: 12px }
@@ -245,7 +248,10 @@ progress { width: 100%; accent-color: var(--accent) }
 .diamond { width: 9px; height: 9px; transform: rotate(45deg); background: #ed64ff; position: absolute; top: 8px }
 footer { color: var(--sub); font-size: 10px; padding: 5px 11px; border-top: 1px solid var(--line) }
 @media(max-width:1180px){
-  :root { --sidebar: 168px; --inputs: 204px; --inspector: 270px }
+  :root { --sidebar: 150px; --inputs: 204px; --inspector: 280px }
+  .brand { font-size: 13px }
+  .brand img { width: 24px; height: 24px }
+  #inspector .layouts { grid-template-columns: repeat(2, 1fr) }
   .compact, #transport .zoom { display: none }
   header { gap: 5px; padding-inline: 9px }
   #inspector { padding: 12px }
@@ -276,3 +282,13 @@ body[data-page=editor] #stage { border-radius: 9px }
 .timing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
 .timing label { display: grid; gap: 5px; font-size: 12px; color: var(--sub) }
 .timing input { min-width: 0; width: 100%; color: var(--text); font-variant-numeric: tabular-nums }
+
+.folderTitle { margin: 13px 0 3px }
+.folderTitle h4 { margin: 0 8px }
+#nav .folderTitle .icon { width: 28px; min-height: 26px; height: 26px; color: var(--sub) }
+.folderTitle svg { width: 13px; height: 13px }
+#folderList { gap: 1px; overflow-y: auto }
+#folderList .navrow { width: 100%; gap: 8px; flex: none }
+#folderList .navrow small { font-size: 11px }
+#folderError { color: #ff9a97 }
+#nav > :not(.grow) { flex-shrink: 0 }
