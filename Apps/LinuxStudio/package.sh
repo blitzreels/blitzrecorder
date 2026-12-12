@@ -25,7 +25,7 @@ Package: blitzrecorder
 Version: 0~beta.$(date -u +%Y%m%d%H%M)
 Architecture: $(dpkg --print-architecture)
 Maintainer: BlitzRecorder <support@blitzreels.com>
-Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, ffmpeg, pulseaudio-utils, xdg-utils, python3-xlib, x11-xserver-utils, libxcomposite1, libxrender1, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-pipewire, xdg-desktop-portal
+Depends: ca-certificates, libcurl4 | libcurl4t64, libxml2, python3 (>= 3.10), python3-gi, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, ffmpeg, pulseaudio-utils, xdg-utils, python3-xlib, x11-xserver-utils, libxcomposite1, libxrender1, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-pipewire, xdg-desktop-portal
 Recommends: fonts-inter
 Description: BlitzRecorder screen and camera recorder and video editor
 CONTROL

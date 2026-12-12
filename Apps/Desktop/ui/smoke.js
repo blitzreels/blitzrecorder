@@ -36,6 +36,13 @@ async function smoke() {
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   const sampleDirectory = take.directory;
+  await showShared();
+  check(page() === "shared" && $("signIn") && $("workspace").hidden);
+  $("signIn").click();
+  check($("sheet").open && $("credential").type === "email");
+  $("sheet").close();
+  await browseFolder("");
+  await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   $("newFolder").click();
   $("folderName").value = "Product demos";
   $("createFolder").requestSubmit();
@@ -66,6 +73,9 @@ async function smoke() {
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
   await snapshot("Editor");
+  $("share").click();
+  await until(() => $("sheet").open && $("credential"));
+  $("sheet").close();
   const scene = await preset({ id: "pip" });
   scene.canvasWidth = 640;
   scene.canvasHeight = 360;

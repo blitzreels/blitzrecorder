@@ -477,7 +477,7 @@ def main():
 
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
-    from gi.repository import GLib, Gtk, WebKit2
+    from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2
 
     if os.environ.get("XDG_SESSION_TYPE") != "wayland":
         gi.require_version("GdkX11", "3.0")
@@ -558,6 +558,19 @@ def main():
             Gtk.main_quit()
             return
         cmd = request.get("nativeCommand")
+        if cmd in ("copyText", "openBlitzReels"):
+            try:
+                if not options.smoke:
+                    if cmd == "copyText":
+                        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+                        clipboard.set_text(request["text"], -1)
+                        clipboard.store()
+                    else:
+                        Gio.AppInfo.launch_default_for_uri("https://blitzreels.com", None)
+                studio.send(dict(requestId=request["requestId"], ok=True, payload={}))
+            except Exception as exc:
+                studio.send(dict(requestId=request["requestId"], ok=False, error=str(exc)))
+            return
         if options.smoke and cmd == "snapshot":
             name = request["name"]
             if name not in ("Recordings", "Editor", "Motion", "Export", "Capture"):

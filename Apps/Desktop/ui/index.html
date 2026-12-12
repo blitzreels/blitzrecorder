@@ -9,6 +9,7 @@
   <script defer src="windows.js"></script>
   <script defer src="app.js"></script>
   <script defer src="folders.js"></script>
+  <script defer src="sharing.js"></script>
   <script defer src="capture.js"></script>
   <script defer src="inspector.js"></script>
   <script defer src="timeline.js"></script>
@@ -20,6 +21,7 @@
     <button id="new" class="record"><i></i>Record<kbd>Ctrl N</kbd></button>
     <h4>Library</h4>
     <button id="recordings" class="navrow" data-icon="library">Recordings<small id="count"></small></button>
+    <button id="shared" class="navrow" data-icon="link">Shared</button>
     <button id="resume" class="navrow" data-icon="edit" hidden><span>Editor<small id="projectName"></small></span></button>
     <div class="folderTitle line"><h4>Folders</h4>
       <button id="newFolder" class="icon" data-icon="plus" title="New folder" aria-label="New folder"></button>
@@ -30,6 +32,7 @@
   </aside>
   <main>
     <header id="toolbar"></header>
+    <section id="sharedLibrary" aria-label="Shared recordings" hidden></section>
     <div id="workspace">
       <aside id="left"></aside>
       <section id="center">

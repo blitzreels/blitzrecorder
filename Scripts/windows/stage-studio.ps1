@@ -90,7 +90,7 @@ Get-ChildItem -Path $exe.Directory -File | Where-Object {
     Copy-Item -Path $_.FullName -Destination $StageDir -Force
 }
 
-$runtimePattern = '^(_?swift.*|_Foundation.*|Foundation.*|BlocksRuntime|dispatch|icu.*)\.dll$'
+$runtimePattern = '^(_?swift.*|_Foundation.*|Foundation.*|BlocksRuntime|dispatch|icu.*|libcurl.*|libxml2.*|zlib1|libssl.*|libcrypto.*)\.dll$'
 foreach ($dir in $runtimeDirs.Keys) {
     Get-ChildItem -Path $dir -File -Filter *.dll -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match $runtimePattern } |

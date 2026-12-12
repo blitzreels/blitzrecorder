@@ -12,6 +12,7 @@ const esc = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 const paths = {
+  link: "M10 14l4-4 M8 11l-3 3a4 4 0 0 0 5 6l4-4 M10 8l4-4a4 4 0 0 1 6 5l-4 4",
   library: "M3 7h18v13H3z M6 4h12 M9 11h6",
   edit: "M9 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M9 17a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M8 10l13 8 M8 15 21 5",
   folder: "M2 5h8l2 3h10v12H2z M2 10h20",

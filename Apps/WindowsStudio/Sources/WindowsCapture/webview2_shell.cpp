@@ -55,6 +55,7 @@ constexpr UINT kWmExportProgress = WM_APP + 41;
 constexpr UINT kWmExportDone = WM_APP + 42;
 constexpr UINT kWmTranscribeDone = WM_APP + 43;
 constexpr UINT kWmImportDone = WM_APP + 44;
+constexpr UINT kWmHostingDone = WM_APP + 45;
 constexpr size_t kMaxFrameBytes = 7680ull * 4320ull * 4ull;
 
 using CreateCoreWebView2EnvironmentWithOptionsFn = HRESULT(STDAPICALLTYPE*)(
@@ -90,6 +91,7 @@ struct WebViewStudioState {
     std::vector<br::CaptureTarget> targets;
     bool smoke = false;
     bool importing = false;
+    bool hosting = false;
     bool globalShortcut = false;
     bool recording = false;
     bool previewActive = false;
@@ -949,6 +951,34 @@ CaptureOptions captureOptions(const std::string& msg) {
     return options;
 }
 
+std::string bridgeReply(const std::string& msg, const std::string& id) {
+    std::vector<char> buffer(2 * 1024 * 1024, '\0');
+    int rc = br_studio_invoke_bridge(msg.c_str(), buffer.data(), static_cast<int>(buffer.size()));
+    std::string value(buffer.data());
+    if (rc != 0 || value.empty() || value.front() != '{' || value.back() != '}') {
+        return "{\"requestId\":\"" + jsonEscape(id) + "\",\"ok\":false,\"error\":\"Couldn’t read this project response.\"}";
+    }
+    if (!id.empty()) value.insert(1, "\"requestId\":\"" + jsonEscape(id) + "\",");
+    return value;
+}
+
+bool copyText(HWND hwnd, const std::wstring& text) {
+    if (text.empty() || !OpenClipboard(hwnd)) return false;
+    bool success = false;
+    const auto size = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+    if (memory) {
+        if (auto* data = GlobalLock(memory)) {
+            std::memcpy(data, text.c_str(), size);
+            GlobalUnlock(memory);
+            success = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, memory);
+        }
+        if (!success) GlobalFree(memory);
+    }
+    CloseClipboard();
+    return success;
+}
+
 void handleWebMessage(const std::string& msg) {
     const std::string reqId = extractJsonStringField(msg, "requestId");
     const std::string nativeCmd = extractJsonStringField(msg, "nativeCommand");
@@ -994,6 +1024,17 @@ void handleWebMessage(const std::string& msg) {
                 if (PostMessageW(hwnd, kWmImportDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
             }).detach();
             return;
+        }
+        if (nativeCmd == "copyText") {
+            const auto request = JsonObject::Parse(winrt::to_hstring(msg));
+            const auto text = request.GetNamedString(L"text", L"");
+            if (gWv.smoke || copyText(gWv.hwnd, text.c_str())) return answer(reqId);
+            return reject(reqId, "Couldn’t copy to the clipboard.");
+        }
+        if (nativeCmd == "openBlitzReels") {
+            if (gWv.smoke || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open",
+                L"https://blitzreels.com", nullptr, nullptr, SW_SHOWNORMAL)) > 32) return answer(reqId);
+            return reject(reqId, "Couldn’t open BlitzReels in your browser.");
         }
         if (nativeCmd == "chooseFolder") {
             if (gWv.recording) return reject(reqId, "Stop recording before changing folders.");
@@ -1562,14 +1603,17 @@ void handleWebMessage(const std::string& msg) {
         return;
     }
 
-    // Forward all domain/engine JSON-RPC commands directly to in-process Swift `StudioBridge.handleJSON`.
-    std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
-    br_studio_invoke_bridge(msg.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
-    std::string swiftReply(replyBuf.data());
-    if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
-        swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
+    if (extractJsonStringField(msg, "command") == "hosting") {
+        if (gWv.hosting) return reject(reqId, "A sharing request is already in progress.");
+        gWv.hosting = true;
+        const HWND hwnd = gWv.hwnd;
+        std::thread([hwnd, msg, reqId] {
+            auto reply = std::make_unique<std::string>(bridgeReply(msg, reqId));
+            if (PostMessageW(hwnd, kWmHostingDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+        }).detach();
+        return;
     }
-    postJsonToUi(swiftReply);
+    postJsonToUi(bridgeReply(msg, reqId));
 }
 
 void resizeWebView() {
@@ -1596,6 +1640,12 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             return 0;
+        case kWmHostingDone: {
+            std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
+            gWv.hosting = false;
+            postJsonToUi(*reply);
+            return 0;
+        }
         case kWmImportDone: {
             std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
             gWv.importing = false;
@@ -1638,7 +1688,7 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_CLOSE:
-            if (gWv.exporting.load() || gWv.transcribing.load() || gWv.importing) {
+            if (gWv.exporting.load() || gWv.transcribing.load() || gWv.importing || gWv.hosting) {
                 postJsonToUi("{\"event\":\"mediaError\",\"error\":\"Wait for the media job to finish before closing BlitzRecorder.\"}");
                 return 0;
             }

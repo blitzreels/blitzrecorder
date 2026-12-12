@@ -71,8 +71,9 @@ function undo(redo = false) {
 function editor() {
   $("toolbar").innerHTML = `${tool({ id: "library", glyph: "back", label: "Back to Recordings" })}
     <span class="title ellipsis">${esc(take.title)}</span>${formatOptions()}
-    ${tool({ id: "focus", glyph: "focus", label: "Focus", active: focusMode })}
+    <button id="focus" class="bare ${focusMode ? "on" : ""}" title="Focus" aria-label="Focus">${icon("focus")}<span class="compact">Focus</span></button>
     ${tool({ id: "undo", glyph: "undo", label: "Undo" })}${tool({ id: "redo", glyph: "redo", label: "Redo" })}
+    <button id="share" class="big" title="Share a watch link">${icon("link")}Share</button>
     <button id="export" class="accent big">${icon("export")}Export</button>`;
   click({ id: "library", run: showLibrary });
   click({ id: "undo", run: () => undo() });
@@ -87,6 +88,7 @@ function editor() {
       $("focus").classList.toggle("on", focusMode);
     },
   });
+  click({ id: "share", run: () => shareSheet() });
   click({ id: "export", run: exportSheet });
   $("tools").innerHTML = tools
     .map(
@@ -742,7 +744,8 @@ async function exportVideo() {
     await saved;
     const result = await native({ cmd: "exportTake", ...payload() });
     modal(`<div class="stack"><h2>Video exported</h2><p>${esc(result.outputPath)}</p></div>
-      <div class="actions"><button data-close>Done</button><button class="accent" id="revealExport">Show in folder</button></div>`);
+      <div class="actions"><button data-close>Done</button><button id="shareExport">${icon("link")}Share</button><button class="accent" id="revealExport">Show in folder</button></div>`);
+    click({ id: "shareExport", run: () => shareSheet({ file: result.outputPath }) });
     click({ id: "revealExport", run: reveal });
     return result;
   } catch (error) {

@@ -151,6 +151,7 @@ function bindPreview() {
 function nav() {
   $("nav").hidden = page() === "capture" || focusMode;
   $("recordings").classList.toggle("active", page() === "library");
+  $("shared").classList.toggle("active", page() === "shared");
   $("count").textContent = library.length;
   $("resume").hidden = !lastProject;
   $("resume").classList.toggle("active", page() === "editor");
@@ -164,6 +165,9 @@ function setPage(next) {
   focusMode = false;
   for (const id of ["left", "heading", "dock", "detail", "inspector", "tools", "timeline", "toolbar"])
     $(id).replaceChildren();
+  $("workspace").hidden = next === "shared";
+  $("sharedLibrary").hidden = next !== "shared";
+  $("sharedLibrary").replaceChildren();
   $("left").hidden = next === "editor";
   $("timeline").hidden = next !== "editor";
   $("inspector").hidden = next !== "editor";
@@ -529,6 +533,7 @@ async function boot() {
   init = await native({ cmd: "getInit" });
   click({ id: "new", run: newRecording });
   click({ id: "recordings", run: () => browseFolder("") });
+  click({ id: "shared", run: showShared });
   click({ id: "resume", run: () => openEditor(lastProject) });
   click({ id: "newFolder", run: createFolder });
   click({ id: "settings", run: settings });

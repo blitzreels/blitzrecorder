@@ -478,12 +478,12 @@ func studioBridgeHandler(
     let request = String(cString: requestJSON)
     let reply = DesktopBridge.handleJSON(request)
     let bytes = Array(reply.utf8CString)
-    let count = min(Int(outCap), bytes.count)
-    for index in 0..<count {
-        outJSON[index] = bytes[index]
+    guard bytes.count <= Int(outCap) else {
+        outJSON[0] = 0
+        return 1
     }
-    if count == Int(outCap) {
-        outJSON[Int(outCap) - 1] = 0
+    for index in bytes.indices {
+        outJSON[index] = bytes[index]
     }
     return 0
 }

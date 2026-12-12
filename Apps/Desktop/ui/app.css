@@ -292,3 +292,20 @@ body[data-page=editor] #stage { border-radius: 9px }
 #folderList .navrow small { font-size: 11px }
 #folderError { color: #ff9a97 }
 #nav > :not(.grow) { flex-shrink: 0 }
+
+#sharedLibrary { flex: 1; background: #19191a; overflow-y: auto }
+.sharedRows { max-width: 1150px; margin: auto; padding: 14px 28px }
+.sharedVideo { padding: 14px 0; gap: 14px; border-bottom: 1px solid var(--line) }
+.sharedVideo > svg, .emptyLibrary > svg { color: var(--accent) }
+.sharedVideo > svg { width: 21px; height: 21px }
+.emptyLibrary { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 28px; min-height: 100%; gap: 12px; text-align: center }
+.emptyLibrary > svg { width: 33px; height: 33px }
+.emptyLibrary p { max-width: 340px; margin-bottom: 6px }
+#accountError { color: #ff9a97 }
+#toolbar .bare { background: transparent; border-color: transparent; box-shadow: none }
+#toolbar .bare:hover, #toolbar .bare.on { background: var(--fill) }
+#toolbar .big, #toolbar .bare { flex-shrink: 0 }
+@media(max-width:1180px){
+  #toolbar .big { min-height: 32px; padding: 0 10px }
+  #toolbar .bare { padding: 0 6px }
+}

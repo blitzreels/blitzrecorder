@@ -64,6 +64,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/index.html",
         "../Desktop/ui/app.js",
         "../Desktop/ui/folders.js",
+        "../Desktop/ui/sharing.js",
         "../Desktop/ui/app.css",
         "../Desktop/Sources/DesktopBridge/DesktopBridge.swift",
         "cmake/winui_probe.cpp"

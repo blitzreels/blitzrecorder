@@ -327,6 +327,11 @@ document.addEventListener("keydown", (event) => {
     newRecording();
     return;
   }
+  if (mod && key === "2") {
+    event.preventDefault();
+    if (!recording) showShared().catch(failure);
+    return;
+  }
   if (mod && key === "1") {
     event.preventDefault();
     if (!recording) browseFolder("");
