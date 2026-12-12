@@ -13,7 +13,7 @@ struct VideoInfo {
     std::vector<unsigned char> pixels;
 };
 
-bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount);
+bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount, double frameTime = -1);
 
 int playerOpen(const char* videoPath, const br_kept_range* ranges, int rangeCount);
 int playerOpenTake(

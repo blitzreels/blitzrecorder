@@ -206,7 +206,10 @@ class Studio:
                 self.finish()
         finally:
             self.close_portal()
-            self.bridge.stdin.close()
+            try:
+                self.bridge.stdin.close()
+            except BrokenPipeError:
+                pass
             self.bridge.wait()
             self.bridge.stdout.close()
             self.scratch.cleanup()
@@ -224,6 +227,7 @@ class Studio:
         if cmd == "getInit":
             return dict(
                 outputRoot=str(self.root),
+                agentExecutable=str(BRIDGE.resolve()),
                 devices=devices(),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
@@ -475,6 +479,7 @@ class Studio:
 def main():
     import gi
 
+    gi.require_version("Gdk", "3.0")
     gi.require_version("Gtk", "3.0")
     gi.require_version("WebKit2", "4.1")
     from gi.repository import Gdk, Gio, GLib, Gtk, WebKit2

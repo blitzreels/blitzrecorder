@@ -9,6 +9,7 @@
   <script defer src="windows.js"></script>
   <script defer src="app.js"></script>
   <script defer src="folders.js"></script>
+  <script defer src="agents.js"></script>
   <script defer src="sharing.js"></script>
   <script defer src="capture.js"></script>
   <script defer src="inspector.js"></script>
@@ -27,8 +28,19 @@
       <button id="newFolder" class="icon" data-icon="plus" title="New folder" aria-label="New folder"></button>
     </div>
     <nav id="folderList" class="grow column" aria-label="Recording folders"></nav>
+    <section id="pitch" hidden>
+      <div class="line"><img src="../BlitzReelsWordmarkWhite.png" alt="BlitzReels">
+        <button id="dismissPitch" class="icon" data-icon="close" title="Hide BlitzReels" aria-label="Hide BlitzReels"></button>
+      </div>
+      <strong>Edit and post with AI</strong>
+      <small>Clip your recordings and schedule the posts.</small>
+      <button id="openBlitzReels" data-icon="external">Open BlitzReels</button>
+    </section>
     <div id="navPreview"></div>
-    <button id="settings" class="navrow" data-icon="settings">Settings</button>
+    <footer class="line">
+      <button id="settings" class="quiet" data-icon="settings">Settings</button>
+      <button id="agents" class="quiet">Agents</button>
+    </footer>
   </aside>
   <main>
     <header id="toolbar"></header>

@@ -117,7 +117,8 @@ struct DesktopProject {
         let original: Fields = state["studioScene"] == nil ? state["settings"] as? Fields ?? [:] : [:]
         let extras = state["desktopEditor"] as? Fields ?? state["linuxEditor"] as? Fields ?? [:]
         let mac = MacProject(state)
-        var info: Fields = ["created": created, "exports": exports, "extras": extras,
+        let projectId = state["id"] as? String ?? header?["id"] as? String ?? directory.lastPathComponent
+        var info: Fields = ["projectId": projectId, "created": created, "exports": exports, "extras": extras,
                             "original": original, "isMacProject": mac != nil]
         if let mac, state["studioScene"] == nil {
             info.merge(try mac.imported()) { _, value in value }

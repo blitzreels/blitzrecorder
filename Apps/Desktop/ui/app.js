@@ -19,6 +19,14 @@ const native = ({ cmd, ...args }) =>
   windowsHost ? windowsCommand({ cmd, args }) : request({ nativeCommand: cmd, ...args });
 const engine = (args) => request(args.command === "listTakes" ? { ...args, root: init.outputRoot } : args);
 const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
+const pathKey = (path) =>
+  windowsHost && path
+    ? path
+        .replaceAll("\\", "/")
+        .replace(/^\/(?=[A-Za-z]:\/)/, "")
+        .replace(/\/+$/, "")
+        .toLowerCase()
+    : path;
 const page = () => document.body.dataset.page;
 const project = () => ({ directory: take.directory });
 const prefs = JSON.parse(localStorage.getItem("preferences") || "{}");
@@ -254,7 +262,9 @@ async function showLibrary() {
     },
   });
   listClips();
-  await selectRecording(filtered().find((item) => item.directory === selected) || filtered()[0]);
+  await selectRecording(
+    filtered().find((item) => pathKey(item.directory) === pathKey(selected)) || filtered()[0],
+  );
 }
 function listClips() {
   const list = $("clips");
@@ -531,6 +541,7 @@ function settings() {
 async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
+  sidebarActions();
   click({ id: "new", run: newRecording });
   click({ id: "recordings", run: () => browseFolder("") });
   click({ id: "shared", run: showShared });

@@ -3,6 +3,28 @@ import BlitzRecorderEngine
 import Foundation
 import DesktopBridge
 
+func readFrame(_ frame: DesktopAgent.Frame) throws -> Data {
+    let process = Process()
+    #if os(macOS)
+    process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+    #else
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/ffmpeg")
+    #endif
+    process.arguments = ["-nostdin", "-v", "error", "-ss", String(frame.seconds),
+                         "-protocol_whitelist", "file", "-f", "mov", "-i", frame.path, "-frames:v", "1",
+                         "-vf", "scale=1280:1280:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                         "-f", "image2pipe", "-vcodec", "mjpeg", "-"]
+    let stdout = Pipe()
+    process.standardOutput = stdout
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let bytes = stdout.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    return process.terminationStatus == 0 ? bytes : Data()
+}
+
+if DesktopAgent.serveIfRequested(readFrame) { exit(0) }
+
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--finalize" {
     let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
     func exists(_ file: String) -> Bool {

@@ -36,6 +36,7 @@ async function smoke() {
   }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   const sampleDirectory = take.directory;
+  if (windowsHost) check(pathKey("/C:/Video files/new") === pathKey("C:\\Video files\\new"));
   await showShared();
   check(page() === "shared" && $("signIn") && $("workspace").hidden);
   $("signIn").click();
@@ -73,6 +74,13 @@ async function smoke() {
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
   await snapshot("Editor");
+  $("ai").click();
+  await until(() => $("sheet").open && $("projectPrompt"));
+  check($("projectPrompt").value.includes("project_frame"));
+  $("setupAgents").click();
+  const entry = JSON.parse($("agentConfig").value).mcpServers.blitzrecorder;
+  check(entry.command && entry.args[2] === init.outputRoot);
+  $("sheet").close();
   $("share").click();
   await until(() => $("sheet").open && $("credential"));
   $("sheet").close();
@@ -188,7 +196,18 @@ async function smoke() {
   check(metadata.exports.length === 2);
   const original = take.directory;
   $("import").click();
-  await until(() => !busy && $("edit") && take.screenPath && take.directory !== original && duration > 1.8);
+  await until(() => !busy && $("edit") && playback);
+  if (!take.screenPath || take.directory === original || duration <= 1.8) {
+    throw Error(
+      "Imported project selection: " +
+        JSON.stringify({
+          recordings: library.map(({ id }) => id),
+          selected: take?.id,
+          duration,
+          error: $("toast").textContent,
+        }),
+    );
+  }
   check(take.screenPath && take.microphonePath && !take.cameraPath && duration < 2.2);
   await openEditor(library.find((item) => item.directory === original));
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });

@@ -123,6 +123,7 @@ $uiDir = Join-Path $PackageRoot "..\Desktop\ui"
 $stagedUi = Join-Path $StageDir "ui"
 New-Item -ItemType Directory -Force -Path $stagedUi | Out-Null
 Get-ChildItem -Path "$uiDir\*" -Include "*.html", "*.js", "*.css", "*.woff2", "Inter-OFL.txt" -File | Copy-Item -Destination $stagedUi -Force
+Copy-Item (Join-Path $PackageRoot "..\..\Resources\BlitzReelsWordmarkWhite.png") (Join-Path $StageDir "BlitzReelsWordmarkWhite.png") -Force
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\AppIcon.png") (Join-Path $StageDir "AppIcon.png") -Force
 
 $wv2Dll = Join-Path $PackageRoot ".build\webview2\bin\$vsArch\WebView2Loader.dll"

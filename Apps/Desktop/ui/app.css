@@ -309,3 +309,23 @@ body[data-page=editor] #stage { border-radius: 9px }
   #toolbar .big { min-height: 32px; padding: 0 10px }
   #toolbar .bare { padding: 0 6px }
 }
+
+#nav footer { gap: 2px }
+#nav footer button { font-size: 11px; gap: 5px; padding: 3px; color: var(--text) }
+#agents::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+#agentConfig, #projectPrompt { font: 12px/1.5 monospace; resize: vertical; white-space: pre-wrap; overflow-wrap: anywhere }
+#pitch { padding: 7px 8px 9px; border-radius: 12px; background: #ffffff10; margin-bottom: 5px }
+#pitch img { width: 76px; max-height: 19px; object-fit: contain; object-position: left }
+#pitch strong { display: block; font-size: 11px; font-weight: 600 }
+#pitch small { display: block; font-size: 10px; line-height: 1.35; margin-top: 2px }
+#dismissPitch { width: 19px; height: 19px; min-height: 19px; padding: 2px }
+#openBlitzReels { margin-top: 8px; width: 100%; padding: 2px 4px; font-size: 10px; gap: 4px; min-height: 27px }
+#pitch svg, #ai svg:last-child { width: 12px; height: 12px }
+#count { flex: none }
+#ai { background: transparent; padding: 0 9px }
+@media(max-height:660px){ #pitch { display: none } }
+@media(max-width:1180px){
+  #ai { gap: 4px; padding-inline: 5px }
+  #nav .navrow { padding-inline: 6px; gap: 7px }
+  #navPreview { padding-inline: 5px }
+}

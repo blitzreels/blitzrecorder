@@ -38,6 +38,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <cmath>
 #include <thread>
 #include <vector>
 
@@ -1047,8 +1048,11 @@ void handleWebMessage(const std::string& msg) {
             return answer(reqId, "{\"folder\":\"" + jsonEscape(selected) + "\"}");
         }
         if (nativeCmd == "getInit") {
+            wchar_t executable[32768] = {};
+            GetModuleFileNameW(nullptr, executable, 32768);
             std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
                 + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
+                + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
                 + ",\"canStopGlobally\":" + (gWv.globalShortcut ? "true" : "false")
                 + ",\"recording\":" + (gWv.recording ? "true" : "false")
@@ -1620,11 +1624,20 @@ void resizeWebView() {
     if (!gWv.controller || !gWv.hwnd) return;
     RECT bounds{};
     GetClientRect(gWv.hwnd, &bounds);
+    if (gWv.smoke) bounds = RECT{0, 0, 1380, 860};
     gWv.controller->put_Bounds(bounds);
 }
 
 LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_GETMINMAXINFO: {
+            auto* limits = reinterpret_cast<MINMAXINFO*>(lp);
+            const auto dpi = GetDpiForWindow(hwnd);
+            RECT minimum{0, 0, MulDiv(850, dpi, 96), MulDiv(540, dpi, 96)};
+            AdjustWindowRectExForDpi(&minimum, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+            limits->ptMinTrackSize = {minimum.right - minimum.left, minimum.bottom - minimum.top};
+            return 0;
+        }
         case WM_SIZE:
             resizeWebView();
             return 0;
@@ -1750,6 +1763,22 @@ std::wstring locateUiHtmlUri() {
 
 }  // namespace
 
+extern "C" int br_agent_frame_jpeg(const char* path, double seconds, char* output, int capacity) {
+#if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+    VideoInfo info;
+    std::string url;
+    if (!output || capacity <= 0 || !std::isfinite(seconds) || seconds < 0 || seconds > 864000 ||
+        !readVideoInfo(path, info, 0, seconds) ||
+        !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, 1280, url)) return 1;
+    const auto offset = url.find(',');
+    if (offset == std::string::npos || url.size() - offset > static_cast<size_t>(capacity)) return 1;
+    std::memcpy(output, url.c_str() + offset + 1, url.size() - offset);
+    return 0;
+#else
+    return 1;
+#endif
+}
+
 int runWebView2Studio(
     const char* outputRoot,
     int initialMonitor,
@@ -1784,7 +1813,7 @@ int runWebView2Studio(
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     if (gWv.smoke) {
         SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            L"--disable-gpu --disable-backgrounding-occluded-windows --disable-lcd-text --disable-renderer-backgrounding "
+            L"--force-device-scale-factor=1 --disable-gpu --disable-backgrounding-occluded-windows --disable-lcd-text --disable-renderer-backgrounding "
             L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
     }
     gWv.uiSource = uiUri;

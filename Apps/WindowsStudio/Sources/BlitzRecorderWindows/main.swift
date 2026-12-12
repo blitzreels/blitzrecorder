@@ -27,6 +27,15 @@ enum BlitzRecorderWindows {
 
     static func main() {
         #if os(Windows)
+        if DesktopAgent.serveIfRequested({ frame in
+            var buffer = [CChar](repeating: 0, count: 4 * 1024 * 1024)
+            let capacity = Int32(buffer.count)
+            let result = frame.path.withCString { path in
+                br_agent_frame_jpeg(path, frame.seconds, &buffer, capacity)
+            }
+            guard result == 0 else { return Data() }
+            return Data(base64Encoded: String(cString: buffer)) ?? Data()
+        }) { return }
         let cli = Set(["-h", "--help", "--headless", "--bridge", "--export-fixture", "--export", "--play"])
         if CommandLine.arguments.contains(where: { cli.contains($0) }) {
             br_attach_parent_console()

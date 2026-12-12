@@ -401,7 +401,7 @@ void applySeeks(Player& player, int64_t hns) {
 
 }  // namespace
 
-bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount) {
+bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount, double frameTime) {
     if (!path || !path[0]) return false;
     br::ensureCom();
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
@@ -424,6 +424,17 @@ bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount) {
         if (value.vt == VT_UI8) info.duration = static_cast<double>(value.uhVal.QuadPart) / 1e7;
         if (value.vt == VT_I8) info.duration = static_cast<double>(value.hVal.QuadPart) / 1e7;
         PropVariantClear(&value);
+    }
+    if (frameTime >= 0) {
+        if (info.duration > 0 && frameTime >= info.duration) return false;
+        const auto target = static_cast<LONGLONG>(frameTime * 1e7);
+        if (target > 0 && FAILED(seekTo(stream.reader.Get(), target))) return false;
+        stream.seekTarget = target;
+        LONGLONG stamp = 0;
+        bool ended = false;
+        if (FAILED(readVideo(stream, stamp, ended)) || stream.lastFrame.empty()) return false;
+        info.pixels = std::move(stream.lastFrame);
+        return true;
     }
     if (!thumbnailCount) return true;
     const unsigned cols = thumbnailCount > 1 ? 14 : 1;

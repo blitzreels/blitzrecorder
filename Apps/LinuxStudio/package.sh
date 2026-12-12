@@ -9,7 +9,7 @@ mkdir -p "$stage/ui"
 cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrender -lX11
 install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"
-install -m 644 media.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png "$stage/"
+install -m 644 media.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"
 install -m 644 ../Desktop/ui/*.html ../Desktop/ui/*.css ../Desktop/ui/*.js ../Desktop/ui/*.woff2 ../Desktop/ui/Inter-OFL.txt "$stage/ui/"
 tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux
 mkdir -p .build/BlitzRecorder-Linux
