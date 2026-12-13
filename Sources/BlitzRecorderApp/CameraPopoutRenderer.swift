@@ -414,8 +414,8 @@ final class CameraPopoutRenderer: @unchecked Sendable {
             "inputColor": CIColor.white
         ])?.outputImage ?? CIImage(color: .white).cropped(to: sourcePanel)
         let black = CIImage(color: .black).cropped(to: source)
-        let mask = panelMask.cropped(to: sourcePanel).composited(over: black)
-            .applyingFilter("CIMaximumCompositing", parameters: [
+        let base = sourcePanel.isEmpty ? black : panelMask.cropped(to: sourcePanel).composited(over: black)
+        let mask = base.applyingFilter("CIMaximumCompositing", parameters: [
                 kCIInputBackgroundImageKey: request.personMask.cropped(to: headZone).composited(over: black)
             ])
         let picture = edgeColours(.init(

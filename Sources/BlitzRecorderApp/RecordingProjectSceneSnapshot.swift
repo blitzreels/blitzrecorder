@@ -39,6 +39,7 @@ extension RecordingProject {
         let cameraFrame: RectValue
         let layerOrder: [String]
         let cameraMask: String?
+        let cameraCutoutEnabled: Bool?
         let secondCameraFrame: RectValue?
 
         init(_ layout: SceneLayout) {
@@ -46,6 +47,7 @@ extension RecordingProject {
             self.cameraFrame = RectValue(layout.cameraFrame)
             self.layerOrder = layout.layerOrder.filter(SceneLayerKind.persistedOrderKinds.contains).map(\.rawValue)
             self.cameraMask = layout.cameraMask.rawValue
+            self.cameraCutoutEnabled = layout.cameraMask == .popout ? layout.cameraCutoutEnabled : nil
             self.secondCameraFrame = layout.secondCameraFrame.map(RectValue.init)
         }
 
@@ -245,7 +247,8 @@ extension RecordingScene {
                 cameraFrame: snapshot.sceneLayout.cameraFrame.rect,
                 layerOrder: layerOrder.isEmpty ? [.screen, .camera] : layerOrder,
                 cameraMask: snapshot.sceneLayout.sceneCameraMask,
-                secondCameraFrame: snapshot.sceneLayout.secondCameraFrame?.rect
+                secondCameraFrame: snapshot.sceneLayout.secondCameraFrame?.rect,
+                cameraCutoutEnabled: snapshot.sceneLayout.cameraCutoutEnabled
             ),
             cameraFeeds: CameraFeeds(
                 camera: snapshot.cameraFeed ?? CameraFeeds.mainRole,

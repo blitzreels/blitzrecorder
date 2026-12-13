@@ -7,6 +7,7 @@ struct SceneLayout: Equatable {
     var cameraMask: SceneCameraMask = .rectangle
     /// The second camera's frame in two-camera layouts; nil when the scene shows one camera.
     var secondCameraFrame: CGRect?
+    var cameraCutoutEnabled: Bool?
 
     func frame(for kind: SceneLayerKind) -> CGRect {
         switch kind {
@@ -171,6 +172,7 @@ struct SceneLayout: Equatable {
     /// A stacked pop-out keeps its panel up to the screen's lower edge; the rest of the camera frame is head room.
     /// A floating pop-out has no such edge and uses the default.
     var cameraPopoutHeadroom: CGFloat {
+        if cameraMask == .popout && cameraCutoutEnabled == true { return 1 }
         let screen = screenFrame.standardized
         let camera = cameraFrame.standardized
         guard cameraMask == .popout,
