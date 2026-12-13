@@ -1,8 +1,6 @@
-import array
 import base64
 import datetime
 import json
-import math
 import os
 import shutil
 import signal
@@ -204,18 +202,21 @@ class CapturePart:
 
 def levels(path):
     if not path:
-        return [], []
-    raw = run(FFMPEG + ["-i", path, "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
-    samples = array.array("h", raw)
-    width = max(1, math.ceil(len(samples) / 160))
-    peaks = [max(map(abs, samples[i : i + width])) / 32768 for i in range(0, len(samples), width)]
-    db = []
-    for i in range(0, len(samples), 400):
-        block = samples[i : i + 400]
-        power = sum(v * v for v in block) / len(block) / (32768**2)
-        db.append(10 * math.log10(max(1e-10, power)))
-    maximum = max(0.01, max(peaks, default=0))
-    return [peak / maximum for peak in peaks], db
+        raise ValueError("Recording has no audio")
+    filters = (
+        "aformat=sample_rates=48000:channel_layouts=stereo,asetnsamples=n=2400:p=0,"
+        "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level,"
+        "ametadata=mode=print:key=lavfi.astats.Overall.RMS_level:file=-"
+    )
+    raw = run(FFMPEG + ["-i", path, "-vn", "-af", filters, "-f", "null", "-"])
+    result = [
+        round(max(-90.0, min(0.0, float(line.partition(b"=")[2]))), 1)
+        for line in raw.splitlines()
+        if line.startswith(b"lavfi.astats.Overall.RMS_level=")
+    ]
+    if not result:
+        raise ValueError("Could not read the recording’s audio levels.")
+    return result
 
 
 def expression(*, segments, index, clock):

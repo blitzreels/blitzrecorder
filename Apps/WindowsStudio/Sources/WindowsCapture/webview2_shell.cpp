@@ -495,21 +495,22 @@ bool encodeBgraToJpegDataUrl(
     UINT srcW,
     UINT srcH,
     UINT maxDim,
-    std::string& outDataUrl
+    std::string& outDataUrl,
+    ComPtr<IWICImagingFactory>& factory = gWv.wicFactory
 ) {
     if (!bgra || srcW < 2 || srcH < 2) return false;
-    if (!gWv.wicFactory) {
+    if (!factory) {
         HRESULT hr = CoCreateInstance(
             CLSID_WICImagingFactory,
             nullptr,
             CLSCTX_INPROC_SERVER,
-            IID_PPV_ARGS(&gWv.wicFactory)
+            IID_PPV_ARGS(&factory)
         );
-        if (FAILED(hr) || !gWv.wicFactory) return false;
+        if (FAILED(hr) || !factory) return false;
     }
 
     ComPtr<IWICBitmap> bitmap;
-    HRESULT hr = gWv.wicFactory->CreateBitmapFromMemory(
+    HRESULT hr = factory->CreateBitmapFromMemory(
         srcW,
         srcH,
         GUID_WICPixelFormat32bppBGRA,
@@ -531,7 +532,7 @@ bool encodeBgraToJpegDataUrl(
         dstW = (std::max)(2u, static_cast<UINT>(srcW * scale) & ~1u);
         dstH = (std::max)(2u, static_cast<UINT>(srcH * scale) & ~1u);
         ComPtr<IWICBitmapScaler> scaler;
-        if (SUCCEEDED(gWv.wicFactory->CreateBitmapScaler(&scaler)) && scaler) {
+        if (SUCCEEDED(factory->CreateBitmapScaler(&scaler)) && scaler) {
             if (SUCCEEDED(scaler->Initialize(
                     bitmap.Get(),
                     dstW,
@@ -547,7 +548,7 @@ bool encodeBgraToJpegDataUrl(
     if (FAILED(hr) || !memStream) return false;
 
     ComPtr<IWICBitmapEncoder> encoder;
-    hr = gWv.wicFactory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder);
+    hr = factory->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &encoder);
     if (FAILED(hr) || !encoder) return false;
 
     hr = encoder->Initialize(memStream.Get(), WICBitmapEncoderNoCache);
@@ -998,15 +999,25 @@ void inspectTake(const std::string& id, const std::string& dir) {
 }
 
 void thumbnail(const std::string& id, const std::string& dir, const std::string& track) {
-    auto path = videoPath(dir, track == "camera" ? "camera" : "screen");
-    if (track.empty() && path.empty()) path = videoPath(dir, "camera");
-    VideoInfo info;
-    std::string image;
-    if (!readVideoInfo(path.c_str(), info, track.empty() ? 1 : 14)
-        || !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, info.width, image)) {
-        return reject(id, "Could not read the thumbnail.");
-    }
-    answer(id, "{\"image\":\"" + image + "\",\"filmstrip\":" + (track.empty() ? "false" : "true") + "}");
+    const auto hwnd = gWv.hwnd;
+    std::thread([id, dir, track, hwnd] {
+        auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+        br::ComInit com;
+        ComPtr<IWICImagingFactory> factory;
+        auto path = videoPath(dir, track == "camera" ? "camera" : "screen");
+        if (track.empty() && path.empty()) path = videoPath(dir, "camera");
+        VideoInfo info;
+        std::string image;
+        if (path.empty() || FAILED(com.init(COINIT_APARTMENTTHREADED))
+            || !readVideoInfo(path.c_str(), info, track.empty() ? 1 : 14)
+            || !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, info.width, image, factory)) {
+            *reply += ",\"ok\":false,\"error\":\"Could not read the thumbnail.\"}";
+        } else {
+            *reply += ",\"ok\":true,\"payload\":{\"image\":\"" + image + "\",\"filmstrip\":"
+                + (track.empty() ? "false" : "true") + "}}";
+        }
+        if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+    }).detach();
 }
 
 void snapshot(const std::string& id, const std::string& name) {
@@ -1279,22 +1290,7 @@ void handleWebMessage(const std::string& msg) {
                 return;
             }
             const double durSec = static_cast<double>(br_player_duration_hns()) / 10000000.0;
-            std::string peaksJson = "[]";
-            const std::string& audioSrc = !gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath;
-            if (!audioSrc.empty()) {
-                constexpr int kBuckets = 160;
-                float peaks[kBuckets] = {};
-                if (br_take_audio_peaks(audioSrc.c_str(), peaks, kBuckets) == 0) {
-                    peaksJson = "[";
-                    char numBuf[24];
-                    for (int i = 0; i < kBuckets; ++i) {
-                        if (i > 0) peaksJson += ",";
-                        std::snprintf(numBuf, sizeof(numBuf), "%.3f", peaks[i]);
-                        peaksJson += numBuf;
-                    }
-                    peaksJson += "]";
-                }
-            }
+            const auto& audioSrc = !gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath;
             char durBuf[32];
             std::snprintf(durBuf, sizeof(durBuf), "%.3f", durSec);
             postJsonToUi(
@@ -1304,7 +1300,7 @@ void handleWebMessage(const std::string& msg) {
                 + ",\"durationSec\":" + durBuf
                 + ",\"hasCamera\":" + (!gWv.activeCameraPath.empty() ? "true" : "false")
                 + ",\"hasAudio\":" + (!audioSrc.empty() ? "true" : "false")
-                + ",\"peaks\":" + peaksJson + "}}"
+                + ",\"peaks\":[]}}"
             );
             return;
         }

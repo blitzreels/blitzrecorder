@@ -81,13 +81,40 @@ async function importVideo() {
     if (selected || previous === "library") await showLibrary();
   }
 }
-function clipPreview(directory) {
-  if (!thumbnails.has(directory)) {
-    const preview = native({ cmd: "thumbnail", directory }).catch(() => null);
-    thumbnails.set(directory, preview);
-    if (thumbnails.size > 180) thumbnails.delete(thumbnails.keys().next().value);
+const previewQueue = [];
+let previewsRunning = 0;
+function loadPreviews() {
+  while (previewsRunning < 2 && previewQueue.length) {
+    const { directory, track, resolve } = previewQueue.shift();
+    ++previewsRunning;
+    native({ cmd: "thumbnail", directory, track })
+      .catch(() => null)
+      .then(resolve)
+      .finally(() => {
+        --previewsRunning;
+        loadPreviews();
+      });
   }
-  return thumbnails.get(directory);
+}
+function mediaPreview({ directory, track }) {
+  const key = track ? directory + ":" + track : directory;
+  if (!thumbnails.has(key)) {
+    const preview = new Promise((resolve) => {
+      const task = { directory, track, resolve };
+      if (track) previewQueue.unshift(task);
+      else previewQueue.push(task);
+      loadPreviews();
+    });
+    thumbnails.set(key, preview);
+    if (thumbnails.size > 180) thumbnails.delete(thumbnails.keys().next().value);
+    preview.then((result) => {
+      if (!result && thumbnails.get(key) === preview) thumbnails.delete(key);
+    });
+  }
+  return thumbnails.get(key);
+}
+function clipPreview(directory) {
+  return mediaPreview({ directory, track: "" });
 }
 async function showLibrary() {
   if (recording || busy) return;

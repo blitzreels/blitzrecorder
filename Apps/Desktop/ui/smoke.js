@@ -134,6 +134,7 @@ async function smoke() {
   $("toggleTracks").click();
   check($("togglescreen") && $("togglecamera"));
   $("toggleTracks").click();
+  await until(() => playback.peaks.length > 10 && document.querySelector(".composite").style.backgroundSize);
   await snapshot("Editor");
   document.querySelector('[data-tab="cleanup"]').click();
   await until(() => $("autoLevel") && cleanup.status === "ready");
@@ -150,9 +151,18 @@ async function smoke() {
   const suggestion = selectedCuts()[0];
   check(keepPauseAt((suggestion.start + suggestion.end) / 2) && $("applySilence").disabled);
   document.querySelector("[data-keep]").click();
-  $("listenCuts").click();
-  await until(() => audition && playing);
-  await until(() => !playing && !audition);
+  const receivePreview = window.receiveStudioMessage;
+  let auditionEnded = false;
+  window.receiveStudioMessage = (data) => {
+    if (data.event === "playbackState" && data.ended && audition) auditionEnded = true;
+    receivePreview(data);
+  };
+  try {
+    $("listenCuts").click();
+    await until(() => auditionEnded && !playing && !audition);
+  } finally {
+    window.receiveStudioMessage = receivePreview;
+  }
   const beforeAudition = await engine({ command: "openTake", ...project() });
   check(!edit.cuts.length && !beforeAudition.take.cuts.length);
   $("applySilence").click();

@@ -66,12 +66,60 @@ def thumbnail(path, *, filmstrip=False):
     size = "scale=256:144:force_original_aspect_ratio=decrease"
     if filmstrip:
         duration = float(probe(Path(path))["format"]["duration"])
-        if duration < 90:
-            size = (
-                f"fps=14/{duration}:round=up,scale=96:54:force_original_aspect_ratio=increase,crop=96:54,tile=14x1"
+        scale = "scale=96:54:force_original_aspect_ratio=increase,crop=96:54"
+        if duration > 20:
+            samples = []
+            for index in range(14):
+                sample = run(
+                    FFMPEG
+                    + [
+                        "-threads",
+                        "1",
+                        "-ss",
+                        str(index * duration / 14),
+                        "-i",
+                        path,
+                        "-vf",
+                        scale,
+                        "-frames:v",
+                        "1",
+                        "-f",
+                        "rawvideo",
+                        "-pix_fmt",
+                        "rgb24",
+                        "-",
+                    ]
+                )
+                if len(sample) != 96 * 54 * 3:
+                    if not samples:
+                        raise ValueError("Could not decode the first frame.")
+                    sample = samples[-1]
+                samples.append(sample)
+            data = run(
+                FFMPEG
+                + [
+                    "-f",
+                    "rawvideo",
+                    "-s",
+                    "96x54",
+                    "-pixel_format",
+                    "rgb24",
+                    "-i",
+                    "-",
+                    "-vf",
+                    "tile=14x1",
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-",
+                ],
+                input=b"".join(samples),
             )
-        else:
-            filmstrip = False
+            return dict(image="data:image/jpeg;base64," + base64.b64encode(data).decode(), filmstrip=True)
+        size = f"fps=14/{duration}:round=up,{scale},tpad=stop_mode=clone:stop=14,tile=14x1"
     data = run(
         FFMPEG
         + ["-threads", "2", "-i", path, "-vf", size, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-"]

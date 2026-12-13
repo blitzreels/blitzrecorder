@@ -1,11 +1,12 @@
 import array
+import base64
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from library import import_music
-from media import FFMPEG, render_args
+from library import import_music, thumbnail
+from media import FFMPEG, levels, render_args
 
 
 class RenderTest(unittest.TestCase):
@@ -27,6 +28,44 @@ class RenderTest(unittest.TestCase):
             screenH=1,
         )
         self.timeline = dict(takeDuration=1.0, editedDuration=1.0, removedRanges=[])
+
+    def test_waveform_levels_and_long_timeline_thumbnails(self):
+        track = self.root / "chapters.mp4"
+        subprocess.run(
+            FFMPEG
+            + [
+                "-f",
+                "lavfi",
+                "-i",
+                "color=red:s=128x72:d=22:r=2,drawbox=c=blue:enable='gte(t,11)':t=fill",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=330:sample_rate=48000:duration=22",
+                "-af",
+                "volume=enable='gte(t,11)':volume=0",
+                "-c:a",
+                "aac",
+                "-c:v",
+                "libx264",
+                str(track),
+            ],
+            check=True,
+        )
+        rms = levels(track)
+        self.assertLessEqual(abs(len(rms) - 440), 1)
+        self.assertGreater(rms[0], -40)
+        self.assertEqual(rms[-1], -90)
+        result = thumbnail(track, filmstrip=True)
+        self.assertTrue(result["filmstrip"])
+        jpg = base64.b64decode(result["image"].split(",")[1])
+        pixels = subprocess.check_output(
+            FFMPEG + ["-i", "-", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], input=jpg
+        )
+        self.assertEqual(len(pixels), 14 * 96 * 54 * 3)
+        self.assertGreater(pixels[0], 200)
+        self.assertGreater(pixels[-1], 200)
+        self.assertLess(pixels[-3], 30)
 
     def pixels(self):
         args = render_args(

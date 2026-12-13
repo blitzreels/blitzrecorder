@@ -307,7 +307,9 @@ class StudioTest(unittest.TestCase):
         )
         result = self.studio.handle(dict(nativeCommand="openTakePlayback", **style))
         self.assertTrue(result["hasCamera"])
-        self.assertGreater(max(result["peaks"]), 0.05)
+        self.assertTrue(result["hasAudio"])
+        values = self.studio.handle(dict(nativeCommand="audioLevels", directory=str(path)))["rmsDb"]
+        self.assertGreater(max(values), -60)
         self.assertTrue(self.frame.wait(5))
         self.frame.clear()
         self.studio.handle(dict(nativeCommand="seekTake", timeSec=2))

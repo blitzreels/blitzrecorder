@@ -163,6 +163,39 @@ async function seek(seconds) {
     updatePosition();
   }
 }
+function drawWaveform() {
+  if (!playback?.peaks.length || !$("wave")) return;
+  const ctx = $("wave").getContext("2d");
+  ctx.clearRect(0, 0, 1000, 44);
+  ctx.fillStyle = "#4bcda5";
+  const step = 1000 / playback.peaks.length;
+  playback.peaks.forEach((v, i) =>
+    ctx.fillRect(step * i, 22 - 20 * v, Math.max(1, step - 1), Math.max(1, 40 * v)),
+  );
+}
+function audioLevels() {
+  const media = playback;
+  if (media.analysis) return media.analysis;
+  media.analysis = native({ cmd: "audioLevels", ...project() })
+    .then((result) => {
+      const values = result.rmsDb;
+      const count = Math.min(300, values.length);
+      const peaks = Array(count).fill(0);
+      for (let i = 0; i < values.length; i++) {
+        const bin = Math.floor((i * count) / values.length);
+        peaks[bin] = Math.max(peaks[bin], Math.pow(10, values[i] / 20));
+      }
+      const max = Math.max(0.01, ...peaks);
+      media.peaks = peaks.map((v) => v / max);
+      if (playback === media) drawWaveform();
+      return result;
+    })
+    .catch((error) => {
+      media.analysis = null;
+      throw error;
+    });
+  return media.analysis;
+}
 function timeline() {
   if (!playback || page() !== "editor") return;
   const scroll = $("scroll")?.scrollLeft || 0;
@@ -227,7 +260,7 @@ function timeline() {
     }
     ${has("screen") && !sourceTracksHidden() ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
     ${has("camera") && !sourceTracksHidden() ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
-    ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
+    ${playback.hasAudio ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
     ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
     ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
@@ -238,23 +271,25 @@ function timeline() {
   $("undo").disabled = !historyBack.length;
   $("redo").disabled = !historyForward.length;
   if ($("wave")) {
-    const ctx = $("wave").getContext("2d");
-    ctx.fillStyle = "#4bcda5";
-    const step = 1000 / playback.peaks.length;
-    playback.peaks.forEach((v, i) =>
-      ctx.fillRect(step * i, 22 - 20 * v, Math.max(1, step - 1), Math.max(1, 40 * v)),
-    );
+    drawWaveform();
+    if (!playback.peaks.length)
+      audioLevels().catch((error) => {
+        if ($("wave")) $("wave").title = error.message;
+      });
   }
   for (const key of ["screen", "camera"]) {
     if (!has(key)) continue;
     const elements = all("." + key + ".media" + (key === "screen" || !has("screen") ? ", .composite" : ""));
-    const cacheKey = take.directory + ":" + key;
-    if (!thumbnails.has(cacheKey))
-      thumbnails.set(
-        cacheKey,
-        native({ cmd: "thumbnail", ...project(), track: key }).catch(() => null),
-      );
-    thumbnails.get(cacheKey).then((result) => {
+    if (!elements.length) continue;
+    if (key === (has("screen") ? "screen" : "camera")) {
+      clipPreview(take.directory).then((result) => {
+        if (result)
+          elements.forEach((element) => {
+            if (!element.style.backgroundImage) element.style.backgroundImage = `url("${result.image}")`;
+          });
+      });
+    }
+    mediaPreview({ directory: take.directory, track: key }).then((result) => {
       if (!result) return;
       elements.forEach((el) => {
         if (result.filmstrip) el.style.backgroundSize = "100% 100%";

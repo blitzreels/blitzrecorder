@@ -328,6 +328,17 @@ class Studio:
             return devices()
         if cmd == "metadata":
             return self.engine(command="desktopMetadata", directory=request["directory"])
+        if cmd == "audioLevels":
+            directory = Path(request["directory"])
+            audio = next(
+                (
+                    file
+                    for name in ("audio.m4a", "system-audio.m4a")
+                    if (file := directory / name).is_file() and file.resolve().is_relative_to(directory)
+                ),
+                None,
+            )
+            return dict(rmsDb=levels(audio))
         if cmd == "thumbnail":
             directory = Path(request["directory"])
             names = ["camera"] if request.get("track") == "camera" else ["screen", "camera"]
@@ -501,10 +512,9 @@ class Studio:
             self.cursor_settings = None
             self.style = self.compose(request)
             self.show()
-            peaks, self.db = levels(self.audio)
             return dict(
                 durationSec=self.timeline["takeDuration"],
-                peaks=peaks,
+                peaks=[],
                 hasAudio=bool(self.audio),
                 inputs=self.inputs,
                 hasCamera=bool(self.take.get("cameraPath")),
@@ -537,10 +547,6 @@ class Studio:
         elif cmd == "reloadKeptRanges":
             self.reload(request["directory"])
             self.show()
-        elif cmd == "audioLevels":
-            if not self.db:
-                raise ValueError("Recording has no audio")
-            return dict(rmsDb=self.db)
         elif cmd == "previewCuts":
             timing = self.engine(
                 command="computeTimeMap", duration=self.timeline["takeDuration"], cuts=request["cuts"]
@@ -611,6 +617,7 @@ def main():
         view.get_settings().set_enable_write_console_messages_to_stdout(True)
     worker = ThreadPoolExecutor(max_workers=1)
     thumbnails = ThreadPoolExecutor(max_workers=1)
+    audio_analysis = ThreadPoolExecutor(max_workers=1)
     speech = ThreadPoolExecutor(max_workers=1)
     ready = False
 
@@ -728,7 +735,9 @@ def main():
         if cmd == "startRecording" and request.get("minimize") and not options.smoke:
             window.iconify()
 
-        executor = {"thumbnail": thumbnails, "transcribeTake": speech}.get(cmd, worker)
+        executor = {"thumbnail": thumbnails, "transcribeTake": speech, "audioLevels": audio_analysis}.get(
+            cmd, worker
+        )
         executor.submit(respond, request)
 
     manager.connect("script-message-received::studio", message)
@@ -744,6 +753,7 @@ def main():
     speech.shutdown(wait=True, cancel_futures=True)
     worker.shutdown(wait=True, cancel_futures=True)
     thumbnails.shutdown(wait=True, cancel_futures=True)
+    audio_analysis.shutdown(wait=True, cancel_futures=True)
     studio.close()
     if options.smoke:
         try:

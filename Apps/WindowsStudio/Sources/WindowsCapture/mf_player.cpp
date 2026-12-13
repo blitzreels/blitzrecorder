@@ -400,8 +400,8 @@ void applySeeks(Player& player, int64_t hns) {
 
 bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount, double frameTime) {
     if (!path || !path[0]) return false;
-    br::ensureCom();
-    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
+    br::ComInit com;
+    if (FAILED(com.init(COINIT_APARTMENTTHREADED)) || FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return false;
     struct MediaSession {
         ~MediaSession() { MFShutdown(); }
     } session;
@@ -946,11 +946,13 @@ int computeAudioRmsDb(const char* audioPath, float* outDb, int maxFrames, int* o
     if (!audioPath || !audioPath[0] || !outDb || maxFrames <= 0) {
         return 1;
     }
-    br::ensureCom();
+    br::ComInit com;
+    if (FAILED(com.init(COINIT_APARTMENTTHREADED))) return 1;
     HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
-        return 1;
-    }
+    if (FAILED(hr)) return 1;
+    struct MediaSession {
+        ~MediaSession() { MFShutdown(); }
+    } session;
     AudioStream stream;
     if (FAILED(openAudio(audioPath, stream)) || !stream.reader) {
         return 1;

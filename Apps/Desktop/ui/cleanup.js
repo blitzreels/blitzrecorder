@@ -100,7 +100,7 @@ async function scanPauses() {
   try {
     await saved;
     if (state !== cleanup) return;
-    state.levels ||= native({ cmd: "audioLevels", ...project() });
+    state.levels ||= audioLevels();
     const { rmsDb } = await state.levels;
     if (state !== cleanup || scan !== state.scan) return;
     const result = await engine({
