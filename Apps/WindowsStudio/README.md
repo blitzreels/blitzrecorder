@@ -22,7 +22,8 @@ Requires **Windows 10 version 2004** (build 19041) for WGC free-threaded capture
 
 Install the [Swift toolchain for Windows](https://www.swift.org/install/windows/) (6.3+) **and** Visual Studio 2022 C++ (MSVC + Windows 10/11 SDK). The capture and WebView2 adapters are compiled with **MSVC via CMake**, then linked by Swift. SPM clang-cl does not compile those WinRT headers.
 
-From Developer PowerShell at the repo root:
+Staging the app requires Node.js and npm for the on-device text recognition engine.
+Use Developer PowerShell at the repo root.
 
 ```powershell
 .\Scripts\windows\build-studio.ps1 -Configuration release

@@ -397,6 +397,15 @@ class Studio:
                     raise ValueError("Reopen the recording to analyze the processed microphone.")
                 audio = Path(voice.use(take=take, token=token)["microphonePath"])
             return dict(rmsDb=levels(audio))
+        if cmd == "privacyFrame":
+            take = self.take
+            folder = Path(request["directory"])
+            if not take or not folder.samefile(take["directory"]) or not take.get("screenPath"):
+                raise ValueError("Open a screen recording to scan it.")
+            screen = Path(take["screenPath"])
+            if not screen.is_file() or screen.is_symlink() or screen.resolve().parent != folder:
+                raise ValueError("Screen recording unavailable.")
+            return library.privacy_frame(path=screen, time=float(request["timeSec"]))
         if cmd == "thumbnail":
             directory = Path(request["directory"])
             track = request.get("track")
@@ -930,6 +939,7 @@ def main():
         executor = {
             "prepareVoice": voice_worker,
             "thumbnail": thumbnails,
+            "privacyFrame": thumbnails,
             "transcribeTake": speech,
             "audioLevels": audio_analysis,
         }.get(cmd, worker)

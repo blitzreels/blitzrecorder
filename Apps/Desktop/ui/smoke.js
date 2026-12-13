@@ -22,6 +22,47 @@ async function smoke(recovered) {
     check(duration > 3 && take.microphonePath && take.screenPath);
     check(take.directory.includes("-recovered-"));
     check((await native({ cmd: "recoverRecordings" })).items.length === 0);
+    document.querySelector('[data-tab="privacy"]').click();
+    $("scanVideo").click();
+    $("cancelScan").click();
+    check(!scanSession);
+    await $("scanVideo").onclick(new Event("click"));
+    if (scanSession?.error) throw Error(scanSession.error);
+    const results = reviewFindings();
+    if (!results.some((item) => item.kind === "email") || !results.some((item) => item.kind === "card")) {
+      throw Error("Incomplete local privacy detection: " + results.map((item) => item.kind).join(", "));
+    }
+    check(!JSON.stringify(results).includes("@") && !JSON.stringify(results).includes("4242"));
+    $("hideAll").click();
+    await saved;
+    check(edit.extras.masks.length === results.length && reviewFindings().length === 0);
+    undo();
+    await saved;
+    check(!edit.extras.masks.length && reviewFindings().length === results.length);
+    undo(true);
+    await saved;
+    await openEditor(take);
+    check(
+      edit.extras.masks.length === results.length &&
+        edit.extras.masks.every((item) => item.source === "screen"),
+    );
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext("2d");
+    await until(() => {
+      if ($("frame").hidden || !$("frame").complete || !$("frame").naturalWidth) return false;
+      context.drawImage($("frame"), 0, 0, 320, 180);
+      return results.every((area) => {
+        const values = context.getImageData(
+          Math.round(320 * (area.x + area.width / 2)),
+          Math.round(180 * (area.y + area.height / 2)),
+          1,
+          1,
+        );
+        return Math.max(...values.data.slice(0, 3)) < 45;
+      });
+    });
     send({ nativeCommand: "studioReady", result: "ready" });
     return;
   }

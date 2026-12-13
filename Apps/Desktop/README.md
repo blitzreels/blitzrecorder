@@ -44,6 +44,10 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
   Gentle motion animates 27 gradient backgrounds on an eight-second loop that follows the edited timeline.
 - Use the framing handles to move or resize layers. Alt bypasses snapping. Shift K adds a zoom point.
+- In Privacy, choose Scan video to look for email addresses, phone and card numbers, bank accounts and keys.
+  The bundled OCR engine processes sampled screen frames locally and returns locations and categories.
+  It uses an English text model and can miss brief, small or hard-to-read text.
+  Select a match to review it. Hide adds a timed black box. Hide all groups the edits into one undo step.
 - In Privacy, choose Black box or Blur and draw on a screen or camera. Drag a corner to resize the hidden area.
   It follows the original source through crops and zooms. I and O limit it to a selection.
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.

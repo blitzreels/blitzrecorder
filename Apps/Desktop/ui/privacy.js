@@ -60,7 +60,12 @@ function privacyInspector() {
     )
     .join("");
   return sections(
-    `<div class="maskChoices">${tiles}</div>${prompt}`,
+    !selected && !drawStyle && has("screen")
+      ? `${toggle({ id: "browserShield", label: "Blur browser toolbar", on: browserPrivacy?.options.enabled })}
+      ${browserPrivacy?.options.enabled ? toggle({ id: "bookmarks", label: "Include bookmarks", on: browserPrivacy.options.bookmarks }) : ""}`
+      : "",
+    !selected && !drawStyle ? scanPanel() : "",
+    `<h3>${selected ? "Style" : "Hide an area"}</h3><div class="maskChoices">${tiles}</div>${prompt}`,
     selected
       ? `<div class="line"><h3>When</h3><button class="quiet" id="showMask${index}">Show</button></div>
       <div class="timing">
@@ -98,10 +103,6 @@ function privacyInspector() {
           )
           .join("")}`
       : "",
-    has("screen")
-      ? `${toggle({ id: "browserShield", label: "Blur browser toolbar", on: browserPrivacy?.options.enabled })}
-      ${browserPrivacy?.options.enabled ? toggle({ id: "bookmarks", label: "Include bookmarks", on: browserPrivacy.options.bookmarks }) : ""}`
-      : "",
   );
 }
 
@@ -131,6 +132,7 @@ async function selectMask(mask) {
   inspector();
 }
 function bindPrivacy() {
+  bindScan();
   const masks = edit.extras.masks;
   const mask = activeMask();
   for (const button of all("[data-mask-style]")) {

@@ -45,7 +45,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
 
 ## Build
 
-Install Swift, CMake, C and C++ compilers, libxcomposite-dev, libxrender-dev, libxext-dev and dpkg-dev.
-The first build downloads and checks the speech model and whisper.cpp sources.
+Install Swift, CMake, Node.js with npm, C and C++ compilers, libxcomposite-dev, libxrender-dev, libxext-dev and dpkg-dev.
+Packaging downloads the checked speech and OCR models, whisper.cpp and tesseract-wasm.
 Run `./build.sh` to generate both packages in `.build`.
 Use `./.build/BlitzRecorder-Linux/BlitzRecorder` to launch the staged build.

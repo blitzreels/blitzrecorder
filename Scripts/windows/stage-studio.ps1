@@ -304,6 +304,8 @@ Stop to edit. Use Recordings to reopen any take and Export to save an MP4.
 Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 "@
 
+& node (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\ocr\package.mjs") (Resolve-Path $StageDir).Path
+if ($LASTEXITCODE) { throw "Could not package on-device privacy detection." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
 $muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"

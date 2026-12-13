@@ -234,6 +234,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  stopPrivacyScan();
   resetPrivacy();
   clearLookPreview(false);
   voiceJob = null;
@@ -296,6 +297,8 @@ async function selectRecording(item) {
   await load(item);
 }
 async function load(item) {
+  stopPrivacyScan();
+  resetPrivacy();
   const token = ++opening;
   await saved.catch(() => {});
   if (token !== opening) return;

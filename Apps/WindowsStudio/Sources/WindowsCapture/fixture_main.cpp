@@ -13,6 +13,7 @@ int main() {
 #include "recording_recovery.h"
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +32,45 @@ std::string joinUtf8(const char* directory, const char* name) {
     }
     path += name;
     return path;
+}
+
+bool privacyExample(std::vector<std::uint8_t>& pixels) {
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = 320;
+    info.bmiHeader.biHeight = -180;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) return false;
+    auto image = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    auto font = CreateFontW(-25, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Arial");
+    bool ok = false;
+    if (image && font && bits) {
+        const auto oldImage = SelectObject(dc, image);
+        const auto oldFont = SelectObject(dc, font);
+        RECT page{0, 0, 320, 180};
+        RECT strip{0, 148, 320, 180};
+        FillRect(dc, &page, reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
+        SetDCBrushColor(dc, RGB(0, 255, 0));
+        FillRect(dc, &strip, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        constexpr wchar_t email[] = L"alex@example.com";
+        constexpr wchar_t card[] = L"4242 4242 4242 4242";
+        ok = TextOutW(dc, 22, 23, email, ARRAYSIZE(email) - 1) &&
+             TextOutW(dc, 22, 88, card, ARRAYSIZE(card) - 1) && GdiFlush();
+        if (ok) {
+            std::memcpy(pixels.data(), bits, pixels.size());
+            for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+        }
+        SelectObject(dc, oldFont);
+        SelectObject(dc, oldImage);
+    }
+    if (font) DeleteObject(font);
+    if (image) DeleteObject(image);
+    DeleteDC(dc);
+    return ok;
 }
 
 int interruptFixture(const char* root) {
@@ -53,13 +93,10 @@ int interruptFixture(const char* root) {
         return 3;
     }
     std::vector<std::uint8_t> pixels(320 * 180 * 4, 255);
+    if (!privacyExample(pixels)) return 6;
     std::vector<std::int16_t> audio(3200);
     for (int frame = 0; frame < 360; ++frame) {
         const auto pts = frame * 10000000LL / 30;
-        for (size_t i = 0; i < pixels.size(); i += 4) {
-            pixels[i] = static_cast<std::uint8_t>(frame % 64);
-            pixels[i + 2] = static_cast<std::uint8_t>((i / 4 + frame) % 70);
-        }
         for (int i = 0; i < 1600; ++i) {
             const auto v = static_cast<std::int16_t>(12100 * std::sin((frame * 1600 + i) * (2 * 3.14159265 * 440 / 48000)));
             audio[i * 2] = audio[i * 2 + 1] = v;

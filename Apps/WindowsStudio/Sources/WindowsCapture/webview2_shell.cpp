@@ -1161,6 +1161,29 @@ void cameraSettings(const std::string& id, const std::string& msg) {
     }).detach();
 }
 
+void privacyFrame(const std::string& id, const std::string& msg) {
+    const auto seconds = extractJsonDoubleField(msg, "timeSec", -1.0);
+    if (!gWv.playbackOpen || gWv.activeScreenPath.empty() ||
+        gWv.activeTakeDir != extractJsonStringField(msg, "directory") ||
+        !std::isfinite(seconds) || seconds < 0 || seconds > 864000) {
+        return reject(id, "Open a screen recording to scan it.");
+    }
+    std::thread([id, seconds, path = gWv.activeScreenPath, hwnd = gWv.hwnd] {
+        auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+        br::ComInit com;
+        ComPtr<IWICImagingFactory> factory;
+        VideoInfo info;
+        std::string image;
+        if (FAILED(com.init(COINIT_APARTMENTTHREADED)) || !readVideoInfo(path.c_str(), info, 0, seconds) ||
+            !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, 2560, image, factory)) {
+            *reply += ",\"ok\":false,\"error\":\"This frame could not be read.\"}";
+        } else {
+            *reply += ",\"ok\":true,\"payload\":{\"image\":\"" + image + "\"}}";
+        }
+        if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+    }).detach();
+}
+
 void thumbnail(const std::string& id, const std::string& dir, const std::string& track) {
     const auto hwnd = gWv.hwnd;
     std::thread([id, dir, track, hwnd] {
@@ -1336,6 +1359,7 @@ void handleWebMessage(const std::string& msg) {
             return;
         }
         if (nativeCmd == "inspectTake") return inspectTake(reqId, extractJsonStringField(msg, "directory"));
+        if (nativeCmd == "privacyFrame") return privacyFrame(reqId,msg);
         if (nativeCmd == "thumbnail") {
             return thumbnail(reqId, extractJsonStringField(msg, "directory"), extractJsonStringField(msg, "track"));
         }

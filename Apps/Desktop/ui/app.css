@@ -882,3 +882,5 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .maskRow button.active { border-color:var(--accent) }
 .maskPrecision summary { color:var(--sub); cursor:pointer }
 .maskPrecision[open] label { margin-top:10px }
+
+#scanProgress { accent-color:var(--accent); height:6px; width:100% }

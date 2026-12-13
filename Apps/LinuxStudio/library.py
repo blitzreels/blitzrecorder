@@ -137,6 +137,36 @@ def import_music(*, directory, source):
     return dict(file=name, title=source.stem, volume=0.18, muted=False)
 
 
+def privacy_frame(*, path, time):
+    if not 0 <= time <= 864000:
+        raise ValueError("Choose a frame within the recording.")
+    data = run(
+        FFMPEG
+        + [
+            "-threads",
+            "2",
+            "-ss",
+            str(time),
+            "-i",
+            path,
+            "-vf",
+            "scale='min(iw,2560)':'min(ih,2560)':force_original_aspect_ratio=decrease",
+            "-frames:v",
+            "1",
+            "-q:v",
+            "2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-",
+        ]
+    )
+    if not data:
+        raise ValueError("This frame could not be read.")
+    return dict(image="data:image/jpeg;base64," + base64.b64encode(data).decode())
+
+
 def thumbnail(path, *, filmstrip=False):
     if not path:
         raise ValueError("This video track is unavailable.")

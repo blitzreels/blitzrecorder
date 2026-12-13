@@ -112,7 +112,7 @@ if(BR_BUILD_CAPTURE_ADAPTER)
 endif()
 
 add_executable(BlitzRecorderFixture Sources/WindowsCapture/fixture_main.cpp)
-target_link_libraries(BlitzRecorderFixture PRIVATE WindowsCaptureNative)
+target_link_libraries(BlitzRecorderFixture PRIVATE WindowsCaptureNative gdi32)
 target_compile_definitions(BlitzRecorderFixture PRIVATE UNICODE _UNICODE NOMINMAX)
 target_compile_options(BlitzRecorderFixture PRIVATE ${BR_MSVC_CXX})
 set_target_properties(BlitzRecorderFixture PROPERTIES
