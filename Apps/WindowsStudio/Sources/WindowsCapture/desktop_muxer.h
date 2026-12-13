@@ -82,19 +82,44 @@ bool convert(const std::wstring& arguments, WriteInput write) {
         GetExitCodeProcess(child.get(), &code) && code == 0;
 }
 
-template <class WriteAudio>
-bool finish(const std::wstring& video, const std::string& format, int bitrate, bool audio, WriteAudio write) {
+template <class Recipe, class Frames>
+bool encode(const std::wstring& video, const Recipe& recipe, unsigned width, unsigned height, Frames frames) {
+    std::wstring args = L"-f rawvideo -pix_fmt bgra -s " + std::to_wstring(width) + L"x" + std::to_wstring(height) +
+        L" -r " + std::to_wstring(recipe.fps) + L" -i pipe:0 -an ";
+    if (recipe.videoCodec == "prores") {
+        if (recipe.outputFormat != "mov") return false;
+        args += L"-c:v prores_ks -profile:v 2 -pix_fmt yuv422p10le -threads 4 -f mov";
+    } else {
+        args += L"-c:v libkvazaar -kvazaar-params preset=ultrafast,threads=4,owf=1 -tag:v hvc1 -b:v " +
+            std::to_wstring(recipe.videoBitrate) + L" -pix_fmt yuv420p -f mp4";
+    }
+    return convert(args + L" \"" + video + L"\"", frames);
+}
+
+inline bool verify(const std::wstring& video, double duration) {
+    const auto seek = std::to_wstring((std::max)(0.0, duration - 0.12));
+    return convert(L"-xerror -abort_on empty_output -ss " + seek + L" -i \"" + video +
+                   L"\" -map 0:v:0 -frames:v 1 -f null -", [](HANDLE) { return true; });
+}
+
+template <class Recipe, class WriteAudio>
+bool finish(const std::wstring& video, const Recipe& recipe, bool audio, double duration, WriteAudio write) {
     GUID guid{};
     wchar_t key[40]{};
     if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, key, 40)) return false;
     const auto output = video + L"." + key + L".tmp";
     std::wstring command = L"-i \"" + video + L"\"";
     if (audio) {
-        command += L" -f s16le -ar 48000 -ac 2 -i pipe:0 -c:a aac -b:a " + std::to_wstring(bitrate);
+        command += L" -f s16le -ar 48000 -ac 2 -i pipe:0 -c:a aac -b:a " + std::to_wstring(recipe.audioBitrate);
+        if (recipe.speedTenths != 10) {
+            command += L" -af atempo=" + std::to_wstring(recipe.rate()) +
+                       L",apad,atrim=duration=" + std::to_wstring(duration);
+        }
     }
     command += audio ? L" -map 0:v:0 -map 1:a:0" : L" -map 0:v:0";
     command += L" -c:v copy -movflags +faststart -f ";
-    command += format == "mov" ? L"mov" : format == "m4v" ? L"ipod" : L"mp4";
+    if (recipe.outputFormat == "m4v" && recipe.videoCodec == "hevc") command += L"mp4 -brand \"M4V \"";
+    else command += recipe.outputFormat == "mov" ? L"mov" : recipe.outputFormat == "m4v" ? L"ipod" : L"mp4";
     command += L" \"" + output + L"\"";
     if (convert(command, [&](HANDLE pipe) { return !audio || write(pipe); }) &&
         MoveFileExW(output.c_str(), video.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;

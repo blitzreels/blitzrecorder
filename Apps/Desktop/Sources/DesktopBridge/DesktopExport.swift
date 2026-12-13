@@ -1,3 +1,4 @@
+import BlitzRecorderDomain
 import Foundation
 
 struct DesktopExport {
@@ -9,7 +10,21 @@ struct DesktopExport {
     let format: String
     let audioQuality: String
 
+    let playbackRate: Double
+
+    static func profile(_ value: Any?) -> String {
+        guard let candidate = value as? String, ["compact", "web", "maximum", "proRes"].contains(candidate)
+        else { return "high" }
+        return candidate
+    }
+
+    var codec: String {
+        quality == "proRes" ? "prores" : quality == "compact" ? "hevc" : "h264"
+    }
+
     var audioBitrate: Int {
+        if quality == "proRes" { return 320_000 }
+        if quality == "compact" { return 96_000 }
         switch audioQuality {
         case "studio": return 320_000
         case "high": return 256_000
@@ -24,20 +39,22 @@ struct DesktopExport {
         self.width = width
         self.height = height
         self.fps = fps
-        self.duration = duration
+        let speed = settings["playbackRate"] as? Double ?? 1
+        playbackRate = Double(TimelineTimeMap.clampedRateTenths(min(2, max(1, speed)))) / 10
+        self.duration = duration / playbackRate
+        quality = Self.profile(settings["quality"])
         let container = settings["format"] as? String ?? "mp4"
-        format = ["mov", "m4v"].contains(container) ? container : "mp4"
+        format = quality == "proRes" ? "mov" : ["mov", "m4v"].contains(container) ? container : "mp4"
         let sound = settings["audioQuality"] as? String ?? "standard"
         audioQuality = ["high", "studio"].contains(sound) ? sound : "standard"
         let preset = settings["preset"] as? String ?? "custom"
         self.preset = ["fast", "balanced", "maximum"].contains(preset) ? preset : "custom"
-        quality = settings["quality"] as? String == "web" ? "web" : "high"
         if let value = settings["videoBitrate"] as? Int, (2_000_000...80_000_000).contains(value) {
             configuredBitrate = value
         } else {
             configuredBitrate = nil
         }
-        if let value = settings["targetMB"] as? Double, (0.1...100_000).contains(value) {
+        if quality != "proRes", let value = settings["targetMB"] as? Double, (0.1...100_000).contains(value) {
             targetMB = value
         } else {
             targetMB = nil
@@ -55,6 +72,9 @@ struct DesktopExport {
     }
 
     var bitrate: Int {
+        if quality == "proRes" {
+            return Int((147_000_000 * Double(width) * Double(height) * Double(fps) / (1920 * 1080 * 30)).rounded())
+        }
         if let targetMB, duration > 0 {
             let video = targetMB * 8_000_000 * 0.985 / duration - Double(audioBitrate)
             return Int(min(80_000_000, max(400_000, video)))
@@ -73,20 +93,44 @@ struct DesktopExport {
         default:
             base = fps > 30 ? 35_000_000 : 24_000_000
         }
+        if quality == "compact" { return min(80_000_000, max(400_000, base * 5 / 16)) }
         if quality == "web" { return min(80_000_000, max(400_000, base * 5 / 8)) }
         return min(width * height <= 1440 * 2560 ? 20_000_000 : 80_000_000, base * 2)
     }
 
+    static func estimates(_ request: Fields) throws -> Fields {
+        guard let duration = request["duration"] as? Double, (0...31_536_000).contains(duration),
+              let choices = request["choices"] as? [Fields], (1...12).contains(choices.count) else {
+            throw DesktopError.invalid("Choose a recording to export.")
+        }
+        let audio = request["hasAudio"] as? Bool ?? true
+        let profiles: [Fields] = try choices.map { choice in
+            guard let width = choice["width"] as? Int, (2...8192).contains(width),
+                  let height = choice["height"] as? Int, (2...8192).contains(height),
+                  let fps = choice["fps"] as? Int, [24, 30, 60].contains(fps),
+                  let settings = choice["settings"] as? Fields else {
+                throw DesktopError.invalid("Choose a supported resolution and frame rate.")
+            }
+            let profile = DesktopExport(width: width, height: height, fps: fps, settings: settings, duration: duration)
+            var summary = profile.summary
+            let rate = profile.bitrate + (audio ? profile.audioBitrate : 0)
+            summary["bytes"] = Int64(Double(rate) * profile.duration / 8)
+            summary["duration"] = profile.duration
+            return summary
+        }
+        return ["profiles": profiles]
+    }
+
     var recipe: Fields {
         var data: Fields = ["preset": preset, "format": format, "resolution": resolution, "audioQuality": audioQuality,
-                            "framesPerSecond": fps, "quality": quality, "playbackRate": 1.0]
+                            "framesPerSecond": fps, "quality": quality, "playbackRate": playbackRate]
         if let targetMB { data["targetFileSize"] = Int64(targetMB * 1_000_000) }
         return data
     }
 
     var summary: Fields {
         ["width": width, "height": height, "videoBitrate": bitrate, "resolution": resolution,
-         "audioBitrate": audioBitrate, "outputFormat": format,
+         "audioBitrate": audioBitrate, "outputFormat": format, "videoCodec": codec, "playbackRate": playbackRate,
          "estimateMB": Double(bitrate + audioBitrate) * duration / 8_000_000]
     }
 }
@@ -107,6 +151,7 @@ extension DesktopProject {
         }
         var record = profile.recipe
         record["audioBitrate"] = profile.audioBitrate
+        record["videoCodec"] = profile.codec
         record["path"] = asset.url.path
         record["name"] = asset.url.lastPathComponent
         record["id"] = UUID().uuidString

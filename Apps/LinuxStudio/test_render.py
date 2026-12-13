@@ -29,6 +29,43 @@ class RenderTest(unittest.TestCase):
         )
         self.timeline = dict(takeDuration=1.0, editedDuration=1.0, removedRanges=[])
 
+    def test_export_speed_and_encoding_profiles(self):
+        track = self.root / "source.wav"
+        subprocess.run(
+            FFMPEG
+            + ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-ac", "2", str(track)],
+            check=True,
+        )
+        take = dict(directory=self.root, screenPath=str(self.video), microphonePath=str(track))
+        for codec, extension, rate in [("prores", "mov", 320000), ("hevc", "m4v", 96000), ("h264", "mp4", 192000)]:
+            self.style.update(outputFormat=extension, videoCodec=codec, audioBitrate=rate, exportSpeed=1.5)
+            movie = export(take=take, style=self.style, timeline=self.timeline)
+            path = Path(movie["outputPath"])
+            info = probe(path)
+            video = next(track for track in info["streams"] if track["codec_type"] == "video")
+            self.assertEqual(video["codec_name"], codec)
+            self.assertEqual(int(video["nb_frames"]), 16)
+            self.assertAlmostEqual(movie["duration"], 2 / 3, delta=0.035)
+            if codec == "prores":
+                self.assertEqual(video["codec_tag_string"], "apcn")
+                self.assertEqual(video["pix_fmt"], "yuv422p10le")
+            if codec == "hevc":
+                self.assertEqual(video["codec_tag_string"], "hvc1")
+            data = subprocess.check_output(
+                FFMPEG + ["-i", path, "-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]
+            )
+            samples = memoryview(data).cast("h")
+            self.assertAlmostEqual(len(samples), 32000, delta=1024)
+            middle = samples[4000:28000]
+            self.assertAlmostEqual(sum(a < 0 <= b for a, b in zip(middle, middle[1:])), 220, delta=3)
+        for overrides in [
+            dict(exportSpeed=2.1),
+            dict(videoCodec="other"),
+            dict(videoCodec="prores", outputFormat="mp4"),
+        ]:
+            with self.assertRaises(ValueError):
+                render_args(take=take, style=dict(self.style, **overrides), timeline=self.timeline)
+
     def test_containers_quality_and_versioning(self):
         track = self.root / "source.wav"
         subprocess.run(

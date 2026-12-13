@@ -339,7 +339,7 @@ if ($MuxerDir) {
         if ($LASTEXITCODE -ne 0) { throw "Could not build the Windows media muxer." }
     } finally { $env:MSYSTEM = $previous }
 }
-foreach ($name in @("ffmpeg.exe", "build-muxer.sh", "ffmpeg-9.1.tar.xz", "COPYING.LGPLv2.1", "LICENSE.md")) {
+foreach ($name in @("ffmpeg.exe", "build-muxer.sh", "ffmpeg-9.1.tar.xz", "kvazaar-2.3.2.tar.xz", "Kvazaar-LICENSE.txt", "COPYING.LGPLv2.1", "LICENSE.md")) {
     if (-not (Test-Path (Join-Path $muxer $name))) { throw "Missing $name in media muxer." }
 }
 & (Join-Path $muxer "ffmpeg.exe") -version

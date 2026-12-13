@@ -337,7 +337,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
+          sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-win32 pkg-config
           JOBS=4 bash Apps/Desktop/Tools/build-muxer.sh windows-x64 "$RUNNER_TEMP/muxer"
           x86_64-w64-mingw32-objdump -p "$RUNNER_TEMP/muxer/ffmpeg.exe" | grep 'DLL Name:' | tee "$RUNNER_TEMP/muxer-imports"
           if grep -Ei 'lib(winpthread|gcc|stdc)' "$RUNNER_TEMP/muxer-imports"; then exit 1; fi

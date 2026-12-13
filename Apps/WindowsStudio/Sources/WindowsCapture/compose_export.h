@@ -47,7 +47,8 @@ int composeTakeFilesStyledCaptioned(
     const char* exportPath,
     const br_scene_style* style,
     const br_caption_burn_options* captions,
-    const StudioExportRecipe& recipe = {}
+    const StudioExportRecipe& recipe = {},
+    std::int64_t* framesWritten = nullptr
 );
 
 int composePipBGRA(

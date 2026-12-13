@@ -196,7 +196,8 @@ struct MacProject {
         if let resolution = export["resolution"] as? String {
             rendering["exportHeight"] = ["720p": 720, "1080p": 1080, "1440p": 1440, "4K": 2160][resolution] ?? 0
         }
-        var options: Fields = ["quality": export["quality"] as? String == "web" ? "web" : "high",
+        var options: Fields = ["quality": DesktopExport.profile(export["quality"]),
+                               "playbackRate": export["playbackRate"] as? Double ?? 1,
                                "preset": export["preset"] as? String ?? "custom",
                                "format": export["format"] as? String ?? settings["outputVideoFormat"] as? String ?? "mov",
                                "audioQuality": export["audioQuality"] as? String ?? settings["audioQuality"] as? String ?? "standard"]

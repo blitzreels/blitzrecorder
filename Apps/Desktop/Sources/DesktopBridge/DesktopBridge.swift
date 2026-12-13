@@ -107,6 +107,8 @@ public enum DesktopBridge {
                 payload = try CaptionImages.shared.handle(request)
             case "desktopGeometry":
                 payload = try DesktopGeometry.layers(request)
+            case "desktopExportEstimates":
+                payload = try DesktopExport.estimates(request)
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
             case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":
@@ -235,7 +237,8 @@ struct DesktopProject {
                 ((row["createdAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
                     .map { abs($0.timeIntervalSince(date)) < 1.1 } ?? false)
             }) {
-                for key in ["quality", "width", "height", "framesPerSecond", "duration", "videoBitrate", "format", "audioQuality", "audioBitrate"] {
+                for key in ["quality", "width", "height", "framesPerSecond", "duration", "videoBitrate", "format",
+                            "audioQuality", "audioBitrate", "videoCodec", "playbackRate", "targetFileSize", "preset", "layout"] {
                     asset[key] = record[key]
                 }
             }

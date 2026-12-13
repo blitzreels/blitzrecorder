@@ -871,15 +871,51 @@ def music_gain(style):
 def export_format(style):
     extension = style.get("outputFormat", "mp4")
     bitrate = style.get("audioBitrate", 192000)
-    if extension not in ("mov", "mp4", "m4v") or bitrate not in (192000, 256000, 320000):
+    if extension not in ("mov", "mp4", "m4v") or bitrate not in (96000, 192000, 256000, 320000):
         raise ValueError("Choose a supported file format and audio quality.")
     return extension, "ipod" if extension == "m4v" else extension, bitrate
+
+
+def export_speed(style):
+    value = style.get("exportSpeed", 1)
+    if type(value) not in (float, int) or not 1 <= value <= 2 or abs(round(value * 10) - value * 10) > 0.00001:
+        raise ValueError("Choose an export speed from 1.0 to 2.0.")
+    return value
+
+
+def encoding_args(style):
+    codec = style.get("videoCodec", "h264")
+    bitrate = str(max(400000, min(80000000, int(style.get("videoBitrate", 8000000)))))
+    if codec == "prores":
+        if style.get("outputFormat") != "mov":
+            raise ValueError("ProRes requires a MOV file.")
+        return ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-threads:v", "4"]
+    if codec == "hevc":
+        return [
+            "-c:v",
+            "libx265",
+            "-tag:v",
+            "hvc1",
+            "-b:v",
+            bitrate,
+            "-preset",
+            "veryfast",
+            "-x265-params",
+            "pools=4:frame-threads=2:log-level=error",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    if codec != "h264":
+        raise ValueError("Choose a supported encoding profile.")
+    return ["-c:v", "libx264", "-b:v", bitrate, "-preset", "veryfast", "-pix_fmt", "yuv420p"]
 
 
 def render_args(
     *, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1, graphics=()
 ):
-    if not preview or live or still:
+    if not preview:
+        speed, monitor = export_speed(style), 1
+    elif live or still:
         speed = monitor = 1
     width, height = (int(style[key]) for key in ("canvasWidth", "canvasHeight"))
     if not (2 <= width <= 7680 and 2 <= height <= 7680 and width * height <= 7680 * 4320):
@@ -1071,7 +1107,10 @@ def render_args(
         if r["end"] > start
     ]
     selection = "1" if still or not removed else "not(" + "+".join(removed) + ")"
-    video = [f"select='{selection}'", f"setpts=N/({fps}*TB)"]
+    video = [f"select='{selection}'"]
+    if not preview and speed != 1:
+        video.append(f"select='gte(n,floor(selected_n*{speed}+0.5))'")
+    video.append(f"setpts=N/({fps}*TB)")
     protected = privacy_layers(graph=graph, source="canvas", stream=f"[{base}]", style=style, start=start)
     if preview and not still and (not live or not layers):
         video.append(f"realtime=speed={speed}")
@@ -1102,6 +1141,7 @@ def render_args(
         graph.append(
             f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest:normalize=0"
             + (",atempo=2,atempo=1.25" if speed == 2.5 else f",atempo={speed}" if speed != 1 else "")
+            + (f",apad,atrim=duration={timeline['editedDuration'] / speed}" if not preview and speed != 1 else "")
             + (f",volume={monitor}" if monitor != 1 else "")
             + "[audio]"
         )
@@ -1116,17 +1156,13 @@ def render_args(
         _, container, bitrate = export_format(style)
         if audio:
             args += ["-map", "[audio]", "-c:a", "aac", "-b:a", str(bitrate)]
+        if container == "ipod" and style.get("videoCodec") == "hevc":
+            container = "mp4"
+            args += ["-brand", "M4V "]
         args += [
             "-t",
-            str(timeline["editedDuration"]),
-            "-c:v",
-            "libx264",
-            "-b:v",
-            str(max(400000, min(80000000, int(style.get("videoBitrate", 8000000))))),
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
+            str(timeline["editedDuration"] / speed),
+            *encoding_args(style),
             "-movflags",
             "+faststart",
             "-f",
@@ -1301,6 +1337,7 @@ def export(*, take, style, timeline, progress=None, graphics=()):
     if timeline["editedDuration"] <= 0:
         raise ValueError("The entire recording is cut.")
     directory = Path(take["directory"])
+    duration = timeline["editedDuration"] / export_speed(style)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         images = title_images(graphics=graphics, folder=tmp)
         args = render_args(take=take, style=style, timeline=timeline, graphics=images)
@@ -1317,14 +1354,16 @@ def export(*, take, style, timeline, progress=None, graphics=()):
                 if progress and line.startswith(b"out_time_us="):
                     value = line.strip().split(b"=")[1]
                     if value.isdigit():
-                        progress(min(0.99, int(value) / 1e6 / timeline["editedDuration"]))
+                        progress(min(0.99, int(value) / 1e6 / duration))
             if process.wait():
                 errors.seek(0)
                 raise RuntimeError(errors.read().decode(errors="replace")[-500:] or "Export failed")
         info = probe(output)
-        if abs(float(info["format"]["duration"]) - timeline["editedDuration"]) > 0.25:
+        if abs(float(info["format"]["duration"]) - duration) > 0.25:
             raise ValueError("Export duration differs from the edited timeline")
         video = next(stream for stream in info["streams"] if stream["codec_type"] == "video")
+        if video["codec_name"] != style.get("videoCodec", "h264"):
+            raise ValueError("The export did not use the requested video codec.")
         fps = round(Fraction(video["avg_frame_rate"]))
         index = 1
         while True:
@@ -1346,7 +1385,7 @@ def export(*, take, style, timeline, progress=None, graphics=()):
                 index += 1
     return dict(
         outputPath=str(destination),
-        encoder="H.264",
+        encoder={"h264": "H.264", "hevc": "HEVC", "prores": "ProRes 422"}[video["codec_name"]],
         width=video["width"],
         height=video["height"],
         framesPerSecond=fps,

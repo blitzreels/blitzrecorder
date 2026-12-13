@@ -1949,7 +1949,8 @@ int composeTakeFilesStyledCaptioned(
     const char* exportPath,
     const br_scene_style* style,
     const br_caption_burn_options* captions,
-    const StudioExportRecipe& recipe
+    const StudioExportRecipe& recipe,
+    std::int64_t* framesWritten
 ) {
     if (!style) {
         return composeTakeFiles(screenPath, cameraPath, exportPath, 0.68, 0.64, 0.28, 0.31);
@@ -2030,10 +2031,12 @@ int composeTakeFilesStyledCaptioned(
         return 1;
     }
     const int fps = recipe.fps == 24 || recipe.fps == 60 ? recipe.fps : 30;
-    const bool remux = recipe.outputFormat != "mp4" || (wantAudio && recipe.audioBitrate != 192000);
-    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio && !remux, recipe.videoBitrate);
-    if (FAILED(hr)) {
-        return 1;
+    const bool direct = recipe.portableEncoder();
+    const bool remux = direct || recipe.outputFormat != "mp4" ||
+        (wantAudio && (recipe.audioBitrate != 192000 || recipe.speedTenths != 10));
+    if (!direct) {
+        hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio && !remux, recipe.videoBitrate);
+        if (FAILED(hr)) return 1;
     }
 
     std::vector<std::int16_t> mixed;
@@ -2110,101 +2113,119 @@ int composeTakeFilesStyledCaptioned(
         }
         return true;
     };
-    for (;;) {
-        const auto outTime = frame * 10'000'000 / fps;
-        const auto duration = (frame + 1) * 10'000'000 / fps - outTime;
-        LONGLONG target = outTime;
-        if (!ranges.empty()) {
-            while (rangeIndex < ranges.size()) {
-                const auto& range = ranges[rangeIndex];
-                const auto length = range.take_end_hns - range.take_start_hns;
-                if (outTime < keptBefore + length) {
-                    target = range.take_start_hns + outTime - keptBefore;
-                    break;
+    auto writeFrames = [&](HANDLE pipe) -> int {
+        for (;;) {
+            const auto outTime = frame * 10'000'000 / fps;
+            const auto duration = (frame + 1) * 10'000'000 / fps - outTime;
+            const auto editedTime = frame * 1'000'000 * recipe.speedTenths / fps;
+            if (recipe.editedDuration > 0 && editedTime >= std::llround(recipe.editedDuration * 10000000)) break;
+            LONGLONG target = editedTime;
+            if (!ranges.empty()) {
+                while (rangeIndex < ranges.size()) {
+                    const auto& range = ranges[rangeIndex];
+                    const auto length = range.take_end_hns - range.take_start_hns;
+                    if (editedTime < keptBefore + length) {
+                        target = range.take_start_hns + editedTime - keptBefore;
+                        break;
+                    }
+                    keptBefore += length;
+                    ++rangeIndex;
                 }
-                keptBefore += length;
-                ++rangeIndex;
+                if (rangeIndex == ranges.size()) break;
             }
-            if (rangeIndex == ranges.size()) break;
-        }
-        const LONGLONG sampleTime = (std::max)(0LL, target - 10'000LL);
-        if (!readUntil(hasScreen ? screen.Get() : camera.Get(), hasScreen ? screenW : camW,
-                       hasScreen ? screenH : camH, hasScreen ? screenBGRA : cameraBGRA,
-                       primaryTime, sampleTime, primaryEnded)) {
-            br::setLastError("Video decode failed during export");
-            return 1;
-        }
-        if (primaryEnded) break;
-        if (hasScreen && hasCamera && !readUntil(camera.Get(), camW, camH, cameraBGRA,
-                                                cameraTime, sampleTime, cameraEnded)) {
-            br::setLastError("Camera decode failed during export");
-            return 1;
-        }
-        activeStyle = desktopStyleAt(*style, recipe, target / 10000000.0);
-        activeStyle.background_frame = desktop_background::frame(outTime / 10000000.0);
-        if (recipe.progress && recipe.editedDuration > 0) {
-            const int percent = (std::min)(99, static_cast<int>(outTime / (100000.0 * recipe.editedDuration)));
-            if (percent > lastProgress) {
-                recipe.progress(percent);
-                lastProgress = percent;
-            }
-        }
-        const auto* cue = activeCaptionAt(captionCues, outTime);
-        const double seconds = target / 10000000.0;
-        const auto* screen = protectedScreen.render(screenBGRA, screenW, screenH, recipe, seconds, MaskTarget::screen);
-        const CameraFrameView main{protectedCamera.render(cameraBGRA, camW, camH, recipe, seconds, MaskTarget::camera), camW, camH};
-        const auto primary = activeStyle.camera_enabled ?
-            angles.image(activeStyle.camera_angle, main, recipe, seconds) : main;
-        const auto second = activeStyle.second_camera_enabled ?
-            angles.image(activeStyle.second_camera_angle, main, recipe, seconds) : CameraFrameView{};
-        if ((activeStyle.camera_enabled && activeStyle.camera_angle > 1 && !primary.pixels)
-            || (activeStyle.second_camera_enabled && !second.pixels)) {
-            br::setLastError("Could not read the selected camera angle. Restore the recording or choose another angle.");
-            return 1;
-        }
-        if (primary.pixels && !gpu.matches(outW, outH, hasScreen ? screenW : 2u,
-                                           hasScreen ? screenH : 2u, primary.width, primary.height)) {
-            hr = gpu.init(outW, outH, hasScreen ? screenW : 2u, hasScreen ? screenH : 2u, primary.width, primary.height);
-            if (FAILED(hr)) {
-                br::setLastError("Could not load the next camera angle", hr);
+            const LONGLONG sampleTime = (std::max)(0LL, target - 10'000LL);
+            if (!readUntil(hasScreen ? screen.Get() : camera.Get(), hasScreen ? screenW : camW,
+                           hasScreen ? screenH : camH, hasScreen ? screenBGRA : cameraBGRA,
+                           primaryTime, sampleTime, primaryEnded)) {
+                br::setLastError("Video decode failed during export");
                 return 1;
             }
+            if (primaryEnded) break;
+            if (hasScreen && hasCamera && !readUntil(camera.Get(), camW, camH, cameraBGRA,
+                                                    cameraTime, sampleTime, cameraEnded)) {
+                br::setLastError("Camera decode failed during export");
+                return 1;
+            }
+            activeStyle = desktopStyleAt(*style, recipe, target / 10000000.0);
+            activeStyle.background_frame = desktop_background::frame(editedTime / 10000000.0);
+            if (recipe.progress && recipe.editedDuration > 0) {
+                const int percent = (std::min)(99, static_cast<int>(editedTime / (100000.0 * recipe.editedDuration)));
+                if (percent > lastProgress) {
+                    recipe.progress(percent);
+                    lastProgress = percent;
+                }
+            }
+            const auto* cue = activeCaptionAt(captionCues, editedTime);
+            const double seconds = target / 10000000.0;
+            const auto* screen = protectedScreen.render(screenBGRA, screenW, screenH, recipe, seconds, MaskTarget::screen);
+            const CameraFrameView main{protectedCamera.render(cameraBGRA, camW, camH, recipe, seconds, MaskTarget::camera), camW, camH};
+            const auto primary = activeStyle.camera_enabled ?
+                angles.image(activeStyle.camera_angle, main, recipe, seconds) : main;
+            const auto second = activeStyle.second_camera_enabled ?
+                angles.image(activeStyle.second_camera_angle, main, recipe, seconds) : CameraFrameView{};
+            if ((activeStyle.camera_enabled && activeStyle.camera_angle > 1 && !primary.pixels)
+                || (activeStyle.second_camera_enabled && !second.pixels)) {
+                br::setLastError("Could not read the selected camera angle. Restore the recording or choose another angle.");
+                return 1;
+            }
+            if (primary.pixels && !gpu.matches(outW, outH, hasScreen ? screenW : 2u,
+                                               hasScreen ? screenH : 2u, primary.width, primary.height)) {
+                hr = gpu.init(outW, outH, hasScreen ? screenW : 2u, hasScreen ? screenH : 2u, primary.width, primary.height);
+                if (FAILED(hr)) {
+                    br::setLastError("Could not load the next camera angle", hr);
+                    return 1;
+                }
+            }
+            hr = gpu.composeStyled(screen, primary.pixels, activeStyle, true, composed, cue, capStyle, capSize, capPos, second);
+            if (FAILED(hr)) {
+                br::setLastError("Video composition failed", hr);
+                return 1;
+            }
+            blendTitles(composed.data(), outW, outH, seconds, recipe.titles);
+            if (!captionOverlay.render(composed.data(), outW, outH, seconds, recipe.captions)) {
+                br::setLastError("Could not read the rendered captions");
+                return 1;
+            }
+            applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
+            if (pipe) {
+                if (!desktop_muxer::send(pipe, composed.data(), static_cast<DWORD>(outW * outH * 4))) return 1;
+            } else if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
+                       || FAILED(writeAudio(outTime))) {
+                br::setLastError("Could not write H.264/AAC output");
+                return 1;
+            }
+            ++frame;
         }
-        hr = gpu.composeStyled(screen, primary.pixels, activeStyle, true, composed, cue, capStyle, capSize, capPos, second);
-        if (FAILED(hr)) {
-            br::setLastError("Video composition failed", hr);
+        return 0;
+    };
+    if (direct) {
+        if (!desktop_muxer::encode(br::utf8ToWide(exportPath), recipe, outW, outH,
+                                   [&](HANDLE pipe) { return writeFrames(pipe) == 0; })) {
+            br::setLastError("Could not encode the video. Check free space and the BlitzRecorder installation.");
             return 1;
         }
-        blendTitles(composed.data(), outW, outH, seconds, recipe.titles);
-        if (!captionOverlay.render(composed.data(), outW, outH, seconds, recipe.captions)) {
-            br::setLastError("Could not read the rendered captions");
-            return 1;
-        }
-        applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
-        if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
-            || FAILED(writeAudio(outTime))) {
-            br::setLastError("Could not write H.264/AAC output");
-            return 1;
-        }
-        ++frame;
+    } else if (writeFrames(nullptr) != 0) {
+        return 1;
     }
-    if (!frame || FAILED(sink.finalize())) {
+    if (!frame || (!direct && FAILED(sink.finalize()))) {
         br::setLastError("No exportable frames or MP4 finalization failed");
         return 1;
     }
     if (remux) {
         const auto stream = [&](HANDLE pipe) {
-            for (std::int64_t index = 0; index < frame; ++index) {
+            const auto audioFrames = (frame * recipe.speedTenths + 9) / 10;
+            for (std::int64_t index = 0; index < audioFrames; ++index) {
                 if (!nextAudio() || !desktop_muxer::send(pipe, frameSamples.data(),
                     static_cast<DWORD>(frameSamples.size() * sizeof(std::int16_t)))) return false;
             }
             return true;
         };
-        if (!desktop_muxer::finish(br::utf8ToWide(exportPath), recipe.outputFormat, recipe.audioBitrate, wantAudio, stream)) {
+        if (!desktop_muxer::finish(br::utf8ToWide(exportPath), recipe, wantAudio, static_cast<double>(frame) / fps, stream)) {
             br::setLastError("Could not write the chosen video format. Check free space and the BlitzRecorder installation.");
             return 1;
         }
     }
+    if (framesWritten) *framesWritten = frame;
     return 0;
 }
 

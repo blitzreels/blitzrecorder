@@ -199,6 +199,11 @@ struct StudioExportRecipe {
     int videoBitrate = 0;
     int audioBitrate = 192000;
     std::string outputFormat = "mp4";
+    std::string videoCodec = "h264";
+    int speedTenths = 10;
+    double rate() const { return speedTenths / 10.0; }
+    double outputDuration() const { return editedDuration / rate(); }
+    bool portableEncoder() const { return videoCodec == "prores" || videoCodec == "hevc"; }
     std::vector<StudioZoomEvent> zoom;
     std::vector<DesktopZoomKey> zoomKeys;
     std::vector<SceneMarker> scenes;

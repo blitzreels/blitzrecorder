@@ -19,6 +19,27 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(tiny.bitrate, 400_000)
     }
 
+    func testExportCodecsSpeedAndFileSizeMatchTheMacProfiles() {
+        let compact = DesktopExport(width: 1920, height: 1080, fps: 30,
+                                    settings: ["quality": "compact", "playbackRate": 1.55], duration: 16)
+        XCTAssertEqual(compact.bitrate, 2_500_000)
+        XCTAssertEqual(compact.audioBitrate, 96_000)
+        XCTAssertEqual(compact.codec, "hevc")
+        XCTAssertEqual(compact.duration, 10)
+        XCTAssertEqual(compact.recipe["playbackRate"] as? Double, 1.6)
+        let master = DesktopExport(width: 1080, height: 1920, fps: 30,
+                                   settings: ["quality": "proRes", "format": "m4v", "targetMB": 12], duration: 3)
+        XCTAssertEqual(master.bitrate, 147_000_000)
+        XCTAssertEqual(master.audioBitrate, 320_000)
+        XCTAssertEqual(master.codec, "prores")
+        XCTAssertEqual(master.format, "mov")
+        XCTAssertNil(master.targetMB)
+        let limited = DesktopExport(width: 1080, height: 1920, fps: 30,
+                                    settings: ["playbackRate": 4.0, "targetMB": 12.0], duration: 24)
+        XCTAssertEqual(limited.playbackRate, 2)
+        XCTAssertEqual(limited.bitrate, 7_688_000)
+    }
+
     func testRecordingExportsIsIdempotentAndPreservesCaptureMetadata() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Export \(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

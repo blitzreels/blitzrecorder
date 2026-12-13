@@ -11,6 +11,7 @@
 #include "compose_export.h"
 #include "monitor_list.h"
 #include "mf_player.h"
+#include "desktop_muxer.h"
 #include "mf_camera.h"
 #include "voice_files.h"
 #include "capture_session.h"
@@ -488,11 +489,15 @@ bool loadTitles(const JsonObject& request, std::vector<TitleImage>& titles) {
 StudioExportRecipe readRecipe(const JsonObject& root) {
     StudioExportRecipe recipe;
     recipe.fps = static_cast<int>(root.GetNamedNumber(L"exportFps", 30));
-    recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0, 80000000.0));
+    const auto codec = root.GetNamedString(L"videoCodec", L"h264");
+    if (codec == L"prores" || codec == L"hevc") recipe.videoCodec = br::wideToUtf8(codec.c_str());
+    recipe.speedTenths = static_cast<int>(std::lround(10 * std::clamp(root.GetNamedNumber(L"exportSpeed", 1), 1.0, 2.0)));
+    recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0,
+        recipe.videoCodec == "prores" ? 2100000000.0 : 80000000.0));
     const auto format = root.GetNamedString(L"outputFormat", L"mp4");
     if (format == L"m4v" || format == L"mov") recipe.outputFormat = br::wideToUtf8(format.c_str());
     const auto bitrate = root.GetNamedNumber(L"audioBitrate", 192000);
-    if (bitrate == 256000 || bitrate == 320000) recipe.audioBitrate = static_cast<int>(bitrate);
+    if (bitrate == 96000 || bitrate == 256000 || bitrate == 320000) recipe.audioBitrate = static_cast<int>(bitrate);
     recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
     recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
     if (root.HasKey(L"audioRegions")) {
@@ -2252,18 +2257,30 @@ void handleWebMessage(const std::string& msg) {
                 }
                 const auto pending = br::joinUtf8Path(dir, (".studio-" + std::to_string(GetCurrentProcessId()) +
                     "-" + std::to_string(GetTickCount64()) + ".mp4").c_str());
+                std::int64_t framesWritten = 0;
                 int rc = composeTakeFilesStyledCaptioned(
                     screen.empty() ? nullptr : screen.c_str(),
                     cam.empty() ? nullptr : cam.c_str(),
                     pending.c_str(),
                     &exportStyle,
                     nullptr,
-                    recipe
+                    recipe,
+                    &framesWritten
                 );
                 VideoInfo output;
-                if (rc == 0 && (!readVideoInfo(pending.c_str(), output, 0) || output.width < 2 || output.height < 2 ||
+                bool verified = false;
+                if (rc == 0 && recipe.portableEncoder()) {
+                    output.width = exportStyle.canvas_width;
+                    output.height = exportStyle.canvas_height;
+                    output.fps = recipe.fps;
+                    output.duration = static_cast<double>(framesWritten) / recipe.fps;
+                    verified = desktop_muxer::verify(br::utf8ToWide(pending), output.duration);
+                } else if (rc == 0) {
+                    verified = readVideoInfo(pending.c_str(), output, 0);
+                }
+                if (rc == 0 && (!verified || output.width < 2 || output.height < 2 ||
                                 output.fps <= 0 || output.duration <= 0 ||
-                                (recipe.editedDuration > 0 && std::abs(output.duration - recipe.editedDuration) > 0.25))) {
+                                (recipe.editedDuration > 0 && std::abs(output.duration - recipe.outputDuration()) > 0.25))) {
                     br::setLastError("Could not verify the exported video. Check the source files and retry.");
                     rc = 1;
                 }
@@ -2283,7 +2300,8 @@ void handleWebMessage(const std::string& msg) {
                     gWv.lastExport.fps = static_cast<unsigned>(std::lround(output.fps));
                     gWv.lastExport.duration = output.duration;
                     gWv.lastExport.videoBitrate = recipe.videoBitrate;
-                    gWv.lastExport.encoder = br_last_video_encoder();
+                    gWv.lastExport.encoder = recipe.videoCodec == "prores" ? "ProRes 422" :
+                        recipe.videoCodec == "hevc" ? "HEVC" : br_last_video_encoder();
                     gWv.lastExport.error = (rc == 0) ? "" : br_capture_last_error();
                 }
                 gWv.exporting.store(false);
