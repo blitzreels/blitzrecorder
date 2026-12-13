@@ -124,6 +124,13 @@ Tagged builds sign with **either**:
 
 A self-signed PFX is not enough — tag verify requires Authenticode `Valid`.
 
+## Building the Windows package
+
+Staging uses an MSYS2 installation in `C:\msys64` or `MSYS2_ROOT` with UCRT64 GCC, make, tar, xz, curl and diffutils.
+CI builds the same small FFmpeg tool with the MinGW cross compiler on Ubuntu and passes `-MuxerDir` to staging.
+To reproduce that build, run `bash Apps/Desktop/Tools/build-muxer.sh windows-x64 build/muxer`.
+The package includes the matching FFmpeg source archive, build script and license under `muxer`.
+
 ## Permissions and session
 
 - Choose screen and microphone permissions when Windows prompts on the first recording.

@@ -72,7 +72,9 @@ jobs:
         if: always()
         with:
           name: linux-interface
-          path: ${{ runner.temp }}/BlitzRecorder-Linux/[ACELMRS]*.png
+          path: |
+            ${{ runner.temp }}/BlitzRecorder-Linux/*.png
+            !${{ runner.temp }}/BlitzRecorder-Linux/AppIcon.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         if: always()
@@ -244,8 +246,28 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+  windows-muxer:
+    name: Build Windows file formats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-win32
+          JOBS=4 bash Apps/Desktop/Tools/build-muxer.sh windows-x64 "$RUNNER_TEMP/muxer"
+          x86_64-w64-mingw32-objdump -p "$RUNNER_TEMP/muxer/ffmpeg.exe" | grep 'DLL Name:' | tee "$RUNNER_TEMP/muxer-imports"
+          if grep -Ei 'lib(winpthread|gcc|stdc)' "$RUNNER_TEMP/muxer-imports"; then exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-muxer
+          path: ${{ runner.temp }}/muxer/
+          if-no-files-found: error
+          retention-days: 3
+
   windows-x64:
     name: Windows x64 Compile
+    needs: windows-muxer
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
     env:
@@ -287,12 +309,18 @@ jobs:
         shell: pwsh
         run: .\Scripts\windows\build-studio.ps1 -Configuration release
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-muxer
+          path: ${{ runner.temp }}/muxer
+
       - name: Stage exe and Swift runtime
         shell: pwsh
         run: |
           .\Scripts\windows\stage-studio.ps1 `
             -PackageRoot Apps\WindowsStudio `
             -StageDir build\windows-stage `
+            -MuxerDir (Join-Path $env:RUNNER_TEMP muxer) `
             -ZipPath build\windows-portable\BlitzRecorder-Windows-ci.zip
 
       - name: Prepare second angle and audio for the editor tests

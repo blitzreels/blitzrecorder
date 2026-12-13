@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PackageRoot,
     [Parameter(Mandatory = $true)][string]$StageDir,
+    [string]$MuxerDir = "",
     [string]$ZipPath = ""
 )
 
@@ -305,6 +306,25 @@ Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
+$muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"
+if ($MuxerDir) {
+    Copy-Item -Recurse -Path $MuxerDir -Destination $muxer
+} else {
+    $bash = Join-Path $(if ($env:MSYS2_ROOT) { $env:MSYS2_ROOT } else { "C:\msys64" }) "usr\bin\bash.exe"
+    if (-not (Test-Path $bash)) { throw "Install MSYS2 with UCRT64 GCC and make, or specify -MuxerDir." }
+    $script = (Resolve-Path (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\build-muxer.sh")).Path
+    $previous = $env:MSYSTEM
+    try {
+        $env:MSYSTEM = "UCRT64"
+        & $bash -lc 'set -e; script=$(cygpath -u "$1"); dest=$(cygpath -u "$2"); mkdir -p "$dest"; tr -d "\r" < "$script" > "$dest/build-muxer.sh"; bash "$dest/build-muxer.sh" msys2 "$dest"' bash $script $muxer
+        if ($LASTEXITCODE -ne 0) { throw "Could not build the Windows media muxer." }
+    } finally { $env:MSYSTEM = $previous }
+}
+foreach ($name in @("ffmpeg.exe", "build-muxer.sh", "ffmpeg-9.1.tar.xz", "COPYING.LGPLv2.1", "LICENSE.md")) {
+    if (-not (Test-Path (Join-Path $muxer $name))) { throw "Missing $name in media muxer." }
+}
+& (Join-Path $muxer "ffmpeg.exe") -version
+if ($LASTEXITCODE -ne 0) { throw "The Windows media muxer failed to start." }
 Write-Host "staged $(@(Get-ChildItem $StageDir -File).Count) files into $StageDir"
 
 if ($ZipPath) {
