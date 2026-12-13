@@ -1029,7 +1029,7 @@ async function smoke(recovered) {
     });
     await saved;
     await openEditor(take);
-    await seek(2.62);
+    await seek(2.92);
     check(layoutName() === "Square 1:1" && edit.extras.textOverlays[0].text === "Square title");
     await selectFormat("Shorts 9:16");
     check(edit.extras.textOverlays[0].text === "Vertical title" && sceneId() === "panel");
@@ -1041,6 +1041,7 @@ async function smoke(recovered) {
     check(
       edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair" && angles().cameraAngle === 2,
     );
+    await until(()=>$("frame").naturalHeight<$("frame").naturalWidth);
     await checkFeeds({ blue: 40, first: 120 });
   }
   await showLibrary();
