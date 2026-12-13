@@ -274,8 +274,9 @@ class CursorTrack:
         self.available = bool(self.source and self.source.get("width"))
         self.worker = threading.Thread(target=self.sample, daemon=True)
 
-    def start(self, started):
+    def start(self, started, *, directory):
         self.started = started
+        self.directory = directory
         self.worker.start()
 
     def sample(self):
@@ -292,6 +293,8 @@ class CursorTrack:
             pressed = False
             last = None
             idle = None
+            checkpoint = 0
+            next_flush = 1
             while not self.done.is_set():
                 point = window.query_pointer()
                 down = bool(point.mask & (X.Button1Mask | X.Button3Mask))
@@ -309,6 +312,16 @@ class CursorTrack:
                 else:
                     idle = dict(self.samples[-1], time=now, clicked=False)
                 pressed = down
+                if now >= next_flush and len(self.samples) > checkpoint:
+                    from recording_journal import CURSOR
+
+                    try:
+                        with (self.directory / CURSOR).open("a") as log:
+                            log.write(json.dumps(self.samples[checkpoint:]) + "\n")
+                        checkpoint = len(self.samples)
+                        next_flush = now + 1
+                    except OSError:
+                        next_flush = now + 10
                 self.done.wait(1 / 60)
         finally:
             connection.close()
@@ -317,7 +330,10 @@ class CursorTrack:
         self.done.set()
         self.worker.join(timeout=1)
         if self.samples:
-            (directory / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=self.samples)))
+            from recording_journal import CURSOR, store
+
+            store(path=directory / "cursor-track.json", value=dict(version=2, samples=self.samples))
+            (directory / CURSOR).unlink(missing_ok=True)
 
 
 class RecordingShortcuts:

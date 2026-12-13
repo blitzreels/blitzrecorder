@@ -21,6 +21,7 @@ std::wstring utf8ToWide(const char* utf8);
 std::wstring utf8ToWide(const std::string& utf8);
 std::string wideToUtf8(const wchar_t* wide);
 std::string hrToString(long hr);
+std::string newTakeId();
 std::wstring joinPath(const std::wstring& directory, const wchar_t* fileName);
 std::string joinUtf8Path(const std::string& directory, const char* fileName);
 bool fileExistsUtf8(const char* path);

@@ -16,7 +16,7 @@ install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"
 install -m 644 ../Desktop/README.md "$stage/Desktop.md"
 sed 's|(../Desktop/README.md)|(Desktop.md)|g' README.md > "$stage/README.md"
-install -m 644 media.py transitions.py audio_capture.py sources.py library.py portal.py cursor.py ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"
+install -m 644 media.py recording_journal.py recovery.py transitions.py audio_capture.py sources.py library.py portal.py cursor.py ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"
 install -m 644 ../Desktop/ui/*.html ../Desktop/ui/*.css ../Desktop/ui/*.js ../Desktop/ui/*.woff2 ../Desktop/ui/Inter-OFL.txt "$stage/ui/"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-speech.cmake
 tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux

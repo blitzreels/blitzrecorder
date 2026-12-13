@@ -2,6 +2,7 @@
 
 #include "webview2_shell.h"
 #include "desktop_background.h"
+#include "recording_recovery.h"
 
 #include "capture_common.h"
 #include "compose_export.h"
@@ -1273,6 +1274,37 @@ std::string bridgeReply(const std::string& msg, const std::string& id) {
     return value;
 }
 
+void recoverRecordings(const std::string& id) {
+    std::thread([id, root = gWv.outputRoot, hwnd = gWv.hwnd] {
+        br::ComInit com;
+        com.init(COINIT_MULTITHREADED);
+        auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+        try {
+            const auto results = recording_recovery::scan(root, [](const std::string& directory) {
+                const auto response = bridgeReply("{\"command\":\"renameRecording\",\"directory\":\""
+                    + jsonEscape(directory) + "\",\"title\":\"Recovered recording\"}", "");
+                return extractJsonBoolField(response, "ok", false);
+            });
+            std::string items;
+            for (const auto& result : results) {
+                if (!items.empty()) items += ',';
+                items += "{\"directory\":\"" + jsonEscape(result.directory) + "\"";
+                if (!result.error.empty()) items += ",\"error\":\"" + jsonEscape(result.error) + "\"";
+                items += ",\"notes\":[";
+                for (size_t i = 0; i < result.notes.size(); ++i) {
+                    if (i) items += ',';
+                    items += "\"" + jsonEscape(result.notes[i]) + "\"";
+                }
+                items += "]}";
+            }
+            *reply += ",\"ok\":true,\"payload\":{\"items\":[" + items + "]}}";
+        } catch (...) {
+            *reply += ",\"ok\":false,\"error\":\"Could not check the recordings folder for interrupted recordings.\"}";
+        }
+        if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+    }).detach();
+}
+
 bool copyText(HWND hwnd, const std::wstring& text) {
     if (text.empty() || !OpenClipboard(hwnd)) return false;
     bool success = false;
@@ -1389,6 +1421,7 @@ void handleWebMessage(const std::string& msg) {
             br_studio_invoke_bridge(request.c_str(), ack, sizeof(ack));
             return answer(reqId, "{\"folder\":\"" + jsonEscape(selected) + "\"}");
         }
+        if (nativeCmd == "recoverRecordings") return recoverRecordings(reqId);
         if (nativeCmd == "getInit") {
             wchar_t executable[32768] = {};
             GetModuleFileNameW(nullptr, executable, 32768);
@@ -1396,6 +1429,7 @@ void handleWebMessage(const std::string& msg) {
                 + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
+                + ",\"recoveryTest\":" + (gWv.smoke && GetEnvironmentVariableW(L"BR_RECOVERY_CHECK", nullptr, 0) ? "true" : "false")
                 + ",\"privateDisplay\":" + (gWv.captureTestPid ? "true" : "false")
                 + ",\"floatingControls\":" + (gWv.floatingControls ? "true" : "false")
                 + ",\"canStopGlobally\":" + (gWv.globalShortcut ? "true" : "false")

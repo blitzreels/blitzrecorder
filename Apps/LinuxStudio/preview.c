@@ -5,6 +5,10 @@
 #include <X11/extensions/Xrender.h>
 #include <X11/extensions/XShm.h>
 #include <sys/ipc.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+#include <signal.h>
+#include <string.h>
 #include <sys/shm.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -86,6 +90,13 @@ static Pixmap wallpaper(Display *display, Window root) {
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 4 && !strcmp(argv[1], "--record")) {
+        const long owner = strtol(argv[2], NULL, 10);
+        if (owner <= 1 || prctl(PR_SET_PDEATHSIG, SIGINT) < 0 || getppid() != owner) return 1;
+        argv[2] = "ffmpeg";
+        execvp(argv[2], argv + 2);
+        return 1;
+    }
     if (argc != 9) return 1;
     Display *display = XOpenDisplay(NULL);
     if (!display) return 1;

@@ -568,6 +568,8 @@ function showPane(tab) {
       thumbnails.clear();
       nav();
       refresh();
+      const items = await checkInterruptedRecordings();
+      if (items.length) await showRecovery(items);
     },
   });
   bind({

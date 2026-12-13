@@ -154,12 +154,13 @@ bool writeUtf8File(const char* path, const std::string& body) {
         setLastError("take sidecar path is empty");
         return false;
     }
+    const auto pending = wide + L"." + utf8ToWide(newTakeId()) + L".tmp";
     HANDLE file = CreateFileW(
-        wide.c_str(),
+        pending.c_str(),
         GENERIC_WRITE,
         0,
         nullptr,
-        CREATE_ALWAYS,
+        CREATE_NEW,
         FILE_ATTRIBUTE_NORMAL,
         nullptr
     );
@@ -175,8 +176,10 @@ bool writeUtf8File(const char* path, const std::string& body) {
         &written,
         nullptr
     );
+    const BOOL persisted = ok && written == body.size() && FlushFileBuffers(file);
     CloseHandle(file);
-    if (!ok || written != body.size()) {
+    if (!persisted || !MoveFileExW(pending.c_str(), wide.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(pending.c_str());
         setLastError("could not write take sidecar");
         return false;
     }
@@ -389,6 +392,8 @@ void removeTakeDirectory(const char* takeDir) {
         L"audio.m4a",
         L"system-audio.m4a",
         L"export.mp4",
+        L".blitzrecorder-cursor.jsonl",
+        L"cursor-track.json",
         L"take.json",
         L"project.blitzrecorder.json"
     };

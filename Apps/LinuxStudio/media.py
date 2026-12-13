@@ -15,6 +15,7 @@ from pathlib import Path
 
 import transitions
 from audio_capture import AudioCapture
+from recording_journal import CURSOR
 from sources import CursorTrack, camera_devices, camera_format, composite_source, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
@@ -43,6 +44,7 @@ class Capture:
         self.portal = portal
         self.request = request
         self.completed = 0
+        self.journal = None
         self.send = send
         self.part = CapturePart(
             root=root, request=request, portal=portal, audio=None, on_time=self.report, on_stop=self.interrupted
@@ -76,6 +78,8 @@ class Capture:
             on_stop=self.interrupted,
         )
         self.parts.append(self.part.directory)
+        if self.journal:
+            self.journal.resumed(self.part.directory)
 
     def finish(self):
         try:
@@ -132,12 +136,14 @@ class Capture:
                 output = Path(tmp) / name
                 run(FFMPEG + ["-f", "concat", "-safe", "0", "-i", manifest, "-c", "copy", output])
                 probe(output)
+            if self.journal:
+                self.journal.publishing([Path(tmp) / name for name in names])
             for name in names:
                 (Path(tmp) / name).replace(self.directory / name)
         if samples:
             (self.directory / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=samples)))
         for part in self.parts[1:]:
-            for name in [*names, "cursor-track.json"]:
+            for name in [*names, "cursor-track.json", CURSOR]:
                 (part / name).unlink(missing_ok=True)
             part.rmdir()
 
@@ -222,7 +228,15 @@ class CapturePart:
             elif request.get("screenBitrate"):
                 bitrate = min(90000000, max(400000, int(request["screenBitrate"])))
                 args += ["-b:v", str(bitrate)]
-            args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
+            args += [
+                "-g",
+                str(request.get("fps", 30)),
+                "-movflags",
+                "+frag_keyframe+empty_moov+default_base_moof",
+                "-flush_packets",
+                "1",
+                file,
+            ]
         self.errors = tempfile.TemporaryFile()
         self.audio = audio
         self.stopping = False
@@ -234,6 +248,9 @@ class CapturePart:
             self.started = time.monotonic()
             if self.audio:
                 self.audio.start(self.started)
+            guard = Path(__file__).with_name("preview")
+            if guard.is_file():
+                args = [guard, "--record", str(os.getpid()), *args[1:]]
             self.process = subprocess.Popen(
                 args,
                 stdin=subprocess.PIPE,
@@ -256,7 +273,7 @@ class CapturePart:
         if self.source:
             self.source.stdout.close()
         if self.cursor:
-            self.cursor.start(self.started)
+            self.cursor.start(self.started, directory=self.directory)
         ready = threading.Event()
         self.has_video = False
         self.elapsed = 0

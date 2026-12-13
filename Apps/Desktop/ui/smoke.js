@@ -1,6 +1,6 @@
 "use strict";
 
-async function smoke() {
+async function smoke(recovered) {
   function check(condition) {
     if (!condition) throw Error("Integration check failed at " + new Error().stack);
   }
@@ -14,6 +14,18 @@ async function smoke() {
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
   }
+  if (init.recoveryTest) {
+    check(recovered.length === 1 && library.length === 1 && !recovered[0].error);
+    check(recovered[0].notes.length === 0);
+    document.querySelector("[data-recovery]").click();
+    await until(() => page() === "editor" && $("split") && !$("frame").hidden && $("frame").naturalWidth > 0);
+    check(duration > 3 && take.microphonePath && take.screenPath);
+    check(take.directory.includes("-recovered-"));
+    check((await native({ cmd: "recoverRecordings" })).items.length === 0);
+    send({ nativeCommand: "studioReady", result: "ready" });
+    return;
+  }
+  check(!recovered.length);
   async function playAcrossCut() {
     const receive = window.receiveStudioMessage;
     let last = position;

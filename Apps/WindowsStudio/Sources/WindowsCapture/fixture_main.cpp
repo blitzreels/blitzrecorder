@@ -10,6 +10,7 @@ int main() {
 #include "capture_common.h"
 #include "compose_export.h"
 #include "mf_sink.h"
+#include "recording_recovery.h"
 #include <cmath>
 #include <cstdlib>
 
@@ -35,6 +36,8 @@ std::string joinUtf8(const char* directory, const char* name) {
 int interruptFixture(const char* root) {
     if (FAILED(MFStartup(MF_VERSION))) return 1;
     const auto directory = br::utf8ToWide(root);
+    recording_recovery::Recording recording;
+    if (!recording.begin(root)) return 4;
     VideoSink screen;
     AudioSink mic;
     screen.enableRecovery();

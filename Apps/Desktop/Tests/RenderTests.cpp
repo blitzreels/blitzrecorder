@@ -7,6 +7,8 @@
 #include "../Native/microphone_mixer.h"
 #include <cassert>
 #include <chrono>
+#include <sstream>
+#include "../../WindowsStudio/Sources/WindowsCapture/recording_fragments.h"
 
 void checkPlaybackTempo() {
     PlaybackClock clock;
@@ -174,7 +176,29 @@ void checkBackgroundImages() {
     for (int i = 0; i < 128 * 64; ++i) assert(grid[4*i+2] == 110 && grid[4*i+3] == 255);
 }
 
+void checkRecordRecovery() {
+    const std::string header("\0\0\0\010moov", 8);
+    const std::string start("\0\0\0\010moof", 8);
+    const std::string data("\0\0\0\014mdatdata", 12);
+    const std::string large("\0\0\0\001mdat\0\0\0\0\0\0\0\024data", 20);
+    const auto intact = header + start + data;
+    auto length = [](const std::string& bytes) {
+        std::istringstream input(bytes);
+        auto count = completeFragments(input);
+        assert(input.tellg() == std::streampos(0));
+        return count;
+    };
+    assert(!length(header + data));
+    assert(!length(start + data));
+    assert(!length(header + start));
+    assert(length(intact) == intact.size());
+    assert(length(intact + start + large) == intact.size() + 28);
+    for (size_t i = 0; i < large.size(); ++i)
+        assert(length(intact + start + large.substr(0, i)) == intact.size());
+}
+
 int main() {
+    checkRecordRecovery();
     checkBackgroundImages();
     desktop_camera::Setting exposure{"exposure", -13, -1, 2, -3, -5, false};
     assert(exposure.accepts(-13) && exposure.accepts(-1) && exposure.accepts(-7));

@@ -76,6 +76,9 @@ try {
     $env:BR_STUDIO_SMOKE = "1"
     $env:BR_TEST_BACKGROUND_FOLDER = Join-Path $root "Backgrounds"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        & (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\recover-windows.ps1") -Executable $exe -StageDir $StageDir -Root $root
+    }
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
     if (-not $p.WaitForExit(220000)) {
         Write-Host "Studio window $($p.MainWindowTitle) responding $($p.Responding)"

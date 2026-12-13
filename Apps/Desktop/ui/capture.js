@@ -684,7 +684,7 @@ async function stopRecording() {
     lockCapture(false);
     filter = "";
     await assignFolder(takeDir).catch(failure);
-    library = await engine({ command: "listTakes" });
+    library = (await engine({ command: "desktopLibrary", root: init.outputRoot })).items;
     await openEditor({ directory: takeDir });
   } catch (error) {
     recording = busy = false;

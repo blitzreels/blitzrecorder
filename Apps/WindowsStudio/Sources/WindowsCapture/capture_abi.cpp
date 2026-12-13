@@ -2,6 +2,7 @@
 
 #include "windows_capture.h"
 #include "capture_common.h"
+#include "recording_recovery.h"
 #include "capture_session.h"
 #include "compose_export.h"
 #include "dxgi_duplicator.h"
@@ -193,6 +194,7 @@ std::mutex gSessionMu;
 std::unique_ptr<CaptureSession> gSession;
 std::unique_ptr<LivePreviewSession> gPreview;
 std::string gTakeDir;
+recording_recovery::Recording gRecording;
 bool gStarting = false;
 bool gWantMic = false;
 
@@ -263,6 +265,11 @@ int startDesktopCapture(const char* output_dir, int monitor_index, int include_s
         }
     } startingGuard;
 
+    recording_recovery::Recording marker;
+    if (!output_dir || !output_dir[0] || !marker.begin(output_dir)) {
+        br::setLastError("Could not start recording safely. Choose a writable recording folder.");
+        return 1;
+    }
     auto session = std::make_unique<CaptureSession>(options);
     const int rc = session->start(
         output_dir,
@@ -277,10 +284,12 @@ int startDesktopCapture(const char* output_dir, int monitor_index, int include_s
         crop_height
     );
     if (rc != 0) {
+        marker.finish();
         br::removeTakeDirectory(output_dir);
         return rc;
     }
     std::lock_guard<std::mutex> lock(gSessionMu);
+    gRecording = std::move(marker);
     gSession = std::move(session);
     gTakeDir = output_dir ? output_dir : "";
     gWantMic = include_mic != 0;
@@ -290,6 +299,7 @@ int startDesktopCapture(const char* output_dir, int monitor_index, int include_s
 int br_capture_stop(void) {
     std::unique_ptr<CaptureSession> session;
     std::string takeDir;
+    recording_recovery::Recording marker;
     bool wantMic = false;
     // Release live pre-record preview before opening exclusive webcam/capture handles.
     br_preview_stop();
@@ -298,6 +308,7 @@ int br_capture_stop(void) {
         std::lock_guard<std::mutex> lock(gSessionMu);
         session = std::move(gSession);
         takeDir = std::move(gTakeDir);
+        marker = std::move(gRecording);
         wantMic = gWantMic;
         gWantMic = false;
     }
@@ -312,7 +323,7 @@ int br_capture_stop(void) {
         const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
         const std::int64_t screenBytes = br::fileSizeUtf8(screen.c_str());
         const std::int64_t micBytes = br::fileSizeUtf8(mic.c_str());
-        br::syncTakeSidecarsFromDisk(takeDir.c_str());
+        if (!br::syncTakeSidecarsFromDisk(takeDir.c_str())) return 1;
         if (!session->hasScreen() && br::fileSizeUtf8(br::joinUtf8Path(takeDir, "camera.mp4").c_str()) < 512) {
             br::setLastError("No camera video was recorded. Check the selected camera.");
             return 1;
@@ -327,6 +338,10 @@ int br_capture_stop(void) {
             br::openSettingsUri(L"ms-settings:privacy-microphone");
             return 1;
         }
+    }
+    if (!rc && !marker.finish()) {
+        br::setLastError("Could not finish saving the recording. Reopen BlitzRecorder for recovery.");
+        return 1;
     }
     return rc;
 }

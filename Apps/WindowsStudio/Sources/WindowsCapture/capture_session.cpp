@@ -391,6 +391,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         }
     }
     VideoSink sink;
+    sink.enableRecovery();
     bool sinkOpen = false;
     struct CursorRecSample {
         double time;
@@ -399,6 +400,23 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         bool clicked;
         bool visible;
         bool rendered;
+    };
+    const auto logPath = br::joinPath(directory, L".blitzrecorder-cursor.jsonl");
+    std::ofstream checkpoint(logPath, std::ios::binary | std::ios::trunc);
+    const auto makeRow = [](const CursorRecSample& s) {
+        char row[200];
+        std::snprintf(
+            row,
+            sizeof(row),
+            "{\"time\":%.4f,\"x\":%.4f,\"y\":%.4f,\"clicked\":%s,\"visible\":%s,\"rendered\":%s,\"segment\":0}",
+            s.time,
+            s.x,
+            s.y,
+            s.clicked ? "true" : "false",
+            s.visible ? "true" : "false",
+            s.rendered ? "true" : "false"
+        );
+        return std::string(row);
     };
     std::vector<CursorRecSample> cursorSamples;
     bool prevLeftDown = false;
@@ -624,6 +642,8 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 prevLeftDown = leftDown;
                 const double sec = static_cast<double>(now) / 10'000'000.0;
                 cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked, visible, rendered});
+                checkpoint << makeRow(cursorSamples.back()) << '\n';
+                if (cursorSamples.size() % 15 == 0) checkpoint.flush();
             }
         }
         if (!gotFrame) {
@@ -634,32 +654,23 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     if (!gotFrame) {
         signalVideo(HRESULT_FROM_WIN32(ERROR_CANCELLED));
     }
-    if (sinkOpen) {
-        sink.finalize();
-    }
+    if (sinkOpen && FAILED(sink.finalize())) inputInterrupted_ = true;
     if (!cursorSamples.empty()) {
         std::ofstream out(br::joinPath(directory, L"cursor-track.json"), std::ios::binary | std::ios::trunc);
         if (out.is_open()) {
             out << "{\"version\":2,\"samples\":[";
-            char row[160];
             for (size_t i = 0; i < cursorSamples.size(); ++i) {
-                const auto& s = cursorSamples[i];
                 if (i > 0) out << ",";
-                std::snprintf(
-                    row,
-                    sizeof(row),
-                    "{\"time\":%.4f,\"x\":%.4f,\"y\":%.4f,\"clicked\":%s,\"visible\":%s,\"rendered\":%s,\"segment\":0}",
-                    s.time,
-                    s.x,
-                    s.y,
-                    s.clicked ? "true" : "false",
-                    s.visible ? "true" : "false",
-                    s.rendered ? "true" : "false"
-                );
-                out << row;
+                out << makeRow(cursorSamples[i]);
             }
             out << "]}";
+            out.close();
+            checkpoint.close();
+            if (out) DeleteFileW(logPath.c_str());
         }
+    } else {
+        checkpoint.close();
+        DeleteFileW(logPath.c_str());
     }
     videoLooping_ = false;
     if (mmcss) {
@@ -676,6 +687,7 @@ void CaptureSession::cameraMain(std::wstring directory, std::size_t index) {
     const long comHr = com.init(COINIT_MULTITHREADED);
     HRESULT hr = static_cast<HRESULT>(comHr);
     VideoSink sink;
+    sink.enableRecovery();
     bool sinkOpen = false;
     bool announced = false;
     auto signal = [&](HRESULT value) {
@@ -743,9 +755,7 @@ void CaptureSession::cameraMain(std::wstring directory, std::size_t index) {
         if (index == 0) publishCameraPreview(bgra, width, height);
     }
     if (!options_.screen && index == 0) videoLooping_ = false;
-    if (sinkOpen) {
-        sink.finalize();
-    }
+    if (sinkOpen && FAILED(sink.finalize())) inputInterrupted_ = true;
 }
 
 void CaptureSession::updateMicPeak(const std::vector<std::int16_t>& pcm) {
@@ -768,6 +778,7 @@ void CaptureSession::recordMicrophones(std::wstring directory) {
     };
     std::vector<std::unique_ptr<Track>> tracks;
     AudioSink mix;
+    mix.enableRecovery();
     auto ids = options_.extraMicrophoneIds;
     ids.insert(ids.begin(), options_.microphoneId);
     bool started = false;
@@ -791,6 +802,7 @@ void CaptureSession::recordMicrophones(std::wstring directory) {
     if (SUCCEEDED(hr)) hr = mix.open(br::joinPath(directory, L"audio.m4a"), 48000, 2);
     for (size_t i = 0; SUCCEEDED(hr) && i < tracks.size(); ++i) {
         auto filename = L"microphone-" + std::to_wstring(i + 1) + L".m4a";
+        tracks[i]->sink.enableRecovery();
         hr = tracks[i]->sink.open(br::joinPath(directory, filename.c_str()), 48000, 2);
     }
     for (auto& track : tracks) {
@@ -846,6 +858,7 @@ void CaptureSession::recordMicrophones(std::wstring directory) {
         if (FAILED(track->sink.finalize())) hr = E_FAIL;
     }
     if (FAILED(mix.finalize())) hr = E_FAIL;
+    if (started && FAILED(hr)) inputInterrupted_ = true;
     if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
     if (FAILED(hr) || !started) signal(FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_NO_DATA));
 }
@@ -856,6 +869,7 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
     HRESULT hr = static_cast<HRESULT>(comHr);
     WasapiCapture capture;
     AudioSink sink;
+    sink.enableRecovery();
     bool sinkOpen = false;
     if (SUCCEEDED(hr)) {
         hr = capture.open(loopback ? WasapiCapture::Kind::Loopback : WasapiCapture::Kind::Microphone,
@@ -961,9 +975,7 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
         signal(HRESULT_FROM_WIN32(ERROR_NO_DATA));
     }
     capture.stop();
-    if (sinkOpen) {
-        sink.finalize();
-    }
+    if (sinkOpen && FAILED(sink.finalize())) inputInterrupted_ = true;
     if (mmcss) {
         AvRevertMmThreadCharacteristics(mmcss);
     }

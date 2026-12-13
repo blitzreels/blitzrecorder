@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -16,6 +17,32 @@ from studio import Studio
 
 def tone(source):
     return FFMPEG + ["-re", "-f", "lavfi", "-i", source, "-af", "pan=stereo|c0=c0|c1=c0", "-f", "s16le", "-"]
+
+
+def interrupt_fixture(root):
+    studio = Studio(root=Path(root), send=lambda event: None)
+    scene = studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="Shorts 9:16")
+    scene.update(canvasWidth=180, canvasHeight=320, canvasPadding=0.07)
+    streams = {
+        "screen.mp4": ["-re", "-f", "lavfi", "-i", "color=red:size=160x90:rate=15"],
+        "audio.m4a": tone("sine=frequency=440:sample_rate=48000"),
+    }
+    with patch("media.source_args", return_value=streams):
+        studio.handle(dict(nativeCommand="startRecording", scene=scene, screen="", fps=15))
+        while studio.capture.elapsed() < 0.8:
+            time.sleep(0.05)
+        studio.handle(dict(nativeCommand="pauseRecording"))
+        streams["screen.mp4"][-1] = "color=blue:size=160x90:rate=15"
+        studio.handle(dict(nativeCommand="pauseRecording"))
+        while studio.capture.part.elapsed < 0.25:
+            time.sleep(0.05)
+        studio.handle(
+            dict(nativeCommand="switchScene", layout={"pauseMessage": "Back soon", "backdrop": "electric"})
+        )
+        while studio.capture.part.elapsed < 1.6:
+            time.sleep(0.05)
+        print(studio.capture.part.process.pid, flush=True)
+        time.sleep(20)
 
 
 class StudioTest(unittest.TestCase):
@@ -122,6 +149,63 @@ class StudioTest(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             camera_format(dict(camera="/dev/video0/../file"), preview=False)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires the packaged Linux capture process")
+    def test_interrupted_capture_recovers_scene_pause_and_sound_once(self):
+        import select
+
+        command = [
+            sys.executable,
+            "-c",
+            "import sys,test_studio; test_studio.interrupt_fixture(sys.argv[1])",
+            str(self.root),
+        ]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 25)[0], "Recording was never ready")
+                encoder = int(process.stdout.readline())
+                self.assertEqual(self.studio.handle(dict(nativeCommand="recoverRecordings"))["items"], [])
+            finally:
+                process.kill()
+                process.wait(timeout=5)
+        for _ in range(75):
+            status = Path(f"/proc/{encoder}/stat")
+            if not status.exists():
+                break
+            try:
+                if status.read_text().split()[2] == "Z":
+                    break
+            except FileNotFoundError:
+                break
+            time.sleep(0.08)
+        else:
+            os.kill(encoder, 9)
+            self.fail("The encoder kept capturing after the recorder exited")
+        original = next(self.root.glob("take-*"))
+        raw = next(original.glob("take-*/screen.mp4"))
+        with raw.open("ab") as stream:
+            stream.write(b"\x00\x00\x14\x00moofpartial")
+        before = raw.read_bytes()
+        result = self.studio.handle(dict(nativeCommand="recoverRecordings"))["items"]
+        self.assertEqual(len(result), 1)
+        self.assertNotIn("error", result[0])
+        self.assertEqual(raw.read_bytes(), before)
+        folder = Path(result[0]["directory"])
+        self.assertNotEqual(folder, original)
+        self.assertGreater(float(probe(folder / "audio.m4a")["format"]["duration"]), 1.5)
+        data = run(
+            FFMPEG + ["-i", folder / "screen.mp4", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+        )
+        self.assertGreater(len(data), 3 * 23)
+        self.assertGreater(data[0], 200)
+        self.assertGreater(data[-1], 200)
+        opened = self.studio.handle(dict(command="openTake", directory=str(folder)))["take"]
+        self.assertEqual(opened["scene"]["canvasWidth"], 180)
+        self.assertEqual(opened["title"], "Recovered recording")
+        metadata = self.studio.handle(dict(nativeCommand="metadata", directory=str(folder)))
+        self.assertEqual(metadata["extras"]["segments"][0]["layout"]["pauseMessage"], "Back soon")
+        self.assertEqual(self.studio.handle(dict(nativeCommand="recoverRecordings"))["items"], [])
+        self.assertEqual(len(self.studio.handle(dict(command="desktopLibrary"))["items"]), 1)
 
     def test_two_cameras_survive_pause_and_save_their_own_frames(self):
         from sources import source_args
@@ -425,6 +509,7 @@ class StudioTest(unittest.TestCase):
         opened = self.studio.handle(dict(command="openTake", directory=directory))
         cursor = json.loads((Path(directory) / "cursor-track.json").read_text())
         self.assertEqual({p["segment"] for p in cursor["samples"]}, {0, 1})
+        self.assertFalse(list(Path(directory).glob(".blitzrecorder-*")))
         self.assertEqual(opened["take"]["scene"]["canvasPadding"], 0.08)
         self.assertEqual(opened["take"]["cuts"], [])
         self.assertEqual(opened["take"]["scene"]["canvasWidth"], 180)

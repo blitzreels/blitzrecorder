@@ -111,6 +111,8 @@ def encoder(*, names, directory):
             "+frag_keyframe+empty_moov+default_base_moof",
             "-frag_duration",
             "1000000",
+            "-flush_packets",
+            "1",
             directory / name,
         ]
     return args, [directory / name for name in outputs]

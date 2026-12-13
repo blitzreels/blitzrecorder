@@ -14,6 +14,8 @@ import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
 from portal import ScreenCast
+from recording_journal import RecordingJournal
+from recovery import recover_recordings
 from sources import (
     RecordingShortcuts,
     camera_controls,
@@ -299,24 +301,34 @@ class Studio:
             self.shortcut.close()
             self.shortcut = None
         capture, self.capture = self.capture, None
+        if not capture:
+            raise ValueError("No recording in progress.")
+        finished = False
         try:
             capture.finish()
+            self.write_project(
+                directory=capture.directory,
+                scene=capture.request.get("scene"),
+                extras=capture.request.get("extras", {}),
+            )
+            finished = True
+            return {"takeDir": str(capture.directory)}
         finally:
             self.close_portal()
-        directory = capture.directory
+            if capture.journal:
+                capture.journal.close(finished=finished)
+
+    def write_project(self, *, directory, scene, extras):
         if (directory / "screen.mp4").exists():
             run([BRIDGE, "--finalize", directory])
         else:
             library.create_manifest(directory)
-        if scene := capture.request.get("scene"):
-            self.engine(
-                command="saveDesktopEdit",
-                directory=str(directory),
-                scene=scene,
-                cuts=[],
-                extras=capture.request.get("extras", {}),
-            )
-        return {"takeDir": str(directory)}
+        if scene:
+            self.engine(command="saveDesktopEdit", directory=str(directory), scene=scene, cuts=[], extras=extras)
+
+    def write_recovered(self, *, directory, scene, extras):
+        self.write_project(directory=directory, scene=scene, extras=extras)
+        self.engine(command="renameRecording", directory=str(directory), title="Recovered recording")
 
     def close(self):
         self.stop_stream()
@@ -345,6 +357,8 @@ class Studio:
             if request["command"] == "importWhisperJson":
                 raise ValueError("Use local transcription")
             return self.engine(**request)
+        if cmd == "recoverRecordings":
+            return recover_recordings(root=self.root, finalize=self.write_recovered)
         if cmd == "getInit":
             return dict(
                 outputRoot=str(self.root),
@@ -353,6 +367,7 @@ class Studio:
                 floatingControls=bool(self.window_id),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
+                recoveryTest=self.smoke and os.environ.get("BR_RECOVERY_CHECK") == "1",
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
             )
         if cmd == "cameraControls":
@@ -520,6 +535,7 @@ class Studio:
             if request.get("transition"):
                 section["transition"] = request["transition"]
             segments.append(section)
+            self.capture.journal.save()
             return dict(time=elapsed)
         elif cmd == "startRecording":
             if self.capture:
@@ -533,7 +549,13 @@ class Studio:
                 request["excludeWindow"] = (
                     self.window_id if x11() and not request.get("includesRecorderUI") else None
                 )
-                self.capture = Capture(root=self.root, request=request, portal=self.portal, send=self.send)
+                capture = Capture(root=self.root, request=request, portal=self.portal, send=self.send)
+                try:
+                    capture.journal = RecordingJournal(capture)
+                except BaseException:
+                    capture.finish()
+                    raise
+                self.capture = capture
             except Exception:
                 self.close_portal()
                 raise
@@ -687,13 +709,17 @@ def main():
         sandbox = tempfile.TemporaryDirectory(prefix="BlitzRecorder Test ")
         options.output = Path(sandbox.name)
         os.environ["BR_TEST_BACKGROUND_FOLDER"] = str(options.output / "Backgrounds")
-        fixture = options.output / "take-sample"
-        fixture.mkdir()
-        for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
-            shutil.copyfile(options.smoke / name, fixture / name)
-        for name in ("system-audio.m4a", "camera-2.mp4"):
-            if (options.smoke / name).is_file():
+        if os.environ.get("BR_RECOVERY_CHECK") == "1":
+            fixture = options.output / options.smoke.name
+            shutil.copytree(options.smoke, fixture, symlinks=True)
+        else:
+            fixture = options.output / "take-sample"
+            fixture.mkdir()
+            for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
                 shutil.copyfile(options.smoke / name, fixture / name)
+            for name in ("system-audio.m4a", "camera-2.mp4"):
+                if (options.smoke / name).is_file():
+                    shutil.copyfile(options.smoke / name, fixture / name)
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
     window = Gtk.Window(title="BlitzRecorder")
@@ -929,6 +955,8 @@ def main():
         try:
             if not ready:
                 raise SystemExit("The WebKit edit test failed")
+            if os.environ.get("BR_RECOVERY_CHECK") == "1":
+                return
             if os.environ.get("BR_TRANSFER_PATH"):
                 destination = Path(os.environ["BR_TRANSFER_PATH"])
                 for project in options.output.glob("*/project.blitzrecorder.json"):

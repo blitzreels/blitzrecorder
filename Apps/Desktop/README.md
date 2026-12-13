@@ -20,6 +20,10 @@ The host desktop controls screen selection, capture permissions and which window
 
 ## Library
 
+On launch, BlitzRecorder checks for interrupted recordings and saves playable copies in Library.
+Choose Open in editor to review a copy. The final seconds and any tracks with no complete frames can be missing.
+Recovery keeps the original files in place. If there is no space for a copy, free disk space and reopen the app.
+
 - Search by title or spoken words. Select a match in Transcript to play from that word.
 - Open Files to see each original track. Open Exports to locate or share a rendered file.
 - Ctrl click selects multiple projects. Shift click selects a range. Ctrl A selects the filtered list.

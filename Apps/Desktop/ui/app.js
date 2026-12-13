@@ -417,6 +417,62 @@ async function openEditor(item) {
 }
 const reveal = () => native({ cmd: "revealInExplorer", path: take.directory });
 const folder = () => native({ cmd: "revealInExplorer", path: init.outputRoot });
+async function checkInterruptedRecordings() {
+  const wait = setTimeout(() => {
+    modal(`<div class="stack" id="recoveryWait"><h2>Recovering recordings</h2>
+      <p>Saving playable copies in Library. Your original files stay in place.</p>
+      <progress aria-label="Checking recordings"></progress></div>`);
+  }, 900);
+  busy = true;
+  try {
+    const { items } = await native({ cmd: "recoverRecordings" });
+    return items;
+  } catch (error) {
+    if (init.smoke) throw error;
+    return [{ directory: init.outputRoot, error: error.message }];
+  } finally {
+    clearTimeout(wait);
+    if ($("recoveryWait")) $("sheet").close();
+    busy = false;
+  }
+}
+async function showRecovery(items) {
+  activeFolder = filter = "";
+  collection = "All";
+  await showLibrary();
+  const success = items.filter((item) => !item.error);
+  const title =
+    success.length === 0
+      ? "Recording interrupted"
+      : success.length === 1
+        ? "Recording recovered"
+        : "Recordings recovered";
+  modal(`<div class="stack"><h2>${title}</h2>
+    <p>${success.length ? "Library contains the playable copies. The last few seconds may be missing." : "Check the folder and available disk space, then reopen BlitzRecorder to retry."} The original files are untouched.</p>
+    <div class="trashList">${items
+      .map(
+        (item) => `<div class="line">
+      <div class="column grow"><strong class="ellipsis" title="${esc(item.directory)}">${esc(folderName(item.directory))}</strong>
+      ${(item.error ? [item.error] : item.notes).map((note) => `<small>${esc(note)}</small>`).join("")}</div>
+      <button data-recovery>${item.error ? "Show folder" : "Open in editor"}</button></div>`,
+      )
+      .join("")}</div>
+    <div class="actions"><button data-close>Done</button></div></div>`);
+  for (const [index, button] of all("[data-recovery]").entries()) {
+    const item = items[index];
+    button.onclick = async () => {
+      try {
+        if (item.error) return await native({ cmd: "revealInExplorer", path: item.directory });
+        const found = library.find((project) => pathKey(project.directory) === pathKey(item.directory));
+        if (!found) throw Error("The recovered project could not be found in Library.");
+        $("sheet").close();
+        await openEditor(found);
+      } catch (error) {
+        failure(error);
+      }
+    };
+  }
+}
 async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
@@ -439,10 +495,12 @@ async function boot() {
   click({ id: "shared", run: showShared });
   click({ id: "resume", run: () => page() !== "editor" && openEditor(lastProject || take) });
   click({ id: "settings", run: settings });
+  const recovered = await checkInterruptedRecordings();
+  if (recovered.length) await showRecovery(recovered);
   if (init.smoke) {
-    await showLibrary();
-    await smoke();
-  } else await newRecording();
+    if (!recovered.length) await showLibrary();
+    await smoke(recovered);
+  } else if (!recovered.length) await newRecording();
 }
 window.addEventListener("DOMContentLoaded", () =>
   boot().catch((error) => {
