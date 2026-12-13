@@ -70,6 +70,17 @@ def exercise(phone):
     print("Paired, previewed, recorded and imported the full-resolution iPhone clip", flush=True)
 
 
+def remove_profile(folder):
+    deadline = time.monotonic() + 15
+    while folder.exists():
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            if time.monotonic() >= deadline or getattr(error, "winerror", None) not in (2, 3, 5, 32, 145):
+                raise
+            time.sleep(0.25)
+
+
 def check(*, program, fixture, root, ffmpeg):
     phone = Companion(root=root, ffmpeg=ffmpeg)
     windows = os.name == "nt"
@@ -143,6 +154,7 @@ def check(*, program, fixture, root, ffmpeg):
             output.mkdir(exist_ok=True)
             for image in destination.glob("*.png"):
                 shutil.copyfile(image, output / image.name)
+            remove_profile(root / "Profile")
 
 
 if __name__ == "__main__":
