@@ -185,6 +185,7 @@ struct DesktopProject {
         let projectId = state["id"] as? String ?? header?["id"] as? String ?? directory.lastPathComponent
         var info: Fields = ["projectId": projectId, "created": created, "exports": exports, "extras": extras,
                             "original": original, "isMacProject": mac != nil]
+        info["sourceFiles"] = try DesktopLibrary.sourceFiles(in: directory)
         if let captions = state["captions"] as? Fields, captions["cues"] is [Fields] {
             info["captions"] = try DesktopBridge.object(DesktopBridge.decode(captions) as CaptionTrack)
         }

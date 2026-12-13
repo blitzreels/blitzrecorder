@@ -2,6 +2,48 @@ import BlitzRecorderEngine
 import Foundation
 
 enum DesktopLibrary {
+    static func sourceFiles(in folder: URL) throws -> [Fields] {
+        let manager = FileManager.default
+        var sources: [Fields] = []
+        for name in try manager.contentsOfDirectory(atPath: folder.path) {
+            let input: String
+            let kind: String
+            let sequence: Int
+            let file = folder.appendingPathComponent(name)
+            let base = file.deletingPathExtension().lastPathComponent
+            switch name {
+            case "screen.mp4", "screen.mov":
+                (input, kind, sequence) = ("Screen", "screen", 1)
+            case "camera.mp4", "camera.mov":
+                (input, kind, sequence) = ("Camera", "camera", 2)
+            case "audio.m4a", "audio.wav", "audio.caf":
+                (input, kind, sequence) = ("Microphone", "microphone", 4)
+            case "system-audio.m4a", "system-audio.wav", "system-audio.caf":
+                (input, kind, sequence) = ("System audio", "systemAudio", 6)
+            default:
+                if name.range(of: #"^camera-[1-9][0-9]{0,4}\.(?:mp4|mov)$"#, options: .regularExpression) != nil {
+                    (input, kind, sequence) = ("Camera " + base.dropFirst(7), base, 3)
+                } else if name.range(of: #"^microphone-[1-9][0-9]{0,4}\.(?:m4a|wav|caf)$"#, options: .regularExpression) != nil {
+                    (input, kind, sequence) = ("Microphone " + base.dropFirst(11), base, 5)
+                } else { continue }
+            }
+            guard let attrs = try? manager.attributesOfItem(atPath: file.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular, let size = attrs[.size] as? NSNumber else { continue }
+            sources.append(["name": name, "label": String(input), "track": kind, "rank": sequence,
+                            "bytes": size.int64Value, "format": file.pathExtension.uppercased()])
+        }
+        let mixed = sources.contains { ($0["rank"] as? Int) == 5 }
+        if mixed, let index = sources.firstIndex(where: { $0["track"] as? String == "microphone" }) {
+            sources[index]["label"] = "Microphone mix"
+        }
+        return sources.sorted { a, b in
+            let lhs = a["rank"] as? Int ?? 0
+            let rhs = b["rank"] as? Int ?? 0
+            if lhs != rhs { return lhs < rhs }
+            return (a["name"] as? String ?? "").compare(b["name"] as? String ?? "", options: .numeric) == .orderedAscending
+        }
+    }
+
     static func list(_ request: Fields) throws -> Fields {
         guard let folder = request["root"] as? String, !folder.isEmpty else {
             throw DesktopError.invalid("Choose a recordings folder.")

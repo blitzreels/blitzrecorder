@@ -31,6 +31,25 @@ final class DesktopBridgeTests: XCTestCase {
         try call(["command": "applyPreset", "preset": name, "layout": "YouTube 16:9"])
     }
 
+    func testOriginalMediaIncludesAnglesAndIsolatedInputsButSkipsLinks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["camera-2.mp4", "camera-12.mov","camera.mp4", "screen.mov", "microphone-1.wav",
+                     "microphone-2.m4a", "system-audio.m4a", "audio.m4a", "export.mov", "camera-extra.mov"] {
+            try Data(repeating: 1, count: 10).write(to: root.appendingPathComponent(name))
+        }
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("camera-3.mp4"), withIntermediateDirectories: false)
+        #if !os(Windows)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("camera-5.mov"),
+            withDestinationURL: root.appendingPathComponent("screen.mov"))
+        #endif
+        let rows = try DesktopLibrary.sourceFiles(in: root)
+        XCTAssertEqual(rows.compactMap { $0["label"] as? String }, ["Screen", "Camera", "Camera 2", "Camera 12",
+                    "Microphone mix", "Microphone 1", "Microphone 2", "System audio"])
+        XCTAssertTrue(rows.allSatisfy { $0["bytes"] as? Int64 == 10 })
+    }
+
     func testSearchAcrossNestedTakesAndStatusFilters() throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -301,7 +320,8 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(first["screenY"] as? Double, middle["screenY"] as? Double)
         XCTAssertEqual(try XCTUnwrap(middle["cameraOpacity"] as? Double), 0.5, accuracy: 1e-8)
         let interrupted = try DesktopTransition.style(at: 1.175, in: states[2])
-        XCTAssertEqual(middle["cameraOpacity"] as? Double, interrupted["cameraOpacity"] as? Double)
+        XCTAssertEqual(try XCTUnwrap(middle["cameraOpacity"] as? Double),
+                       try XCTUnwrap(interrupted["cameraOpacity"] as? Double), accuracy: 1e-12)
         let transfer = try MacProject.transfer(.init(scene: scene, extras: ["segments": sections], cuts: [], captions: nil, zoomEvents: []))
         let imported = try XCTUnwrap(MacProject(transfer)).imported()["extras"] as? Fields
         let restored = try XCTUnwrap(imported?["segments"] as? [Fields]).compactMap { $0["transition"] as? Fields }
