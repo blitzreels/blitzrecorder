@@ -1142,7 +1142,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio" && name != "Angles" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Layout" && name != "Audio" && name != "Angles" && name != "Guides" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");

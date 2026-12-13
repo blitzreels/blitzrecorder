@@ -190,10 +190,10 @@ function capturePayload() {
     display: init.devices.screen.find((device) => device.id === capture.screen),
   };
 }
-async function newRecording() {
-  if (busy || recording || page() === "capture") return;
+async function newRecording({ reload = false } = {}) {
+  if (busy || recording || (page() === "capture" && !reload)) return;
   busy = true;
-  previousPage = page();
+  if (page() !== "capture") previousPage = page();
   try {
     await leave();
     init.devices = await native({ cmd: "devices" });
@@ -434,7 +434,7 @@ function captureChrome() {
   const ready = !!(capture.screen || capture.camera);
   const layout = layouts.find(({ id }) => id === layoutName());
   $("toolbar").innerHTML =
-    `<div class="row"><h3>Studio</h3>${tool({ id: "back", glyph: "back", label: "Back" })}</div>
+    `<div class="row studioLabel"><h3>Studio</h3>${previousPage === "editor" ? tool({ id: "back", glyph: "back", label: "Back to editor" }) : ""}</div>
     <div class="captureConfig row"><div class="formatPicker">${icon(layout.icon)}
       ${picker({ id: "canvasSize", label: "Canvas aspect ratio", value: layout.id, values: layouts.map(({ id }) => ({ id, label: id.split(" ").at(-1) })) })}</div>
       <span class="divider"></span>${picker({ id: "resolution", label: "Recording resolution", value: recordingQuality().edge, values: resolutions })}${picker(
@@ -445,10 +445,8 @@ function captureChrome() {
           values: [24, 30, 60].map((id) => ({ id, label: id + " fps" })),
         },
       )}${!ready ? '<span class="warning">No screen or window picked</span>' : ""}</div>
-    <div class="row">${tool({ id: "destination", glyph: "folder", label: "Show recordings folder" })}
-    ${tool({ id: "captureSettings", glyph: "settings", label: "Recording settings" })}
-    ${tool({ id: "showGuides", glyph: "guides", label: "Framing guides", active: guides })}
-    ${tool({ id: "layers", glyph: "panel", label: "Show or hide inspector", active: captureInspector })}</div>`;
+    ${studioActions()}`;
+  bindStudioActions();
   $("canvasSize").onchange = (event) =>
     chooseScene({ id: sceneId(), layout: event.target.value }).catch(failure);
   inputs();
@@ -467,23 +465,7 @@ function captureChrome() {
       storePrefs();
       preview();
     };
-  click({ id: "destination", run: folder });
-  click({
-    id: "captureSettings",
-    run: () => {
-      preferencesTab = "Recording";
-      return settings();
-    },
-  });
-  click({ id: "back", run: () => (previousPage === "editor" ? openEditor(lastProject) : showLibrary()) });
-  click({
-    id: "showGuides",
-    run: () => {
-      guides = !guides;
-      $("guides").hidden = !guides;
-      $("showGuides").classList.toggle("on", guides);
-    },
-  });
+  if ($("back")) click({ id: "back", run: () => openEditor(lastProject) });
   click({
     id: "layers",
     run: () => {

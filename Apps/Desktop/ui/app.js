@@ -90,7 +90,6 @@ let tab = "layout",
   focusMode = false,
   captureInspector = false;
 let filter = "",
-  guides = false,
   previewTimer,
   previousPage,
   recordedSeconds = 0;
@@ -164,7 +163,7 @@ function fitStage() {
   const view = $("viewport");
   if (!edit || !view.clientWidth) return;
   const ratio = edit.scene.canvasWidth / edit.scene.canvasHeight;
-  const inset = page() === "capture" ? Math.min(42, view.clientHeight * 0.05) : 0;
+  const inset = page() === "capture" ? Math.min(58, view.clientHeight * 0.08) : 0;
   const width = Math.min(view.clientWidth - inset, (view.clientHeight - inset) * ratio);
   $("stage").style.width = width + "px";
   $("stage").style.height = width / ratio + "px";
@@ -224,7 +223,7 @@ function setPage(next) {
   $("timeline").hidden = next !== "editor";
   $("inspector").hidden = next !== "editor";
   $("tools").hidden = next !== "editor";
-  $("guides").hidden = next !== "capture" || !guides;
+  $("guides").hidden = true;
   $("placement").hidden = $("caption").hidden = true;
   $("viewport").classList.remove("empty");
   $("titles").replaceChildren();

@@ -59,6 +59,7 @@ const paths = {
   privacy: "M2 12Q12 -2 22 12Q12 26 2 12 M3 3l18 18",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   list: "M3 5h1 M3 12h1 M3 19h1 M8 5h13 M8 12h13 M8 19h13",
+  profiles: "M5 6V3h14v3 M4 10V7h16v3 M3 11h18v10H3z",
   guides: "M2 8h20 M2 16h20 M8 2v20 M16 2v20",
   export: "M5 10H3v11h18V10h-2 M12 15V2 M7 7l5-5 5 5",
   import: "M3 15v6h18v-6 M12 2v14 M7 11l5 5 5-5",

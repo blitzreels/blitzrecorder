@@ -766,6 +766,7 @@ def main():
                 "Shared",
                 "Cleanup",
                 "Angles",
+                "Guides",
                 "Layout",
                 "Audio",
                 "Recording",

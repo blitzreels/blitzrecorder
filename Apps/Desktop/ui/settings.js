@@ -572,46 +572,7 @@ function showPane(tab) {
       refresh();
     },
   });
-  bind({
-    id: "saveProfile",
-    run: () => {
-      modal(`<form id="newProfile"><div class="stack"><h2>Save recording profile</h2><label class="column">Name<input required id="profileName" maxlength="64" autocomplete="off"></label></div>
-      <div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="accent">Save</button></div></form>`);
-      $("profileName").focus();
-      $("newProfile").onsubmit = (event) => {
-        event.preventDefault();
-        const title = $("profileName").value.trim();
-        if (!title) return;
-        const snapshot = {};
-        for (const key of [
-          "devices",
-          "extraDevices",
-          "cameraAngles",
-          "resolution",
-          "videoMbps",
-          "includesRecorderUI",
-          "preview",
-          "minimize",
-          "recordingControls",
-          "delay",
-          "includeCursor",
-          "hideToolbar",
-          "scene",
-          "backdrop",
-          "microphoneVolume",
-          "systemAudioVolume",
-          "lastDevices",
-        ])
-          if (key in prefs) snapshot[key] = copy(prefs[key]);
-        prefs.profiles = [
-          ...profile,
-          { title, fps, layout: aspect.id, snapshot, root: init.outputRoot, folder: activeFolder },
-        ];
-        $("sheet").close();
-        refresh();
-      };
-    },
-  });
+  bind({ id: "saveProfile", run: () => saveRecordingProfile(refresh) });
   all("[data-remove]").forEach(
     (el) =>
       (el.onclick = () => {
@@ -622,31 +583,7 @@ function showPane(tab) {
   all("[data-load]").forEach(
     (el) =>
       (el.onclick = () => {
-        const item = profile[Number(el.dataset.load)];
-        for (const key of [
-          "devices",
-          "extraDevices",
-          "cameraAngles",
-          "resolution",
-          "videoMbps",
-          "includesRecorderUI",
-          "preview",
-          "minimize",
-          "recordingControls",
-          "delay",
-          "includeCursor",
-          "hideToolbar",
-          "scene",
-          "backdrop",
-          "microphoneVolume",
-          "systemAudioVolume",
-          "lastDevices",
-        ])
-          delete prefs[key];
-        Object.assign(prefs, copy(item.snapshot), { fps: item.fps, layout: item.layout });
-        if (item.root === init.outputRoot) activeFolder = item.folder || "";
-        refresh();
-        newRecording().catch(failure);
+        applyRecordingProfile(profile[Number(el.dataset.load)]).catch(failure);
       }),
   );
 }

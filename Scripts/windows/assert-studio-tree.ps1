@@ -70,6 +70,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/app.js",
         "../Desktop/ui/capture.js",
         "../Desktop/ui/inputs.js",
+        "../Desktop/ui/studio-toolbar.js",
         "../Desktop/ui/camera-settings.js",
         "../Desktop/ui/recording-controls.js",
         "../Desktop/ui/region.js",

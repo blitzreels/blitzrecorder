@@ -599,6 +599,36 @@ async function smoke() {
       layoutName() === "Shorts 9:16",
   );
   await snapshot("Capture");
+  const toolbarItem = ({ button, action }) => {
+    $(button).click();
+    const item = document.querySelector(`.studioMenu[open] [data-action="${action}"]`);
+    check(item);
+    item.click();
+  };
+  toolbarItem({ button: "showGuides", action: "grid" });
+  toolbarItem({ button: "showGuides", action: "safe" });
+  check($("guides").classList.contains("thirds") && !document.querySelector(".safeInset").hidden);
+  const outputBox = document.querySelector(".captureConfig").getBoundingClientRect();
+  const profilesBox = $("recordingProfiles").getBoundingClientRect();
+  check(outputBox.right < profilesBox.left && $("layers").getBoundingClientRect().right <= innerWidth);
+  await snapshot("Guides");
+  if (init.floatingControls) {
+    toolbarItem({ button: "recordVisibility", action: "show" });
+    check(capturePayload().includesRecorderUI);
+    toolbarItem({ button: "recordVisibility", action: "hide" });
+    check(!capturePayload().includesRecorderUI);
+  }
+  toolbarItem({ button: "recordingProfiles", action: "create" });
+  $("profileName").value = "Short tutorials";
+  $("newProfile").requestSubmit();
+  check(prefs.profiles.at(-1).snapshot.safeZones);
+  toolbarItem({ button: "showGuides", action: "grid" });
+  toolbarItem({ button: "showGuides", action: "safe" });
+  check($("guides").hidden);
+  toolbarItem({ button: "recordingProfiles", action: "profile" + (prefs.profiles.length - 1) });
+  await until(() => !busy && $("showGuides") && !$("guides").hidden);
+  check(prefs.guides && prefs.safeZones && $("record").disabled);
+  toolbarItem({ button: "showGuides", action: "grid" });
   const setResolution = (edge) => {
     $("resolution").value = String(edge);
     $("resolution").dispatchEvent(new Event("change"));
@@ -607,8 +637,10 @@ async function smoke() {
   check(edit.scene.canvasWidth === 2160 && edit.scene.canvasHeight === 3840);
   check(capturePayload().screenBitrate === 21600000);
   await chooseScene({ id: "screen", layout: "YouTube 16:9" });
-  check(edit.scene.canvasWidth === 3840 && edit.scene.canvasHeight === 2160);
+  check(edit.scene.canvasWidth === 3840 && edit.scene.canvasHeight === 2160 && $("guides").hidden);
   await chooseScene({ id: "stack", layout: "Shorts 9:16" });
+  check(!$("guides").hidden);
+  toolbarItem({ button: "showGuides", action: "safe" });
   setResolution(1080);
   check(edit.scene.canvasWidth === 1080 && edit.scene.canvasHeight === 1920);
   const cameras = init.devices.camera;

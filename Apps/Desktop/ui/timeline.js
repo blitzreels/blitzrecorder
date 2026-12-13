@@ -332,7 +332,11 @@ function timeline() {
   updatePosition();
 }
 document.addEventListener("keydown", (event) => {
-  if ($("sheet").open || ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
+  if (
+    document.querySelector("dialog[open]") ||
+    ["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)
+  )
+    return;
   const key = event.key.toLowerCase(),
     mod = event.ctrlKey || event.metaKey;
   if (key === "escape" && busy && page() === "capture") {
@@ -381,7 +385,7 @@ document.addEventListener("keydown", (event) => {
       all("#scenes button")[Number(key) - 1]?.click();
       return;
     }
-    if (key === "escape" && !recording) $("back").click();
+    if (key === "escape" && !recording) ($("back") || $("recordings")).click();
     if (mod && key === "r") {
       event.preventDefault();
       $(recording ? "stop" : "record").click();
