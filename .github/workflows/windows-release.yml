@@ -11,7 +11,13 @@ permissions:
   id-token: write
 
 jobs:
+  windows-muxer:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-muxer.yml
+
   package:
+    needs: windows-muxer
     name: Build Installer
     runs-on: windows-2025-vs2026
     timeout-minutes: 60
@@ -43,10 +49,15 @@ jobs:
         shell: pwsh
         run: .\Scripts\windows\build-studio.ps1 -Configuration release
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-muxer
+          path: ${{ runner.temp }}/muxer
+
       - name: Stage exe and Swift runtime
         shell: pwsh
         run: |
-          & .\Scripts\windows\stage-studio.ps1 -PackageRoot Apps\WindowsStudio -StageDir build\windows-stage
+          & .\Scripts\windows\stage-studio.ps1 -PackageRoot Apps\WindowsStudio -StageDir build\windows-stage -MuxerDir (Join-Path $env:RUNNER_TEMP muxer)
 
       - name: Assert staged exe launches
         shell: pwsh
