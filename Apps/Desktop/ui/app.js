@@ -355,6 +355,7 @@ async function load(item) {
     ]);
     if (token !== opening) return;
     take = opened.take;
+    if (init.agentRender && windowsHost) take.directory = directory;
     metadata = info;
     transcript = opened.transcript;
     mistakes = opened.mistakes;

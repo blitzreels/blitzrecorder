@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
+int br_link_project_source(const char* original, const char* snapshot);
 int br_project_output_directory(const char* root, const char* path);
 #endif
 

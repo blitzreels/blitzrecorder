@@ -22,6 +22,21 @@ static int full_path(const char* input, wchar_t* output) {
     return 1;
 }
 
+int br_link_project_source(const char* original, const char* snapshot) {
+    wchar_t* parent = malloc(32768 * sizeof(wchar_t));
+    wchar_t* file = malloc(32768 * sizeof(wchar_t));
+    int ready = parent && file && full_path(original, parent);
+    int count = ready ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, snapshot, -1, file, 32768) : 0;
+    for (int i = 0; i < count; ++i) if (file[i] == L'/') file[i] = L'\\';
+    WIN32_FILE_ATTRIBUTE_DATA info;
+    int linked = count && GetFileAttributesExW(parent, GetFileExInfoStandard, &info) &&
+                 !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+                 CreateHardLinkW(file, parent, NULL);
+    free(file);
+    free(parent);
+    return linked;
+}
+
 int br_project_output_directory(const char* root, const char* path) {
     wchar_t* library = malloc(32768 * sizeof(wchar_t));
     wchar_t* directory = malloc(32768 * sizeof(wchar_t));

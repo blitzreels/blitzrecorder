@@ -127,8 +127,22 @@ struct AgentRenderer {
                 throw DesktopError.invalid("A source file is unavailable.")
             }
             let destination = request.take.appendingPathComponent(name)
-            if !sidecars.contains(name), (try? manager.linkItem(at: url, to: destination)) != nil { continue }
+            if !sidecars.contains(name) {
+                #if os(Windows)
+                let linked = url.path.withCString { source in
+                    destination.path.withCString { br_link_project_source(source, $0) != 0 }
+                }
+                if linked { continue }
+                #else
+                if (try? manager.linkItem(at: url, to: destination)) != nil { continue }
+                #endif
+            }
             try manager.copyItem(at: url, to: destination)
+        }
+        let media = try DesktopLibrary.sourceFiles(in: request.take)
+        let staged = Set(media.compactMap { $0["name"] as? String })
+        guard !sources.isEmpty, staged == sources else {
+            throw DesktopError.invalid("Could not copy every recording track to the export folder.")
         }
         let backgrounds = ProjectBackgroundImage.projectFolder(directory)
         for key in DesktopImages.names(in: extras) {
@@ -139,6 +153,25 @@ struct AgentRenderer {
         try data.write(to: request.take.appendingPathComponent(TakeFolderLayout.projectName), options: .withoutOverwriting)
     }
 
+    private static func clear(_ workspace: URL) {
+        let manager = FileManager.default
+        #if os(Windows)
+        try? manager.removeItem(at: workspace.appendingPathComponent("take-agent"))
+        let deadline = Date().addingTimeInterval(12)
+        while manager.fileExists(atPath: workspace.path) {
+            do {
+                try manager.removeItem(at: workspace)
+                return
+            } catch {
+                if Date() >= deadline { return }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+        }
+        #else
+        try? manager.removeItem(at: workspace)
+        #endif
+    }
+
     func export(_ input: Input) throws -> URL {
         let manager = FileManager.default
         let workspace = root.appendingPathComponent(".BlitzRecorder-Render-" + UUID().uuidString, isDirectory: true)
@@ -147,7 +180,7 @@ struct AgentRenderer {
         #else
         try manager.createDirectory(at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         #endif
-        defer { try? manager.removeItem(at: workspace) }
+        defer { Self.clear(workspace) }
         let take = workspace.appendingPathComponent("take-agent", isDirectory: true)
         try snapshot((input.directory, input.revision, take))
         try render(workspace)

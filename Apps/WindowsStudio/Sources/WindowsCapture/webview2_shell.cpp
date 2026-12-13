@@ -1135,7 +1135,16 @@ void inspectTake(const std::string& id, const std::string& dir) {
             + ",\"fps\":" + std::to_string(info.fps)
             + ",\"duration\":" + std::to_string(info.duration) + "}";
     }
-    if (inputs.empty()) return reject(id, "This recording has no video.");
+    if (inputs.empty()) {
+        if (gWv.agentRender) {
+            const auto expected = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"take-agent";
+            std::error_code error;
+            const auto match = std::filesystem::equivalent(expected, std::filesystem::path(br::utf8ToWide(dir)), error);
+            if (!match || error) return reject(id, "The video folder did not match the export workspace.");
+            return reject(id, "The copy of the recording has no readable video tracks.");
+        }
+        return reject(id, "This recording has no video.");
+    }
     gWv.pointer = loadPointer(dir);
     answer(id, "{\"inputs\":{" + inputs + "},\"hasPointer\":" + (gWv.pointer->hasPointer ? "true" : "false")
         + ",\"hasClicks\":" + (!gWv.pointer->clicks.empty() ? "true" : "false") + "}");

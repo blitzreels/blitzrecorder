@@ -169,7 +169,8 @@ function exportDescription(file) {
 }
 
 async function renderForAgent() {
-  const directory = init.outputRoot.replace(/[\\/]+$/, "") + (windowsHost ? "\\" : "/") + "take-agent";
+  const root = init.outputRoot.replace(/[\\/]+$/, "");
+  const directory = windowsHost ? root.replaceAll("/", "\\") + "\\take-agent" : root + "/take-agent";
   await openEditor({ directory });
   if (!playback || metadata.missingBackgrounds?.length || edit.extras.music?.missing)
     throw new Error("Open the editor and relink missing sources.");
