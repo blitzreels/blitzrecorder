@@ -24,6 +24,7 @@ export type Release = {
   dmgUrl: string;
   /** Direct download URL of the signed Windows installer, when present. */
   windowsUrl?: string;
+  linuxUrl?: string;
   /** GitHub release page. */
   htmlUrl: string;
   /** ISO date the release was published, or null. */
@@ -84,6 +85,7 @@ export async function getLatestRelease(): Promise<Release | null> {
     const windows = data.assets?.find(
       (asset) => asset.name.toLowerCase() === "blitzrecorder-windows.exe",
     );
+    const linux = data.assets?.find((asset) => asset.name === "BlitzRecorder-Linux.deb");
     if (!dmg || !data.tag_name) return null;
 
     return {
@@ -91,6 +93,7 @@ export async function getLatestRelease(): Promise<Release | null> {
       tag: data.tag_name,
       dmgUrl: dmg.browser_download_url,
       windowsUrl: windows?.browser_download_url,
+      linuxUrl: linux?.browser_download_url,
       htmlUrl: data.html_url,
       publishedAt: data.published_at,
       stars,

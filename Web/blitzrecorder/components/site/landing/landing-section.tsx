@@ -22,16 +22,14 @@ export function LandingSection({
   children: ReactNode;
 }) {
   return (
-    <Section id={id} width="page" className="scroll-mt-24 py-20 sm:py-28">
+    <Section id={id} width="page" className="scroll-mt-16 py-14 sm:py-20">
       <JourneySectionView area="landing" section={section} payload={{ page: "home" }} />
-      <div className="mx-auto flex max-w-[46rem] flex-col items-center text-center">
-        <h2 className="type-title text-[clamp(2.25rem,4.4vw,3.65rem)]">{title}</h2>
-        <p className="mt-5 max-w-[48ch] text-base leading-7 text-pretty text-muted-foreground sm:text-lg sm:leading-8">
-          {intro}
-        </p>
+      <div className="grid items-end gap-4 border-t border-white/12 pt-8 md:grid-cols-[1.1fr_1fr] md:gap-16">
+        <h2 className="type-title text-[clamp(2.15rem,4.2vw,3.6rem)]">{title}</h2>
+        <p className="max-w-[52ch] text-base leading-7 text-pretty text-muted-foreground">{intro}</p>
         {action ? <div className="mt-9 flex w-full justify-center">{action}</div> : null}
       </div>
-      <div className="mt-14 sm:mt-16">{children}</div>
+      <div className="mt-8 sm:mt-11">{children}</div>
     </Section>
   );
 }

@@ -2,250 +2,89 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { ArrowLeftRight } from "lucide-react";
-import { LandingSection } from "@/components/site/landing/landing-section";
-import { assets } from "@/lib/assets";
+import {
+  ArrowLeftRight,
+  Camera,
+  Maximize,
+  PictureInPicture2,
+  RectangleHorizontal,
+  RectangleVertical,
+  Square,
+} from "lucide-react";
+import { JourneySectionView } from "@/components/site/journey-markers";
+import { Section } from "@/components/ui/layout";
 import { trackJourneyEvent } from "@/lib/journey-events";
-import { cn } from "@/lib/utils";
+import styles from "./studio.module.css";
 
-type LayoutMode = "split-16x9" | "shorts-9x16" | "pip-16x9" | "square-1x1" | "camera-16x9";
-
-const formats: { id: LayoutMode; label: string; spec: string }[] = [
-  { id: "split-16x9", label: "16:9 Split", spec: "3840 × 2160 · 60 fps" },
-  { id: "shorts-9x16", label: "9:16 Shorts", spec: "1080 × 1920 · 60 fps" },
-  { id: "pip-16x9", label: "Picture-in-Picture", spec: "3840 × 2160 · 60 fps" },
-  { id: "square-1x1", label: "1:1 Square", spec: "2160 × 2160 · 60 fps" },
-  { id: "camera-16x9", label: "Camera", spec: "3840 × 2160 · 60 fps" },
+const layouts = [
+  { id: "split-16x9", icon: RectangleHorizontal, name: "Side by side", ratio: "16:9" },
+  { id: "shorts-9x16", icon: RectangleVertical, name: "Shorts", ratio: "9:16" },
+  { id: "pip-16x9", icon: PictureInPicture2, name: "Picture in picture", ratio: "16:9" },
+  { id: "square-1x1", icon: Square, name: "Square", ratio: "1:1" },
+  { id: "camera-16x9", icon: Camera, name: "Camera only", ratio: "16:9" },
 ];
 
-const sourceFiles = [
-  { name: "screen.mov", color: "bg-track-screen" },
-  { name: "camera.mov", color: "bg-track-camera" },
-  { name: "audio.m4a", color: "bg-track-mic" },
-  { name: "system-audio.m4a", color: "bg-track-system" },
-];
-
-/**
- * Interactive demonstration of BlitzRecorder's core architecture:
- * screen, camera, mic, and system audio are saved separately, so one take exports cleanly to any ratio.
- */
 export function FormatStudio() {
-  const [mode, setMode] = useState<LayoutMode>("split-16x9");
-  const [padding, setPadding] = useState(true);
+  const [layout, setLayout] = useState(layouts[0]);
+  const [padded, setPadded] = useState(true);
   const [swapped, setSwapped] = useState(false);
 
-  const active = formats.find((item) => item.id === mode) ?? formats[0];
-  const canSwap = mode !== "camera-16x9";
-
-  function selectMode(next: LayoutMode) {
-    setMode(next);
+  function choose(item: (typeof layouts)[number]) {
+    setLayout(item);
     trackJourneyEvent({
       eventName: "landing_demo_changed",
       area: "landing",
-      payload: { demo: "format_studio", control: "layout", value: next },
+      payload: { demo: "format_studio", control: "layout", value: item.id },
     });
   }
 
   return (
-    <LandingSection
-      id="formats"
-      section="format_studio"
-      title="Record once. Export in every format."
-      intro="Screen, camera, mic, and Mac audio are saved as separate files on your Mac. Reframe the same take for YouTube, Shorts, or X after you finish."
-      action={null}
-    >
-      <div className="product-surface overflow-hidden rounded-[18px] bg-[#0e0e10]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-5">
-          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Video layout formats">
-            {formats.map(({ id, label }) => {
-              const selected = id === mode;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => selectMode(id)}
-                  className={cn(
-                    "rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors",
-                    selected
-                      ? "bg-white text-black"
-                      : "text-white/60 hover:bg-white/[0.06] hover:text-white",
-                  )}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPadding((v) => !v)}
-              aria-pressed={padding}
-              className={cn(
-                "rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors",
-                padding ? "bg-white/[0.1] text-white" : "text-white/50 hover:text-white",
-              )}
-            >
-              Padding
-            </button>
-            {canSwap ? (
-              <button
-                type="button"
-                onClick={() => setSwapped((v) => !v)}
-                aria-pressed={swapped}
-                className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white"
-              >
-                <ArrowLeftRight className="size-3.5" />
-                Swap
-              </button>
-            ) : null}
+    <Section id="formats" width="page" className={styles.formats}>
+      <JourneySectionView area="landing" section="format_studio" payload={{ page: "home" }} />
+      <div className={styles.intro}>
+        <h2>
+          One take. <br />
+          Five ways to frame it.
+        </h2>
+        <p>
+          BlitzRecorder saves your screen and camera separately. Switch from a widescreen tutorial to a vertical
+          Short after recording.
+        </p>
+      </div>
+      <div className={styles.layouts} role="group" aria-label="Video layout formats">
+        {layouts.map((item) => (
+          <button key={item.id} type="button" onClick={() => choose(item)} aria-pressed={layout === item}>
+            <item.icon size={19} />
+            <span>{item.name}</span>
+            <small>{item.ratio}</small>
+          </button>
+        ))}
+      </div>
+      <div className={styles.preview}>
+        <div className={styles.canvas}>
+          <div className={styles.frame} data-mode={layout.id} data-swapped={swapped} data-padded={padded}>
+            <div className={styles.screen}>
+              <Image src="/tour/desktop.webp" alt="A Mac desktop with the Afterglow preset open in Prism" fill unoptimized />
+            </div>
+            <div className={styles.camera}>
+              <Image src="/tour/camera.webp" alt="The speaker on camera" fill unoptimized />
+            </div>
           </div>
         </div>
-
-        <div className="flex min-h-[360px] items-center justify-center bg-[#09090b] px-4 py-8 sm:min-h-[460px] sm:px-8 sm:py-10">
-          <div
-            className={cn(
-              "relative overflow-hidden shadow-[0_30px_80px_-24px_rgb(0_0_0/95%),0_0_0_1px_rgb(255_255_255/10%)] transition-all duration-500 ease-out-expo",
-              mode === "shorts-9x16"
-                ? "aspect-[9/16] w-[240px] sm:w-[266px]"
-                : mode === "square-1x1"
-                  ? "aspect-square w-[310px] sm:w-[390px]"
-                  : "aspect-video w-full max-w-[740px]",
-              padding ? "rounded-[14px] bg-[#141518] p-3 sm:p-4" : "rounded-[8px] bg-black p-0",
-            )}
+        <div className={styles.adjust}>
+          <button type="button" onClick={() => setPadded(!padded)} aria-pressed={padded}>
+            <Maximize size={15} /> Padding
+          </button>
+          <button
+            type="button"
+            disabled={layout.id === "camera-16x9"}
+            onClick={() => setSwapped(!swapped)}
+            aria-pressed={swapped}
           >
-            {mode === "split-16x9" ? (
-              <div className={cn("grid h-full w-full grid-cols-[1fr_1.65fr] gap-2.5", swapped && "grid-cols-[1.65fr_1fr]")}>
-                <MediaTile
-                  src={swapped ? assets.screenTake : assets.cameraTake}
-                  alt={swapped ? "Code editor screen capture" : "Presenter on camera"}
-                  rounded={padding}
-                  objectPosition={swapped ? "left center" : "center 20%"}
-                />
-                <MediaTile
-                  src={swapped ? assets.cameraTake : assets.screenTake}
-                  alt={swapped ? "Presenter on camera" : "Code editor screen capture"}
-                  rounded={padding}
-                  objectPosition={swapped ? "center 20%" : "left center"}
-                />
-              </div>
-            ) : null}
-
-            {mode === "shorts-9x16" ? (
-              <div className="grid h-full w-full grid-rows-2 gap-2">
-                <MediaTile
-                  src={swapped ? assets.cameraTake : assets.screenTake}
-                  alt={swapped ? "Presenter on camera" : "Code editor screen capture"}
-                  rounded={padding}
-                  objectPosition={swapped ? "center 20%" : "center center"}
-                />
-                <MediaTile
-                  src={swapped ? assets.screenTake : assets.cameraTake}
-                  alt={swapped ? "Code editor screen capture" : "Presenter on camera"}
-                  rounded={padding}
-                  objectPosition={swapped ? "center center" : "center 18%"}
-                />
-              </div>
-            ) : null}
-
-            {mode === "pip-16x9" ? (
-              <div className="relative h-full w-full">
-                <MediaTile
-                  src={assets.screenTake}
-                  alt="Full-screen code editor recording"
-                  rounded={padding}
-                  objectPosition="left top"
-                />
-                <div
-                  className={cn(
-                    "absolute bottom-3 aspect-[4/3] w-[30%] overflow-hidden rounded-[10px] shadow-[0_14px_34px_rgb(0_0_0/75%),0_0_0_1px_rgb(255_255_255/20%)] transition-all duration-300",
-                    swapped ? "left-3" : "right-3",
-                  )}
-                >
-                  <Image
-                    src={assets.cameraTake}
-                    alt="Floating picture-in-picture presenter"
-                    fill
-                    sizes="240px"
-                    className="object-cover object-[center_20%]"
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {mode === "square-1x1" ? (
-              <div className="grid h-full w-full grid-rows-[1.15fr_1fr] gap-2">
-                <MediaTile
-                  src={swapped ? assets.cameraTake : assets.screenTake}
-                  alt={swapped ? "Presenter on camera" : "Code editor screen capture"}
-                  rounded={padding}
-                  objectPosition={swapped ? "center 20%" : "left center"}
-                />
-                <MediaTile
-                  src={swapped ? assets.screenTake : assets.cameraTake}
-                  alt={swapped ? "Code editor screen capture" : "Presenter on camera"}
-                  rounded={padding}
-                  objectPosition={swapped ? "left center" : "center 18%"}
-                />
-              </div>
-            ) : null}
-
-            {mode === "camera-16x9" ? (
-              <MediaTile
-                src={assets.cameraTake}
-                alt="Full-frame talking head camera shot"
-                rounded={padding}
-                objectPosition="center 20%"
-              />
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] px-4 py-3.5 font-mono text-[12px] text-white/45 sm:px-5">
-          <span className="tabular-nums">{active.spec}</span>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            {sourceFiles.map(({ name, color }) => (
-              <span key={name} className="inline-flex items-center gap-1.5 text-white/60">
-                <span className={cn("size-1.5 rounded-full", color)} />
-                {name}
-              </span>
-            ))}
-          </div>
+            <ArrowLeftRight size={16} /> Swap sides
+          </button>
         </div>
       </div>
-    </LandingSection>
-  );
-}
-
-function MediaTile({
-  src,
-  alt,
-  rounded,
-  objectPosition,
-}: {
-  src: typeof assets.screenTake;
-  alt: string;
-  rounded: boolean;
-  objectPosition: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "relative h-full w-full overflow-hidden bg-black",
-        rounded ? "rounded-[8px]" : "rounded-none",
-      )}
-    >
-      <Image
-        src={src}
-        alt={alt}
-        fill
-        sizes="(min-width: 1024px) 520px, 90vw"
-        className="object-cover"
-        style={{ objectPosition }}
-      />
-    </div>
+    </Section>
   );
 }

@@ -2,7 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AudioLines, Film, Pause, Play, Volume2, VolumeX } from "lucide-react";
-import { LandingSection } from "@/components/site/landing/landing-section";
+import { Section } from "@/components/ui/layout";
+import { JourneySectionView } from "@/components/site/journey-markers";
+import styles from "./studio.module.css";
 import { realTake, realTakeLevels, realTakePauses } from "@/components/site/landing/real-take";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/lib/hosting/details";
@@ -82,6 +84,7 @@ export function EditChapter() {
   useEffect(() => {
     const element = video.current;
     if (!element) return;
+    if (!playing) return;
     let frame = 0;
     const tick = () => {
       const pause = trimmed ? pauseAt(element.currentTime) : null;
@@ -91,11 +94,21 @@ export function EditChapter() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [trimmed]);
+  }, [playing, trimmed]);
 
   function toggleCut() {
+    const element = video.current;
+    const pause = element && !trimmed ? pauseAt(element.currentTime) : null;
+    if (element && pause) {
+      element.currentTime = pause[1];
+      setTime(element.currentTime);
+    }
     setTrimmed((value) => !value);
-    trackJourneyEvent({ eventName: "landing_demo_changed", area: "landing", payload: { demo: "timeline", control: "silence", value: !trimmed } });
+    trackJourneyEvent({
+      eventName: "landing_demo_changed",
+      area: "landing",
+      payload: { demo: "timeline", control: "silence", value: !trimmed },
+    });
   }
 
   function togglePlay() {
@@ -105,13 +118,10 @@ export function EditChapter() {
     else element.pause();
   }
 
-  function seek(clientX: number) {
+  function seek(position: number) {
     const element = video.current;
-    const area = tracks.current;
-    if (!element || !area) return;
-    const rect = area.getBoundingClientRect();
-    const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    element.currentTime = Math.min(TAKE - 0.05, toSource({ position: fraction * duration, trimmed }));
+    if (!element) return;
+    element.currentTime = Math.min(TAKE - 0.05, toSource({ position, trimmed }));
     setTime(element.currentTime);
   }
 
@@ -119,43 +129,48 @@ export function EditChapter() {
   const pixelsPerSecond = trackWidth / duration;
 
   return (
-    <LandingSection
-      id="edit"
-      section="edit"
-      title="Cut every pause in one click."
-      intro="These are the first two minutes of a real take. BlitzRecorder found all 14 pauses automatically. Click the button or scrub the timeline."
-      action={null}
-    >
-      <div className="product-surface overflow-hidden rounded-[18px] bg-[#0e0e10]">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
-          <p className="flex flex-wrap items-baseline gap-3 text-[14px]" aria-live="polite">
-            <span className="font-semibold text-white">
-              {trimmed ? "Pauses cut" : `${realTakePauses.length} pauses found`}
-            </span>
-            <span className="font-mono text-[12px] text-muted-foreground tabular-nums">
-              {trimmed ? `${formatTime(TRIMMED_LABEL)}, down from ${formatTime(TAKE)}` : formatTime(TAKE)}
-            </span>
-            <span className={cn("font-mono text-[12px] tabular-nums", trimmed ? "text-primary" : "text-white/45")}>
-              {trimmed ? `−${formatTime(TAKE - TRIMMED_LABEL)} (${SAVED_PERCENT}% shorter)` : `${SAVED_PERCENT}% silence`}
-            </span>
+    <Section id="edit" width="page" className={styles.cut}>
+      <JourneySectionView area="landing" section="edit" payload={{ page: "home" }} />
+      <div className={styles.cutTop}>
+        <div className={styles.intro}>
+          <h2>
+            Cut the pauses. <br />
+            Keep the rhythm.
+          </h2>
+          <p>
+            BlitzRecorder found 14 pauses in this two-minute recording. Try removing them and listen to the
+            difference.
           </p>
-          <Button
-            size="sm"
-            variant={trimmed ? "outline" : "default"}
-            aria-pressed={trimmed}
-            onClick={toggleCut}
-          >
-            {trimmed ? "Restore pauses" : `Cut ${realTakePauses.length} pauses`}
-          </Button>
-        </div>
-
-        <div className="px-4 pt-4 sm:px-5 sm:pt-5">
-          <div className="relative mx-auto aspect-video max-w-[640px] overflow-hidden rounded-[8px] bg-black">
-            <video ref={video} data-loop-video src={realTake.src} poster={realTake.poster} muted={muted} loop playsInline
-              preload="none" aria-label="The first two minutes of a real take, filmed with BlitzRecorder"
-              onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} className="absolute inset-0 size-full object-cover" />
+          <div className={styles.cutActions}>
+            <Button size="lg" variant={trimmed ? "outline" : "default"} aria-pressed={trimmed} onClick={toggleCut}>
+              {trimmed ? "Restore pauses" : `Cut ${realTakePauses.length} pauses`}
+            </Button>
+            <span aria-live="polite">
+              {trimmed
+                ? `${formatTime(TRIMMED_LABEL)} · ${SAVED_PERCENT}% shorter`
+                : `${formatTime(TAKE - TRIMMED_LABEL)} of silence`}
+            </span>
           </div>
-          <div className="mx-auto mt-3 flex max-w-[640px] items-center justify-between">
+        </div>
+        <div className={styles.review}>
+          <div className="relative aspect-video overflow-hidden rounded-[16px] bg-black">
+            <video
+              ref={video}
+              data-loop-video
+              src={realTake.src}
+              poster={realTake.poster}
+              muted={muted}
+              loop
+              playsInline
+              preload="none"
+              aria-label="The first two minutes of a real take, filmed with BlitzRecorder"
+              onLoadedMetadata={(event) => setTime(event.currentTarget.currentTime)}
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
+              className="absolute inset-0 size-full object-cover"
+            />
+          </div>
+          <div className="mt-3 flex items-center justify-between">
             <Button size="sm" variant="ghost" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>
               {playing ? <Pause /> : <Play />}
               <span className="font-mono text-[12px] tabular-nums">
@@ -168,53 +183,102 @@ export function EditChapter() {
             </Button>
           </div>
         </div>
-
-        <div className="overflow-x-auto">
-          <div className="grid min-w-[620px] grid-cols-[104px_minmax(0,1fr)] gap-x-0 px-4 pt-2 pb-5 sm:px-5">
-            <div className="flex flex-col justify-end gap-2 pb-0.5">
-              <RowLabel icon={<Film />} label="Video" tint="text-primary" height="h-[54px]" />
-              <RowLabel icon={<AudioLines />} label="Mic" tint="text-track-mic" height="h-12" />
-            </div>
-            <div ref={tracks} className="relative cursor-pointer touch-none select-none"
-              onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); seek(event.clientX); }}
-              onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) seek(event.clientX); }}>
-              <div className="relative h-6 text-[11px] text-white/45 tabular-nums">
-                {marks.map((second) => <span key={second} className="absolute top-1 -translate-x-1/2 first:translate-x-0 transition-[left] duration-500 ease-out-expo"
-                  style={{ left: `${(second / duration) * 100}%` }}>{formatTime(second)}</span>)}
-              </div>
-              <div className="flex flex-col gap-2">
-                <Track trimmed={trimmed} kind="video" pixelsPerSecond={pixelsPerSecond} />
-                <Track trimmed={trimmed} kind="mic" pixelsPerSecond={pixelsPerSecond} />
-              </div>
-              <div aria-hidden className="pointer-events-none absolute top-5 bottom-0 w-0.5 -translate-x-1/2 bg-primary"
-                style={{ left: `${playhead}%` }} />
-            </div>
+      </div>
+      <div className={styles.timeline}>
+        <div className="hidden flex-col justify-end gap-2 pb-0.5 sm:flex">
+          <RowLabel icon={<Film />} label="Video" tint="text-primary" height="h-[54px]" />
+          <RowLabel icon={<AudioLines />} label="Mic" tint="text-track-mic" height="h-12" />
+        </div>
+        <div ref={tracks} className="relative min-w-0 select-none">
+          <input
+            aria-label="Seek through recording"
+            type="range"
+            min={0}
+            max={duration}
+            step={0.1}
+            aria-valuetext={formatTime(toTimeline({ source: time, trimmed }))}
+            value={toTimeline({ source: time, trimmed })}
+            onChange={(event) => seek(event.target.valueAsNumber)}
+            className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
+          />
+          <div className="relative h-6 text-[11px] text-white/65 tabular-nums">
+            {marks.map((second) => (
+              <span
+                key={second}
+                className="absolute top-1 -translate-x-1/2 first:translate-x-0 last:-translate-x-full transition-[left] duration-500 ease-out-expo"
+                style={{ left: `${(second / duration) * 100}%` }}
+              >
+                {formatTime(second)}
+              </span>
+            ))}
           </div>
+          <div className="flex flex-col gap-2">
+            <Track trimmed={trimmed} kind="video" pixelsPerSecond={pixelsPerSecond} />
+            <Track trimmed={trimmed} kind="mic" pixelsPerSecond={pixelsPerSecond} />
+          </div>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute top-5 bottom-0 w-0.5 -translate-x-1/2 bg-primary"
+            style={{ left: `${playhead}%` }}
+          />
         </div>
       </div>
-    </LandingSection>
+    </Section>
   );
 }
 
-function RowLabel({ icon, label, tint, height }: { icon: React.ReactNode; label: string; tint: string; height: string }) {
-  return <span className={cn("flex items-center gap-2 text-[13px] font-medium [&_svg]:size-4", height)}>
-    <span className={tint}>{icon}</span>{label}
-  </span>;
+function RowLabel({
+  icon,
+  label,
+  tint,
+  height,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  tint: string;
+  height: string;
+}) {
+  return (
+    <span className={cn("flex items-center gap-2 text-[13px] font-medium [&_svg]:size-4", height)}>
+      <span className={tint}>{icon}</span>
+      {label}
+    </span>
+  );
 }
 
-function Track({ trimmed, kind, pixelsPerSecond }: { trimmed: boolean; kind: "video" | "mic"; pixelsPerSecond: number }) {
+function Track({
+  trimmed,
+  kind,
+  pixelsPerSecond,
+}: {
+  trimmed: boolean;
+  kind: "video" | "mic";
+  pixelsPerSecond: number;
+}) {
   return (
-    <div className={cn("relative flex overflow-hidden rounded-[8px]", kind === "video" ? "h-[54px] bg-black" : "h-12 bg-track-mic/[0.12]")}>
+    <div
+      className={cn(
+        "relative flex overflow-hidden rounded-[8px]",
+        kind === "video" ? "h-[54px] bg-black" : "h-12 bg-track-mic/[0.12]",
+      )}
+    >
       {SEGMENTS.map((segment) => {
         const seconds = segment.end - segment.start;
         const hidden = trimmed && segment.silent;
         return (
-          <div key={segment.start} className="relative min-w-0 overflow-hidden transition-[flex-grow] duration-500 ease-out-expo"
-            style={{ flexGrow: hidden ? 0 : seconds, flexBasis: 0 }}>
-            {kind === "video"
-              ? <Filmstrip segment={segment} pixelsPerSecond={pixelsPerSecond} />
-              : <Waveform segment={segment} />}
-            {segment.silent ? <div className="absolute inset-0 bg-record/25 shadow-[inset_0_0_0_1px_rgb(255_69_69/45%)]" /> : null}
+          <div
+            key={segment.start}
+            className="relative min-w-0 overflow-hidden transition-[flex-grow] duration-500 ease-out-expo"
+            style={{ flexGrow: hidden ? 0 : seconds, flexBasis: 0 }}
+          >
+            {kind === "video" ? (
+              <Filmstrip segment={segment} pixelsPerSecond={pixelsPerSecond} />
+            ) : (
+              <Waveform segment={segment} />
+            )}
+            {segment.silent ? (
+              <div className="absolute inset-0 bg-record/25 shadow-[inset_0_0_0_1px_rgb(255_69_69/45%)]" />
+            ) : null}
           </div>
         );
       })}
@@ -231,10 +295,18 @@ function Filmstrip({ segment, pixelsPerSecond }: { segment: Segment; pixelsPerSe
       {Array.from({ length: count }, (_, index) => {
         const second = segment.start + (index * TILE_WIDTH) / pixelsPerSecond;
         const frame = Math.min(STRIP_FRAMES - 1, Math.floor(second / realTake.stripFrameSeconds));
-        return <div key={index} className="h-full shrink-0 bg-no-repeat" style={{
-          width: TILE_WIDTH, backgroundImage: `url(${realTake.strip})`,
-          backgroundSize: `${STRIP_FRAMES * TILE_WIDTH}px 100%`, backgroundPosition: `${-frame * TILE_WIDTH}px 0`,
-        }} />;
+        return (
+          <div
+            key={index}
+            className="h-full shrink-0 bg-no-repeat"
+            style={{
+              width: TILE_WIDTH,
+              backgroundImage: `url(${realTake.strip})`,
+              backgroundSize: `${STRIP_FRAMES * TILE_WIDTH}px 100%`,
+              backgroundPosition: `${-frame * TILE_WIDTH}px 0`,
+            }}
+          />
+        );
       })}
     </div>
   );
@@ -244,11 +316,17 @@ function Waveform({ segment }: { segment: Segment }) {
   const first = Math.floor(segment.start / LEVEL_SECONDS);
   const levels = realTakeLevels.slice(first, Math.max(first + 1, Math.ceil(segment.end / LEVEL_SECONDS)));
   return (
-    <svg aria-hidden viewBox={`0 0 ${levels.length} 100`} preserveAspectRatio="none"
-      className={cn("absolute inset-0 size-full text-track-mic", segment.silent ? "opacity-35" : "opacity-90")}>
+    <svg
+      aria-hidden
+      viewBox={`0 0 ${levels.length} 100`}
+      preserveAspectRatio="none"
+      className={cn("absolute inset-0 size-full text-track-mic", segment.silent ? "opacity-35" : "opacity-90")}
+    >
       {levels.map((level, index) => {
         const height = Math.max(4, level * 92);
-        return <rect key={index} x={index + 0.2} width={0.6} y={50 - height / 2} height={height} fill="currentColor" />;
+        return (
+          <rect key={index} x={index + 0.2} width={0.6} y={50 - height / 2} height={height} fill="currentColor" />
+        );
       })}
     </svg>
   );

@@ -1,72 +1,108 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, Monitor } from "lucide-react";
 import { DownloadButton, GitHubStarButton } from "@/components/site/download-button";
 import { NotifyForm } from "@/components/site/notify-form";
 import { useRelease } from "@/components/site/release-context";
 import { useUserOS } from "@/components/site/use-user-os";
-import { Button } from "@/components/ui/button";
 import { macCompatibility } from "@/lib/content";
-import { WINDOWS_CI_WORKFLOW_URL } from "@/lib/release";
 import { cn } from "@/lib/utils";
+import styles from "./tour.module.css";
 
-/**
- * The page's primary action cluster. Macs get a direct DMG download plus an open-source
- * GitHub star button; Windows visitors also see Windows Studio; phones/Linux get the
- * Mac link emailed so nobody downloads a DMG they can't open.
- */
-export function GetApp({
-  source,
-  align,
-  showStar = true,
-  extra,
-}: {
-  source: string;
-  align: "center" | "start";
-  showStar?: boolean;
-  extra?: ReactNode;
-}) {
-  const os = useUserOS();
+function Platforms() {
   const release = useRelease();
-  const elsewhere = os !== null && os !== "mac";
-  const windowsHref = release?.windowsUrl ?? WINDOWS_CI_WORKFLOW_URL;
+  return (
+    <ul className={styles.platforms}>
+      <li>
+        <Monitor size={16} />
+        Windows
+        {release?.windowsUrl ? <a href={release.windowsUrl}>Download</a> : <span>Coming soon</span>}
+      </li>
+      <li>
+        <Monitor size={16} />
+        Linux
+        {release?.linuxUrl ? (
+          <a href={release.linuxUrl} aria-label="Download Linux beta for Ubuntu 24.04 x86-64">
+            Beta · .deb
+          </a>
+        ) : <span>Coming soon</span>}
+      </li>
+    </ul>
+  );
+}
+
+function PrimaryDownload({ source }: { source: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const control = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!expanded) return;
+    function closeOutside(event: Event) {
+      if (!control.current?.contains(event.target as Node)) setExpanded(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setExpanded(false);
+      trigger.current?.focus();
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [expanded]);
 
   return (
-    <div className={cn("flex flex-col gap-4", align === "center" ? "items-center text-center" : "items-start")}>
-      {elsewhere ? (
-        <div className={cn("flex flex-col gap-3", align === "center" ? "items-center" : "items-start")}>
-          <NotifyForm
-            source={`download_link_${source}_${os}`}
-            os={os}
-            cta="Email me the Mac link"
-            success="Sent. Open the email on your Mac."
-          />
-          <div className={cn("flex flex-wrap items-center gap-2.5", align === "center" ? "justify-center" : "justify-start")}>
-            {os === "windows" ? (
-              <Button variant="outline" size="default" render={<a href={windowsHref} target="_blank" rel="noopener" />}>
-                {release?.windowsUrl ? "Download Windows Studio" : "Try Windows Studio build"}
-              </Button>
-            ) : null}
-            {showStar ? <GitHubStarButton source={source} size="default" /> : null}
-            {extra}
-          </div>
-        </div>
-      ) : (
-        <div className={cn("flex flex-wrap items-center gap-3", align === "center" ? "justify-center" : "justify-start")}>
-          <DownloadButton
-            source={source}
-            size="lg"
-            label="Download for Mac"
-            className="px-6"
-          />
-          {showStar ? <GitHubStarButton source={source} size="lg" /> : null}
-          {extra}
-        </div>
+    <div className={styles.download} ref={control}>
+      <DownloadButton source={source} size="lg" label="Download for Mac" className={styles.primary} />
+      <button
+        ref={trigger}
+        aria-label="Other platforms"
+        type="button"
+        aria-expanded={expanded}
+        aria-controls="platforms"
+        onClick={() => setExpanded(!expanded)}
+      >
+        <ChevronDown size={16} />
+      </button>
+      <div hidden={!expanded} id="platforms" className={styles.options}>
+        <p>{macCompatibility}</p>
+        <Platforms />
+      </div>
+    </div>
+  );
+}
+
+export function GetApp({ source, align, extra }: { source: string; align: "center" | "start"; extra?: ReactNode }) {
+  const os = useUserOS();
+  if (extra) {
+    return (
+      <div className={styles.actions}>
+        <PrimaryDownload source={source} />
+        {extra}
+      </div>
+    );
+  }
+  return (
+    <div className={cn("flex flex-col gap-5", align === "center" ? "items-center text-center" : "items-start")}>
+      <div className={cn("flex flex-wrap items-center gap-3", align === "center" && "justify-center")}>
+        <DownloadButton source={source} size="lg" label="Download for Mac" className="px-5" />
+        <GitHubStarButton source={source} size="lg" />
+      </div>
+      <p className="text-[13px] text-balance text-white/65">{macCompatibility}</p>
+      <Platforms />
+      {os && os !== "mac" && (
+        <NotifyForm
+          source={`download_link_${source}_${os}`}
+          os={os}
+          cta="Email me the Mac link"
+          success="Sent. Open the email on your Mac."
+        />
       )}
-      <p className="text-[13px] text-balance text-faint">
-        {elsewhere ? "The Mac app has the full editor. " : ""}
-        No account · No watermark · {macCompatibility}
-      </p>
     </div>
   );
 }

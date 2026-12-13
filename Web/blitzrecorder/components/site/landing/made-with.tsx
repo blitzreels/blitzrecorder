@@ -1,49 +1,82 @@
-import { IPhone, ScreenVideo } from "@/components/site/devices";
-import { LandingSection } from "@/components/site/landing/landing-section";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Pause, Play } from "lucide-react";
+import { JourneySectionView } from "@/components/site/journey-markers";
+import { IPhone } from "@/components/site/devices";
 import { realVideos } from "@/lib/assets";
+import styles from "./studio.module.css";
 
 const shorts = [
-  {
-    video: realVideos.shortTutorial,
-    caption: "Tutorial",
-    meta: "Screen and camera · 9:16",
-    label: "A tutorial Short: the X app on top, the presenter below",
-  },
-  {
-    video: realVideos.shortTalk,
-    caption: "Talking head",
-    meta: "Camera only · pause-cut",
-    label: "A talking-head Short filmed at a desk",
-  },
-  {
-    video: realVideos.shortSplit,
-    caption: "Product demo",
-    meta: "Browser split · 1080×1920",
-    label: "A product demo Short: Search Console on top, the presenter below",
-  },
+  { video: realVideos.shortTalk, name: "Camera", label: "A presenter speaking directly to the camera" },
+  { video: realVideos.shortTutorial, name: "Tutorial", label: "A tutorial showing the screen above the presenter" },
+  { video: realVideos.shortSplit, name: "Demo", label: "A product demo in split screen" },
 ];
 
-/** Proof that matters to a creator: what comes out of the app, untouched. */
 export function MadeWith() {
+  const [short, setShort] = useState(shorts[0]);
+  const [playing, setPlaying] = useState(false);
+  const player = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = player.current!;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) video.pause();
+    });
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [short]);
+
   return (
-    <LandingSection
-      id="made-with"
-      section="made_with"
-      title="Exported straight out of the app."
-      intro="Three real Shorts by Virgile, who builds BlitzRecorder. Recorded, pause-cut, and exported without another editor."
-      action={null}
-    >
-      <ul className="-mx-4 flex snap-x snap-mandatory gap-6 overflow-x-auto px-4 pb-4 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-3 sm:overflow-visible sm:px-0 sm:pb-0">
-        {shorts.map((short) => (
-          <li key={short.caption} className="flex shrink-0 snap-center flex-col items-center">
-            <IPhone className="w-[min(280px,62vw)] sm:w-full sm:max-w-[276px]">
-              <ScreenVideo src={short.video.src} poster={short.video.poster} label={short.label} className="" />
-            </IPhone>
-            <p className="mt-5 text-[15px] font-semibold tracking-[-0.01em] text-foreground">{short.caption}</p>
-            <p className="mt-0.5 text-[13px] text-white/45">{short.meta}</p>
-          </li>
+    <div id="made-with" className={styles.shorts}>
+      <JourneySectionView area="landing" section="made_with" payload={{ page: "home" }} />
+      <IPhone className="w-[min(218px,46vw)]">
+        <video
+          ref={player}
+          key={short.name}
+          src={short.video.src}
+          poster={short.video.poster}
+          muted
+          loop
+          playsInline
+          onPause={() => setPlaying(false)}
+          onPlay={() => setPlaying(true)}
+          preload="none"
+          aria-label={short.label}
+          className="absolute inset-0 size-full object-cover"
+        />
+        <button
+          type="button"
+          aria-label={playing ? "Pause Short" : "Play Short"}
+          className={styles.shortPlay}
+          data-camera-only={short.video === realVideos.shortTalk}
+          data-playing={playing}
+          onClick={() => {
+            const video = player.current;
+            if (!video) return;
+            if (video.paused) void video.play().catch(() => setPlaying(false));
+            else video.pause();
+          }}
+        >
+          {playing ? <Pause size={18} /> : <Play fill="currentColor" size={18} />}
+        </button>
+      </IPhone>
+      <div role="group" aria-label="Shorts recorded with BlitzRecorder">
+        {shorts.map((item) => (
+          <button
+            type="button"
+            key={item.name}
+            aria-pressed={short === item}
+            onClick={() => {
+              if (short === item) return;
+              setPlaying(false);
+              setShort(item);
+            }}
+          >
+            {item.name}
+          </button>
         ))}
-      </ul>
-    </LandingSection>
+      </div>
+    </div>
   );
 }

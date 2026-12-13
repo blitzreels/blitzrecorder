@@ -35,8 +35,8 @@ export const faqs: FaqItem[] = [
     a: "While BlitzRecorder is open, it listens on http://127.0.0.1:18473/mcp (loopback only). You can connect Claude Code or Codex to list projects, read local transcripts, and queue MP4 exports.",
   },
   {
-    q: "What about Windows and iPhone?",
-    a: "The full recorder and editor run on macOS 15 or later (Apple silicon and Intel). An early Windows Studio capture app is available on GitHub Releases, and the iOS 18 iPhone camera app is in testing.",
+    q: "Can I use BlitzRecorder on Windows, Linux, or iPhone?",
+    a: "The full recorder and editor run on macOS 15 or later (Apple silicon and Intel). Windows and Linux are coming soon. The iPhone camera companion is in testing for iOS 18 and later.",
   },
 ];
 

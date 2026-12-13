@@ -17,7 +17,6 @@ const productLinks: FooterLink[] = [
   { kind: "internal", label: "Mac app", href: "/macos" },
   { kind: "internal", label: "iPhone camera", href: "/ios" },
   { kind: "internal", label: "Your shared videos", href: videosPath },
-  { kind: "external", label: "Windows Studio", href: RELEASES_URL },
   { kind: "external", label: "Release notes", href: RELEASES_URL },
 ];
 
@@ -34,7 +33,8 @@ const sourceLinks: FooterLink[] = [
   { kind: "blitzreels", label: "BlitzReels", content: "footer_nav" },
 ];
 
-export function SiteFooter() {
+export function SiteFooter({ downloads }: { downloads?: FooterLink }) {
+  const desktop: FooterLink = downloads ?? { kind: "external", label: "Windows Studio", href: RELEASES_URL };
   return (
     <footer className="shadow-[inset_0_1px_0_rgb(255_255_255/7%)]">
       <Container width="page">
@@ -55,7 +55,7 @@ export function SiteFooter() {
               <Image src={assets.blitzreelsWordmark} alt="BlitzReels" width={107} height={16} className="h-4 w-auto opacity-80" />
             </BlitzReelsLink>
           </div>
-          <FooterNav title="Product" links={productLinks} />
+          <FooterNav title="Product" links={[...productLinks, desktop]} />
           <FooterNav title="Help" links={resourceLinks} />
           <FooterNav title="Source" links={sourceLinks} />
         </div>
