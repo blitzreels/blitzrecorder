@@ -59,6 +59,10 @@ jobs:
         run: |
           & .\Scripts\windows\stage-studio.ps1 -PackageRoot Apps\WindowsStudio -StageDir build\windows-stage -MuxerDir (Join-Path $env:RUNNER_TEMP muxer)
 
+      - name: Prepare second angle and audio for the editor tests
+        shell: pwsh
+        run: .\Scripts\windows\prepare-studio-tests.ps1
+
       - name: Assert staged exe launches
         shell: pwsh
         run: .\Scripts\windows\assert-studio-launches.ps1 -StageDir build\windows-stage
