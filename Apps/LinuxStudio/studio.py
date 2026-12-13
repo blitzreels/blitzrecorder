@@ -23,6 +23,7 @@ from sources import (
     camera_format,
     composite_source,
     devices,
+    isolated_window,
     portal_crop,
     selected_area,
     source_args,
@@ -437,6 +438,7 @@ class Studio:
                 portraitTest=self.smoke and (self.root / "checks/portrait/camera.mp4").is_file(),
                 recoveryTest=self.smoke and os.environ.get("BR_RECOVERY_CHECK") == "1",
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
+                windowPair=self.smoke and os.environ.get("BR_WINDOW_PAIR") == "1",
             )
         if cmd == "liveScreen":
             return self.capture.live_screen() if self.capture else {}
@@ -585,6 +587,14 @@ class Studio:
             source = None
             if (
                 not wayland
+                and "screen.mp4" in sources
+                and not request.get("region")
+                and (selected.get("screen") or "").startswith("window:")
+            ):
+                source, options = isolated_window(target=selected["screen"], area=display, fps=15, preview=True)
+                sources["screen.mp4"] = [*options, "-i", "pipe:0"]
+            elif (
+                not wayland
                 and self.window_id
                 and display.get("width")
                 and "screen.mp4" in sources
@@ -632,6 +642,14 @@ class Studio:
             )
             self.stream_frames(args=args, playback=False, monitor=True)
             return {}
+        elif cmd == "recordingWindows":
+            return {
+                "windows": self.capture.windows(focused=request.get("focused") is True) if self.capture else []
+            }
+        elif cmd == "switchWindow":
+            if not self.capture:
+                raise ValueError("No recording in progress.")
+            return self.capture.switch_window(request)
         elif cmd == "recordingPosition":
             if not self.capture:
                 raise ValueError("No recording in progress.")
@@ -901,10 +919,18 @@ def main():
             if mode == "hidden":
                 window.iconify()
             return
-        if not studio.window_id or mode not in ("large", "discreet", "notes"):
+        sizes = {
+            "notes": (386, 472),
+            "large": (386, 128),
+            "discreet": (352, 50),
+            "smallPrompt": (352, 97),
+            "largePrompt": (386, 175),
+            "windows": (386, 330),
+        }
+        if not studio.window_id or mode not in sizes:
             raise ValueError("Floating controls are unavailable for this display.")
         area = window.get_display().get_monitor_at_window(window.get_window()).get_workarea()
-        width, height = {"notes": (386, 472), "large": (386, 128), "discreet": (352, 50)}[mode]
+        width, height = sizes[mode]
         x, y = window.get_position()
         size = window.get_size()
         if restored:
@@ -1034,6 +1060,7 @@ def main():
                 "iPhone",
                 "PhoneEditor",
                 "WindowRecording",
+                "Windows",
                 "Popout",
                 "Cutout",
             ):

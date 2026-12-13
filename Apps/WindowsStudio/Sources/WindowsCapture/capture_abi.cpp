@@ -239,6 +239,11 @@ double takeCaptureMicPeak() {
     return gSession ? gSession->takeMicPeak() : 0;
 }
 
+bool switchCaptureWindow(WindowChange change) {
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    return gSession && gSession->switchWindow(std::move(change));
+}
+
 double captureSeconds() {
     std::lock_guard<std::mutex> lock(gSessionMu);
     return gSession ? gSession->seconds() : 0;

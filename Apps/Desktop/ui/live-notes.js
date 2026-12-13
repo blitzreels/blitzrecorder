@@ -169,6 +169,10 @@ async function toggleCallNotes() {
   if (!call || !recording || call.stopped) return;
   await ensureLiveCall(call);
   call.shown = !showsLiveNotes(liveMode);
+  if (call.shown && windowWatch) {
+    windowWatch.menu = false;
+    updateWindowMenu();
+  }
   const mode = liveMode === "window" ? "window" : "large";
   if (mode === "large") await changeControls({ mode, remember: false });
   updateNotesPanel();

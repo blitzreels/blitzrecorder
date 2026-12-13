@@ -14,6 +14,7 @@
 #include "monitor_list.h"
 #include "wasapi_capture.h"
 #include "wgc_capturer.h"
+#include "window_fit.h"
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +62,7 @@ int CaptureSession::start(
     }
 
     running_ = true;
+    switchesWindows_ = options_.screen && hwnd && !options_.region.selected() && !cropW && !cropH;
     previewCamera_ = camera;
     takeDir_ = outputDir;
     pipX_ = 0.68;
@@ -243,11 +245,24 @@ double CaptureSession::seconds() {
     return static_cast<double>((pausedHns_ ? pausedHns_ : br::qpcHns()) - startHns_) / 1e7;
 }
 
+bool CaptureSession::switchWindow(WindowChange change) {
+    if (!switchesWindows_ || !running_ || sampleTime() < 0) return false;
+    std::lock_guard<std::mutex> lock(windowMu_);
+    if (windowRequest_) return false;
+    windowRequest_ = std::make_unique<WindowChange>(std::move(change));
+    return true;
+}
+
 int CaptureSession::stop() {
     running_ = false;
     for (auto& device : cameras_) device->abort();
     if (videoThread_.joinable()) {
         videoThread_.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(windowMu_);
+        if (windowRequest_) windowRequest_->finish(false);
+        windowRequest_.reset();
     }
     for (auto& thread : cameraThreads_) if (thread.joinable()) thread.join();
     cameraThreads_.clear();
@@ -390,18 +405,22 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     DWORD mmcssIndex = 0;
     HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Capture", &mmcssIndex);
 
-    WgcCapturer wgc;
+    auto wgc = std::make_unique<WgcCapturer>();
+    std::unique_ptr<WgcCapturer> candidate;
+    std::unique_ptr<WindowChange> change;
+    std::vector<std::uint8_t> nextPixels;
+    ULONGLONG windowDeadline = 0;
     DesktopDuplicator dxgi;
     dxgi.requestSeparateCursor(options_.separateCursor);
-    wgc.requestSeparateCursor(options_.separateCursor);
+    wgc->requestSeparateCursor(options_.separateCursor);
     HWND window = static_cast<HWND>(hwnd);
     HRESULT hr = E_FAIL;
     bool useWgc = false;
     if (window) {
-        hr = wgc.openWindow(window);
+        hr = wgc->openWindow(window);
         useWgc = SUCCEEDED(hr);
     } else {
-        hr = wgc.open(monitorIndex);
+        hr = wgc->open(monitorIndex);
         useWgc = SUCCEEDED(hr);
         if (!useWgc) {
             hr = dxgi.open(monitorIndex);
@@ -493,13 +512,49 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         UINT width = 0;
         UINT height = 0;
         if (useWgc) {
-            hr = wgc.acquireBGRA(80, bgra, width, height);
+            bool switched = false;
+            if (switchesWindows_ && !change) {
+                std::lock_guard<std::mutex> guard(windowMu_);
+                change = std::move(windowRequest_);
+                windowDeadline = GetTickCount64() + 5000;
+            }
+            if (change) {
+                DWORD owner = 0;
+                GetWindowThreadProcessId(change->window, &owner);
+                bool valid = GetTickCount64() < windowDeadline && owner && owner == change->owner &&
+                    IsWindowVisible(change->window) && !IsIconic(change->window) && sampleTime() >= 0 &&
+                    (!change->follow || GetForegroundWindow() == change->window);
+                if (valid && !candidate) {
+                    candidate = std::make_unique<WgcCapturer>();
+                    candidate->requestSeparateCursor(options_.separateCursor);
+                    valid = SUCCEEDED(candidate->openWindow(change->window));
+                }
+                if (valid) {
+                    UINT nextW = 0, nextH = 0;
+                    hr = candidate->acquireBGRA(4, nextPixels, nextW, nextH);
+                    valid = SUCCEEDED(hr);
+                    if (hr == S_OK && nextW >= 2 && nextH >= 2 && !nextPixels.empty() && running_) {
+                        window = change->window;
+                        wgc = std::move(candidate);
+                        bgra.swap(nextPixels);
+                        width = nextW;
+                        height = nextH;
+                        switched = true;
+                    }
+                }
+                if (!valid || switched) {
+                    change->finish(switched);
+                    change.reset();
+                    candidate.reset();
+                }
+            }
+            if (!switched) hr = wgc->acquireBGRA(80, bgra, width, height);
             const bool wgcDead = FAILED(hr) && hr != S_FALSE;
             const bool wgcSilent = !gotFrame && (hr == S_FALSE || bgra.empty()) &&
                 GetTickCount64() >= silentGiveUp;
             if (wgcDead || wgcSilent) {
                 if (!window && SUCCEEDED(dxgi.open(monitorIndex))) {
-                    wgc.close();
+                    wgc->close();
                     useWgc = false;
                     silentGiveUp = GetTickCount64() + 3000;
                     continue;
@@ -599,6 +654,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
             width0 = outW;
             height0 = outH;
         }
+        const WindowFit fit(width0, height0, width, height);
         const std::uint8_t* pixels = bgra.data();
         UINT stride = width * 4;
         if (cropW >= 16 && cropH >= 16) {
@@ -614,6 +670,12 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                     static_cast<size_t>(copyW) * 4
                 );
             }
+            pixels = fitted.data();
+            stride = width0 * 4;
+            width = width0;
+            height = height0;
+        } else if (window && (width != width0 || height != height0)) {
+            fit.draw(bgra, width, height, fitted);
             pixels = fitted.data();
             stride = width0 * 4;
             width = width0;
@@ -669,11 +731,12 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 const double ny = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.y - bounds.top) / bh));
                 const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
                 const bool visible = (cursor.flags & CURSOR_SHOWING) && PtInRect(&bounds, pt);
-                const bool rendered = useWgc ? wgc.hasSeparateCursor() : dxgi.hasSeparateCursor();
+                const bool rendered = useWgc ? wgc->hasSeparateCursor() : dxgi.hasSeparateCursor();
                 const bool clicked = visible && leftDown && !prevLeftDown;
                 prevLeftDown = leftDown;
                 const double sec = static_cast<double>(now) / 10'000'000.0;
-                cursorSamples.push_back(CursorRecSample{sec, nx, ny, clicked, visible, rendered});
+                cursorSamples.push_back(CursorRecSample{sec, window ? fit.x(nx) : nx, window ? fit.y(ny) : ny,
+                                                        clicked, visible, rendered});
                 checkpoint << makeRow(cursorSamples.back()) << '\n';
                 if (cursorSamples.size() % 15 == 0) checkpoint.flush();
             }
@@ -704,6 +767,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         checkpoint.close();
         DeleteFileW(logPath.c_str());
     }
+    if (change) change->finish(false);
     videoLooping_ = false;
     if (mmcss) {
         AvRevertMmThreadCharacteristics(mmcss);

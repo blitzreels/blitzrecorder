@@ -38,7 +38,7 @@ function recordingDock() {
       <div id="moveControls" class="row grow"><span class="grip"></span><span class="liveDot"></span>
         <strong id="elapsed">${timecode(recordedSeconds)}</strong>${microphone}${angle ? "" : silent}
       </div>
-      ${angle}${tool({ id: "markMoment", glyph: "mark", label: "Mark this moment (Ctrl+Shift+M)" })}
+      ${angle}${windowWatch ? tool({ id: "chooseWindow", glyph: "window", label: "Change the recorded window" }) : ""}${tool({ id: "markMoment", glyph: "mark", label: "Mark this moment (Ctrl+Shift+M)" })}
       ${tool({ id: "showLiveNotes", glyph: "notes", label: "Show or hide live notes (Ctrl+Alt+N)" })}
       ${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
       ${init.floatingControls ? tool({ id: "toggleControls", glyph: "focus", label: "Expand recording controls" }) : ""}
@@ -46,6 +46,7 @@ function recordingDock() {
       <button class="record stop" id="stop" aria-label="Stop recording" title="Stop recording"><i></i><span>Stop</span></button>
     </div>
     <div id="scenes">${sceneChoices(true)}</div>
+    ${windowWatch ? '<div id="windowNotice" role="status" hidden></div><div id="recordingWindows" hidden></div>' : ""}
     <div id="livePanel" hidden></div>
   </div>`;
 }
@@ -68,7 +69,11 @@ function showPauseState() {
   button.title = label;
   button.setAttribute("aria-label", label);
   $("moveControls").classList.toggle("paused", paused);
-  if (paused) updateMicrophone(0);
+  if (paused) {
+    updateMicrophone(0);
+    if (windowWatch) windowWatch.pending = windowWatch.suggestion = null;
+  }
+  updateWindowMenu();
   if ($("markMoment")) $("markMoment").disabled = paused;
   if ($("panelMark")) $("panelMark").disabled = paused;
 }
@@ -81,6 +86,7 @@ function showControlsInPage(mode) {
   else delete document.body.dataset.hud;
   if (!recording || !$("moveControls")) return;
   if (mode !== "hidden") lastShownControls = mode;
+  updateWindowMenu();
   $("moveControls").title = floating ? "Drag to move recording controls" : "Recording time";
   const expand = $("toggleControls");
   if (expand) {
@@ -97,7 +103,7 @@ async function changeControls({ mode, remember = true }) {
   try {
     await native({
       cmd: "recordingControls",
-      mode: mode === "large" && showsLiveNotes(mode) ? "notes" : mode,
+      mode: nativeRecordingMode(mode),
     });
     if (!recording) return;
     showControlsInPage(mode);
@@ -125,6 +131,7 @@ function bindRecordingControls() {
       id: "toggleControls",
       run: () => changeControls({ mode: liveMode === "large" ? "discreet" : "large" }),
     });
+  if (windowWatch) click({ id: "chooseWindow", run: toggleRecordingWindows });
   click({ id: "markMoment", run: markLiveMoment });
   click({ id: "showLiveNotes", run: toggleCallNotes });
   click({ id: "hideControls", run: () => changeControls({ mode: "hidden" }) });

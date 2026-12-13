@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -89,6 +90,75 @@ static Pixmap wallpaper(Display *display, Window root) {
     return result;
 }
 
+struct WindowCanvas {
+    Display *display;
+    Picture destination;
+    Window window;
+    int width;
+    int height;
+};
+
+static int draw_window(struct WindowCanvas *view, Window window) {
+    Display *display = view->display;
+    XWindowAttributes attrs;
+    if (!window || !XGetWindowAttributes(display, window, &attrs) || attrs.class != InputOutput ||
+        attrs.map_state != IsViewable || attrs.width < 2 || attrs.height < 2 || window == attrs.root) return 0;
+    XRenderPictFormat *visual = XRenderFindVisualFormat(display, attrs.visual);
+    if (!visual) return 0;
+    last_error = 0;
+    if (window != view->window) {
+        XSelectInput(display, window, StructureNotifyMask);
+        XCompositeRedirectWindow(display, window, CompositeRedirectAutomatic);
+    }
+    Pixmap pixels = XCompositeNameWindowPixmap(display, window);
+    Picture source = XRenderCreatePicture(display, pixels, visual, 0, NULL);
+    double sx = (double)view->width / attrs.width;
+    double sy = (double)view->height / attrs.height;
+    double scale = sx < sy ? sx : sy;
+    int width = (int)(attrs.width * scale + 0.5), height = (int)(attrs.height * scale + 0.5);
+    XTransform transform = {{{XDoubleToFixed(1 / scale), 0, 0},
+                             {0, XDoubleToFixed(1 / scale), 0},
+                             {0, 0, XDoubleToFixed(1)}}};
+    XRenderSetPictureTransform(display, source, &transform);
+    if (scale != 1) XRenderSetPictureFilter(display, source, FilterBilinear, NULL, 0);
+    XRenderComposite(display, PictOpOver, source, None, view->destination, 0, 0, 0, 0,
+                     (view->width-width)/2, (view->height-height)/2, width, height);
+    XRenderFreePicture(display, source);
+    XFreePixmap(display, pixels);
+    XSync(display, False);
+    if (window != view->window) {
+        Window release = last_error ? window : view->window;
+        if (!last_error) view->window = window;
+        if (release) {
+            XCompositeUnredirectWindow(display, release, CompositeRedirectAutomatic);
+            XSelectInput(display, release, NoEventMask);
+        }
+    }
+    return view->window == window && !last_error;
+}
+
+static int sample_window(struct WindowCanvas *view, Window first, int watch) {
+    if (first) return draw_window(view, first);
+    while (XPending(view->display)) {
+        XEvent event;
+        XNextEvent(view->display, &event);
+        if (event.type == DestroyNotify && event.xdestroywindow.window == view->window) view->window = None;
+    }
+    if (watch) {
+        uint32_t target;
+        ssize_t length = read(STDIN_FILENO, &target, sizeof(target));
+        if (length == sizeof(target)) {
+            unsigned char accepted = draw_window(view, (Window)target) ? 1 : 0;
+            if (write(STDERR_FILENO, &accepted, 1) != 1) return 0;
+            if (accepted) return 1;
+        } else if (length != -1 || (errno != EAGAIN && errno != EINTR)) {
+            return 0;
+        }
+    }
+    draw_window(view, view->window);
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 4 && !strcmp(argv[1], "--record")) {
         const long owner = strtol(argv[2], NULL, 10);
@@ -107,13 +177,18 @@ int main(int argc, char **argv) {
     XSetErrorHandler(ignore_error);
     int screen = DefaultScreen(display);
     Window root = RootWindow(display, screen);
+    int watch = !strncmp(argv[1], "watch:", 6);
+    int single = watch || !strncmp(argv[1], "view:", 5);
+    Window first = single ? strtoul(strchr(argv[1], ':') + 1, NULL, 10) : None;
+    if (single && (!first || first == root)) return 1;
+    if (watch && fcntl(STDIN_FILENO, F_SETFL, O_NONBLOCK) < 0) return 1;
     Window recorder = strtoul(argv[1], NULL, 10);
     int x = atoi(argv[2]), y = atoi(argv[3]), w = atoi(argv[4]), h = atoi(argv[5]);
     int width = atoi(argv[6]), height = atoi(argv[7]);
     int fps = atoi(argv[8]);
     if (width <= 0 || height <= 0 || w <= 0 || h <= 0 || width > 8192 || height > 8192 ||
         (int64_t)width * height > 35389440 || fps <= 0 || fps > 60) return 1;
-    XCompositeRedirectSubwindows(display, root, CompositeRedirectAutomatic);
+    if (!single) XCompositeRedirectSubwindows(display, root, CompositeRedirectAutomatic);
     XRenderPictFormat *format = XRenderFindVisualFormat(display, DefaultVisual(display, screen));
     Pixmap canvas = XCreatePixmap(display, root, width, height, DefaultDepth(display, screen));
     Picture destination = XRenderCreatePicture(display, canvas, format, 0, NULL);
@@ -122,43 +197,49 @@ int main(int argc, char **argv) {
     XTransform transform = {{{XDoubleToFixed(1 / sx), 0, 0},
                              {0, XDoubleToFixed(1 / sy), 0},
                              {0, 0, XDoubleToFixed(1)}}};
+    struct WindowCanvas view = {display, destination, None, width, height};
     struct Frame frame = {0};
     prepare_frame(display, &frame, width, height);
     const int64_t tick = 1000000000 / fps;
     int64_t deadline = instant();
     while (1) {
-        Window parent, result, *windows;
-        unsigned count;
-        Window excluded = top_level(display, root, recorder);
-        if (!excluded || !XQueryTree(display, root, &result, &parent, &windows, &count)) break;
         XRenderFillRectangle(display, PictOpSrc, destination, &background, 0, 0, width, height);
-        Pixmap back = wallpaper(display, root);
-        if (back) {
-            Picture source = XRenderCreatePicture(display, back, format, 0, NULL);
-            XRenderSetPictureTransform(display, source, &transform);
-            XRenderComposite(display, PictOpSrc, source, None, destination, x*sx, y*sy, 0, 0,
-                             0, 0, width, height);
-            XRenderFreePicture(display, source);
+        if (single) {
+            if (!sample_window(&view, first, watch)) break;
+            first = None;
+        } else {
+            Window parent, result, *windows;
+            unsigned count;
+            Window excluded = top_level(display, root, recorder);
+            if (!excluded || !XQueryTree(display, root, &result, &parent, &windows, &count)) break;
+            Pixmap back = wallpaper(display, root);
+            if (back) {
+                Picture source = XRenderCreatePicture(display, back, format, 0, NULL);
+                XRenderSetPictureTransform(display, source, &transform);
+                XRenderComposite(display, PictOpSrc, source, None, destination, x*sx, y*sy, 0, 0,
+                                 0, 0, width, height);
+                XRenderFreePicture(display, source);
+            }
+            for (unsigned i = 0; i < count; ++i) {
+                Window window = windows[i];
+                XWindowAttributes attrs;
+                if (window == excluded || !XGetWindowAttributes(display, window, &attrs) ||
+                    attrs.class != InputOutput || attrs.map_state != IsViewable ||
+                    attrs.x >= x+w || attrs.y >= y+h || attrs.x+attrs.width <= x || attrs.y+attrs.height <= y)
+                    continue;
+                XRenderPictFormat *visual = XRenderFindVisualFormat(display, attrs.visual);
+                if (!visual) continue;
+                Pixmap pixels = XCompositeNameWindowPixmap(display, window);
+                Picture source = XRenderCreatePicture(display, pixels, visual, 0, NULL);
+                XRenderSetPictureTransform(display, source, &transform);
+                if (width != w || height != h) XRenderSetPictureFilter(display, source, FilterBilinear, NULL, 0);
+                XRenderComposite(display, PictOpOver, source, None, destination, 0, 0, 0, 0,
+                                 (attrs.x-x)*sx, (attrs.y-y)*sy, attrs.width*sx, attrs.height*sy);
+                XRenderFreePicture(display, source);
+                XFreePixmap(display, pixels);
+            }
+            if (windows) XFree(windows);
         }
-        for (unsigned i = 0; i < count; ++i) {
-            Window window = windows[i];
-            XWindowAttributes attrs;
-            if (window == excluded || !XGetWindowAttributes(display, window, &attrs) ||
-                attrs.class != InputOutput || attrs.map_state != IsViewable ||
-                attrs.x >= x+w || attrs.y >= y+h || attrs.x+attrs.width <= x || attrs.y+attrs.height <= y)
-                continue;
-            XRenderPictFormat *visual = XRenderFindVisualFormat(display, attrs.visual);
-            if (!visual) continue;
-            Pixmap pixels = XCompositeNameWindowPixmap(display, window);
-            Picture source = XRenderCreatePicture(display, pixels, visual, 0, NULL);
-            XRenderSetPictureTransform(display, source, &transform);
-            if (width != w || height != h) XRenderSetPictureFilter(display, source, FilterBilinear, NULL, 0);
-            XRenderComposite(display, PictOpOver, source, None, destination, 0, 0, 0, 0,
-                             (attrs.x-x)*sx, (attrs.y-y)*sy, attrs.width*sx, attrs.height*sy);
-            XRenderFreePicture(display, source);
-            XFreePixmap(display, pixels);
-        }
-        if (windows) XFree(windows);
         XImage *image = frame.image;
         if (image) {
             if (!XShmGetImage(display, canvas, image, 0, 0, AllPlanes)) break;

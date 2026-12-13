@@ -6,6 +6,7 @@
 #include "../Native/live_capture.h"
 #include "../Native/camera_controls.h"
 #include "../Native/microphone_mixer.h"
+#include "../../WindowsStudio/Sources/WindowsCapture/window_fit.h"
 #include <cassert>
 #include <chrono>
 #include <sstream>
@@ -223,7 +224,22 @@ void checkLiveCapture() {
     assert(capture.snapshot().bgra.empty());
 }
 
+void checkWindowFit() {
+    const WindowFit portrait(320,180,180,240);
+    std::vector<std::uint8_t> pixels(180 * 240 * 4, 251), result;
+    portrait.draw(pixels, 180, 240, result);
+    assert(result.size() == 320 * 180 * 4 && portrait.contentWidth == 135);
+    assert(result[4 * 160] == 251 && result[4 * 31] == 0);
+    assert(std::abs(portrait.x(0.5) - 0.5) < 0.002 && portrait.y(0.) == 0.);
+    const WindowFit wide(144,240,640,360);
+    assert(wide.contentHeight == 81 && wide.y(0.05) > .3 && wide.y(.95) < .7);
+    std::vector<std::uint8_t> corners = {0,0,0,255,255,255,255,255,255,255,255,255,0,0,0,255};
+    WindowFit(3,3,2,2).draw(corners, 2, 2, result);
+    assert(result[0] == 0 && result[16] == 128 && result[32] == 0);
+}
+
 int main() {
+    checkWindowFit();
     checkLiveCapture();
     checkRecordRecovery();
     checkBackgroundImages();

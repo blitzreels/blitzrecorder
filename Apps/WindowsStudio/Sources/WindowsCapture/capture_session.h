@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,6 +32,14 @@ struct CaptureOptions {
     CaptureRegion region;
 };
 
+struct WindowChange {
+    HWND window;
+    DWORD owner;
+    bool follow;
+    std::function<void(bool)> finish;
+};
+
+bool switchCaptureWindow(WindowChange change);
 int startDesktopPreview(int monitor, void* window, bool camera, const CaptureOptions& options);
 int startDesktopCapture(const char* directory, int monitor, int systemAudio, int mic, int camera, void* window,
                         int x, int y, int width, int height, const CaptureOptions& options);
@@ -58,6 +67,7 @@ public:
         int cropW,
         int cropH
     );
+    bool switchWindow(WindowChange change);
     int stop();
     bool togglePause();
     double seconds();
@@ -85,6 +95,9 @@ private:
     std::atomic<int> micPeak_{0};
     std::atomic<bool> inputInterrupted_{false};
     std::atomic<bool> running_{false};
+    bool switchesWindows_ = false;
+    std::mutex windowMu_;
+    std::unique_ptr<WindowChange> windowRequest_;
     std::atomic<bool> videoLooping_{false};
     std::thread videoThread_;
     std::vector<std::thread> cameraThreads_;

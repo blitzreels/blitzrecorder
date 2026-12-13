@@ -18,6 +18,58 @@ def x11():
     return os.environ.get("DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "wayland"
 
 
+def window_catalog(*, focused=False):
+    if not x11():
+        return []
+    from Xlib import X, Xatom, display
+
+    connection = display.Display()
+    try:
+        root = connection.screen().root
+        active = root.get_full_property(connection.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW)
+        selected = active.value[0] if active and len(active.value) else None
+        clients = root.get_full_property(connection.intern_atom("_NET_CLIENT_LIST_STACKING"), Xatom.WINDOW)
+        if not clients:
+            clients = root.get_full_property(connection.intern_atom("_NET_CLIENT_LIST"), Xatom.WINDOW)
+        items = []
+        for xid in reversed(clients.value if clients else []):
+            if focused and selected != xid:
+                continue
+            try:
+                window = connection.create_resource_object("window", xid)
+                info = window.get_attributes()
+                if info.map_state != X.IsViewable or info.override_redirect:
+                    continue
+                owner = window.get_full_property(connection.intern_atom("_NET_WM_PID"), Xatom.CARDINAL)
+                pid = int(owner.value[0]) if owner and len(owner.value) else 0
+                title = window.get_full_property(connection.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
+                name = title.value.decode(errors="replace") if title else window.get_wm_name()
+                if not name or name == "BlitzRecorder" or pid == os.getpid():
+                    continue
+                geometry = window.get_geometry()
+                if geometry.width < 16 or geometry.height < 16:
+                    continue
+                kind = window.get_full_property(connection.intern_atom("_NET_WM_WINDOW_TYPE"), Xatom.ATOM)
+                regular = not kind or connection.intern_atom("_NET_WM_WINDOW_TYPE_NORMAL") in kind.value
+                if focused and (not regular or geometry.width < 160 or geometry.height < 90):
+                    continue
+                items.append(
+                    dict(
+                        id=f"window:{xid}",
+                        label=name,
+                        width=geometry.width,
+                        height=geometry.height,
+                        owner=str(pid),
+                        isWindow=True,
+                    )
+                )
+            except Exception:
+                continue
+        return items
+    finally:
+        connection.close()
+
+
 def screens():
     if os.environ.get("XDG_SESSION_TYPE") == "wayland" or (not x11() and os.environ.get("WAYLAND_DISPLAY")):
         return [dict(id="portal", label="Choose screen or window…")]
@@ -32,30 +84,16 @@ def screens():
             )
         )
     try:
-        from Xlib import X, display
+        from Xlib import display
 
         connection = display.Display()
     except Exception:
         return items
     try:
-        root = connection.screen().root
         items[0].update(width=connection.screen().width_in_pixels, height=connection.screen().height_in_pixels)
         if len(items) == 2 and items[1]["width"] == items[0]["width"] and items[1]["height"] == items[0]["height"]:
             items.pop()
-        clients = root.get_full_property(connection.intern_atom("_NET_CLIENT_LIST_STACKING"), X.AnyPropertyType)
-        for xid in reversed(clients.value if clients else []):
-            try:
-                window = connection.create_resource_object("window", xid)
-                if window.get_attributes().map_state != X.IsViewable:
-                    continue
-                title = window.get_full_property(connection.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
-                name = title.value.decode(errors="replace") if title else window.get_wm_name()
-                if not name or name == "BlitzRecorder":
-                    continue
-                geometry = window.get_geometry()
-                items.append(dict(id=f"window:{xid}", label=name, width=geometry.width, height=geometry.height))
-            except Exception:
-                continue
+        items.extend(window_catalog())
     finally:
         connection.close()
     return items
@@ -144,6 +182,13 @@ def composite_source(*, window, area, fps, preview):
     if not preview:
         options += ["-use_wallclock_as_timestamps", "1"]
     return source, options
+
+
+def isolated_window(*, target, area, fps, preview):
+    if not re.fullmatch(r"window:[1-9]\d*", target or ""):
+        raise ValueError("Select an app window.")
+    prefix = "view" if preview else "watch"
+    return composite_source(window=f"{prefix}:{target.split(':')[1]}", area=area, fps=fps, preview=preview)
 
 
 def phone_camera(device):
@@ -311,6 +356,7 @@ class CursorTrack:
         self.done = threading.Event()
         self.samples = []
         self.target = target
+        self.region = region
         self.source = next((s for s in screens() if s["id"] == target), None)
         self.source = selected_area(self.source, region=region)
         self.available = bool(self.source and self.source.get("width"))
@@ -330,26 +376,40 @@ class CursorTrack:
         try:
             target = self.source
             window = connection.screen().root
-            if self.target.startswith("window:"):
-                window = connection.create_resource_object("window", int(self.target.split(":")[1]))
+            current = None
+            window_source = self.target.startswith("window:")
             pressed = False
             last = None
             idle = None
             checkpoint = 0
             next_flush = 1
             while not self.done.is_set():
-                point = window.query_pointer()
-                down = bool(point.mask & (X.Button1Mask | X.Button3Mask))
-                x = (point.win_x - target.get("x", 0)) / target["width"]
-                y = (point.win_y - target.get("y", 0)) / target["height"]
-                visible = 0 <= x <= 1 and 0 <= y <= 1
+                try:
+                    if window_source and current != self.target:
+                        current = self.target
+                        window = connection.create_resource_object("window", int(current.split(":")[1]))
+                        last = None
+                    point = window.query_pointer()
+                    if window_source and not self.region:
+                        size = window.get_geometry()
+                        scale = min(target["width"] / size.width, target["height"] / size.height)
+                        x = 0.5 + (point.win_x - size.width / 2) * scale / target["width"]
+                        y = 0.5 + (point.win_y - size.height / 2) * scale / target["height"]
+                        visible = 0 <= point.win_x < size.width and 0 <= point.win_y < size.height
+                    else:
+                        x = (point.win_x - target.get("x", 0)) / target["width"]
+                        y = (point.win_y - target.get("y", 0)) / target["height"]
+                        visible = 0 <= x <= 1 and 0 <= y <= 1
+                    down = bool(point.mask & (X.Button1Mask | X.Button3Mask))
+                except Exception:
+                    x, y, down, visible = 0, 0, False, False
                 now = time.monotonic() - self.started
                 clicked = visible and down and not pressed
-                if last != (x, y) or clicked:
+                if last != (x, y, visible) or clicked:
                     if idle:
                         self.samples.append(idle)
                         idle = None
-                    last = (x, y)
+                    last = (x, y, visible)
                     self.samples.append(dict(time=now, x=x, y=y, visible=visible, clicked=clicked, rendered=True))
                 else:
                     idle = dict(self.samples[-1], time=now, clicked=False)

@@ -30,6 +30,7 @@ struct CaptureTarget {
 };
 
 std::vector<AttachedOutput> listAttachedOutputs();
+std::vector<CaptureTarget> listCaptureWindows(void* excludeHwnd, bool focused);
 std::vector<CaptureTarget> listCaptureTargets(void* excludeHwnd);
 
 }  // namespace br

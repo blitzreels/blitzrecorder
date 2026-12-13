@@ -377,12 +377,14 @@ function inputs() {
               : `<label class="row level"><input id="${audio}" type="range" min="0" max="200" value="${Math.round(volume * 100)}" aria-label="${label} volume"
             style="--pct:${volume * 50}%"><output>${Math.round(volume * 100)}%</output></label>`
           }
+          ${id === "screen" && recordingWindowSource() ? `<div class="followSwitch">${followSwitch("followActive")}</div>` : ""}
           ${id === "camera" && enabled ? cameraDisclosure(0) : ""}
           </div>${extraInputRows(id)}`;
       })
       .join("") +
     `<div class="grow"></div><button id="rescan" class="quiet">${icon("refresh")}Refresh devices</button>
     <div class="liveControl">${previewSwitch()}<small>${enabledPreview() ? "On" : "Off"} · Ctrl L</small></div>`;
+  bindFollowSwitch("followActive");
   click({ id: "pairCamera", run: () => openPhoneSettings(false) });
   bindExtraInputs();
   bindCameraSettings();
@@ -638,6 +640,7 @@ async function record() {
     $("titles").replaceChildren();
     $("unpicked").hidden = true;
     $("placement").hidden = true;
+    startWindowWatch();
     $("dock").innerHTML = recordingDock();
     bindRecordingControls();
     if (phoneCamera.active) recordingPhoneHUD();
@@ -706,6 +709,7 @@ async function record() {
 async function stopRecording() {
   if (!recording || busy) return;
   busy = true;
+  windowWatch = null;
   $("dock").textContent = "Saving recording…";
   try {
     const { takeDir } = await stopDesktopCapture();

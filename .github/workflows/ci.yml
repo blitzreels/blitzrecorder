@@ -80,7 +80,7 @@ jobs:
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_peer.py" ./StudioBridgeCLI ffmpeg
           xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_ui.py" ./BlitzRecorder "$RUNNER_TEMP/Windows Take" ffmpeg
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/speaker-check.py" ./Portrait "$RUNNER_TEMP/Windows Take/portrait/voices" ffmpeg ./StudioBridgeCLI
-          xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
+          xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/window-peer.py" ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" verify "$BR_TRANSFER_PATH/Portrait"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4 studio-voice.mov studio-apple.m4v
       - uses: actions/upload-artifact@v7

@@ -2,8 +2,10 @@ import base64
 import datetime
 import json
 import os
+import select
 import shutil
 import signal
+import struct
 import subprocess
 import tempfile
 import threading
@@ -16,7 +18,16 @@ from pathlib import Path
 import transitions
 from audio_capture import AudioCapture
 from recording_journal import CURSOR
-from sources import CursorTrack, camera_devices, camera_format, composite_source, portal_crop, source_args
+from sources import (
+    CursorTrack,
+    camera_devices,
+    camera_format,
+    composite_source,
+    isolated_window,
+    portal_crop,
+    source_args,
+    window_catalog,
+)
 
 PORTRAIT = Path(__file__).resolve().parent / "Portrait"
 os.environ["FREI0R_PATH"] = str(PORTRAIT)
@@ -45,6 +56,7 @@ class Capture:
     def __init__(self, *, root, request, portal, send):
         self.portal = portal
         self.request = request
+        self.request.pop("_windowCanvas", None)
         self.completed = 0
         self.journal = None
         self.send = send
@@ -55,6 +67,39 @@ class Capture:
         self.directory = self.part.directory
         self.parts = [self.directory]
         self.names = [path.name for path in self.part.files]
+
+    def windows(self, *, focused):
+        if not self.request.get("_windowCanvas") or not self.part:
+            return []
+        return window_catalog(focused=focused)
+
+    def switch_window(self, request):
+        if not self.part or not self.request.get("_windowCanvas"):
+            raise ValueError("Start a window recording to change windows.")
+        source = self.part.source
+        candidate = next(
+            (
+                item
+                for item in self.windows(focused=request.get("follow") is True)
+                if item["id"] == request.get("screen") and item["owner"] == request.get("owner")
+            ),
+            None,
+        )
+        if not candidate:
+            raise ValueError("This window is no longer available.")
+        target = candidate["id"]
+        try:
+            source.stdin.write(struct.pack("=I", int(target.split(":")[1])))
+            source.stdin.flush()
+            if not select.select([source.stderr], [], [], 3)[0]:
+                raise TimeoutError("The window switch timed out.")
+            if source.stderr.read(1) != bytes([1]):
+                raise ValueError("Restore the selected window and try again.")
+        except OSError as error:
+            raise RuntimeError("The window stopped sending frames.") from error
+        self.part.cursor.target = target
+        self.request.update(screen=target, display=candidate)
+        return candidate
 
     def live_screen(self):
         if self.request.get("readsScreen") and self.part and self.part.live_folder:
@@ -214,6 +259,21 @@ class CapturePart:
         self.source = None
         if portal:
             self.source = portal.stream(request["fps"])
+        elif self.cursor and target.startswith("window:") and not request.get("region"):
+            if not self.cursor.available:
+                raise ValueError("Restore the selected window and try again.")
+            owner = (request.get("display") or {}).get("owner")
+            if owner and self.cursor.source.get("owner") != owner:
+                raise ValueError("The selected window changed. Choose the window again.")
+            canvas = request.setdefault("_windowCanvas", dict(self.cursor.source))
+            self.cursor.source = canvas
+            source, options = isolated_window(
+                target=target, area=canvas, fps=request.get("fps", 30), preview=False
+            )
+            self.source = subprocess.Popen(
+                source, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+            inputs["screen.mp4"] = [*options, "-i", "pipe:0"]
         elif self.cursor and request.get("excludeWindow") and not target.startswith("window:"):
             if not self.cursor.available:
                 raise ValueError("This desktop did not report the size of the selected display.")
@@ -280,7 +340,7 @@ class CapturePart:
         self.monitor_files = {}
         self.monitor_inputs = {Path(name).stem: mode for name, mode in cameras.items() if mode}
         if "screen.mp4" in videos:
-            display = request.get("region") or request.get("display") or {}
+            display = request.get("region") or request.get("_windowCanvas") or request.get("display") or {}
             if not request.get("region") and portal and portal.size:
                 display = dict(width=portal.size[0], height=portal.size[1])
             self.monitor_inputs["screen"] = display
@@ -351,6 +411,7 @@ class CapturePart:
                 self.source.kill()
                 self.source.wait()
                 self.source.stdout.close()
+                self.close_window()
             self.errors.close()
             raise
         if self.source:
@@ -392,6 +453,11 @@ class CapturePart:
                     self.audio.close()
             raise RuntimeError("No screen frames received. Check the selected inputs.")
 
+    def close_window(self):
+        if self.source and self.request.get("_windowCanvas"):
+            self.source.stdin.close()
+            self.source.stderr.close()
+
     def finish(self):
         self.stopping = True
         if self.audio:
@@ -405,6 +471,7 @@ class CapturePart:
             except subprocess.TimeoutExpired:
                 self.source.kill()
                 self.source.wait()
+        self.close_window()
         if self.process.poll() is None:
             try:
                 self.process.stdin.write(b"q\n")

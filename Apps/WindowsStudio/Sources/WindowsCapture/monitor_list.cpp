@@ -157,6 +157,14 @@ BOOL CALLBACK enumCaptureWindows(HWND hwnd, LPARAM lp) {
     return TRUE;
 }
 
+std::vector<CaptureTarget> listCaptureWindows(void* excludeHwnd, bool focused) {
+    std::vector<CaptureTarget> rows;
+    EnumState state{static_cast<HWND>(excludeHwnd), &rows};
+    if (focused) enumCaptureWindows(GetForegroundWindow(), reinterpret_cast<LPARAM>(&state));
+    else EnumWindows(enumCaptureWindows, reinterpret_cast<LPARAM>(&state));
+    return rows;
+}
+
 std::vector<CaptureTarget> listCaptureTargets(void* excludeHwnd) {
     std::vector<CaptureTarget> rows;
     const std::vector<AttachedOutput> outputs = listAttachedOutputs();

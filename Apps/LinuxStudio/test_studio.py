@@ -416,6 +416,87 @@ class StudioTest(unittest.TestCase):
         self.assertGreater(float(probe(Path(path) / "screen.mp4")["format"]["duration"]), 1)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_switch_windows_with_hidden_surfaces_and_resize(self):
+        from Xlib import X, Xatom, display
+
+        connection = display.Display()
+        self.addCleanup(connection.close)
+        root = connection.screen().root
+
+        def panel(*, name, color, width, height, pid):
+            window = root.create_window(
+                0,
+                0,
+                width,
+                height,
+                0,
+                connection.screen().root_depth,
+                X.InputOutput,
+                X.CopyFromParent,
+                background_pixel=color,
+            )
+            window.set_wm_name(name)
+            window.change_property(connection.intern_atom("_NET_WM_PID"), Xatom.CARDINAL, 32, [pid])
+            window.map()
+            return window
+
+        def activate(window):
+            root.change_property(connection.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW, 32, [window.id])
+            connection.sync()
+
+        green = panel(name="First source", color=0x13DE2A, width=320, height=180, pid=81231)
+        blue = panel(name="Next source", color=0x1616EE, width=180, height=240, pid=81232)
+        other = panel(name="Unrelated", color=0xEE1513, width=600, height=440, pid=os.getpid())
+        root.change_property(
+            connection.intern_atom("_NET_CLIENT_LIST_STACKING"), Xatom.WINDOW, 32, [green.id, blue.id, other.id]
+        )
+        activate(green)
+        self.studio.window_id = other.id
+        handle = self.studio.handle
+        handle(
+            dict(
+                nativeCommand="startRecording",
+                screen=f"window:{green.id}",
+                camera=False,
+                mic=False,
+                systemAudio=False,
+                fps=30,
+            )
+        )
+        self.wait_for_media(0.65)
+        focused = dict(nativeCommand="recordingWindows", focused=True)
+        self.assertEqual(handle(focused)["windows"][0]["id"], f"window:{green.id}")
+        activate(other)
+        self.assertEqual(handle(focused)["windows"], [])
+        alternate = dict(nativeCommand="switchWindow", screen=f"window:{blue.id}", owner="81232", follow=True)
+        with self.assertRaises(ValueError):
+            handle(alternate)
+        activate(blue)
+        self.assertEqual(handle(focused)["windows"][0]["label"], "Next source")
+        with self.assertRaises(ValueError):
+            handle(dict(alternate, owner="9"))
+        self.assertEqual(handle(alternate)["id"], f"window:{blue.id}")
+        self.wait_for_media(self.seconds + 0.8)
+        handle(dict(nativeCommand="pauseRecording"))
+        self.assertFalse(handle(focused)["windows"])
+        handle(dict(nativeCommand="pauseRecording"))
+        self.wait_for_media(self.seconds + 0.65)
+        folder = Path(handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        video = folder / "screen.mp4"
+        stream = probe(video)["streams"][0]
+        self.assertEqual((stream["width"], stream["height"]), (320, 180))
+        frames = subprocess.check_output(
+            FFMPEG + ["-i", video, "-vf", "fps=8,scale=16:10", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+        )
+        self.assertGreater(len(frames), 11 * 480)
+        colors = [tuple(frames[i + 264 : i + 267]) for i in range(0, len(frames), 480)]
+        self.assertGreater(colors[1][1], 160)
+        self.assertGreater(colors[-2][2], 160)
+        self.assertTrue(all(red < 100 for red, _, _ in colors))
+        self.assertLess(max(frames[-480 + 240 : -480 + 243]), 85)
+        self.assertTrue((folder / "cursor-track.json").exists())
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_recorder_is_excluded_from_saved_display_even_after_pause(self):
         from Xlib import X, display
 

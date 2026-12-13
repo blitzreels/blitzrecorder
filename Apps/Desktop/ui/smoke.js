@@ -1465,7 +1465,7 @@ async function smoke(recovered) {
   await until(() => page() === "editor" && $("split") && !busy);
   if (init.privateDisplay) {
     const target = windowsHost
-      ? (await native({ cmd: "devices" })).screen.find((item) => item.isTestSource)?.id
+      ? (await native({ cmd: "devices" })).screen.find((item) => item.isTestSource && item.width === 640)?.id
       : "desktop";
     if (!target) throw Error("The isolated capture source is not available");
     Object.assign(prefs, {
@@ -1588,10 +1588,83 @@ async function smoke(recovered) {
         throw Error(`The test window did not appear in the saved recording (${red}, ${green}, ${blue})`);
     }
     console.log("Recorded and reopened a vertical desktop take through the capture controls");
+    if (windowsHost || init.windowPair) await windowSmoke({ snapshot, check, until });
   }
   if (init.portraitTest) await portraitSmoke({ snapshot, check, until });
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
+}
+
+async function windowSmoke({ snapshot, check, until }) {
+  const sources = (await native({ cmd: "devices" })).screen.filter(
+    (item) => item.isWindow && (!windowsHost || item.isTestSource),
+  );
+  const first = sources.find((item) => item.label.endsWith("BlitzRecorder capture check"));
+  const next = sources.find((item) => item.label.endsWith("BlitzRecorder second check"));
+  check(first && next);
+  Object.assign(prefs, {
+    devices: { screen: first.id, camera: "", mic: "", systemAudio: "" },
+    scene: null,
+    layout: "YouTube 16:9",
+    preview: true,
+    readsScreen: false,
+    followActiveWindow: false,
+    recordingControls: "discreet",
+    showLiveNotes: false,
+  });
+  await newRecording();
+  await until(() => $("record") && !$("record").disabled && !$("frame").hidden && $("frame").complete);
+  check($("followActive")?.getAttribute("aria-checked") === "false" && !capture.region);
+  $("record").click();
+  await until(
+    () => recording && windowWatch && $("chooseWindow") && recordedSeconds > 0.8 && !changingControls,
+  );
+  check(windowWatch.current.id === first.id);
+  if (!windowsHost) {
+    await until(() => $("acceptWindow") && innerHeight === 97 && !changingControls);
+    check(windowWatch.current.id === first.id && windowWatch.suggestion.id === next.id);
+    $("keepWindow").click();
+    await until(() => innerHeight === 50 && $("windowNotice").hidden && !changingControls);
+  }
+  $("chooseWindow").click();
+  await until(() => !$("recordingWindows").hidden && innerHeight === 330 && !changingControls);
+  const target = all("[data-window-choice]").find((button) => button.title === next.label);
+  check(target && !target.disabled && $("stop").getBoundingClientRect().right <= innerWidth);
+  check($("recordingWindows").getBoundingClientRect().bottom <= innerHeight + 1);
+  await snapshot("Windows");
+  if (windowsHost) target.click();
+  else {
+    $("followLive").click();
+    $("closeWindows").click();
+  }
+  await until(() => windowWatch.current.id === next.id && !windowWatch.updating && !changingControls);
+  const switched = recordedSeconds;
+  await until(() => recordedSeconds > switched + 1.1);
+  $("stop").click();
+  await until(
+    () =>
+      page() === "editor" &&
+      playback?.inputs?.screen?.width === 640 &&
+      !$("frame").hidden &&
+      $("frame").complete,
+  );
+  const frame = async (timeSec) => {
+    const { image } = await native({ cmd: "sourceFrame", ...project(), track: "screen", timeSec });
+    const img = new Image();
+    img.src = image;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 32;
+    canvas.height = 18;
+    const context = canvas.getContext("2d");
+    context.drawImage(img, 0, 0, 32, 18);
+    return (x) => context.getImageData(x, 9, 1, 1).data;
+  };
+  const green = await frame(0.22),
+    blue = await frame(duration - 0.42);
+  check(green(16)[1] > 120 && green(16)[0] < 70);
+  check(blue(16)[2] > 150 && blue(16)[1] < 90 && blue(1)[2] < 100);
+  console.log("Switched between two live windows with different sizes and decoded both sources");
 }
 
 async function portraitSmoke({ snapshot, check, until }) {

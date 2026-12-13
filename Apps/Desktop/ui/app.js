@@ -119,7 +119,10 @@ window.receiveStudioMessage = (data) => {
     updateLiveCall(recordedSeconds);
     phoneCamera.peak = data.micPeak || 0;
     updateMicrophone(data.micPeak);
-    if (recording) recordingClock();
+    if (recording) {
+      recordingClock();
+      refreshFocusedWindow();
+    }
     return;
   }
   if (data.event === "monitorFailed") return monitorFailed();

@@ -1117,3 +1117,31 @@ button.callLine:hover { background:var(--selected) }
   .recordingNow:not([data-hud]) #stop i { width:16px; height:16px; border-radius:4px }
 }
 @media (max-width:1000px) { #studioPhase { display:none } }
+
+.followSwitch { color:var(--sub); margin-top:5px; font-size:11px }
+.followSwitch .switch { transform:scale(.88); transform-origin:right }
+#recordingWindows, #windowNotice { border-top:1px solid #ffffff20; padding:6px; min-width:0; color:var(--text); font-size:12px }
+#recordingWindows { display:flex; flex-direction:column; gap:5px; height:min(195px, 100vh - 260px) }
+#recordingWindows > .line { min-height:24px; flex:none; padding-left:6px }
+#windowNotice { display:flex; gap:8px; align-items:center; min-height:43px; padding-block:4px 1px }
+#windowNotice svg, #recordingWindows svg { width:16px; height:16px; flex:none }
+#windowNotice > svg { color:#ffb13a; width:19px; height:19px }
+#windowNotice strong, #windowNotice small, .windowList span { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0; text-align:left }
+#windowNotice .grow { min-width:0 }
+#windowNotice small { font-size:10px; color:var(--sub) }
+.windowList { overflow:auto; min-height:0; margin-top:3px }
+.windowList button { width:100%; gap:9px; padding:7px; background:none }
+.windowList button:not(:disabled):hover { background:var(--fill) }
+.windowList button:disabled { opacity:1; color:var(--accent); background:var(--fill) }
+.windowList span { flex:1 }
+.windowList small { flex:none }
+body[data-hud] #recordingWindows { height:auto; flex:1; min-height:0 }
+body[data-hud] .liveRow:has(#chooseWindow) { gap:3px }
+body[data-hud] .liveRow:has(#chooseWindow) .icon { width:26px; min-width:26px; height:26px }
+body[data-hud=large] .liveRow:has(#chooseWindow) :is(.skippedAudio,#meter) { display:none }
+body[data-hud=large] .liveRow:has(#chooseWindow) .record { min-width:42px; padding-inline:9px }
+body[data-hud=large] .liveRow:has(#chooseWindow) .record span { display:none }
+body[data-hud=large] .liveRow:has(#chooseWindow) #moveControls { gap:5px }
+@container (min-width:555px) {
+  .recordingNow:not([data-hud]) :is(#recordingWindows, #windowNotice) { grid-column:1 / span 2 }
+}

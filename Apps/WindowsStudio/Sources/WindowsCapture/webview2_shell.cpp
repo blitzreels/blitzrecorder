@@ -169,7 +169,7 @@ void restoreRecordingWindow() {
 }
 
 bool floatRecordingWindow(const std::string& mode) {
-    const bool large = mode != "discreet";
+    const bool large = mode != "discreet" && mode != "smallPrompt";
     auto hwnd = gWv.hwnd;
     MONITORINFO area{};
     area.cbSize = sizeof(area);
@@ -177,7 +177,8 @@ bool floatRecordingWindow(const std::string& mode) {
     const auto& work = area.rcWork;
     const auto dpi = GetDpiForWindow(hwnd);
     const int width = MulDiv(large ? 386 : 352, dpi, 96);
-    const int height = MulDiv(mode == "notes" ? 472 : large ? 128 : 50, dpi, 96);
+    const int height = MulDiv(mode == "notes" ? 472 : mode == "windows" ? 330 :
+        mode == "largePrompt" ? 175 : mode == "smallPrompt" ? 97 : large ? 128 : 50, dpi, 96);
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     LONG x = (work.left + work.right - width) / 2;
     LONG y = work.bottom - height - MulDiv(40, dpi, 96);
@@ -1101,6 +1102,46 @@ void reject(const std::string& id, const std::string& error) {
     postJsonToUi("{\"requestId\":\"" + jsonEscape(id) + "\",\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
 }
 
+void chooseRecordingWindow(const std::string& id, const JsonObject& request, bool switching) {
+    if (!gWv.recording) return reject(id, "No recording in progress.");
+    const bool focused = request.GetNamedBoolean(switching ? L"follow" : L"focused", false);
+    const auto selected = winrt::to_string(request.GetNamedString(L"screen", L""));
+    const auto owner = winrt::to_string(request.GetNamedString(L"owner", L""));
+    std::string rows;
+    for (const auto& source : br::listCaptureWindows(gWv.hwnd, focused)) {
+        const HWND window = static_cast<HWND>(source.hwnd);
+        if (!window || (gWv.smoke && !isTestWindow(window))) continue;
+        RECT rect{};
+        DWORD pid = 0;
+        GetWindowThreadProcessId(window, &pid);
+        if (!pid || pid == GetCurrentProcessId() || !GetWindowRect(window, &rect)) continue;
+        const auto width = rect.right - rect.left, height = rect.bottom - rect.top;
+        if (focused && (width < 160 || height < 90)) continue;
+        const std::string key = "window-" + std::to_string(reinterpret_cast<uintptr_t>(window));
+        if (switching && (key != selected || owner != std::to_string(pid))) continue;
+        std::string item = "{\"id\":\"" + key + "\",\"owner\":\"" + std::to_string(pid)
+            + "\",\"label\":\"" + jsonEscape(source.label)
+            + "\",\"width\":" + std::to_string(width) + ",\"height\":" + std::to_string(height)
+            + ",\"isWindow\":true}";
+        if (switching) {
+            auto done = [id, item, host = gWv.hwnd](bool accepted) {
+                auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+                if (accepted) *reply += ",\"ok\":true,\"payload\":" + item + "}";
+                else *reply += ",\"ok\":false,\"error\":\"This window stopped sending frames. Restore it and try again.\"}";
+                if (PostMessageW(host, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+            };
+            if (!switchCaptureWindow({window, pid, focused, done})) {
+                reject(id, "Resume a full window recording before changing windows.");
+            }
+            return;
+        }
+        if (!rows.empty()) rows += ",";
+        rows += item;
+    }
+    if (switching) return reject(id, "This window is no longer available.");
+    answer(id, "{\"windows\":[" + rows + "]}");
+}
+
 std::string videoPath(const std::string& dir, const std::string& name) {
     for (const char* ext : {".mp4", ".mov"}) {
         const auto path = br::joinUtf8Path(dir, (name + ext).c_str());
@@ -1231,7 +1272,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" &&
+        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" && name != "Windows" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "LiveNotes" && name != "CallNotes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
@@ -1911,12 +1952,16 @@ void handleWebMessage(const std::string& msg) {
                 if (mode == "hidden" || mode == "window") {
                     restoreRecordingWindow();
                     if (mode == "hidden") ShowWindow(gWv.hwnd, SW_MINIMIZE);
-                } else if ((mode != "large" && mode != "discreet" && mode != "notes") || !gWv.floatingControls ||
+                } else if ((mode != "large" && mode != "discreet" && mode != "notes" &&
+                            mode != "smallPrompt" && mode != "largePrompt" && mode != "windows") || !gWv.floatingControls ||
                            !floatRecordingWindow(mode)) {
                     return reject(reqId, "Floating controls are unavailable for this display.");
                 }
             }
             return answer(reqId, "{}");
+        }
+        if (nativeCmd == "recordingWindows" || nativeCmd == "switchWindow") {
+            return chooseRecordingWindow(reqId, JsonObject::Parse(winrt::to_hstring(msg)), nativeCmd == "switchWindow");
         }
         if (nativeCmd == "pauseRecording" || nativeCmd == "recordingPosition") {
             if (!gWv.recording) return reject(reqId, "No recording in progress.");
