@@ -33,7 +33,16 @@ class RenderTest(unittest.TestCase):
         track = self.root / "source.wav"
         subprocess.run(
             FFMPEG
-            + ["-f", "lavfi", "-i", "anoisesrc=seed=110:sample_rate=48000:duration=1", "-ac", "2", str(track)],
+            + [
+                "-f",
+                "lavfi",
+                "-i",
+                "anoisesrc=seed=110:sample_rate=48000:duration=1[a];"
+                "anoisesrc=seed=352:sample_rate=48000:duration=1[b];[a][b]join=inputs=2:channel_layout=stereo",
+                "-ac",
+                "2",
+                str(track),
+            ],
             check=True,
         )
         take = dict(directory=self.root, screenPath=str(self.video), microphonePath=str(track))
