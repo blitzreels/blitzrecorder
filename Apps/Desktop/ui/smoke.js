@@ -917,6 +917,17 @@ async function smoke(recovered) {
   await saved;
   await until(() => !!voiceJob?.token);
   check(voiceOptions().strength === 0.9);
+  const strongToken = voiceJob.token;
+  document.querySelector('[data-noise="voiceIsolation"]').click();
+  await saved;
+  await until(() => !!voiceJob?.token || !!voiceJob?.error);
+  if (voiceJob.error) throw voiceJob.error;
+  check(voiceOptions().method === "voiceIsolation" && voiceJob.token !== strongToken);
+  check((await exportVoice()) === voiceJob.token);
+  $("undo").click();
+  await saved;
+  await until(() => voiceJob?.token === strongToken);
+  check(voiceOptions().method === "noiseFilter");
   $("undo").click();
   await saved;
   await until(() => !!voiceJob?.token);
@@ -1478,7 +1489,6 @@ async function smoke(recovered) {
     await until(
       () => !$("frame").hidden && $("frame").complete && $("frame").naturalHeight > $("frame").naturalWidth,
     );
-    await snapshot("Returned");
     await until(
       () =>
         !document.body.dataset.hud && innerWidth === previousWindow[0] && innerHeight === previousWindow[1],
@@ -1487,6 +1497,7 @@ async function smoke(recovered) {
         `Expected ${previousWindow.join("x")} editor after recording, received ${innerWidth}x${innerHeight} in ${document.body.dataset.hud || page()}`,
       );
     });
+    await snapshot("Returned");
     check(edit.scene.canvasHeight === 1920 && duration > 1);
     check(playback.inputs.screen.width === 320 && playback.inputs.screen.height === 180);
     document.querySelector('[data-tab="motion"]').click();

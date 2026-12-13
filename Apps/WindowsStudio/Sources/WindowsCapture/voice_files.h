@@ -63,7 +63,7 @@ public:
             std::lock_guard<std::mutex> lock(results);
             for (const auto& file : files) {
                 if (options.strength == file.settings.strength && options.enhance == file.settings.enhance &&
-                    options.normalize == file.settings.normalize && current(file)) return file.token;
+                    options.normalize == file.settings.normalize && options.isolate == file.settings.isolate && current(file)) return file.token;
             }
         }
         const auto token = uniqueId();

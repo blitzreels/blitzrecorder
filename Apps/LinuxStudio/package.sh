@@ -24,6 +24,7 @@ node ../Desktop/Tools/ocr/package.mjs "$PWD/$stage"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-speech.cmake
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-color.cmake
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-portrait.cmake
+cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-voice.cmake
 tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux
 mkdir -p .build/BlitzRecorder-Linux
 cp -R "$stage/." .build/BlitzRecorder-Linux/

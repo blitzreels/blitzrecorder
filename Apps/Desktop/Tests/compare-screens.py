@@ -29,7 +29,36 @@ def read_screen(path):
 
 
 def compare(*, windows, linux):
-    limits = {"Recordings": 9, "Files": 9, "Selection": 9, "Timeline": 10, "Transcript": 12, "Text": 12, "Formats": 11, "Crop": 12, "Color": 12, "Privacy": 10, "Background": 10, "Capture": 6, "Guides": 6, "Editor": 11, "Motion": 11, "Export": 8, "Settings": 8, "Shared": 7, "Cleanup": 11, "Layout": 11, "Audio": 9, "Voice": 10, "Angles": 10, "Recording": 10, "Scenes": 10}
+    limits = {
+        "Recordings": 9,
+        "Files": 9,
+        "Selection": 9,
+        "Timeline": 10,
+        "Transcript": 12,
+        "Text": 12,
+        "Formats": 11,
+        "Crop": 12,
+        "Color": 12,
+        "Privacy": 10,
+        "Background": 10,
+        "Capture": 6,
+        "Guides": 6,
+        "Editor": 11,
+        "Motion": 11,
+        "Export": 8,
+        "Settings": 8,
+        "Shared": 7,
+        "Cleanup": 11,
+        "Layout": 11,
+        "Audio": 9,
+        "Voice": 10,
+        "Angles": 10,
+        "Recording": 10,
+        "Scenes": 10,
+        "Returned": 12,
+        "Popout": 10,
+        "Cutout": 10,
+    }
     for screen, limit in limits.items():
         first, second = [read_screen(path / f"{screen}.png") for path in (windows, linux)]
         if len(first) != 345 * 215 * 3 or len(second) != len(first):

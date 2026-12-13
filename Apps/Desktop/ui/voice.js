@@ -9,7 +9,7 @@ const voiceDefaults = {
   enhancesVoice: false,
 };
 const voiceStrengths = [
-  { id: 0.35, label: "Light", detail: "For quiet rooms with a little background noise." },
+  { id: 0.35, label: "Light", detail: "Takes the edge off hum and hiss. Your voice stays fully natural." },
   { id: 0.65, label: "Medium", detail: "Removes most steady background noise. Right for most rooms." },
   { id: 0.9, label: "Strong", detail: "For loud fans or air conditioning. Speech can sound a little thin." },
 ];
@@ -39,10 +39,12 @@ function voicePanel() {
   const level = voiceStrengths.reduce((best, item) =>
     Math.abs(options.strength - item.id) < Math.abs(options.strength - best.id) ? item : best,
   );
+  const isolate = options.method === "voiceIsolation";
+  const choices = [...voiceStrengths, { id: "voiceIsolation", label: "Voice only" }];
   const controls = options.isEnabled
     ? `
-    ${segment({ key: "noise", values: voiceStrengths, value: options.method === "voiceIsolation" ? 0 : level.id })}
-    <small>${options.method === "voiceIsolation" ? "Voice only uses Apple’s voice isolation on Mac. Choose a noise filter or turn off cleanup to export here." : level.detail}</small>
+    ${segment({ key: "noise", values: choices, value: isolate ? "voiceIsolation" : level.id })}
+    <small>${isolate ? "Focus on speech in a noisy room. Other voices may still be audible." : level.detail}</small>
     ${toggle({ id: "enhancesVoice", label: "Studio voice", on: options.enhancesVoice })}
     <small>Soften harsh “s” sounds and bring speech to podcast volume.</small>
     ${toggle({ id: "normalizesSpeech", label: "Even out speech volume", on: options.normalizesSpeech })}
@@ -92,9 +94,10 @@ function voiceProgress({ job, value }) {
 function synchronizeVoice() {
   if (!take?.microphonePath || !playback || page() === "capture") return;
   const options = voiceOptions();
-  const enabled = options.isEnabled && options.method !== "voiceIsolation";
+  const enabled = options.isEnabled;
   const signature = JSON.stringify([
     opening,
+    options.method,
     options.strength,
     options.normalizesSpeech,
     options.enhancesVoice,
@@ -131,8 +134,6 @@ function synchronizeVoice() {
 async function exportVoice() {
   const options = voiceOptions();
   if (!take?.microphonePath || !options.isEnabled) return "";
-  if (options.method === "voiceIsolation")
-    throw Error("Voice only requires a Mac. Choose Light, Medium or Strong in Audio, or turn off cleanup.");
   await synchronizeVoice();
   if (!voiceJob?.token) throw voiceJob?.error || Error("The microphone could not be processed.");
   return voiceJob.token;
@@ -159,7 +160,12 @@ function bindVoice() {
     if ($(id)) click({ id, run: () => update({ [id]: !voiceOptions()[id] }) });
   all("[data-noise]").forEach(
     (button) =>
-      (button.onclick = () => update({ strength: Number(button.dataset.noise), method: "noiseFilter" })),
+      (button.onclick = () =>
+        update(
+          button.dataset.noise === "voiceIsolation"
+            ? { strength: 0.9, method: "voiceIsolation" }
+            : { strength: Number(button.dataset.noise), method: "noiseFilter" },
+        )),
   );
   bindVoiceStatus();
 }

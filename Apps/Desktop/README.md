@@ -106,8 +106,9 @@ Regenerate the calibration, previews and test colors on Mac with `bash Apps/Desk
 ## Differences and checks
 
 Device permissions, screen pickers and window frames follow the host system.
-The Mac iPhone camera connection, Apple voice isolation and other platform-specific effects do not run in these builds.
-To edit a project with Voice only on another platform, select a noise filter or turn cleanup off before export.
+The Mac iPhone camera connection and some platform-specific effects do not run in these builds.
+Voice only uses [RNNoise](https://github.com/xiph/rnnoise/releases/tag/v0.2) on Linux and Windows.
+It processes each channel locally. It can sound different from Apple voice isolation and can leave other voices audible.
 An extended Mac effect can require the Mac editor to reproduce the original output.
 New recordings default to MOV. Select MOV, MP4 or M4V in Files & Quality or choose a format at export.
 Each video uses H.264. Normal, High and Studio audio target 192, 256 and 320 kbps AAC.

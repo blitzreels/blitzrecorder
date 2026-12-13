@@ -1675,8 +1675,10 @@ void handleWebMessage(const std::string& msg) {
                 return answer(reqId);
             }
             const auto job = winrt::to_string(root.GetNamedString(L"job", L""));
+            const auto method = root.GetNamedString(L"method", L"noiseFilter");
+            if (method != L"noiseFilter" && method != L"voiceIsolation") return reject(reqId, "Choose a supported microphone cleanup method.");
             const desktop_voice::Options options{root.GetNamedNumber(L"strength", -1.0),
-                root.GetNamedBoolean(L"normalizesSpeech", true), root.GetNamedBoolean(L"enhancesVoice", false)};
+                root.GetNamedBoolean(L"normalizesSpeech", true), root.GetNamedBoolean(L"enhancesVoice", false), method == L"voiceIsolation"};
             const auto hwnd = gWv.hwnd;
             std::thread([voice, options, reqId, job, hwnd] {
                 auto post = [hwnd](std::string value) {

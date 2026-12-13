@@ -83,6 +83,9 @@ class VoiceFiles:
         strength = request["strength"]
         normalize = request["normalizesSpeech"]
         enhance = request["enhancesVoice"]
+        method = request.get("method", "noiseFilter")
+        if method not in ("noiseFilter", "voiceIsolation"):
+            raise ValueError("Choose a supported microphone cleanup method.")
         if (
             not isinstance(strength, (float, int))
             or not 0 <= strength <= 1
@@ -90,7 +93,7 @@ class VoiceFiles:
         ):
             raise ValueError("Invalid voice settings.")
         fingerprint = self.fingerprint()
-        profile = (strength, normalize, enhance)
+        profile = (strength, normalize, enhance, method)
         for token, (path, stamp, options) in self.tracks.items():
             if stamp == fingerprint and profile == options and path.is_file():
                 return dict(token=token)
@@ -107,6 +110,7 @@ class VoiceFiles:
                 str(strength),
                 str(int(normalize)),
                 str(int(enhance)),
+                method,
             ]
             with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
                 try:

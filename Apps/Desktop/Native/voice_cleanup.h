@@ -1,6 +1,7 @@
 #pragma once
 
 #include "voice_enhancer.h"
+#include "voice_isolation.h"
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -37,7 +38,7 @@ inline bool writePCM(std::ostream& output, const Stereo* data, int count) {
     return output.write(reinterpret_cast<const char*>(samples.data()), count * sizeof(PCM)).good();
 }
 
-inline bool process(const Processing& work) {
+inline bool filterVoice(const Processing& work) {
     static_assert(sizeof(Stereo) == 8 && sizeof(PCM) == 4);
     if (!std::isfinite(work.settings.strength) || work.settings.strength < 0 || work.settings.strength > 1 ||
         work.source == work.destination) return false;
@@ -123,6 +124,58 @@ inline bool process(const Processing& work) {
     }
     output.close();
     return output.good() && work.progress(1);
+}
+
+inline bool process(const Processing& work) {
+    if (!work.settings.isolate) return filterVoice(work);
+    if (work.source == work.destination) return false;
+    std::ifstream input(work.source, std::ios::binary | std::ios::ate);
+    if (!input) return false;
+    const auto size = static_cast<std::int64_t>(input.tellg());
+    input.seekg(0);
+    Header header{};
+    if (!input.read(reinterpret_cast<char*>(header.data()), header.size()) || !validWave(header, size)) return false;
+    VoiceIsolation model;
+    if (!model.open() || !work.progress(0)) return false;
+    const bool polish = work.settings.normalize || work.settings.enhance;
+    struct Intermediate {
+        std::filesystem::path file;
+        ~Intermediate() {
+            if (file.empty()) return;
+            std::error_code error;
+            std::filesystem::remove(file, error);
+        }
+    } intermediate;
+    auto target = work.destination;
+    if (polish) {
+        target += ".isolation.wav";
+        if (target == work.source || std::filesystem::exists(target)) return false;
+        intermediate.file = target;
+    }
+    std::ofstream output(target, std::ios::binary | std::ios::trunc);
+    if (!output.write(reinterpret_cast<const char*>(header.data()), header.size())) return false;
+    const auto total = (size - 44) / static_cast<std::int64_t>(sizeof(PCM));
+    const auto share = polish ? 0.6 : 1.0;
+    for (std::int64_t offset = 0; offset < total + model.delay; offset += model.frames) {
+        const auto count = std::clamp<std::int64_t>(total - offset, 0, model.frames);
+        VoiceIsolation::Block chunk{};
+        if (count && !input.read(reinterpret_cast<char*>(chunk.data()), count * sizeof(PCM))) return false;
+        if (!model.apply(chunk)) return false;
+        if (offset >= model.delay) {
+            const auto used = std::min<std::int64_t>(model.frames, total + model.delay - offset);
+            if (!output.write(reinterpret_cast<const char*>(chunk.data()), used * sizeof(PCM))) return false;
+        }
+        if (offset % (model.frames * 40) == 0 && !work.progress(share * std::min(offset, total) / total)) return false;
+    }
+    output.close();
+    if (!output.good()) return false;
+    if (!polish) return work.progress(1);
+    auto settings = work.settings;
+    settings.strength = 0;
+    settings.isolate = false;
+    return filterVoice({target, work.destination, settings, [&](double amount) {
+        return work.progress(share + (1 - share) * amount);
+    }});
 }
 
 }

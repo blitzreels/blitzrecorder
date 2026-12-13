@@ -24,6 +24,7 @@ struct Options {
     double strength = 0.65;
     bool normalize = true;
     bool enhance = true;
+    bool isolate = false;
 };
 
 class Fourier {
