@@ -98,7 +98,7 @@ function screenReader({ signal, worker }) {
   let previous,
     hits = [];
   return async (time) => {
-    const { image } = await native({ cmd: "privacyFrame", ...project(), timeSec: time });
+    const { image } = await native({ cmd: "sourceFrame", track: "screen", ...project(), timeSec: time });
     if (signal.aborted) throw Error("Scan canceled.");
     privacyStep("Received");
     const frame = await privacyImage({ image, signal });

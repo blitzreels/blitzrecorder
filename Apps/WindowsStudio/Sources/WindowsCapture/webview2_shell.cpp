@@ -1161,14 +1161,28 @@ void cameraSettings(const std::string& id, const std::string& msg) {
     }).detach();
 }
 
-void privacyFrame(const std::string& id, const std::string& msg) {
+bool numberedCamera(const std::string& track) {
+    return track.size() > 7 && track.size() <= 12 && track.compare(0, 7, "camera-") == 0
+        && track.find_first_not_of("0123456789", 7) == std::string::npos;
+}
+
+void sourceFrame(const std::string& id, const std::string& msg) {
     const auto seconds = extractJsonDoubleField(msg, "timeSec", -1.0);
-    if (!gWv.playbackOpen || gWv.activeScreenPath.empty() ||
-        gWv.activeTakeDir != extractJsonStringField(msg, "directory") ||
+    if (!gWv.playbackOpen || gWv.activeTakeDir != extractJsonStringField(msg, "directory") ||
         !std::isfinite(seconds) || seconds < 0 || seconds > 864000) {
-        return reject(id, "Open a screen recording to scan it.");
+        return reject(id, "Open a recording to view its sources.");
     }
-    std::thread([id, seconds, path = gWv.activeScreenPath, hwnd = gWv.hwnd] {
+    const auto track = extractJsonStringField(msg, "track");
+    std::string path;
+    if (track == "screen") path = gWv.activeScreenPath;
+    else if (track == "camera") path = gWv.activeCameraPath;
+    else if (numberedCamera(track)) path = videoPath(gWv.activeTakeDir, track);
+    const auto attributes = GetFileAttributesW(br::utf8ToWide(path).c_str());
+    if (path.empty() || attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        return reject(id, "Video source unavailable.");
+    }
+    std::thread([id, seconds, path, hwnd = gWv.hwnd] {
         auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
         br::ComInit com;
         ComPtr<IWICImagingFactory> factory;
@@ -1190,9 +1204,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
         auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
         br::ComInit com;
         ComPtr<IWICImagingFactory> factory;
-        const bool numbered = track.size() > 7 && track.size() <= 12 && track.compare(0, 7, "camera-") == 0
-            && track.find_first_not_of("0123456789", 7) == std::string::npos;
-        auto path = videoPath(dir, numbered || track == "camera" ? track : "screen");
+        auto path = videoPath(dir, numberedCamera(track) || track == "camera" ? track : "screen");
         if (track.empty() && path.empty()) path = videoPath(dir, "camera");
         VideoInfo info;
         std::string image;
@@ -1212,7 +1224,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" &&
+        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -1364,7 +1376,7 @@ void handleWebMessage(const std::string& msg) {
             return;
         }
         if (nativeCmd == "inspectTake") return inspectTake(reqId, extractJsonStringField(msg, "directory"));
-        if (nativeCmd == "privacyFrame") return privacyFrame(reqId,msg);
+        if (nativeCmd == "sourceFrame") return sourceFrame(reqId, msg);
         if (nativeCmd == "thumbnail") {
             return thumbnail(reqId, extractJsonStringField(msg, "directory"), extractJsonStringField(msg, "track"));
         }

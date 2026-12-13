@@ -4,14 +4,32 @@ const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 let draggingLayer = null;
 const placement = $("placement");
 
+const frameKeys = ["screen", "camera", "secondCamera"];
+const sourceKey = (key) => (key === "secondCamera" ? "camera" : key);
+function frameTrack(key) {
+  if (key === "screen") return key;
+  const angle = angles()[key + "Angle"];
+  return angle === 1 ? "camera" : "camera-" + angle;
+}
+function layerMedia(key) {
+  if (page() !== "capture") return playback?.inputs?.[frameTrack(key)];
+  if (key === "screen" && capture.region) return capture.region;
+  const source = sourceKey(key);
+  const id =
+    source === "screen"
+      ? capture.screen
+      : [capture.camera, ...secondaryInputs("camera")][angles()[key + "Angle"] - 1];
+  return init.devices[source]?.find((item) => item.id === id);
+}
+function canPlace({ key, scene }) {
+  if (!scene[key + "Enabled"] || !scene[key + "Frame"] || scene[key + "Opacity"] === 0) return false;
+  if (key === "secondCamera")
+    return cameraChoices().length > 1 && !edit.extras.hiddenVideoSources?.includes("Second Camera");
+  return has(key) && !isHidden(key);
+}
 function fitLayer({ scene, key }) {
   const box = { ...scene[key + "Frame"] };
-  const media =
-    page() === "capture"
-      ? key === "screen" && capture.region
-        ? capture.region
-        : init.devices[key].find((item) => item.id === capture[key])
-      : playback?.inputs?.[key];
+  const media = layerMedia(key);
   const circle = key === "camera" && scene.cameraShape === "circle";
   const ratio = circle
     ? 1
@@ -57,16 +75,13 @@ function updatePlacement() {
   if (off) return;
   const scene = currentScene();
   const moved = !capturePage && edit.extras.smartCamera && zoomAtPlayhead();
+  const order = [...scene.layerOrder];
+  if (!order.includes("secondCamera")) order.splice(order.indexOf("camera") + 1, 0, "secondCamera");
   for (const node of placement.querySelectorAll("[data-place]")) {
     const key = node.dataset.place;
-    node.hidden =
-      !has(key) ||
-      isHidden(key) ||
-      !scene[key + "Enabled"] ||
-      (key === "camera" && moved) ||
-      scene[key + "Opacity"] === 0;
+    node.hidden = !canPlace({ key, scene }) || (key === "camera" && moved);
     if (node.hidden) continue;
-    node.style.zIndex = String(1 + scene.layerOrder.indexOf(key));
+    node.style.zIndex = String(1 + order.indexOf(key));
     paintLayer({ node, box: fitLayer({ scene, key }), pad: scene.canvasPadding });
   }
 }
@@ -93,7 +108,8 @@ function moveEdge({ box, axis, extent, from, to, change, other, handle, threshol
     trailing = handle.includes(to);
   if (handle && !leading && !trailing) return;
   const stops = [0, 0.5, 1];
-  if (other) stops.push(other[axis], other[axis] + other[extent] / 2, other[axis] + other[extent]);
+  for (const frame of other || [])
+    stops.push(frame[axis], frame[axis] + frame[extent] / 2, frame[axis] + frame[extent]);
   const start = box[axis],
     end = start + box[extent];
   const aligned = snapEdge({
@@ -154,8 +170,8 @@ function selectPlacement(node) {
   placement.querySelector(".chosen")?.classList.remove("chosen");
   if (!node) return;
   node.classList.add("chosen");
-  if (page() === "capture" && captureInspector && layer !== node.dataset.place) {
-    layer = node.dataset.place;
+  if (page() === "capture" && captureInspector && layer !== sourceKey(node.dataset.place)) {
+    layer = sourceKey(node.dataset.place);
     inspector();
   }
 }
@@ -170,15 +186,15 @@ function beginPlacement(event) {
   const key = node.dataset.place;
   const scene = currentScene();
   const frame = fitLayer({ scene, key });
-  const peer = key === "screen" ? "camera" : "screen";
-  const other =
-    has(peer) && !isHidden(peer) && scene[peer + "Enabled"] ? fitLayer({ scene, key: peer }) : null;
+  const other = frameKeys
+    .filter((source) => source !== key && canPlace({ key: source, scene }))
+    .map((source) => fitLayer({ scene, key: source }));
   const bounds = $("stage").getBoundingClientRect();
   const pad = scene.canvasPadding;
   const pixels = { width: bounds.width * (1 - 2 * pad), height: bounds.height * (1 - 2 * pad) };
   const handle = event.target.dataset.grip || "";
   const token = opening;
-  const time = position;
+  const section = selectedSection();
   let result;
   selectPlacement(node);
   node.setPointerCapture(event.pointerId);
@@ -212,7 +228,7 @@ function beginPlacement(event) {
     node.onpointermove = node.onlostpointercapture = node.onpointercancel = null;
     draggingLayer = null;
     $("snapx").hidden = $("snapy").hidden = true;
-    if (result && token === opening && position === time) savePlacement(result);
+    if (result && token === opening && section === selectedSection()) savePlacement(result);
     else updatePlacement();
   };
   node.onpointercancel = () => {
@@ -243,7 +259,7 @@ function keyPlacement(event) {
   );
 }
 
-for (const key of ["screen", "camera"]) {
+for (const key of frameKeys) {
   const node = document.createElement("div");
   node.tabIndex = 0;
   node.dataset.place = key;
@@ -254,6 +270,9 @@ for (const key of ["screen", "camera"]) {
   );
   node.innerHTML = handles.map((handle) => `<i data-grip="${handle}"></i>`).join("");
   node.onpointerdown = beginPlacement;
+  node.ondblclick = (event) => {
+    if (page() === "editor" && !event.target.dataset.grip) beginSourceCrop(key).catch(failure);
+  };
   node.onfocus = () => selectPlacement(node);
   node.onkeydown = keyPlacement;
   placement.append(node);

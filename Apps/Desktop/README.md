@@ -50,6 +50,8 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
   Gentle motion animates 27 gradient backgrounds on an eight-second loop that follows the edited timeline.
 - Use the framing handles to move or resize layers. Alt bypasses snapping. Shift K adds a zoom point.
+- Double-click a screen or camera in the preview to crop the source for this segment.
+  Drag an edge to resize, drag inside to reposition, then choose Done. Each camera keeps its own crop.
 - In Privacy, choose Scan video to look for email addresses, phone and card numbers, bank accounts and keys.
   The bundled OCR engine processes sampled screen frames locally and returns locations and categories.
   It uses an English text model and can miss brief, small or hard-to-read text.

@@ -4,6 +4,7 @@ const names = {
   layout: "Layout",
   screen: "Screen",
   camera: "Camera",
+  secondCamera: "Second camera",
   color: "Color",
   background: "Background",
   motion: "Motion",
@@ -260,21 +261,40 @@ function inspector() {
     extras = edit.extras;
   const controls = [];
   const bindings = [];
-  function range({ key, id = key, label, min, max, step = 1, unit = "", scale = 1, object = scene }) {
+  function range({
+    key,
+    id = key,
+    label,
+    min,
+    max,
+    step = 1,
+    unit = "",
+    scale = 1,
+    object = scene,
+    point = null,
+  }) {
     const scoped = object === scene && canvasKeys.includes(key);
-    controls.push({ key, id, object: scoped ? selectedSection()?.layout || scene : object, scale });
+    controls.push({ key, id, object, scale, scoped, point });
     const value = (scoped ? current : object)[key] * scale;
     return slider({ id, label, min, max: Math.max(max, value), step, unit, value });
   }
   function sw({ key, label, object = scene }) {
     const scoped = object === scene && canvasKeys.includes(key);
     const on = (scoped ? current : object)[key];
-    bindings.push({ key, object: scoped ? selectedSection()?.layout || scene : object, on });
+    bindings.push({ key, object, on, scoped });
     return toggle({ id: key, label, on });
   }
   function sourceBlock(key) {
-    if (!has(key)) return "";
-    const mode = key + "ContentMode";
+    const second = key === "secondCamera";
+    if (second ? !current.secondCameraEnabled : !has(key)) return "";
+    const mode = sourceKey(key) + "ContentMode";
+    const crop = cropValues({ scene: current, key });
+    const canAdjust = canPlace({ scene: current, key }) && !activePause();
+    const actions = `<div class="row frameActions">
+      <button id="frame${key}" ${canAdjust ? "" : "disabled"}>${icon("focus")}Adjust frame</button>
+      ${!isCapture ? `<button id="crop${key}" title="Crop ${esc(names[key])} for this segment" ${canAdjust ? "" : "disabled"}>${icon("crop")}Crop</button>` : ""}
+    </div>`;
+    if (second) return `<h3>${names[key]}</h3>${actions}`;
     const canRaise =
       has("camera") &&
       has("screen") &&
@@ -283,8 +303,7 @@ function inspector() {
       current.layerOrder.at(-1) !== key;
     return `<div class="line"><h3>${names[key]}</h3><div class="row">
       ${canRaise ? `<button class="quiet" id="raise${key}">Bring to front</button>` : ""}
-      <button class="quiet" id="frame${key}" ${current[key + "Enabled"] && !activePause() ? "" : "disabled"}>Adjust frame</button>
-    </div></div>${choices({ key: "mode-" + key, values: ["fit", "fill"], value: scene[mode] })}
+    </div></div>${actions}${choices({ key: "mode-" + key, values: ["fit", "fill"], value: current[mode] })}
       ${range({ key: key + "CornerRadius", label: "Corners", max: 120, unit: " px" })}
       ${sw({ key: key + "ShadowEnabled", label: "Shadow" })}
       <details class="framing"><summary>Crop &amp; opacity</summary>
@@ -300,7 +319,8 @@ function inspector() {
               label: "Crop " + axisName,
               max: 85,
               scale: 100,
-              object: scene[amount],
+              object: crop.amount,
+              point: amount,
               unit: "%",
             }) +
             range({
@@ -310,7 +330,8 @@ function inspector() {
               min: -100,
               max: 100,
               scale: 100,
-              object: scene[offset],
+              object: crop.position,
+              point: offset,
               unit: "%",
             })
           );
@@ -342,6 +363,7 @@ function inspector() {
           bg,
           sourceBlock("screen"),
           sourceBlock("camera"),
+          sourceBlock("secondCamera"),
           color(),
         );
   if (active === "background") markup = sections(bg);
@@ -477,17 +499,28 @@ function inspector() {
       change(() => (target.pauseMessage = value));
       event.target.value = value;
     };
-  for (const { key, id, object, scale } of controls) {
-    if ($(id)) $(id).onchange = (e) => change(() => (object[key] = Number(e.target.value) / scale));
+  for (const { key, id, object, scale, scoped, point } of controls) {
+    if ($(id))
+      $(id).onchange = (e) =>
+        change(() => {
+          const value = Number(e.target.value) / scale;
+          if (point) applyLayerEdit({ [point]: { ...(currentScene()[point] || object), [key]: value } });
+          else if (scoped) applyLayerEdit({ [key]: value });
+          else object[key] = value;
+        });
   }
-  for (const { key, object, on } of bindings) {
+  for (const { key, object, on, scoped } of bindings) {
     if ($(key))
       $(key).onclick = () => {
-        change(() => (object[key] = !(on ?? object[key])));
+        change(() => {
+          if (scoped) applyLayerEdit({ [key]: !on });
+          else object[key] = !(on ?? object[key]);
+        });
         inspector();
       };
   }
-  for (const source of ["screen", "camera"]) {
+  for (const source of frameKeys) {
+    if ($("crop" + source)) click({ id: "crop" + source, run: () => beginSourceCrop(source) });
     if ($("raise" + source))
       click({
         id: "raise" + source,
@@ -514,8 +547,11 @@ function inspector() {
     if (reset)
       reset.onclick = () => {
         change(() => {
-          for (const field of ["CropAmount", "CropPosition"]) scene[source + field] = { x: 0, y: 0 };
-          scene[source + "Opacity"] = 1;
+          applyLayerEdit({
+            [source + "CropAmount"]: { x: 0, y: 0 },
+            [source + "CropPosition"]: { x: 0, y: 0 },
+            [source + "Opacity"]: 1,
+          });
         });
         inspector();
       };
@@ -539,7 +575,7 @@ function inspector() {
     all("[data-mode-" + key + "]").forEach(
       (button) =>
         (button.onclick = () => {
-          change(() => (scene[key + "ContentMode"] = button.getAttribute("data-mode-" + key)));
+          change(() => applyLayerEdit({ [key + "ContentMode"]: button.getAttribute("data-mode-" + key) }));
           inspector();
         }),
     );

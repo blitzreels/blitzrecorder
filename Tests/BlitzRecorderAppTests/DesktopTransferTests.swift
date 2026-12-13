@@ -204,6 +204,9 @@ final class DesktopTransferTests: XCTestCase {
         let panel = try XCTUnwrap(portrait.sceneEvents.last?.scene)
         XCTAssertEqual(panel.cameraFeed, "camera-2")
         XCTAssertEqual(panel.secondCameraFeed, "camera")
+        XCTAssertEqual(try XCTUnwrap(panel.screenCropAmount).x, 0.25, accuracy: 0.02)
+        XCTAssertEqual(try XCTUnwrap(panel.secondCameraCropAmount).x, 0.25, accuracy: 0.02)
+        XCTAssertEqual(panel.cameraCropAmount.x, 0, accuracy: 0.0001)
         let layout = panel.sceneLayout
         XCTAssertGreaterThan(layout.screenFrame.rect.midY, layout.cameraFrame.rect.midY)
         XCTAssertGreaterThan(layout.cameraFrame.rect.midY, try XCTUnwrap(layout.secondCameraFrame).rect.midY)

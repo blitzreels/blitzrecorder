@@ -12,6 +12,17 @@ const canvasKeys = [
   "screenShadowEnabled",
   "cameraCornerRadius",
   "cameraShadowEnabled",
+  "screenContentMode",
+  "cameraContentMode",
+  "screenCropAmount",
+  "screenCropPosition",
+  "cameraCropAmount",
+  "cameraCropPosition",
+  "secondCameraCropAmount",
+  "secondCameraCropPosition",
+  "screenOpacity",
+  "cameraOpacity",
+  "secondCameraOpacity",
 ];
 const backgroundMoves = () =>
   selectedSection()?.layout.backgroundAnimated ?? edit.extras.backgroundAnimated ?? false;

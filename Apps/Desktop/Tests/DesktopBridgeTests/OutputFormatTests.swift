@@ -1,3 +1,4 @@
+import BlitzRecorderDomain
 import BlitzRecorderEngine
 import Foundation
 import XCTest
@@ -16,7 +17,9 @@ final class OutputFormatTests: XCTestCase {
         let one = ["x": 0.04, "y": 0.08, "width": 0.6, "height": 0.25]
         let two = ["x": 0.22, "y": 0.37, "width": 0.4, "height": 0.21]
         let second: Fields = ["cameraEnabled": true, "secondCameraEnabled": true, "cameraFrame": one,
-                              "secondCameraFrame": two, "cameraAngle": 2, "secondCameraAngle": 1]
+                              "secondCameraFrame": two, "cameraAngle": 2, "secondCameraAngle": 1,
+                              "secondCameraCropAmount": ["x": 0.3, "y": 0.3],
+                              "secondCameraCropPosition": ["x": 0.1, "y": -0.5]]
         let segments: [Fields] = [["time": 0.7, "layout": second]]
         let extras: Fields = ["textOverlays": titles, "segments": segments]
         return ["scene": scene, "layout": layout.rawValue, "extras": extras]
@@ -39,6 +42,7 @@ final class OutputFormatTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(frame["y"]), 0.13, accuracy: 1e-8)
         XCTAssertEqual((raw["cameraCropPosition"] as? [String: Double])?["y"], -0.32)
         let savedSecond = try XCTUnwrap(project.events.last?["scene"] as? Fields)
+        XCTAssertEqual((savedSecond["secondCameraCropPosition"] as? [String: Double])?["y"], 0.5)
         let secondLayout = try XCTUnwrap(savedSecond["sceneLayout"] as? Fields)
         let second = try XCTUnwrap(secondLayout["secondCameraFrame"] as? [String: Double])
         XCTAssertEqual(try XCTUnwrap(second["y"]), 0.42, accuracy: 1e-8)
@@ -47,6 +51,25 @@ final class OutputFormatTests: XCTestCase {
         let restored = try XCTUnwrap(visible["cameraFrame"] as? [String: Double])
         XCTAssertEqual(try XCTUnwrap(restored["y"]), 0.62, accuracy: 1e-8)
         XCTAssertEqual((visible["cameraCropPosition"] as? [String: Double])?["y"], 0.32)
+    }
+
+    func testSecondCameraCanBeCroppedIndependentlyAndOlderScenesKeepTheirFraming() throws {
+        var scene = ScenePreset.cameraInset.portableSnapshot(for: .horizontal)
+        scene.secondCameraEnabled = true
+        scene.secondCameraFrame = scene.cameraFrame
+        scene.cameraContentMode = .fit
+        scene.cameraCropAmount = DomainPoint(x: 0.2, y: 0.2)
+        scene.cameraCropPosition = DomainPoint(x: 1.0, y: 1.0)
+        let legacy = try JSONDecoder().decode(PortableSceneSnapshot.self, from: JSONEncoder().encode(scene))
+        let layers = PortableSceneResolver.resolve(scene: legacy).layers
+        let first = try XCTUnwrap(layers.first { $0.kind == .camera })
+        XCTAssertEqual(first.sourceUV, layers.first { $0.kind == .secondCamera }?.sourceUV)
+        scene.secondCameraCropAmount = DomainPoint(x: 0.5, y: 0.5)
+        scene.secondCameraCropPosition = DomainPoint(x: -1.0, y: -1.0)
+        let cropped = PortableSceneResolver.resolve(scene: scene).layers
+        XCTAssertEqual(first.sourceUV, cropped.first { $0.kind == .camera }?.sourceUV)
+        XCTAssertEqual(cropped.first { $0.kind == .secondCamera }?.sourceUV,
+                       DomainRect(x: 0.0, y: 0.0, width: 0.5, height: 0.5))
     }
 
     func testAllOutputsRoundTripWithIndependentScenesAndTitles() throws {

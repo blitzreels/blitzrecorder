@@ -12,10 +12,10 @@ function request(payload) {
   return new Promise((resolve, reject) => {
     const requestId = String(++serial);
     let timer;
-    if (payload.nativeCommand === "privacyFrame") {
+    if (payload.nativeCommand === "sourceFrame") {
       timer = setTimeout(() => {
         pending.delete(requestId);
-        reject(Error("The screen recording took too long to read. Try scanning again."));
+        reject(Error("The video took too long to read. Try again."));
       }, 25000);
     }
     pending.set(requestId, { resolve, reject, timer });

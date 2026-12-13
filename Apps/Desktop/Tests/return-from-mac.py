@@ -47,6 +47,9 @@ def check_return(*, executable, source, recording):
         portrait = variants["Shorts 9:16"]
         assert portrait["textOverlays"][0]["text"] == "Vertical title"
         panel = portrait["segments"][1]["layout"]
+        assert abs(panel["screenCropAmount"]["x"] - 0.25) < 0.02
+        assert abs(panel["secondCameraCropAmount"]["x"] - 0.25) < 0.02
+        assert panel["cameraCropAmount"]["x"] == 0
         assert panel["screenEnabled"] and panel["cameraEnabled"] and panel["secondCameraEnabled"]
         assert panel["screenFrame"]["y"] < panel["cameraFrame"]["y"] < panel["secondCameraFrame"]["y"]
         assert panel["cameraAngle"] == 2 and panel["secondCameraAngle"] == 1

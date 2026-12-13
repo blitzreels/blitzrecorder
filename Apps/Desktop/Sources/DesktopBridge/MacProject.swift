@@ -10,7 +10,8 @@ struct MacProject {
     let sourceNames = ["Screen", "Camera"]
     let copiedKeys = [
         "canvasPadding", "screenContentMode", "cameraContentMode", "screenShadowEnabled", "cameraShadowEnabled",
-        "screenCropPosition", "cameraCropPosition", "screenCropAmount", "cameraCropAmount"
+        "screenCropPosition", "cameraCropPosition", "screenCropAmount", "cameraCropAmount",
+        "secondCameraCropAmount", "secondCameraCropPosition"
     ]
     let backgrounds = [
         "black": "black", "graphite": "obsidian", "slate": "darkSlate", "midnight": "midnight", "ocean": "midnight",
@@ -74,6 +75,8 @@ struct MacProject {
         result["secondCameraFrame"] = Self.flipLayer(layout["secondCameraFrame"])
         result["secondCameraEnabled"] = layout["secondCameraFrame"] != nil && enabled.contains("Camera")
         result["secondCameraOpacity"] = opacity["Camera"] ?? 1
+        result["secondCameraCropAmount"] = ["x": 0.0, "y": 0.0]
+        result["secondCameraCropPosition"] = ["x": 0.0, "y": 0.0]
         for name in sourceNames {
             let key = name.lowercased()
             result[key + "Enabled"] = enabled.contains(name)
@@ -165,7 +168,8 @@ struct MacProject {
             guard let event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }),
                   let scene = event["scene"] as? Fields else { continue }
             let changes = fields(scene).filter { key, value in
-                if ["pauseMessage", "backdrop", "backgroundAnimated", "backgroundStyle", "canvasPadding",
+                if copiedKeys.contains(key) || ["screenOpacity", "cameraOpacity", "secondCameraOpacity",
+                    "pauseMessage", "backdrop", "backgroundAnimated", "backgroundStyle",
                     "screenCornerRadius", "screenShadowEnabled", "cameraCornerRadius", "cameraShadowEnabled",
                     "cameraAngle", "secondCameraAngle", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
                     return true

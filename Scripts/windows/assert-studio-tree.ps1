@@ -91,6 +91,8 @@ if (-not $NativeOnly) {
         "../Desktop/ui/transcript-strip.js",
         "../Desktop/ui/timeline.js",
         "../Desktop/ui/placement.js",
+        "../Desktop/ui/crop-geometry.js",
+        "../Desktop/ui/source-crop.js",
         "../Desktop/ui/text-frame.js",
         "../Desktop/ui/text-canvas.js",
         "../Desktop/ui/privacy-geometry.js",

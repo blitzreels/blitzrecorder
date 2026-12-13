@@ -984,6 +984,44 @@ async function smoke(recovered) {
     await seek(2.92);
     await until(() => !$("frame").hidden && $("frame").naturalHeight > $("frame").naturalWidth);
     await snapshot("Formats");
+    const adjustCrop = async ({ key, apply }) => {
+      $("crop" + key).click();
+      await until(() => $("applySourceCrop") && !$("applySourceCrop").disabled);
+      const area = $("cropArea"),
+        picture = $("rawSource"),
+        grip = area.querySelector('[data-grip="e"]');
+      const frame = picture.getBoundingClientRect();
+      check(frame.width > 100 && frame.height > 50);
+      $("resetSourceCrop").click();
+      const bounds = area.getBoundingClientRect();
+      for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+        const down = type === "pointerdown";
+        (down ? grip : area).dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            isPrimary: true,
+            pointerId: 133,
+            clientX: bounds.right - (down ? 0 : bounds.width * 0.25),
+            clientY: bounds.top + bounds.height / 2,
+          }),
+        );
+      }
+      check(Math.abs(area.getBoundingClientRect().width / bounds.width - 0.75) < 0.02);
+      if (!apply) {
+        $("cancelSourceCrop").click();
+        return;
+      }
+      if (key === "screen") await snapshot("Crop");
+      $("applySourceCrop").click();
+      await saved;
+      check(!$("sourceCrop") && Math.abs(currentScene()[key + "CropAmount"].x - 0.25) < 0.02);
+    };
+    const screenBefore = currentScene().screenCropAmount.x;
+    await adjustCrop({ key: "screen", apply: false });
+    check(currentScene().screenCropAmount.x === screenBefore);
+    await adjustCrop({ key: "screen", apply: true });
+    await adjustCrop({ key: "secondCamera", apply: true });
+    check(currentScene().cameraCropAmount.x === 0 && edit.scene.screenCropAmount.x === screenBefore);
     await selectFormat("Square 1:1");
     check(edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair");
     change(() => {
@@ -995,6 +1033,10 @@ async function smoke(recovered) {
     check(layoutName() === "Square 1:1" && edit.extras.textOverlays[0].text === "Square title");
     await selectFormat("Shorts 9:16");
     check(edit.extras.textOverlays[0].text === "Vertical title" && sceneId() === "panel");
+    check(
+      Math.abs(currentScene().secondCameraCropAmount.x - 0.25) < 0.02 &&
+        Math.abs(currentScene().screenCropAmount.x - 0.25) < 0.02,
+    );
     await selectFormat(sourceFormat);
     check(
       edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair" && angles().cameraAngle === 2,

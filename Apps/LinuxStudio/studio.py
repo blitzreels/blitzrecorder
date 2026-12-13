@@ -397,15 +397,20 @@ class Studio:
                     raise ValueError("Reopen the recording to analyze the processed microphone.")
                 audio = Path(voice.use(take=take, token=token)["microphonePath"])
             return dict(rmsDb=levels(audio))
-        if cmd == "privacyFrame":
+        if cmd == "sourceFrame":
             take = self.take
             folder = Path(request["directory"])
-            if not take or not folder.samefile(take["directory"]) or not take.get("screenPath"):
-                raise ValueError("Open a screen recording to scan it.")
-            screen = Path(take["screenPath"])
-            if not screen.is_file() or screen.is_symlink() or screen.resolve().parent != folder:
-                raise ValueError("Screen recording unavailable.")
-            return library.privacy_frame(path=screen, time=float(request["timeSec"]))
+            track = request["track"]
+            if not take or not folder.samefile(take["directory"]) or track not in self.inputs:
+                raise ValueError("Open a recording to view its sources.")
+            if track not in ("screen", "camera") and not (
+                track.startswith("camera-") and track[7:].isdigit() and len(track) <= 12
+            ):
+                raise ValueError("Choose a video source.")
+            path = Path(take[track + "Path"])
+            if not path.is_file() or path.is_symlink() or path.resolve().parent != folder.resolve():
+                raise ValueError("Video source unavailable.")
+            return library.source_frame(path=path, time=float(request["timeSec"]))
         if cmd == "thumbnail":
             directory = Path(request["directory"])
             track = request.get("track")
@@ -887,6 +892,7 @@ def main():
                 "Timeline",
                 "Transcript",
                 "Formats",
+                "Crop",
                 "Text",
                 "Privacy",
                 "Background",
@@ -942,7 +948,7 @@ def main():
         executor = {
             "prepareVoice": voice_worker,
             "thumbnail": thumbnails,
-            "privacyFrame": thumbnails,
+            "sourceFrame": thumbnails,
             "transcribeTake": speech,
             "audioLevels": audio_analysis,
         }.get(cmd, worker)

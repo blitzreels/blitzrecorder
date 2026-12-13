@@ -50,6 +50,8 @@ public struct PortableSceneSnapshot: Codable, Equatable, Sendable {
     public var screenCropPosition: DomainPoint
     public var cameraCropAmount: DomainPoint
     public var cameraCropPosition: DomainPoint
+    public var secondCameraCropAmount: DomainPoint?
+    public var secondCameraCropPosition: DomainPoint?
     public var backgroundStyle: PortableBackgroundStyle
     public var backgroundAnimated: Bool
     public var canvasPadding: Double
@@ -79,6 +81,8 @@ public struct PortableSceneSnapshot: Codable, Equatable, Sendable {
         screenCropPosition: DomainPoint = .zero,
         cameraCropAmount: DomainPoint = .zero,
         cameraCropPosition: DomainPoint = .zero,
+        secondCameraCropAmount: DomainPoint? = nil,
+        secondCameraCropPosition: DomainPoint? = nil,
         backgroundStyle: PortableBackgroundStyle = .emeraldMesh,
         backgroundAnimated: Bool = true,
         canvasPadding: Double = 0.04,
@@ -106,6 +110,8 @@ public struct PortableSceneSnapshot: Codable, Equatable, Sendable {
         self.screenCropPosition = screenCropPosition
         self.cameraCropAmount = cameraCropAmount
         self.cameraCropPosition = cameraCropPosition
+        self.secondCameraCropAmount = secondCameraCropAmount
+        self.secondCameraCropPosition = secondCameraCropPosition
         self.backgroundStyle = backgroundStyle
         self.backgroundAnimated = backgroundAnimated
         self.canvasPadding = min(0.25, max(0, canvasPadding))
@@ -304,8 +310,17 @@ public enum PortableSceneResolver: Sendable {
                 pixelTarget = pixelTarget.aspectFitted(sourceAspectRatio: sourceAspect)
             }
 
-            let cropAmount: DomainPoint = (kind == .screen) ? scene.screenCropAmount : scene.cameraCropAmount
-            let cropPosition: DomainPoint = (kind == .screen) ? scene.screenCropPosition : scene.cameraCropPosition
+            let cropAmount: DomainPoint
+            let cropPosition: DomainPoint
+            switch kind {
+            case .screen:
+                (cropAmount, cropPosition) = (scene.screenCropAmount, scene.screenCropPosition)
+            case .camera:
+                (cropAmount, cropPosition) = (scene.cameraCropAmount, scene.cameraCropPosition)
+            case .secondCamera:
+                cropAmount = scene.secondCameraCropAmount ?? scene.cameraCropAmount
+                cropPosition = scene.secondCameraCropPosition ?? scene.cameraCropPosition
+            }
             let sourceUV = DomainRect.sourceUVRect(
                 sourceAspectRatio: sourceAspect,
                 targetAspectRatio: pixelTarget.aspectRatio,

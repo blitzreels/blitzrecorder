@@ -238,7 +238,7 @@ function segmentLayout() {
   layout.backdrop = fullBackdrop();
   layout.backgroundStyle = current.backgroundStyle;
   layout.backgroundAnimated = backgroundMoves();
-  for (const key of canvasKeys) layout[key] = current[key];
+  for (const key of canvasKeys) if (current[key] != null) layout[key] = copy(current[key]);
   return layout;
 }
 
@@ -291,7 +291,7 @@ function cutCamera(number) {
           Object.assign(edit.extras, { cameraAngle: first, secondCameraAngle: second, pauseMessage: "" });
         } else {
           const part = copy(current?.layout || {});
-          for (const key of canvasKeys) part[key] ??= edit.scene[key];
+          for (const key of canvasKeys) if (edit.scene[key] != null) part[key] ??= copy(edit.scene[key]);
           part.backdrop ??= edit.extras.backdrop ?? edit.scene.backgroundStyle;
           part.backgroundStyle ??= edit.scene.backgroundStyle;
           part.backgroundAnimated ??= edit.extras.backgroundAnimated ?? false;

@@ -137,7 +137,7 @@ def import_music(*, directory, source):
     return dict(file=name, title=source.stem, volume=0.18, muted=False)
 
 
-def privacy_frame(*, path, time):
+def source_frame(*, path, time):
     if not 0 <= time <= 864000:
         raise ValueError("Choose a frame within the recording.")
     data = run(
