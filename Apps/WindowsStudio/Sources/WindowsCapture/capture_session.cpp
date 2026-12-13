@@ -6,6 +6,7 @@
 #include "compose_export.h"
 #include "dxgi_duplicator.h"
 #include "mf_camera.h"
+#include "../../../Desktop/Native/camera_modes.h"
 #include "mf_sink.h"
 #include "monitor_list.h"
 #include "wasapi_capture.h"
@@ -118,11 +119,11 @@ int CaptureSession::start(
     ULONGLONG optionalDeadline = 0;
     ULONGLONG micDeadline = 0;
     auto requiredReady = [&] {
-        return videoReady_ && (!mic || micReady_);
+        return videoReady_ && (!mic || micReady_) && (!camera || cameraReady_);
     };
     std::unique_lock<std::mutex> lock(readyMu_);
     for (;;) {
-        if (requiredReady() && cameraReady_ && loopbackReady_) {
+        if ((requiredReady() && loopbackReady_) || (cameraReady_ && FAILED(cameraHr_)) || (videoReady_ && FAILED(videoHr_))) {
             break;
         }
         if (GetTickCount64() >= deadline) {
@@ -167,9 +168,11 @@ int CaptureSession::start(
         }
         lock.lock();
     }
-    if (!options_.screen && (!cameraReady_ || FAILED(cameraHr_))) {
+    if (camera && (FAILED(cameraHr_) || (!cameraReady_ && (videoReady_ ? SUCCEEDED(videoHr_) : !options_.screen)))) {
+        const bool denied = cameraHr_ == static_cast<long>(0x80070005L);
         lock.unlock();
-        br::setLastError("Camera unavailable. Check your selected camera and Windows permissions.");
+        if (denied) br::openSettingsUri(L"ms-settings:privacy-webcam");
+        br::setLastError("Camera unavailable. Check your selected camera and Windows permissions, or turn off the camera.");
         stop();
         return 1;
     }
@@ -199,21 +202,8 @@ int CaptureSession::start(
         stop();
         return 1;
     }
-    std::string warning;
-    if (camera && (FAILED(cameraHr_) || !cameraReady_)) {
-        warning = cameraReady_ ? "camera failed; recording without camera" : "camera still starting";
-    }
     if (systemAudio && (FAILED(loopbackHr_) || !loopbackReady_)) {
-        if (!warning.empty()) {
-            warning += "; ";
-        }
-        warning += loopbackReady_ ? "system audio failed; recording without loopback" : "system audio still starting";
-    }
-    if (camera && cameraHr_ == static_cast<long>(0x80070005L)) {
-        br::openSettingsUri(L"ms-settings:privacy-webcam");
-    }
-    if (!warning.empty()) {
-        br::setLastError(warning);
+        br::setLastError(loopbackReady_ ? "System audio failed to start." : "Waiting for system audio.");
     }
     return 0;
 }
@@ -685,7 +675,7 @@ void CaptureSession::cameraMain(std::wstring path) {
         readyCv_.notify_all();
     };
     if (SUCCEEDED(hr)) {
-        hr = camera_.open(options_.cameraId);
+        hr = camera_.open(options_.cameraId, options_.fps, false);
     }
     if (FAILED(hr)) {
         signal(hr);
@@ -712,7 +702,8 @@ void CaptureSession::cameraMain(std::wstring path) {
             continue;
         }
         if (!sinkOpen) {
-            hr = sink.open(path, width, height, options_.fps);
+            const auto bitrate = desktop_camera::Mode{width, height, double(options_.fps)}.bitrate(options_.fps);
+            hr = sink.open(path, width, height, options_.fps, false, bitrate);
             if (FAILED(hr)) {
                 signal(hr);
                 return;

@@ -8,6 +8,7 @@ stage="$work/BlitzRecorder-Linux"
 mkdir -p "$stage/ui/gradients"
 install -m 644 ../Desktop/ui/gradients/*.jpg "$stage/ui/gradients/"
 cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrender -lXext -lX11
+c++ -std=c++17 -O2 -Wall -Wextra -Werror camera-mode.cpp -o "$stage/camera-mode"
 install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"
 install -m 644 media.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"

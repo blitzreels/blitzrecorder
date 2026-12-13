@@ -1,0 +1,52 @@
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def check_return(*, executable, source, recording):
+    with tempfile.TemporaryDirectory(prefix="BlitzRecorder transfer ") as folder:
+        take = Path(folder) / "take-from-mac"
+        shutil.copytree(source / recording, take)
+        project = take / "project.blitzrecorder.json"
+        shutil.copyfile(source / "mac-project.blitzrecorder.json", project)
+        original = project.read_bytes()
+
+        def run(command):
+            message = json.dumps(dict(command=command, directory=str(take)))
+            result = json.loads(subprocess.check_output([executable], input=message + "\n", text=True))
+            assert result["ok"], result.get("error")
+            return result["payload"]
+
+        opened = run("openTake")
+        paths = opened["take"]
+        for key in ["screenPath", "cameraPath", "microphonePath", "systemAudioPath"]:
+            track = Path(paths[key])
+            assert track.parent.samefile(take) and track.is_file(), paths
+        assert opened["timeMap"]["removedDuration"] == 1
+        assert abs(opened["timeMap"]["editedDuration"] - 2) < 0.1
+        meta = run("desktopMetadata")
+        assert meta["isMacProject"] and meta["scene"]["canvasWidth"] == 1920
+        assert len(meta["exports"]) == 3
+        assert meta["captions"]["cues"][0]["text"] == "BlitzRecorder"
+        assert not meta["captions"]["isEnabled"]
+        settings = meta["extras"]
+        assert settings["backdrop"] == "electric"
+        assert settings["textOverlays"][0]["text"] == "Test title"
+        assert settings["microphoneVolume"] == 0
+        assert settings["music"]["volume"] == 0.6 and not settings["music"]["missing"]
+        assert settings["audioRegions"] == [dict(source="Microphone", volume=0, start=1.6, end=2.1)]
+        assert len(settings["zoomKeyframes"]) == 4
+        zoom = next(row for row in settings["zoomKeyframes"] if row["time"] == 1.75)
+        assert abs(zoom["position"]["x"] - 0.65) < 0.0001 and zoom["easing"] == "linear"
+        assert [row["time"] for row in settings["segments"]] == [1.75, 2.45]
+        assert settings["segments"][0]["layout"]["pauseMessage"] == "Be right back"
+        assert original == project.read_bytes()
+        print(f"{source.name} project saved by the Mac app reopened with tracks and edits intact")
+
+
+if __name__ == "__main__":
+    for system, sample in [("Windows", "take-studio-smoke"), ("Linux", "take-sample")]:
+        check_return(executable=sys.argv[1], source=Path(sys.argv[2]) / system, recording=sample)

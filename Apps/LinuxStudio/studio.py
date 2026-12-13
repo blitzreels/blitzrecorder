@@ -14,7 +14,16 @@ import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
 from portal import ScreenCast
-from sources import RecordingShortcuts, composite_source, devices, portal_crop, selected_area, source_args, x11
+from sources import (
+    RecordingShortcuts,
+    camera_format,
+    composite_source,
+    devices,
+    portal_crop,
+    selected_area,
+    source_args,
+    x11,
+)
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
@@ -395,6 +404,7 @@ class Studio:
                 self.portal = ScreenCast()
             if not wayland:
                 self.close_portal()
+            camera = camera_format(request, preview=True)
             sources = source_args(
                 dict(
                     screen=request.get("screen", "desktop"),
@@ -403,12 +413,15 @@ class Studio:
                     region=request.get("region"),
                 ),
                 pipe=0 if wayland else None,
+                camera_mode=camera,
             )
             display = request.get("display") or {}
             if wayland and self.portal.size:
                 display = dict(width=self.portal.size[0], height=self.portal.size[1])
             display = selected_area(display, region=request.get("region"))
             self.inputs = {"screen": display}
+            if camera:
+                self.inputs["camera"] = dict(width=camera["width"], height=camera["height"])
             source = None
             if (
                 not wayland

@@ -61,6 +61,39 @@ class StudioTest(unittest.TestCase):
             connection.sync()
             self.assertEqual(events.get(timeout=3)["event"], expected)
 
+    def test_camera_selection_uses_hardware_size_and_fractional_rate(self):
+        from sources import camera_format, source_args
+
+        request = dict(screen="", camera="/dev/video12", fps=30)
+        with patch("sources.query", return_value="mjpeg 3840 2160 30000 1001 24883200") as query:
+            mode = camera_format(request, preview=False)
+        self.assertEqual(query.call_args.args[0][1:], ["/dev/video12", "30", "0"])
+        self.assertEqual(mode["bitrate"], 24883200)
+        options = source_args(request, camera_mode=mode)["camera.mp4"]
+        self.assertEqual(
+            options,
+            [
+                "-f",
+                "v4l2",
+                "-input_format",
+                "mjpeg",
+                "-video_size",
+                "3840x2160",
+                "-framerate",
+                "30000/1001",
+                "-i",
+                "/dev/video12",
+            ],
+        )
+        with patch("sources.query", return_value=""):
+            mode = camera_format(request, preview=True)
+            self.assertIsNone(mode)
+            self.assertEqual(
+                source_args(request, camera_mode=mode)["camera.mp4"], ["-f", "v4l2", "-i", "/dev/video12"]
+            )
+        with self.assertRaises(ValueError):
+            camera_format(dict(camera="/dev/video0/../file"), preview=False)
+
     def test_microphone_meter_follows_recorded_samples(self):
         sources = {
             "screen.mp4": ["-re", "-f", "lavfi", "-i", "color=size=128x72:rate=15"],

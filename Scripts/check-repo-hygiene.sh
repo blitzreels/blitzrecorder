@@ -327,7 +327,7 @@ require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/wgc_capturer.
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/wgc_capturer.cpp" "get_Surface(surface.ReleaseAndGetAddressOf())"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/capture_common.cpp" "stream.ReleaseAndGetAddressOf()"
 require_literal_in_file "Apps/WindowsStudio/Sources/BlitzRecorderWindows/main.swift" "ticks < 500"
-require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/mf_camera.cpp" "reinterpret_cast<void**>(source_.ReleaseAndGetAddressOf())"
+require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/mf_camera.cpp" "reinterpret_cast<void**>(source.ReleaseAndGetAddressOf())"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/compose_export.cpp" "createDevice(device.ReleaseAndGetAddressOf(), context.ReleaseAndGetAddressOf())"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/dxgi_duplicator.cpp" "DuplicateOutput(device_.Get(), duplication_.ReleaseAndGetAddressOf())"
 require_literal_in_file "Apps/WindowsStudio/Sources/WindowsCapture/dxgi_duplicator.cpp" "AcquireNextFrame(timeoutMs, &frameInfo, resource.ReleaseAndGetAddressOf())"

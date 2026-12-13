@@ -119,6 +119,9 @@ jobs:
             fi
           done
           swift test --filter 'DesktopTransferTests|testLoadRecordingProjectImportsWindowsPortableJSON'
+          swift build --package-path Apps/LinuxStudio --product StudioBridgeCLI
+          tools_dir="$(swift build --package-path Apps/LinuxStudio --show-bin-path)"
+          python3 Apps/Desktop/Tests/return-from-mac.py "$tools_dir/StudioBridgeCLI" "$BR_DESKTOP_TRANSFERS"
       - uses: actions/upload-artifact@v7
         with:
           name: mac-round-trip

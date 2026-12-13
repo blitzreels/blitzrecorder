@@ -1,6 +1,7 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/desktop_render.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
+#include "../Native/camera_modes.h"
 #include <cassert>
 #include <chrono>
 
@@ -88,7 +89,30 @@ void checkRecordingArea() {
     }
 }
 
+void checkCameraModeSelection() {
+    using desktop_camera::Mode;
+    const Mode hd{1920,1080,59.94};
+    const Mode ultra{3840,2160,29.97};
+    const Mode native{1920,1080,30};
+    const Mode square{2160,2160,30};
+    const Mode below{3840,2160,25};
+    const Mode above{7680,4320,60};
+    assert(hd.valid() && ultra.valid() && above.valid());
+    assert(ultra.rank(30,false) < hd.rank(30,false));
+    assert(hd.rank(60,false) < ultra.rank(60,false));
+    assert(hd.rank(30,true) < ultra.rank(30,true));
+    assert(native.rank(30,false) < square.rank(30,false));
+    assert(native.rank(30,false) < below.rank(30,false));
+    assert(native.rank(30,false) < hd.rank(30,false));
+    assert(native.rank(30,false) < above.rank(30,false));
+    assert((!Mode{320,0,30}.valid() && !Mode{1921,1080,30}.valid()));
+    assert((!Mode{8192,8192,60}.valid()));
+    assert(ultra.bitrate(30) == 24'883'200 && ultra.bitrate(60) == 34'836'480);
+    assert(native.bitrate(30) == 6'220'800 && above.bitrate(60) == 60'000'000);
+}
+
 int main() {
+    checkCameraModeSelection();
     checkRecordingArea();
     std::vector<TitleImage> titles{{1., 3., .5, -1, 0, 2, 1, {10, 10, 10, 255, 40, 100, 200, 255}}};
     std::uint8_t titleFrame[8] = {};

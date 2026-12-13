@@ -3,6 +3,7 @@
 #if defined(_WIN32)
 
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,7 @@ public:
 
     struct Device { std::string id; std::string label; };
     static std::vector<Device> devices();
-    HRESULT open(const std::string& id = {});
+    HRESULT open(const std::string& id, int fps, bool preview);
     void abort();
     void close();
     HRESULT readBGRA(std::vector<std::uint8_t>& bgra, UINT& width, UINT& height);
@@ -26,7 +27,10 @@ public:
     UINT height() const { return height_; }
 
 private:
-    HRESULT tryOpenActivate(IMFActivate* activate);
+    HRESULT tryOpenActivate(IMFActivate* activate, int fps, bool preview);
+    void releaseDevice();
+    std::mutex deviceLock_;
+    bool started_ = false;
 
     Microsoft::WRL::ComPtr<IMFMediaSource> source_;
     Microsoft::WRL::ComPtr<IMFSourceReader> reader_;

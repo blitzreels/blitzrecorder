@@ -13,7 +13,7 @@ from fractions import Fraction
 from functools import cache
 from pathlib import Path
 
-from sources import CursorTrack, composite_source, portal_crop, source_args
+from sources import CursorTrack, camera_format, composite_source, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 GRADIENTS = Path(__file__).parent / "ui/gradients"
@@ -109,8 +109,12 @@ class CapturePart:
         crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
         target = request.get("screen", "desktop")
         self.cursor = CursorTrack(target, region=request.get("region")) if target and not portal else None
+        camera = camera_format(request, preview=False)
         inputs = source_args(
-            request, pipe=0 if portal else None, separate_cursor=bool(self.cursor and self.cursor.available)
+            request,
+            camera_mode=camera,
+            pipe=0 if portal else None,
+            separate_cursor=bool(self.cursor and self.cursor.available),
         )
         stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
         self.directory = root / f"take-{stamp}-{uuid.uuid4().hex[:8]}"
@@ -156,6 +160,8 @@ class CapturePart:
                     "-pix_fmt",
                     "yuv420p",
                 ]
+                if file.name == "camera.mp4":
+                    args += ["-b:v", str(camera["bitrate"])] if camera else ["-crf", "16"]
             else:
                 if file.name == "audio.m4a":
                     args += [

@@ -4,6 +4,7 @@
 
 #include "capture_common.h"
 #include "mf_rgb32.h"
+#include "../../../Desktop/Native/camera_modes.h"
 
 #include <cstring>
 #include <string>
@@ -42,6 +43,46 @@ bool looksLikeIrOrHelloCamera(const wchar_t* name) {
         || has(L"depth camera");
 }
 
+HRESULT chooseCameraType(IMFSourceReader* reader, IMFMediaType* output, int fps, bool preview) {
+    constexpr DWORD stream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    using Microsoft::WRL::ComPtr;
+    struct Format {
+        desktop_camera::Mode mode;
+        ComPtr<IMFMediaType> native;
+    };
+    std::vector<Format> formats;
+    ComPtr<IMFMediaType> original;
+    reader->GetCurrentMediaType(stream, &original);
+    for (DWORD index = 0; index < 2048; ++index) {
+        ComPtr<IMFMediaType> native;
+        if (FAILED(reader->GetNativeMediaType(stream, index, &native))) break;
+        UINT32 width = 0, height = 0, numerator = 0, denominator = 0;
+        if (FAILED(MFGetAttributeSize(native.Get(), MF_MT_FRAME_SIZE, &width, &height))) continue;
+        MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, &numerator, &denominator);
+        UINT32 minNum = 0, minDen = 0, maxNum = 0, maxDen = 0;
+        if (SUCCEEDED(MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE_RANGE_MIN, &minNum, &minDen)) &&
+            SUCCEEDED(MFGetAttributeRatio(native.Get(), MF_MT_FRAME_RATE_RANGE_MAX, &maxNum, &maxDen)) &&
+            minDen && maxDen && double(minNum) / minDen <= fps && double(maxNum) / maxDen >= fps) {
+            numerator = static_cast<UINT32>(fps);
+            denominator = 1;
+            MFSetAttributeRatio(native.Get(), MF_MT_FRAME_RATE, numerator, denominator);
+        }
+        desktop_camera::Mode mode{width, height, denominator ? double(numerator) / denominator : 0};
+        if (mode.valid()) formats.push_back({mode, native});
+    }
+    std::stable_sort(formats.begin(), formats.end(), [&](const Format& a, const Format& b) {
+        return a.mode.rank(fps, preview) < b.mode.rank(fps, preview);
+    });
+    for (const auto& format : formats) {
+        if (FAILED(reader->SetCurrentMediaType(stream, nullptr, format.native.Get()))) continue;
+        MFSetAttributeSize(output, MF_MT_FRAME_SIZE, format.mode.width, format.mode.height);
+        if (SUCCEEDED(reader->SetCurrentMediaType(stream, nullptr, output))) return S_OK;
+    }
+    if (original) reader->SetCurrentMediaType(stream, nullptr, original.Get());
+    output->DeleteItem(MF_MT_FRAME_SIZE);
+    return reader->SetCurrentMediaType(stream, nullptr, output);
+}
+
 void releaseActivates(IMFActivate** devices, UINT32 count) {
     if (!devices) {
         return;
@@ -56,55 +97,60 @@ void releaseActivates(IMFActivate** devices, UINT32 count) {
 
 }  // namespace
 
-HRESULT CameraReader::tryOpenActivate(IMFActivate* activate) {
-    close();
+HRESULT CameraReader::tryOpenActivate(IMFActivate* activate, int fps, bool preview) {
+    releaseDevice();
     if (!activate) {
         return E_POINTER;
     }
 
+    Microsoft::WRL::ComPtr<IMFMediaSource> source;
     HRESULT hr = activate->ActivateObject(
         __uuidof(IMFMediaSource),
-        reinterpret_cast<void**>(source_.ReleaseAndGetAddressOf())
+        reinterpret_cast<void**>(source.ReleaseAndGetAddressOf())
     );
-    if (FAILED(hr) || !source_) {
+    if (FAILED(hr) || !source) {
         br::setLastError("Camera ActivateObject failed", hr);
-        close();
+        releaseDevice();
         return FAILED(hr) ? hr : E_FAIL;
     }
 
+    {
+        std::lock_guard<std::mutex> lock(deviceLock_);
+        source_ = source;
+    }
     Microsoft::WRL::ComPtr<IMFAttributes> readerAttrs;
     hr = MFCreateAttributes(&readerAttrs, 2);
     if (FAILED(hr)) {
-        close();
+        releaseDevice();
         return hr;
     }
     readerAttrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
-    hr = MFCreateSourceReaderFromMediaSource(source_.Get(), readerAttrs.Get(), &reader_);
+    hr = MFCreateSourceReaderFromMediaSource(source.Get(), readerAttrs.Get(), &reader_);
     if (FAILED(hr)) {
         br::setLastError("MFCreateSourceReaderFromMediaSource failed", hr);
-        close();
+        releaseDevice();
         return hr;
     }
 
     Microsoft::WRL::ComPtr<IMFMediaType> type;
     hr = MFCreateMediaType(&type);
     if (FAILED(hr)) {
-        close();
+        releaseDevice();
         return hr;
     }
     type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-    hr = reader_->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), nullptr, type.Get());
+    hr = chooseCameraType(reader_.Get(), type.Get(), fps, preview);
     if (FAILED(hr)) {
         br::setLastError("Camera RGB32 media type rejected", hr);
-        close();
+        releaseDevice();
         return hr;
     }
 
     Microsoft::WRL::ComPtr<IMFMediaType> current;
     hr = reader_->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), &current);
     if (FAILED(hr)) {
-        close();
+        releaseDevice();
         return hr;
     }
     UINT32 w = 0;
@@ -114,7 +160,7 @@ HRESULT CameraReader::tryOpenActivate(IMFActivate* activate) {
     height_ = h & ~1u;
     if (width_ < 320 || height_ < 240) {
         br::setLastError("Camera frame size is too small");
-        close();
+        releaseDevice();
         return E_UNEXPECTED;
     }
     UINT32 strideAttr = 0;
@@ -154,7 +200,7 @@ std::vector<CameraReader::Device> CameraReader::devices() {
     return result;
 }
 
-HRESULT CameraReader::open(const std::string& id) {
+HRESULT CameraReader::open(const std::string& id, int fps, bool preview) {
     close();
     HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
@@ -162,6 +208,7 @@ HRESULT CameraReader::open(const std::string& id) {
         return hr;
     }
 
+    started_ = SUCCEEDED(hr);
     Microsoft::WRL::ComPtr<IMFAttributes> attributes;
     hr = MFCreateAttributes(&attributes, 1);
     if (FAILED(hr)) {
@@ -214,7 +261,7 @@ HRESULT CameraReader::open(const std::string& id) {
             if (slot.ir != wantIr) {
                 continue;
             }
-            lastHr = tryOpenActivate(slot.activate);
+            lastHr = tryOpenActivate(slot.activate, fps, preview);
             if (SUCCEEDED(lastHr)) {
                 return true;
             }
@@ -236,17 +283,23 @@ HRESULT CameraReader::open(const std::string& id) {
 }
 
 void CameraReader::abort() {
-    if (source_) {
-        source_->Shutdown();
+    Microsoft::WRL::ComPtr<IMFMediaSource> source;
+    {
+        std::lock_guard<std::mutex> lock(deviceLock_);
+        source.Swap(source_);
     }
+    if (source) source->Shutdown();
 }
 
 void CameraReader::close() {
+    releaseDevice();
+    if (started_) MFShutdown();
+    started_ = false;
+}
+
+void CameraReader::releaseDevice() {
+    abort();
     reader_.Reset();
-    if (source_) {
-        source_->Shutdown();
-        source_.Reset();
-    }
     width_ = 0;
     height_ = 0;
     stride_ = 0;

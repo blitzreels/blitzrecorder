@@ -66,10 +66,10 @@ public:
             dxgi.close();
         });
         if (includeCamera) {
-            cameraThread_ = std::thread([this, id = options.cameraId]() {
+            cameraThread_ = std::thread([this, id = options.cameraId, fps = options.fps]() {
                 br::ComInit com;
                 com.init(COINIT_MULTITHREADED);
-                if (FAILED(camera_.open(id))) {
+                if (FAILED(camera_.open(id, fps, true))) {
                     return;
                 }
                 std::vector<std::uint8_t> frame;
@@ -118,7 +118,7 @@ public:
         UINT sw = 0, sh = 0, cw = 0, ch = 0;
         {
             std::lock_guard<std::mutex> lock(frameMu_);
-            if (screenBuf_.empty() && camBuf_.empty()) return 1;
+            if ((wantCamera_ || screenBuf_.empty()) && camBuf_.empty()) return 1;
             scr = screenBuf_;
             sw = screenW_;
             sh = screenH_;

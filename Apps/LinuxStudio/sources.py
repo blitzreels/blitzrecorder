@@ -141,7 +141,27 @@ def composite_source(*, window, area, fps, preview):
     return source, options
 
 
-def source_args(request, *, pipe=None, separate_cursor=False):
+def camera_format(request, *, preview):
+    camera = request.get("camera")
+    if not camera:
+        return None
+    device = "/dev/video0" if camera is True else camera
+    if not re.fullmatch(r"/dev/video\d+", device):
+        raise ValueError("Select an available camera.")
+    parts = query(
+        [Path(__file__).with_name("camera-mode"), device, str(request.get("fps", 30)), str(int(preview))]
+    ).split()
+    if len(parts) != 6:
+        return None
+    pixel = parts[0]
+    width, height, num, den, bitrate = map(int, parts[1:])
+    options = ["-input_format", pixel, "-video_size", f"{width}x{height}"]
+    if num and den:
+        options += ["-framerate", f"{num}/{den}"]
+    return dict(width=width, height=height, options=options, bitrate=bitrate)
+
+
+def source_args(request, *, pipe=None, separate_cursor=False, camera_mode=None):
     fps = request.get("fps", 30)
     if fps not in (24, 30, 60):
         raise ValueError("Unsupported recording frame rate")
@@ -169,7 +189,8 @@ def source_args(request, *, pipe=None, separate_cursor=False):
         camera = "/dev/video0" if camera is True else camera
         if not re.fullmatch(r"/dev/video\d+", camera):
             raise ValueError("Select an available camera.")
-        inputs["camera.mp4"] = ["-f", "v4l2", "-i", camera]
+        options = camera_mode["options"] if camera_mode else []
+        inputs["camera.mp4"] = ["-f", "v4l2", *options, "-i", camera]
     if not inputs:
         raise ValueError("Choose a screen or camera to record.")
     for key, filename in (("mic", "audio.m4a"), ("systemAudio", "system-audio.m4a")):

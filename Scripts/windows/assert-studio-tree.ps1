@@ -45,6 +45,7 @@ if (-not $NativeOnly) {
         "Sources/WindowsCapture/capture_session.h",
         "Sources/WindowsCapture/dxgi_duplicator.cpp",
         "Sources/WindowsCapture/dxgi_duplicator.h",
+        "../Desktop/Native/camera_modes.h",
         "Sources/WindowsCapture/mf_camera.cpp",
         "Sources/WindowsCapture/mf_camera.h",
         "Sources/WindowsCapture/wasapi_capture.cpp",
