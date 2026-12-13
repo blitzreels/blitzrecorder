@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      desktop_transfer_run:
+        description: Recheck Mac import and rendering using the desktop recordings from a previous CI run
+        required: false
+        default: ""
+        type: string
 
 env:
   PREFERRED_XCODE_VERSIONS: "26.5 26.0"
@@ -112,20 +117,37 @@ jobs:
   mac-transfer:
     name: Open and export Windows and Linux recordings on Mac
     needs: [windows-x64, linux]
+    if: ${{ !cancelled() && (inputs.desktop_transfer_run || (needs.windows-x64.result == 'success' && needs.linux.result == 'success')) }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
+        if: ${{ !inputs.desktop_transfer_run }}
         with:
           name: windows-transfer
           path: ${{ runner.temp }}/transfers/Windows
       - uses: actions/download-artifact@v8
+        if: ${{ !inputs.desktop_transfer_run }}
         with:
           name: linux-transfer
           path: ${{ runner.temp }}/transfers/Linux
+      - name: Load earlier desktop recordings
+        if: ${{ inputs.desktop_transfer_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.desktop_transfer_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh run download "$RUN" -n windows-transfer -D "$RUNNER_TEMP/transfers/Windows"
+          gh run download "$RUN" -n linux-transfer -D "$RUNNER_TEMP/transfers/Linux"
       - name: Verify native project import and render
         env:
+          SWIFT_BACKTRACE: enable=yes,interactive=no
+          BR_REPLAY_TRANSFER: ${{ inputs.desktop_transfer_run }}
           BR_DESKTOP_TRANSFERS: ${{ runner.temp }}/transfers
         run: |
           set -euo pipefail
@@ -138,7 +160,24 @@ jobs:
           done
           export BR_VOICE_CLI="$RUNNER_TEMP/desktop-voice"
           c++ -std=c++17 -Wall -Wextra -Werror -O3 Apps/LinuxStudio/voice.cpp -o "$BR_VOICE_CLI"
-          swift test --filter 'DesktopTransferTests|testLoadRecordingProjectImportsWindowsPortableJSON'
+          if ! swift test --filter 'DesktopTransferTests|testLoadRecordingProjectImportsWindowsPortableJSON'; then
+            tests="$(swift build --show-bin-path)/BlitzRecorderPackageTests.xctest"
+            if [[ -d "$tests" ]]; then
+              copy="$(mktemp -d)"
+              for os in Windows Linux; do
+                mkdir -p "$copy/$os"
+                for dir in "$BR_DESKTOP_TRANSFERS/$os"/*; do
+                  if [[ -f "$dir/project.blitzrecorder.json" && "$dir" != */Reopened ]]; then
+                    cp -R "$dir" "$copy/$os/"
+                  fi
+                done
+              done
+              BR_DESKTOP_TRANSFERS="$copy" xcrun lldb --batch -o 'settings set target.disable-aslr false' \
+                -o run -k 'thread backtrace all' -- "$(xcrun --find xctest)" \
+                -XCTest BlitzRecorderAppTests.DesktopTransferTests/testNativeOpenAndRenderSavedDesktopEdits "$tests" || true
+            fi
+            exit 1
+          fi
           swift build --package-path Apps/LinuxStudio --product StudioBridgeCLI
           tools_dir="$(swift build --package-path Apps/LinuxStudio --show-bin-path)"
           python3 Apps/Desktop/Tests/return-from-mac.py "$tools_dir/StudioBridgeCLI" "$BR_DESKTOP_TRANSFERS"
@@ -200,7 +239,7 @@ jobs:
           python3 Apps/Desktop/Tests/compare-screens.py windows-interface linux-interface
 
   test:
-    if: ${{ !inputs.desktop_ports_only }}
+    if: ${{ !inputs.desktop_ports_only && !inputs.desktop_transfer_run }}
     name: Swift Tests And Unsigned Builds
     runs-on: macos-latest
     timeout-minutes: 45
@@ -289,6 +328,7 @@ jobs:
             build
 
   windows-muxer:
+    if: ${{ !inputs.desktop_transfer_run }}
     name: Build Windows file formats
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -457,6 +497,7 @@ jobs:
           if-no-files-found: error
 
   windows-fixture:
+    if: ${{ !inputs.desktop_transfer_run }}
     name: Windows H.264 Fixture
     runs-on: windows-11-vs2026-arm
     timeout-minutes: 45

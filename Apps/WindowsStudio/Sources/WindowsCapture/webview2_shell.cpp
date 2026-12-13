@@ -1316,6 +1316,12 @@ CaptureOptions captureOptions(const std::string& msg) {
     return options;
 }
 
+bool isolatedPhoneTest(const CaptureOptions& options) {
+    return gWv.smoke && !options.screen && options.cameraId.rfind("iphone:", 0) == 0 &&
+        options.extraCameraIds.empty() && options.extraMicrophoneIds.empty() &&
+        GetEnvironmentVariableW(L"BR_PHONE_TEST_PORT", nullptr, 0) > 0;
+}
+
 std::string bridgeReply(const std::string& msg, const std::string& id) {
     std::string value;
     int rc = br_studio_invoke_bridge(msg.c_str(), [](const char* result, void* receiver) noexcept {
@@ -1555,8 +1561,10 @@ void handleWebMessage(const std::string& msg) {
                 monitorIdx = t.monitorIndex;
                 hwndTarget = t.hwnd;
             }
-            if (gWv.smoke && (!isTestWindow(hwndTarget) || cam)) return reject(reqId, "Choose the isolated test window.");
             auto options = captureOptions(msg);
+            if (gWv.smoke && !(cam ? isolatedPhoneTest(options) : isTestWindow(hwndTarget))) {
+                return reject(reqId, "Choose the isolated test source.");
+            }
             if (options.region.selected() && !options.region.valid()) return reject(reqId, "Choose an area inside this screen or window.");
             options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
             if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
@@ -1831,10 +1839,10 @@ void handleWebMessage(const std::string& msg) {
                 }
             }
 
-            if (gWv.smoke && (!isTestWindow(hwndTarget) || mic || sys || cam)) {
-                return reject(reqId, "The test can record only its own window.");
-            }
             const auto recordingOptions = captureOptions(msg);
+            if (gWv.smoke && (mic || sys || !(cam ? isolatedPhoneTest(recordingOptions) : isTestWindow(hwndTarget)))) {
+                return reject(reqId, "The test can record only its own source.");
+            }
             if (recordingOptions.region.selected() && (!recordingOptions.region.valid() || cropW > 0 || targetIdx < 0)) {
                 return reject(reqId, "Choose an area inside this screen or window.");
             }

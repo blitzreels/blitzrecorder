@@ -158,17 +158,20 @@ final class DesktopTransferTests: XCTestCase {
             log("\(os) opening projects")
             let projects = try loadProjects(store: store, paths: paths)
             let phoneDirectory = folder.appendingPathComponent("Phone", isDirectory: true)
-            let phone = try store.loadRecordingProject(at: phoneDirectory.appendingPathComponent(TakeFolderLayout.projectName))
-            let camera = try XCTUnwrap(phone.sources.first { $0.role == "camera" && $0.exists }, os)
-            let source = AVURLAsset(url: URL(fileURLWithPath: camera.path))
-            let phoneTracks = try await source.loadTracks(withMediaType: .video)
-            let phoneTrack = try XCTUnwrap(phoneTracks.first)
-            let phoneSize = try await phoneTrack.load(.naturalSize)
-            XCTAssertEqual(phoneSize, CGSize(width: 640, height: 360), os)
-            let copies = try FileManager.default.contentsOfDirectory(
-                at: phoneDirectory.appendingPathComponent("iPhone"), includingPropertiesForKeys: nil)
-            XCTAssertTrue(copies.contains { $0.lastPathComponent.hasSuffix("-preview.mp4") }, os)
-            XCTAssertTrue(copies.contains { $0.pathExtension == "mov" }, os)
+            let replay = ProcessInfo.processInfo.environment["BR_REPLAY_TRANSFER"] ?? ""
+            if replay.isEmpty || FileManager.default.fileExists(atPath: phoneDirectory.path) {
+                let phone = try store.loadRecordingProject(at: phoneDirectory.appendingPathComponent(TakeFolderLayout.projectName))
+                let camera = try XCTUnwrap(phone.sources.first { $0.role == "camera" && $0.exists }, os)
+                let source = AVURLAsset(url: URL(fileURLWithPath: camera.path))
+                let phoneTracks = try await source.loadTracks(withMediaType: .video)
+                let phoneTrack = try XCTUnwrap(phoneTracks.first)
+                let phoneSize = try await phoneTrack.load(.naturalSize)
+                XCTAssertEqual(phoneSize, CGSize(width: 640, height: 360), os)
+                let copies = try FileManager.default.contentsOfDirectory(
+                    at: phoneDirectory.appendingPathComponent("iPhone"), includingPropertiesForKeys: nil)
+                XCTAssertTrue(copies.contains { $0.lastPathComponent.hasSuffix("-preview.mp4") }, os)
+                XCTAssertTrue(copies.contains { $0.pathExtension == "mov" }, os)
+            }
             let portrait = try XCTUnwrap(projects.first { $0.title == "Camera background" }, os)
             let scenes = try portrait.sceneEvents.map { try XCTUnwrap(RecordingScene(snapshot: $0.scene)) }
             XCTAssertEqual(scenes.map { $0.sceneLayout.cameraPopoutHeadroom }, [0.2, 1])
