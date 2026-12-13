@@ -333,6 +333,12 @@ async function smoke(recovered) {
     !$("agentEditInfo").hidden &&
       JSON.parse($("agentConfig").value).mcpServers.blitzrecorder.args.at(-1) === "--allow-edits",
   );
+  document.querySelector('[data-agent-access="export"]').click();
+  check(
+    !$("agentExportInfo").hidden &&
+      JSON.parse($("agentConfig").value).mcpServers.blitzrecorder.args.slice(-2).join(" ") ===
+        "--allow-edits --allow-exports",
+  );
   document.querySelector('[data-agent-access="read"]').click();
   check(
     $("agentEditInfo").hidden &&

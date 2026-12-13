@@ -424,6 +424,7 @@ async function load(item) {
   } catch (error) {
     if (token !== opening) return;
     playback = null;
+    if (init?.agentRender) throw error;
     nav();
     placeholder({
       glyph: "screen",
@@ -525,6 +526,7 @@ async function boot() {
   click({ id: "shared", run: showShared });
   click({ id: "resume", run: () => page() !== "editor" && openEditor(lastProject || take) });
   click({ id: "settings", run: settings });
+  if (init.agentRender) return renderForAgent();
   const recovered = await checkInterruptedRecordings();
   if (recovered.length) await showRecovery(recovered);
   if (init.smoke) {
@@ -534,6 +536,10 @@ async function boot() {
 }
 window.addEventListener("DOMContentLoaded", () =>
   boot().catch((error) => {
+    if (init?.agentRender) {
+      send({ nativeCommand: "agentRenderFinished", result: "Export failed. " + error.message });
+      return;
+    }
     failure(error);
     if (init?.smoke || windowsHost)
       send({ nativeCommand: "studioReady", result: String(error) + " " + error.stack });

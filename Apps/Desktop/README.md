@@ -74,6 +74,11 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   Pass the `editRevision` from `project_get` as `baseRevision` to guard against conflicting edits.
   Pause removal reads the local audio. Mistake removal requires a saved transcript.
   Reopen a project if another client saves edits while it is open.
+  Choose Edit & export to also allow MP4 exports. For export access alone pass `--allow-exports` without `--allow-edits`.
+  Use `projects_export_as_is` with `projectIds`, then call `export_status` with `jobId` on the same connection.
+  Your desktop session must be running. Jobs use the saved edit and export settings in a private copy.
+  Files go to the configured library or an existing subfolder selected through `outputDirectory`.
+  Duplicate names get a number. This leaves library export history and original media intact.
 
 ## Move a project
 

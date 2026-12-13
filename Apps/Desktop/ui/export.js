@@ -168,6 +168,30 @@ function exportDescription(file) {
     .join(" · ");
 }
 
+async function renderForAgent() {
+  const directory = init.outputRoot.replace(/[\\/]+$/, "") + (windowsHost ? "\\" : "/") + "take-agent";
+  await openEditor({ directory });
+  if (!playback || metadata.missingBackgrounds?.length || edit.extras.music?.missing)
+    throw new Error("Open the editor and relink missing sources.");
+  await document.fonts.ready;
+  const { result } = await renderVideo({ forceMP4: true });
+  if (folderName(result.outputPath) !== "export.mp4") throw new Error("Unexpected output file.");
+  send({ nativeCommand: "agentRenderFinished", result: "ready" });
+}
+async function renderVideo({ forceMP4 }) {
+  await saved;
+  const voiceToken = await exportVoice();
+  const ducking = await musicDucking(voiceToken);
+  const graphics = await exportTitles();
+  const settings = exportPreferences();
+  if (forceMP4) settings.format = "mp4";
+  const data = payload();
+  data.extras = { ...data.extras, exportRecipe: settings };
+  const result = await withCaptionImages((captionLayer) =>
+    native({ cmd: "exportTake", ...data, voiceToken, musicDucking: ducking, graphics, captionLayer }),
+  );
+  return { result, settings };
+}
 async function exportVideo({ forSharing = false } = {}) {
   busy = true;
   modal(
@@ -175,17 +199,7 @@ async function exportVideo({ forSharing = false } = {}) {
   );
   $("sheet").oncancel = (e) => e.preventDefault();
   try {
-    await saved;
-    const voiceToken = await exportVoice();
-    const ducking = await musicDucking(voiceToken);
-    const graphics = await exportTitles();
-    const settings = exportPreferences();
-    if (forSharing) settings.format = "mp4";
-    const data = payload();
-    data.extras = { ...data.extras, exportRecipe: settings };
-    const result = await withCaptionImages((captionLayer) =>
-      native({ cmd: "exportTake", ...data, voiceToken, musicDucking: ducking, graphics, captionLayer }),
-    );
+    const { result, settings } = await renderVideo({ forceMP4: forSharing });
     let detail = "";
     try {
       const record = await engine({

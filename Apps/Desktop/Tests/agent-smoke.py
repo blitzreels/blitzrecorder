@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -69,7 +70,9 @@ def check(*, executable, fixture):
         assert results[6]["isError"], "Out-of-library request succeeded"
         assert "project_edit" not in {tool["name"] for tool in results[1]["tools"]}
         print("Read-only MCP library, source frames and access checks passed")
+        assert "projects_export_as_is" not in {tool["name"] for tool in results[1]["tools"]}
         check_edits(executable=executable, fixture=fixture, folder=folder)
+        check_exports(executable=executable, folder=folder)
 
 
 def check_edits(*, executable, fixture, folder):
@@ -133,6 +136,77 @@ def check_edits(*, executable, fixture, folder):
     assert json.loads(project.read_bytes())["cuts"][1]["start"] == 1.25
     assert all(path.read_bytes() == data for path, data in media.items())
     print("MCP dry run, atomic edits, audio analysis, conflict detection and media preservation passed")
+
+
+def check_exports(*, executable, folder):
+    original = {file: file.read_bytes() for file in folder.iterdir() if file.is_file()}
+    destination = folder.parent / "Finished files"
+    destination.mkdir()
+    existing = destination / "test.mp4"
+    existing.write_bytes(b"Keep this")
+    with subprocess.Popen(
+        [executable, "--mcp", "--output", str(folder.parent), "--allow-exports", "--allow-edits"],
+        text=True,
+        encoding="utf-8",
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as process:
+        counter = 0
+
+        def call(*, name, args, fails=False):
+            nonlocal counter
+            counter += 1
+            query = {
+                "jsonrpc": "2.0",
+                "id": counter,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            }
+            print(json.dumps(query), file=process.stdin, flush=True)
+            line = process.stdout.readline()
+            assert line, f"Agent exited during {name}"
+            response = json.loads(line)
+            assert response["id"] == counter
+            result = response["result"]
+            assert bool(result.get("isError")) == fails, result
+            if not fails:
+                return json.loads(result["content"][0]["text"])
+
+        try:
+            export = "projects_export_as_is"
+            call(
+                name=export,
+                args={"projectIds": ["test"], "outputDirectory": str(folder.parent.parent)},
+                fails=True,
+            )
+            call(name="export_status", args={"jobId": "unknown"}, fails=True)
+            job = call(name=export, args={"projectIds": ["test", "test"], "outputDirectory": str(destination)})
+            assert job["projectCount"] == 1 and job["status"] == "queued", job
+            deadline = time.monotonic() + 180
+            while job["status"] in ("queued", "running"):
+                assert time.monotonic() < deadline, job
+                time.sleep(0.25)
+                job = call(name="export_status", args={"jobId": job["jobID"]})
+            assert job["status"] == "completed" and len(job["completed"]) == 1, job
+            result = destination / "test-2.mp4"
+            assert result.stat().st_size > 1000 and result.samefile(job["completed"][0]["path"])
+            assert existing.read_bytes() == b"Keep this"
+            assert not list(folder.parent.glob(".BlitzRecorder-Render-*"))
+            assert original == {file: file.read_bytes() for file in folder.iterdir() if file.is_file()}
+            check = folder.parent / "Check result"
+            check.mkdir()
+            shutil.copyfile(result, check / "screen.mp4")
+            (check / "project.blitzrecorder.json").write_text(json.dumps({"id": "result", "title": "Result"}))
+            details = call(name="project_get", args={"projectId": "result"})
+            assert 2.15 < details["takeDurationSeconds"] < 2.4, details
+            print("Agent rendered the edited timeline, preserved the originals and kept both file versions")
+        finally:
+            process.stdin.close()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        assert process.returncode == 0
 
 
 if __name__ == "__main__":

@@ -509,7 +509,9 @@ class StudioTest(unittest.TestCase):
         opened = self.studio.handle(dict(command="openTake", directory=directory))
         cursor = json.loads((Path(directory) / "cursor-track.json").read_text())
         self.assertEqual({p["segment"] for p in cursor["samples"]}, {0, 1})
-        self.assertFalse(list(Path(directory).glob(".blitzrecorder-*")))
+        self.assertEqual(
+            {file.name for file in Path(directory).glob(".blitzrecorder-*")}, {".blitzrecorder-edit.lock"}
+        )
         self.assertEqual(opened["take"]["scene"]["canvasPadding"], 0.08)
         self.assertEqual(opened["take"]["cuts"], [])
         self.assertEqual(opened["take"]["scene"]["canvasWidth"], 180)

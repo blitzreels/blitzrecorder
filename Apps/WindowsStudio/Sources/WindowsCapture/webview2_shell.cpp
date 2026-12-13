@@ -107,6 +107,7 @@ struct WebViewStudioState {
     ComPtr<IWICImagingFactory> wicFactory;
     std::vector<br::CaptureTarget> targets;
     bool smoke = false;
+    bool agentRender = false;
     DWORD captureTestPid = 0;
     bool importing = false;
     bool hosting = false;
@@ -1371,6 +1372,12 @@ void handleWebMessage(const std::string& msg) {
             traceStudioCheck("Privacy " + extractJsonStringField(msg, "stage"));
             return;
         }
+        if (nativeCmd == "agentRenderFinished" && gWv.agentRender) {
+            std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"render-result")
+                << extractJsonStringField(msg, "result").substr(0, 512);
+            PostMessageW(gWv.hwnd, WM_CLOSE, 0, 0);
+            return;
+        }
         if (nativeCmd == "studioReady" && gWv.smoke) {
             traceStudioCheck(extractJsonStringField(msg, "result"));
             std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt")
@@ -1469,19 +1476,23 @@ void handleWebMessage(const std::string& msg) {
         }
         if (nativeCmd == "recoverRecordings") return recoverRecordings(reqId);
         if (nativeCmd == "getInit") {
+            if (gWv.agentRender) {
+                std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"render-started") << "ready";
+            }
             wchar_t executable[32768] = {};
             GetModuleFileNameW(nullptr, executable, 32768);
             std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
                 + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
-                + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
+                + "\",\"agentRender\":" + (gWv.agentRender ? "true" : "false")
+                + ",\"smoke\":" + (gWv.smoke ? "true" : "false")
                 + ",\"recoveryTest\":" + (gWv.smoke && GetEnvironmentVariableW(L"BR_RECOVERY_CHECK", nullptr, 0) ? "true" : "false")
                 + ",\"privateDisplay\":" + (gWv.captureTestPid ? "true" : "false")
                 + ",\"floatingControls\":" + (gWv.floatingControls ? "true" : "false")
                 + ",\"canStopGlobally\":" + (gWv.globalShortcut ? "true" : "false")
                 + ",\"recording\":" + (gWv.recording ? "true" : "false")
                 + ",\"lastTake\":\"" + jsonEscape(gWv.lastTake)
-                + "\",\"targets\":" + buildTargetsJson() + "}}";
+                + "\",\"targets\":" + (gWv.agentRender ? "[]" : buildTargetsJson()) + "}}";
             postJsonToUi(reply);
             return;
         }
@@ -2412,6 +2423,8 @@ int runWebView2Studio(
     const bool didCoInit = SUCCEEDED(comHr);
 
     gWv.outputRoot = outputRoot ? outputRoot : "";
+    gWv.agentRender = GetEnvironmentVariableW(L"BR_AGENT_RENDER", nullptr, 0) > 0 &&
+        std::filesystem::path(br::utf8ToWide(gWv.outputRoot)).filename().wstring().rfind(L".BlitzRecorder-Render-", 0) == 0;
     gWv.smoke = GetEnvironmentVariableW(L"BR_STUDIO_SMOKE", nullptr, 0) > 0;
     if (gWv.smoke) {
         wchar_t pid[24] = {};
@@ -2470,7 +2483,7 @@ int runWebView2Studio(
     br::excludeWindowFromCapture(hwnd);
     DWORD affinity = 0;
     gWv.floatingControls = gWv.captureTestPid != 0 || (GetWindowDisplayAffinity(hwnd, &affinity) && affinity == 0x11);
-    gWv.globalShortcut = RegisterHotKey(hwnd, kHotkeyRecordId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'R');
+    gWv.globalShortcut = !gWv.agentRender && RegisterHotKey(hwnd, kHotkeyRecordId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'R');
 
     bool envReady = false;
     bool envFailed = false;
@@ -2553,8 +2566,10 @@ int runWebView2Studio(
                                 }
                             }
                             envReady = true;
-                            ShowWindow(hwnd, SW_SHOW);
-                            UpdateWindow(hwnd);
+                            if (!gWv.agentRender) {
+                                ShowWindow(hwnd, SW_SHOW);
+                                UpdateWindow(hwnd);
+                            }
                             return S_OK;
                         }
                     ).Get()

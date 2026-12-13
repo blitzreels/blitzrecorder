@@ -64,7 +64,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/"test_{studio,render}.py .
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/check-interruption.py" "$RUNNER_TEMP/Windows Take/interrupted"
           xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/recover-linux.py" "$RUNNER_TEMP/Windows Take/interrupted"
-          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/agent-smoke.py" ./StudioBridgeCLI "$RUNNER_TEMP/Windows Take"
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/agent-smoke.py" ./StudioBridgeCLI "$RUNNER_TEMP/Windows Take"
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio test_render
           ffmpeg -v error -i "$GITHUB_WORKSPACE/Apps/Desktop/.build/speech/jfk.wav" -ss 4.4 -t 3 -ar 48000 -b:a 128k "$RUNNER_TEMP/Windows Take/system-audio.m4a"
           ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"

@@ -18,24 +18,29 @@ function agentSetup() {
       values: [
         { id: "read", label: "Read only" },
         { id: "edit", label: "Allow edits" },
+        { id: "export", label: "Edit & export" },
       ],
       value: "read",
     })}
     <p>Connected clients can search this folder, read transcripts and inspect original frames, including areas covered by privacy masks. Only connect clients you trust.</p>
     <p id="agentEditInfo" hidden>Clients can also change timeline cuts in these recordings. Reopen an edited project to see the changes. Original tracks stay intact.</p>
+    <p id="agentExportInfo" hidden>Clients can save edited MP4 files to this recordings folder and its subfolders.</p>
     <small>${esc(init.outputRoot)}</small>
     </div><div class="actions"><button data-close>Close</button><button id="copyConfig" class="accent">Copy configuration</button></div>`);
   for (const button of all("[data-agent-access]")) {
     button.onclick = () => {
-      const edit = button.dataset.agentAccess === "edit";
+      const edit = button.dataset.agentAccess !== "read";
+      const exporting = button.dataset.agentAccess === "export";
       config.mcpServers.blitzrecorder.args = [
         "--mcp",
         "--output",
         init.outputRoot,
         ...(edit ? ["--allow-edits"] : []),
+        ...(exporting ? ["--allow-exports"] : []),
       ];
       $("agentConfig").value = JSON.stringify(config, null, 2);
       $("agentEditInfo").hidden = !edit;
+      $("agentExportInfo").hidden = !exporting;
       $("copyConfig").textContent = "Copy configuration";
       for (const row of all("[data-agent-access]")) {
         row.classList.toggle("active", row === button);

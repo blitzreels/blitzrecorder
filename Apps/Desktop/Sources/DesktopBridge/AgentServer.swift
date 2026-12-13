@@ -14,6 +14,7 @@ public struct DesktopAgent {
     let root: URL
     let frame: (Frame) throws -> Data
     let editor: EditorMedia?
+    var exports: AgentExports?
     private static let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     init(_ configuration: Configuration) {
@@ -25,14 +26,21 @@ public struct DesktopAgent {
     public static func serveIfRequested(_ media: Media) -> Bool {
         let args = CommandLine.arguments
         guard args.dropFirst().first == "--mcp" else { return false }
-        let editing = args.count == 5 && args[4] == "--allow-edits"
-        guard args.count == 4 || editing, args[2] == "--output", !args[3].isEmpty,
+        let access = Set(args.dropFirst(4))
+        guard args.count >= 4, access.isSubset(of: ["--allow-edits", "--allow-exports"]),
+              args[2] == "--output", !args[3].isEmpty,
               FileManager.default.fileExists(atPath: args[3]) else { return true }
-        DesktopAgent((folder: args[3], frame: media.frame, editor: editing ? media.editor : nil)).run()
+        let editing = access.contains("--allow-edits")
+        var agent = DesktopAgent((folder: args[3], frame: media.frame, editor: editing ? media.editor : nil))
+        if access.contains("--allow-exports") {
+            agent.exports = AgentExports(AgentRenderer(root: agent.root, render: AgentRenderer.invoke))
+        }
+        agent.run()
         return true
     }
 
     public func run() {
+        defer { exports?.wait() }
         while let line = readLine() {
             if let result = reply(line) {
                 FileHandle.standardOutput.write(Data((result + "\n").utf8))
@@ -113,6 +121,7 @@ public struct DesktopAgent {
                  required: ["projectId", "source", "timeSeconds"])
         ]
         if editor != nil { entries.append(Self.editTool) }
+        if exports != nil { entries += AgentExports.tools }
         return entries
     }
 }

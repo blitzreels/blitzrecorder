@@ -87,6 +87,10 @@ extension DesktopAgent {
             return ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]
         }
         if name == "projects_list" { return try result(list(arguments)) }
+        if let exports {
+            if name == "projects_export_as_is" { return try result(exports.start((arguments, projects()))) }
+            if name == "export_status" { return try result(exports.status(arguments)) }
+        }
         guard let id = arguments["projectId"] as? String else { throw DesktopError.invalid("Select a project ID.") }
         let matching = projects().filter { $0.id.caseInsensitiveCompare(id) == .orderedSame }
         guard matching.count == 1, let project = matching.first else { throw DesktopError.invalid("Select one available project.") }

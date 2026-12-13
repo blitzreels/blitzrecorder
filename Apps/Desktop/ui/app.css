@@ -597,9 +597,7 @@ dialog { overflow-y: auto }
   #transport .zoom input { width: 47px }
   #transport .zoom { padding-left: 3px }
 }
-@media(max-width:1099px) {
-  #toolbar .appName { display:none }
-}
+[data-page=editor] #toolbar .title span { display:block; max-width:225px; overflow-wrap:anywhere }
 @media(max-width:1000px) {
   #transport #fit { font-size: 0; gap: 0 }
   #transport #fit svg { display: block }

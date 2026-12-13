@@ -59,6 +59,7 @@ class Studio:
     def __init__(self, *, root, send, smoke=False):
         root.mkdir(parents=True, exist_ok=True)
         self.root = root.resolve()
+        self.agent_render = is_agent_render(self.root)
         self.send = send
         self.smoke = smoke
         self.capture = self.stream = self.take = None
@@ -360,10 +361,13 @@ class Studio:
         if cmd == "recoverRecordings":
             return recover_recordings(root=self.root, finalize=self.write_recovered)
         if cmd == "getInit":
+            if self.agent_render:
+                (self.root / "render-started").write_text("ready")
             return dict(
+                agentRender=self.agent_render,
                 outputRoot=str(self.root),
                 agentExecutable=str(BRIDGE.resolve()),
-                devices=devices(),
+                devices={} if self.agent_render else devices(),
                 floatingControls=bool(self.window_id),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
@@ -700,6 +704,10 @@ class Studio:
         return {}
 
 
+def is_agent_render(root):
+    return os.environ.get("BR_AGENT_RENDER") == "1" and root.resolve().name.startswith(".BlitzRecorder-Render-")
+
+
 def main():
     import gi
 
@@ -737,7 +745,7 @@ def main():
                     shutil.copyfile(options.smoke / name, fixture / name)
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
-    window = Gtk.Window(title="BlitzRecorder")
+    window = Gtk.OffscreenWindow() if is_agent_render(options.output) else Gtk.Window(title="BlitzRecorder")
     icon = HERE / "AppIcon.png"
     window.set_icon_from_file(str(icon if icon.is_file() else HERE.parent.parent / "Resources/AppIcon.png"))
     window.set_size_request(850, 540)
@@ -841,6 +849,10 @@ def main():
         if view.get_uri() != UI.as_uri():
             return
         request = json.loads(result.get_js_value().to_string())
+        if studio.agent_render and request.get("nativeCommand") == "agentRenderFinished":
+            (studio.root / "render-result").write_text(str(request.get("result", ""))[:512])
+            Gtk.main_quit()
+            return
         if options.smoke and request.get("nativeCommand") == "studioReady":
             ready = request.get("result") == "ready"
             print("BlitzRecorder check", request.get("result"), flush=True)
