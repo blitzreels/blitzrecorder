@@ -54,6 +54,7 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           XDG_SESSION_TYPE: x11
+          BR_TRANSFER_PATH: ${{ runner.temp }}/linux-transfer
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
@@ -79,10 +80,49 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
+          name: linux-transfer
+          path: ${{ runner.temp }}/linux-transfer/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
           name: blitzrecorder-linux-x64
           path: |
             Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz
             Apps/LinuxStudio/.build/BlitzRecorder-Linux.deb
+          if-no-files-found: error
+
+  mac-transfer:
+    name: Open and export Windows and Linux recordings on Mac
+    needs: [windows-x64, linux]
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-transfer
+          path: ${{ runner.temp }}/transfers/Windows
+      - uses: actions/download-artifact@v8
+        with:
+          name: linux-transfer
+          path: ${{ runner.temp }}/transfers/Linux
+      - name: Verify native project import and render
+        env:
+          BR_DESKTOP_TRANSFERS: ${{ runner.temp }}/transfers
+        run: |
+          set -euo pipefail
+          for version in $PREFERRED_XCODE_VERSIONS; do
+            candidate="/Applications/Xcode_$version.app"
+            if [[ -d "$candidate" ]]; then
+              sudo xcode-select -s "$candidate"
+              break
+            fi
+          done
+          swift test --filter 'DesktopTransferTests|testLoadRecordingProjectImportsWindowsPortableJSON'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-round-trip
+          path: ${{ runner.temp }}/transfers/*/mac-*
           if-no-files-found: error
 
   windows-edit:
@@ -289,6 +329,8 @@ jobs:
             -AppVersion 0.0.0-ci
 
       - name: Assert installed app launches
+        env:
+          BR_TRANSFER_PATH: ${{ runner.temp }}/windows-transfer
         shell: pwsh
         run: .\Scripts\windows\assert-installer-launches.ps1 -InstallerPath build\windows-iss-check\BlitzRecorder-Windows-ci-check.exe
 
@@ -304,6 +346,12 @@ jobs:
         with:
           name: windows-studio-edit
           path: ${{ runner.temp }}/studio-*.mp4
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-transfer
+          path: ${{ runner.temp }}/windows-transfer/
           if-no-files-found: error
 
       - name: Upload unsigned installer

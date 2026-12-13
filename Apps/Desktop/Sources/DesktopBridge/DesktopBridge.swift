@@ -239,13 +239,19 @@ struct DesktopProject {
                 root["edits"] = edits
             }
         }
-        if let mac = MacProject(state), let fields = root["studioScene"] as? Fields,
+        if let fields = root["studioScene"] as? Fields,
            let savedCuts = root["cuts"] as? [Fields] {
             let update = MacProject.Update(scene: fields, extras: extras, cuts: savedCuts,
                                            captions: root["captions"] as? Fields,
                                            zoomEvents: request["zoomEvents"] as? [Fields] ?? [])
-            root.merge(try mac.changes(update)) { _, value in value }
-            try DesktopMusic.writeMacState(root: &root, extras: extras, previous: state["desktopEditor"] as? Fields ?? [:], directory: directory)
+            if let mac = MacProject(state) {
+                root.merge(try mac.changes(update)) { _, value in value }
+                root["editRevision"] = (state["editRevision"] as? Int ?? 0) + 1
+                try DesktopMusic.writeMacState(root: &root, extras: extras,
+                                               previous: state["desktopEditor"] as? Fields ?? [:], directory: directory)
+            } else {
+                root["desktopTransfer"] = try MacProject.transfer(update)
+            }
         }
         return try write(root)
     }

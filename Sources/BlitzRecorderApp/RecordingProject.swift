@@ -293,8 +293,89 @@ struct RecordingProject: Codable, Equatable {
         timelineEdits.edits
     }
 
+    private struct DesktopImport: Decodable {
+        struct Transfer: Decodable {
+            let version: Int
+            let settings: SettingsSnapshot
+            let sceneEvents: [SceneEventSnapshot]
+            let timelineEdits: TimelineEditsSnapshot
+            let editorState: EditorStateSnapshot
+            let updatedAt: Date
+            let hasCanvasMasks: Bool
+        }
+
+        struct Effects: Decodable {
+            struct Mask: Decodable { let source: String? }
+            struct Browser: Decodable {
+                struct Options: Decodable { let enabled: Bool }
+                let options: Options
+            }
+            let masks: [Mask]?
+            let browserPrivacy: Browser?
+        }
+
+        let title: String?
+        let captions: CaptionTrack?
+        let desktopTransfer: Transfer?
+        let desktopEditor: Effects?
+        let linuxEditor: Effects?
+        let exports: [ExportRecord]?
+
+        func validate() throws {
+            let effects = desktopEditor ?? linuxEditor
+            let masks = effects?.masks ?? []
+            if let transfer = desktopTransfer {
+                guard transfer.version == 1, !transfer.sceneEvents.isEmpty else {
+                    throw RecorderError.mediaWriteFailed("Update BlitzRecorder to open this desktop project.")
+                }
+                guard !transfer.hasCanvasMasks, masks.count == transfer.timelineEdits.privacyMasks.count else {
+                    throw RecorderError.mediaWriteFailed("Use Screen or Camera for each privacy mask on Windows or Linux before opening this project on Mac.")
+                }
+            } else if !masks.isEmpty || effects?.browserPrivacy?.options.enabled == true {
+                throw RecorderError.mediaWriteFailed("Save this project in the latest Windows or Linux editor to bring its privacy masks to Mac.")
+            }
+        }
+
+        func editor(in directory: URL) throws -> EditorStateSnapshot {
+            guard let editor = desktopTransfer?.editorState else { return .empty }
+            var musicPath: String?
+            if let name = editor.backgroundMusicPath {
+                let url = directory.appendingPathComponent(name)
+                guard name.hasPrefix("music-"), name.hasSuffix(".wav"), url.lastPathComponent == name,
+                      url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
+                        == directory.resolvingSymlinksInPath().standardizedFileURL.path else {
+                    throw RecorderError.mediaWriteFailed("The music track is outside the recording folder.")
+                }
+                musicPath = url.path
+            }
+            return EditorStateSnapshot(hiddenVideoSources: editor.hiddenVideoSources, mutedAudioSources: editor.mutedAudioSources,
+                                       backgroundMusicPath: musicPath, backgroundMusicBookmarkData: nil,
+                                       backgroundMusicVolume: editor.backgroundMusicVolume, exportRecipe: editor.exportRecipe,
+                                       audioLevels: editor.audioLevels)
+        }
+
+        func history(in directory: URL) -> [ExportRecord] {
+            (exports ?? []).compactMap { record in
+                guard let name = record.path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init),
+                      name.hasPrefix("export"), name.hasSuffix(".mp4") else { return nil }
+                let url = directory.appendingPathComponent(name)
+                guard FileManager.default.fileExists(atPath: url.path),
+                      url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
+                        == directory.resolvingSymlinksInPath().standardizedFileURL.path else { return nil }
+                return ExportRecord(id: record.id, createdAt: record.createdAt, path: url.path, format: record.format,
+                                    resolution: record.resolution, framesPerSecond: record.framesPerSecond,
+                                    quality: record.quality, fileSizeBytes: record.fileSizeBytes, layout: record.layout,
+                                    width: record.width, height: record.height, videoBitrate: record.videoBitrate,
+                                    playbackRate: record.playbackRate, editRevision: record.editRevision)
+            }
+        }
+    }
+
     static func importedPortable(from data: Data, projectURL: URL) throws -> RecordingProject {
         let portable = try JSONDecoder().decode(PortableProject.self, from: data)
+        let desktop = try TakeFileStore.projectDecoder().decode(DesktopImport.self, from: data)
+        try desktop.validate()
+        let transfer = desktop.desktopTransfer
         let takeDir = projectURL.deletingLastPathComponent()
         let manifest = try? TakeJSON.read(
             TakeManifest.self,
@@ -302,7 +383,9 @@ struct RecordingProject: Codable, Equatable {
         )
         let now = Date()
         var settings = RecordingSettings()
-        settings.layout = .horizontal
+        let width = portable.scene.canvasWidth
+        let height = portable.scene.canvasHeight
+        settings.layout = width == height ? .square : width < height ? .vertical : .horizontal
         settings.enabledSources = Set(portable.sources.compactMap { captureSource(forPortableRole: $0.role) })
         if settings.enabledSources.intersection([.screen, .camera]).isEmpty {
             settings.enabledSources.insert(.screen)
@@ -322,26 +405,37 @@ struct RecordingProject: Codable, Equatable {
             )
         }
         settings.sceneLayout.cameraMask = SceneCameraMask(portable.scene.cameraShape)
-        var edits = TimelineEdits.empty
+        var edits = transfer?.timelineEdits.edits ?? .empty
         edits.cuts = portable.cuts
-        let sources = portable.sources.map { source -> SourceFile in
+        if let captions = desktop.captions { edits.captions = captions }
+        var roles = Set<String>()
+        let sources = try portable.sources.map { source -> SourceFile in
             let absolute = takeDir.appendingPathComponent(source.path)
+            guard roles.insert(source.role).inserted, source.path == absolute.lastPathComponent,
+                  absolute.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
+                    == takeDir.resolvingSymlinksInPath().standardizedFileURL.path else {
+                throw RecorderError.mediaWriteFailed("Check the source files in this desktop recording.")
+            }
             let exists = FileManager.default.fileExists(atPath: absolute.path)
-            return SourceFile(role: source.role, path: exists ? absolute.path : source.path, exists: exists)
+            return SourceFile(role: source.role, path: absolute.path, exists: exists)
         }
+        var snapshot = transfer?.settings ?? SettingsSnapshot(settings)
+        snapshot.enabledSources = settings.enabledSources.map(\.rawValue).sorted()
         let exported = takeDir.appendingPathComponent(TakeFolderLayout.exportName)
         return RecordingProject(
             version: portable.version,
             id: manifest?.id ?? UUID(),
             createdAt: manifest?.createdAt ?? now,
-            updatedAt: now,
-            title: takeDir.lastPathComponent,
+            updatedAt: transfer?.updatedAt ?? now,
+            title: desktop.title ?? takeDir.lastPathComponent,
             projectPath: projectURL.path,
             takeDirectoryPath: takeDir.path,
             finalVideoPath: FileManager.default.fileExists(atPath: exported.path) ? exported.path : nil,
-            settings: SettingsSnapshot(settings),
+            settings: snapshot,
             sources: sources,
-            sceneEvents: [SceneEventSnapshot(RecordingSceneEvent(time: 0, scene: RecordingScene(settings: settings)))],
+            sceneEvents: transfer?.sceneEvents ?? [SceneEventSnapshot(RecordingSceneEvent(time: 0, scene: RecordingScene(settings: settings)))],
+            editorState: try desktop.editor(in: takeDir),
+            exports: desktop.history(in: takeDir),
             timelineEdits: TimelineEditsSnapshot(edits)
         )
     }

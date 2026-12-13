@@ -180,7 +180,10 @@ async function newRecording() {
     edit = { scene, extras: copy(baseExtras), cuts: [] };
     edit.extras.cursor.visible = prefs.includeCursor !== false;
     if (prefs.hideToolbar)
-      edit.extras.browserPrivacy = { options: { enabled: true, bookmarks: false }, samples: [] };
+      edit.extras.browserPrivacy = {
+        options: { enabled: true, bookmarks: false, extraHeight: 0 },
+        samples: [],
+      };
     for (const id of ["microphoneVolume", "systemAudioVolume"]) edit.extras[id] = prefs[id] ?? 1;
     edit.extras.backdrop = prefs.backdrop || "black";
     edit.scene.renderSettings = { ...defaults, ...scene.renderSettings, exportFps: capture.fps };

@@ -166,6 +166,35 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertNil(DesktopBackground.code("image:other.jpg"))
     }
 
+    func testPortableImportCarriesVerticalScenesAndFlagsCanvasMasks() throws {
+        var scene = try preset("Camera Inset")
+        scene["canvasWidth"] = 1080
+        scene["canvasHeight"] = 1920
+        scene["renderSettings"] = ["exportFps": 60, "camExposure": -0.75] as Fields
+        let browser: Fields = ["options": ["enabled": true]]
+        let segments: [Fields] = [["time": 0.6, "layout": ["pauseMessage": "Stand by"]],
+                                  ["time": 1.8, "layout": ["pauseMessage": ""]]]
+        let mask: Fields = ["x": 0.5, "y": 0.6, "width": 0.2, "height": 0.1, "source": "screen", "style": "blur"]
+        let extra: Fields = ["segments": segments, "browserPrivacy": browser, "masks": [mask],
+                             "zoomKeyframes": [Fields](), "cursor": ["cursorScale": 1.25]]
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: extra, cuts: [], captions: nil, zoomEvents: []))
+        let mac = try XCTUnwrap(MacProject(transfer))
+        XCTAssertEqual(mac.settings["layout"] as? String, "Shorts 9:16")
+        XCTAssertEqual(mac.settings["framesPerSecond"] as? Int, 60)
+        XCTAssertEqual(mac.events.compactMap { $0["time"] as? Double }, [0, 0.6, 1.8])
+        XCTAssertEqual((mac.timeline["zoom"] as? Fields)?["generatedFromCursor"] as? Bool, false)
+        XCTAssertEqual((mac.timeline["privacyMasks"] as? [Fields])?.first?["style"] as? String, "Blur")
+        XCTAssertEqual(((mac.timeline["chromePrivacy"] as? Fields)?["options"] as? Fields)?["extraHeight"] as? Int, 0)
+        XCTAssertEqual(transfer["hasCanvasMasks"] as? Bool, false)
+        let reopened = try mac.imported()
+        XCTAssertEqual((reopened["renderSettings"] as? Fields)?["camExposure"] as? Double, -0.75)
+        var whole = mask
+        whole["source"] = "canvas"
+        let unsupported = try MacProject.transfer(.init(scene: scene, extras: ["masks": [whole]],
+                                                       cuts: [], captions: nil, zoomEvents: []))
+        XCTAssertEqual(unsupported["hasCanvasMasks"] as? Bool, true)
+    }
+
     func testPauseSceneHasNoVisibleSourcesAndRestoresTheNextArrangement() throws {
         let scene = try preset("Camera Inset")
         let segments: [Fields] = [["time": 1.0, "layout": ["pauseMessage": "Stand by"]],

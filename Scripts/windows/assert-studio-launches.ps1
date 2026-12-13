@@ -92,6 +92,14 @@ try {
             Copy-Item (Join-Path $root "$name.png") $images -Force
         }
     }
+    if ($env:BR_TRANSFER_PATH) {
+        Get-ChildItem -LiteralPath $root -Directory | ForEach-Object {
+            if (Test-Path -LiteralPath (Join-Path $_.FullName "project.blitzrecorder.json")) {
+                New-Item -ItemType Directory -Force -Path $env:BR_TRANSFER_PATH | Out-Null
+                Copy-Item -LiteralPath $_.FullName -Destination $env:BR_TRANSFER_PATH -Recurse
+            }
+        }
+    }
     if ($env:GITHUB_ACTIONS -eq "true") {
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\agent-smoke.py") $exe $fixture
         if ($LASTEXITCODE -ne 0) { throw "Local MCP project and frame test failed" }

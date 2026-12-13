@@ -96,6 +96,9 @@ extension MacProject {
                 zoom["intensity"] = 1 / (1 - min(0.75, max(0, peak)))
             }
             zoom["isEnabled"] = isEnabled
+            zoom["keyframes"] = zoom["keyframes"] ?? [Fields]()
+            zoom["intensity"] = zoom["intensity"] ?? 1.7
+            zoom["generatedFromCursor"] = zoom["generatedFromCursor"] ?? false
             return zoom
         }
         if !auto && (manual as NSArray).isEqual(to: original) && !zoom.isEmpty {
@@ -137,9 +140,30 @@ extension MacProject {
         if let titles = extras["textOverlays"] as? [Fields] { next["textOverlays"] = titles }
         if let captions = edit.captions { next["captions"] = captions }
         if let masks = extras["masks"] as? [Fields] { next["privacyMasks"] = try masks.map(updatedMask) }
-        if let browser = extras["browserPrivacy"] as? Fields { next["chromePrivacy"] = browser }
+        if var browser = extras["browserPrivacy"] as? Fields, var options = browser["options"] as? Fields {
+            options["extraHeight"] = options["extraHeight"] ?? 0
+            options["bookmarks"] = options["bookmarks"] ?? false
+            browser["options"] = options
+            browser["samples"] = browser["samples"] ?? [Fields]()
+            next["chromePrivacy"] = browser
+        }
+        if let values = edit.scene["renderSettings"] as? Fields {
+            var grades = next["cameraGrades"] as? [String: Fields] ?? [:]
+            let key = grades["Camera"] != nil ? "Camera" : "camera"
+            var grade = grades[key] ?? [:]
+            for property in ["exposure", "contrast", "saturation", "warmth"] {
+                if let value = values["cam" + property.capitalized] as? Double,
+                   value != 0 || grade[property] != nil { grade[property] = value }
+            }
+            if !grade.isEmpty {
+                grades[key] = grade
+                next["cameraGrades"] = grades
+            }
+        }
         if var cursor = extras["cursor"] as? Fields {
             cursor["scale"] = cursor.removeValue(forKey: "cursorScale") ?? 1.5
+            cursor["smoothed"] = cursor["smoothed"] ?? true
+            cursor["emphasizesClicks"] = cursor["emphasizesClicks"] ?? true
             next["cursorStyle"] = cursor
         }
         next["zoom"] = updatedZoom(edit)

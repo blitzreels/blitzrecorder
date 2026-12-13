@@ -734,6 +734,10 @@ def main():
         try:
             if not ready:
                 raise SystemExit("The WebKit edit test failed")
+            if os.environ.get("BR_TRANSFER_PATH"):
+                destination = Path(os.environ["BR_TRANSFER_PATH"])
+                for project in options.output.glob("*/project.blitzrecorder.json"):
+                    shutil.copytree(project.parent, destination / project.parent.name)
             with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
                 shutil.copyfileobj(source, output)
             for index, name in [(2, "effects"), (3, "music")]:
