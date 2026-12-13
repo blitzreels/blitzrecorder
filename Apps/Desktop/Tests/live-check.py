@@ -36,7 +36,13 @@ def live_check(*, cli, ffmpeg):
         assert subprocess.run([notes, folder / "missing.gguf"], input=b"answer\nTest\n").returncode == 3
         take = folder / "take-live"
         take.mkdir()
-        (take / ".blitzrecorder-recording").touch()
+        marker = take / ".blitzrecorder-recording"
+        if os.name == "nt":
+            import _winapi
+
+            lock = _winapi.CreateFile(str(marker), 0x40000000, 4, 0, 1, 0x80, 0)
+        else:
+            marker.touch()
         program = subprocess.Popen(
             [cli, "--bridge"],
             stdin=subprocess.PIPE,
@@ -91,6 +97,8 @@ def live_check(*, cli, ffmpeg):
         finally:
             program.stdin.close()
             program.wait(timeout=15)
+            if os.name == "nt":
+                _winapi.CloseHandle(lock)
 
 
 if __name__ == "__main__":

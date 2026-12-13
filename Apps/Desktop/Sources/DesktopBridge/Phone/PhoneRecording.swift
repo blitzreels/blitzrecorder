@@ -65,7 +65,7 @@ struct PhoneRecording: Codable {
         guard (1...32).contains(angle), [24, 30, 60, 120].contains(fps),
               directory.lastPathComponent.hasPrefix("take-"),
               Self.regular(directory.appendingPathComponent("project.blitzrecorder.json"))
-                || FileManager.default.fileExists(atPath: directory.appendingPathComponent(".blitzrecorder-recording").path)
+                || LiveDocument.hasRecordingMarker(directory)
         else { throw Self.unavailable }
         if !FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

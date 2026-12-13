@@ -77,8 +77,11 @@ final class LiveSession: @unchecked Sendable {
 
     private func start(_ request: Fields) throws -> Fields {
         let folder = try directory(request)
-        guard active == nil, !FileManager.default.fileExists(atPath: folder.appendingPathComponent(LiveDocument.filename).path),
-              FileManager.default.fileExists(atPath: folder.appendingPathComponent(".blitzrecorder-recording").path) else {
+        guard active == nil else { throw DesktopError.invalid("Finish the previous call before starting new notes.") }
+        guard !FileManager.default.fileExists(atPath: folder.appendingPathComponent(LiveDocument.filename).path) else {
+            throw DesktopError.invalid("This recording already has notes.")
+        }
+        guard LiveDocument.hasRecordingMarker(folder) else {
             throw DesktopError.invalid("Start live notes with a new recording.")
         }
         let language = request["language"] as? String ?? "auto"

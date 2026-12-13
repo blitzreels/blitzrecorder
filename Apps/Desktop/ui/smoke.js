@@ -1509,7 +1509,8 @@ async function smoke(recovered) {
         innerHeight === 50,
     );
     check(!$("scenes").clientHeight && $("stop").getBoundingClientRect().right <= innerWidth);
-    check($("toast").hidden);
+    if (liveCall?.error || !$("toast").hidden)
+      throw Error("Recording startup alert: " + (liveCall?.error || $("toast").textContent));
     await snapshot("Recording");
     await until(() => liveCall?.state.document?.recording && recordedSeconds >= 1.15);
     check((await native({ cmd: "liveScreen" })).jpeg?.length > 100);

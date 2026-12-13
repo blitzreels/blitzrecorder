@@ -46,6 +46,14 @@ static int project_filename(const char* input, wchar_t* output) {
     return length > 3;
 }
 
+int br_live_session_marker(const char* path) {
+    wchar_t* file = malloc(32768 * sizeof(wchar_t));
+    DWORD attributes = file && project_filename(path, file) ? GetFileAttributesW(file) : INVALID_FILE_ATTRIBUTES;
+    free(file);
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+        !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+}
+
 int br_save_project_file(const char* scratch, const char* path, const void* data, uint32_t length) {
     wchar_t* temp = malloc(32768 * sizeof(wchar_t));
     wchar_t* target = malloc(32768 * sizeof(wchar_t));

@@ -84,6 +84,15 @@ struct LiveDocument: Codable, Sendable {
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n") + "\n"
     }
 
+    static func hasRecordingMarker(_ directory: URL) -> Bool {
+        let marker = directory.appendingPathComponent(".blitzrecorder-recording")
+        #if os(Windows)
+        return br_live_session_marker(marker.path) == 1
+        #else
+        return FileManager.default.fileExists(atPath: marker.path)
+        #endif
+    }
+
     static func available(_ directory: URL) -> Bool {
         guard let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
         return values.isDirectory == true && values.isSymbolicLink != true
