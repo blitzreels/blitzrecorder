@@ -7,6 +7,7 @@
 #include "mf_player.h"
 #include "mf_sink.h"
 #include "music_track.h"
+#include "desktop_muxer.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1935,13 +1936,14 @@ int composeTakeFilesStyledCaptioned(
         return 1;
     }
     const int fps = recipe.fps == 24 || recipe.fps == 60 ? recipe.fps : 30;
-    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio, recipe.videoBitrate);
+    const bool remux = recipe.outputFormat != "mp4" || (wantAudio && recipe.audioBitrate != 192000);
+    hr = sink.open(br::utf8ToWide(exportPath), outW, outH, fps, wantAudio && !remux, recipe.videoBitrate);
     if (FAILED(hr)) {
         return 1;
     }
 
     std::vector<std::int16_t> mixed;
-    if (sink.hasAudio()) {
+    if (wantAudio) {
         loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed, recipe);
     }
     size_t pcmOffset = 0;
@@ -1951,14 +1953,16 @@ int composeTakeFilesStyledCaptioned(
     }
     const UINT32 pcmPerFrame = 48000 / fps;
     std::vector<std::int16_t> frameSamples(pcmPerFrame * 2);
-    auto writeAudio = [&](std::int64_t time) -> HRESULT {
-        if (!wantMusic) return writePcmAt(sink, mixed, pcmOffset, pcmPerFrame, time);
+    auto nextAudio = [&]() {
         const size_t count = (std::min)(frameSamples.size(), mixed.size() - pcmOffset);
         std::copy_n(mixed.begin() + pcmOffset, count, frameSamples.begin());
         std::fill(frameSamples.begin() + count, frameSamples.end(), 0);
         pcmOffset += count;
-        const int received = music.read(frameSamples.data(), pcmPerFrame, recipe.musicVolume);
-        if (received < 0) return E_FAIL;
+        return !wantMusic || music.read(frameSamples.data(), pcmPerFrame, recipe.musicVolume) >= 0;
+    };
+    auto writeAudio = [&](std::int64_t time) -> HRESULT {
+        if (remux || !wantAudio) return S_OK;
+        if (!nextAudio()) return E_FAIL;
         return sink.writePCM16(frameSamples.data(), pcmPerFrame, time);
     };
 
@@ -2092,6 +2096,19 @@ int composeTakeFilesStyledCaptioned(
     if (!frame || FAILED(sink.finalize())) {
         br::setLastError("No exportable frames or MP4 finalization failed");
         return 1;
+    }
+    if (remux) {
+        const auto stream = [&](HANDLE pipe) {
+            for (std::int64_t index = 0; index < frame; ++index) {
+                if (!nextAudio() || !desktop_muxer::send(pipe, frameSamples.data(),
+                    static_cast<DWORD>(frameSamples.size() * sizeof(std::int16_t)))) return false;
+            }
+            return true;
+        };
+        if (!desktop_muxer::finish(br::utf8ToWide(exportPath), recipe.outputFormat, recipe.audioBitrate, wantAudio, stream)) {
+            br::setLastError("Could not write the chosen video format. Check free space and the BlitzRecorder installation.");
+            return 1;
+        }
     }
     return 0;
 }

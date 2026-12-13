@@ -29,7 +29,9 @@ def check_return(*, executable, source, recording):
         assert abs(opened["timeMap"]["editedDuration"] - 2) < 0.1
         meta = run("desktopMetadata")
         assert meta["isMacProject"] and meta["scene"]["canvasWidth"] == 1920
-        assert len(meta["exports"]) == 4
+        assert sorted(file["format"] for file in meta["exports"]) == ["m4v", "mov", "mp4", "mp4", "mp4"]
+        assert meta["extras"]["exportRecipe"]["format"] == "m4v"
+        assert meta["extras"]["exportRecipe"]["audioQuality"] == "studio"
         voice = meta["extras"]["voiceCleanup"]
         assert voice["isEnabled"] and voice["enhancesVoice"] and voice["strength"] == 0.65
         assert meta["captions"]["cues"][0]["text"] == "BlitzRecorder"

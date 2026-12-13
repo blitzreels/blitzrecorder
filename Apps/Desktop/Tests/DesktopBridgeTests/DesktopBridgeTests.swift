@@ -180,6 +180,27 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertNil(DesktopBackground.code("image:other.jpg"))
     }
 
+    func testExportContainerAndAudioQualitySurviveTransfer() throws {
+        for (format, quality, bitrate) in [("mov", "high", 256_000), ("m4v", "studio", 320_000), ("mp4", "standard", 192_000)] {
+            let scene = try preset("Camera Inset")
+            let options: Fields = ["format": format, "audioQuality": quality, "changed": true, "targetMB": 10.0]
+            let extras: Fields = ["exportRecipe": options]
+            let result = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras,
+                                   "editedDuration": 10.0, "exporting": true])
+            XCTAssertEqual(result["audioBitrate"] as? Int, bitrate)
+            XCTAssertEqual(result["outputFormat"] as? String, format)
+            XCTAssertEqual(result["videoBitrate"] as? Int, 7_880_000 - bitrate)
+            let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+            let mac = try XCTUnwrap(MacProject(transfer))
+            XCTAssertEqual(mac.settings["outputVideoFormat"] as? String, format)
+            XCTAssertEqual(mac.settings["audioQuality"] as? String, quality)
+            let imported = try mac.imported()["extras"] as? Fields
+            let recipe = imported?["exportRecipe"] as? Fields
+            XCTAssertEqual(recipe?["format"] as? String, format)
+            XCTAssertEqual(recipe?["audioQuality"] as? String, quality)
+        }
+    }
+
     func testCameraResolutionAndCustomBitrateSurviveTransfer() throws {
         for edge in [720, 1080, 1440, 2160] {
             var scene = try preset("Camera Inset")

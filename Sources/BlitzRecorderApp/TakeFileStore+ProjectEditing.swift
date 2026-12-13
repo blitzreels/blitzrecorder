@@ -50,6 +50,9 @@ extension TakeFileStore {
         settings.layout = CaptureLayout(rawValue: project.settings.layout) ?? settings.layout
         settings.outputResolution = OutputResolution(rawValue: project.settings.outputResolution) ?? settings.outputResolution
         settings.outputVideoFormat = outputFormat
+        if let quality = project.settings.audioQuality.flatMap(AudioQuality.init(rawValue:)) {
+            settings.audioQuality = quality
+        }
         settings.framesPerSecond = RecordingSettings.supportedFrameRates.contains(project.settings.framesPerSecond)
             ? project.settings.framesPerSecond
             : settings.framesPerSecond

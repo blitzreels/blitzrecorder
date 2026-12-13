@@ -484,6 +484,10 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     StudioExportRecipe recipe;
     recipe.fps = static_cast<int>(root.GetNamedNumber(L"exportFps", 30));
     recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0, 80000000.0));
+    const auto format = root.GetNamedString(L"outputFormat", L"mp4");
+    if (format == L"m4v" || format == L"mov") recipe.outputFormat = br::wideToUtf8(format.c_str());
+    const auto bitrate = root.GetNamedNumber(L"audioBitrate", 192000);
+    if (bitrate == 256000 || bitrate == 320000) recipe.audioBitrate = static_cast<int>(bitrate);
     recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
     recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
     if (root.HasKey(L"audioRegions")) {
@@ -1997,11 +2001,13 @@ void handleWebMessage(const std::string& msg) {
                     std::string mov = br::joinUtf8Path(dir, "camera.mov");
                     cam = br::fileExistsUtf8(mov.c_str()) ? mov : "";
                 }
-                auto out = br::joinUtf8Path(dir, "export.mp4");
+                const auto extension = "." + recipe.outputFormat;
+                auto out = br::joinUtf8Path(dir, ("export" + extension).c_str());
                 for (int index = 2; br::fileExistsUtf8(out.c_str()); ++index) {
-                    out = br::joinUtf8Path(dir, ("export-" + std::to_string(index) + ".mp4").c_str());
+                    out = br::joinUtf8Path(dir, ("export-" + std::to_string(index) + extension).c_str());
                 }
-                const auto pending = br::joinUtf8Path(dir, (".studio-" + std::to_string(GetCurrentProcessId()) + ".mp4").c_str());
+                const auto pending = br::joinUtf8Path(dir, (".studio-" + std::to_string(GetCurrentProcessId()) +
+                    "-" + std::to_string(GetTickCount64()) + ".mp4").c_str());
                 int rc = composeTakeFilesStyledCaptioned(
                     screen.empty() ? nullptr : screen.c_str(),
                     cam.empty() ? nullptr : cam.c_str(),

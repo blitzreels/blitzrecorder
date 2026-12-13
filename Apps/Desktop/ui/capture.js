@@ -174,7 +174,13 @@ function applyCaptureQuality() {
   capture.fps = config().exportFps = quality.fps;
   config().exportHeight = 0;
   edit.extras.recordingQuality = quality;
-  edit.extras.exportRecipe = { preset: "custom", quality: "high", videoBitrate: quality.videoBitrate };
+  edit.extras.exportRecipe = {
+    preset: "custom",
+    quality: "high",
+    videoBitrate: quality.videoBitrate,
+    format: quality.format,
+    audioQuality: quality.audioQuality,
+  };
 }
 function capturePayload() {
   return {

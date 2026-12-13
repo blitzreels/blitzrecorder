@@ -147,3 +147,19 @@ if len(sys.argv) > 4:
         if not .74 < level < .94:
             raise SystemExit(f"Unexpected Studio voice output at {start / 8000}s ({level:.3f} of the original)")
     print("Verified processed speech in the export while previewing Before, including the muted range")
+
+
+if len(sys.argv) > 5:
+    for source, brand in [(sys.argv[4], "qt"), (sys.argv[5], "M4V")]:
+        result = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", source
+        ]))
+        if result["format"]["tags"]["major_brand"].strip() != brand:
+            raise SystemExit(f"Wrong file format for {source}")
+        streams = {stream["codec_type"]: stream for stream in result["streams"]}
+        if streams["video"]["codec_name"] != "h264" or streams["audio"]["codec_name"] != "aac":
+            raise SystemExit(f"Missing H.264 or AAC in {source}")
+        if any(abs(float(track["duration"]) - 2) > 0.08 for track in streams.values()):
+            raise SystemExit(f"Wrong stream duration in {source}")
+        subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", source, "-f", "null", "-"], check=True)
+        print(f"Verified container, video and audio in {source} ({streams['audio']['bit_rate']} bps)")

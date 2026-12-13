@@ -85,7 +85,7 @@ Each Start creates `take-YYYYMMDD-HHMMSS\` containing:
 Use an empty test directory.
 The Windows ARM job encodes and decodes the parallel tracks.
 Windows x64 runs the editor twice, first from the staged folder and then from a clean per-user installation.
-Both checks require a decoded preview, seek, saved cut, restored frame rate and successful MP4 export.
+Both checks require a decoded preview, seek, saved cut, restored frame rate and successful MP4, MOV and M4V exports.
 Ubuntu decodes the edited files to check camera placement, motion, audio, privacy masks, captions and titles.
 The Linux app edits a copy of the Windows ARM recording.
 CI also opens both sets of saved projects with the native Mac project loader and renderer.

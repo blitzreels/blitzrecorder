@@ -6,6 +6,16 @@ struct DesktopExport {
     let fps: Int
     let preset: String
     let quality: String
+    let format: String
+    let audioQuality: String
+
+    var audioBitrate: Int {
+        switch audioQuality {
+        case "studio": return 320_000
+        case "high": return 256_000
+        default: return 192_000
+        }
+    }
     let targetMB: Double?
     let configuredBitrate: Int?
     let duration: Double
@@ -15,6 +25,10 @@ struct DesktopExport {
         self.height = height
         self.fps = fps
         self.duration = duration
+        let container = settings["format"] as? String ?? "mp4"
+        format = ["mov", "m4v"].contains(container) ? container : "mp4"
+        let sound = settings["audioQuality"] as? String ?? "standard"
+        audioQuality = ["high", "studio"].contains(sound) ? sound : "standard"
         let preset = settings["preset"] as? String ?? "custom"
         self.preset = ["fast", "balanced", "maximum"].contains(preset) ? preset : "custom"
         quality = settings["quality"] as? String == "web" ? "web" : "high"
@@ -42,7 +56,7 @@ struct DesktopExport {
 
     var bitrate: Int {
         if let targetMB, duration > 0 {
-            let video = targetMB * 8_000_000 * 0.985 / duration - 192_000
+            let video = targetMB * 8_000_000 * 0.985 / duration - Double(audioBitrate)
             return Int(min(80_000_000, max(400_000, video)))
         }
         if let configuredBitrate { return configuredBitrate }
@@ -64,7 +78,7 @@ struct DesktopExport {
     }
 
     var recipe: Fields {
-        var data: Fields = ["preset": preset, "format": "mp4", "resolution": resolution,
+        var data: Fields = ["preset": preset, "format": format, "resolution": resolution, "audioQuality": audioQuality,
                             "framesPerSecond": fps, "quality": quality, "playbackRate": 1.0]
         if let targetMB { data["targetFileSize"] = Int64(targetMB * 1_000_000) }
         return data
@@ -72,7 +86,8 @@ struct DesktopExport {
 
     var summary: Fields {
         ["width": width, "height": height, "videoBitrate": bitrate, "resolution": resolution,
-         "estimateMB": (Double(bitrate) + 192_000) * duration / 8_000_000]
+         "audioBitrate": audioBitrate, "outputFormat": format,
+         "estimateMB": Double(bitrate + audioBitrate) * duration / 8_000_000]
     }
 }
 
@@ -87,7 +102,11 @@ extension DesktopProject {
         }
         let settings = request["settings"] as? Fields ?? [:]
         let profile = DesktopExport(width: width, height: height, fps: fps, settings: settings, duration: duration)
+        guard profile.format == asset.url.pathExtension else {
+            throw DesktopError.invalid("The video does not match the requested export format.")
+        }
         var record = profile.recipe
+        record["audioBitrate"] = profile.audioBitrate
         record["path"] = asset.url.path
         record["name"] = asset.url.lastPathComponent
         record["id"] = UUID().uuidString

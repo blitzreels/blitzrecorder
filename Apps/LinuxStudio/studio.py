@@ -894,12 +894,16 @@ def main():
                 destination = Path(os.environ["BR_TRANSFER_PATH"])
                 for project in options.output.glob("*/project.blitzrecorder.json"):
                     shutil.copytree(project.parent, destination / project.parent.name)
-            with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
-                shutil.copyfileobj(source, output)
-            for index, name in [(2, "effects"), (3, "music"), (4, "voice")]:
+            for filename, name in [
+                ("export.mp4", "edit"),
+                ("export-2.mp4", "effects"),
+                ("export-3.mp4", "music"),
+                ("export.mov", "voice"),
+                ("export.m4v", "apple"),
+            ]:
                 with (
-                    (fixture / f"export-{index}.mp4").open("rb") as source,
-                    Path(f"studio-{name}.mp4").open("xb") as output,
+                    (fixture / filename).open("rb") as source,
+                    Path(f"studio-{name}{Path(filename).suffix}").open("xb") as output,
                 ):
                     shutil.copyfileobj(source, output)
         finally:

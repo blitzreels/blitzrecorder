@@ -36,6 +36,7 @@ struct RecordingProject: Codable, Equatable {
         var layout: String
         let outputResolution: String
         let outputVideoFormat: String
+        var audioQuality: String? = nil
         let framesPerSecond: Int
         var enabledSources: [String]
         let hiddenSources: [String]
@@ -357,7 +358,8 @@ struct RecordingProject: Codable, Equatable {
         func history(in directory: URL) -> [ExportRecord] {
             (exports ?? []).compactMap { record in
                 guard let name = record.path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init),
-                      name.hasPrefix("export"), name.hasSuffix(".mp4") else { return nil }
+                      name.hasPrefix("export"), let format = OutputVideoFormat(rawValue: record.format),
+                      name.hasSuffix("." + format.fileExtension) else { return nil }
                 let url = directory.appendingPathComponent(name)
                 guard FileManager.default.fileExists(atPath: url.path),
                       url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path
@@ -421,7 +423,9 @@ struct RecordingProject: Codable, Equatable {
         }
         var snapshot = transfer?.settings ?? SettingsSnapshot(settings)
         snapshot.enabledSources = settings.enabledSources.map(\.rawValue).sorted()
+        let history = desktop.history(in: takeDir)
         let exported = takeDir.appendingPathComponent(TakeFolderLayout.exportName)
+        let latest = history.max { $0.createdAt < $1.createdAt }?.path
         return RecordingProject(
             version: portable.version,
             id: manifest?.id ?? UUID(),
@@ -430,12 +434,12 @@ struct RecordingProject: Codable, Equatable {
             title: desktop.title ?? takeDir.lastPathComponent,
             projectPath: projectURL.path,
             takeDirectoryPath: takeDir.path,
-            finalVideoPath: FileManager.default.fileExists(atPath: exported.path) ? exported.path : nil,
+            finalVideoPath: latest ?? (FileManager.default.fileExists(atPath: exported.path) ? exported.path : nil),
             settings: snapshot,
             sources: sources,
             sceneEvents: transfer?.sceneEvents ?? [SceneEventSnapshot(RecordingSceneEvent(time: 0, scene: RecordingScene(settings: settings)))],
             editorState: try desktop.editor(in: takeDir),
-            exports: desktop.history(in: takeDir),
+            exports: history,
             timelineEdits: TimelineEditsSnapshot(edits)
         )
     }
@@ -461,6 +465,7 @@ extension RecordingProject.SettingsSnapshot {
         self.layout = settings.layout.rawValue
         self.outputResolution = settings.outputResolution.rawValue
         self.outputVideoFormat = settings.outputVideoFormat.rawValue
+        self.audioQuality = settings.audioQuality.rawValue
         self.framesPerSecond = settings.framesPerSecond
         self.enabledSources = settings.enabledSources.map(\.rawValue).sorted()
         self.hiddenSources = settings.hiddenSources.map(\.rawValue).sorted()

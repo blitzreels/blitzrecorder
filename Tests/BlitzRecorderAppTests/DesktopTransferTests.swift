@@ -157,7 +157,10 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(saved.editorState.backgroundMusicVolume, 0.6)
             let musicPath = try XCTUnwrap(saved.editorState.backgroundMusicPath)
             XCTAssertTrue(FileManager.default.fileExists(atPath: musicPath))
-            XCTAssertEqual(saved.exports.count, 4)
+            XCTAssertEqual(saved.exports.map(\.format), ["mp4", "mp4", "mp4", "mov", "m4v"])
+            XCTAssertEqual(saved.settings.outputVideoFormat, "m4v")
+            XCTAssertEqual(saved.settings.audioQuality, "studio")
+            XCTAssertEqual(saved.editorState.exportRecipe?.format, "m4v")
             XCTAssertTrue(saved.timelineEdits.voiceCleanup.isEnabled)
             XCTAssertTrue(saved.timelineEdits.voiceCleanup.enhancesVoice)
             XCTAssertEqual(saved.timelineEdits.voiceCleanup.strength, 0.65)
@@ -170,6 +173,7 @@ final class DesktopTransferTests: XCTestCase {
             var base = RecordingSettings()
             base.outputDirectory = folder
             var settings = store.recordingSettings(from: saved, baseSettings: base, outputFormat: .mp4)
+            XCTAssertEqual(settings.audioQuality, .studio)
             settings.enabledSources.remove(.microphone)
             settings.outputResolution = .p1080
             let take = store.recordingTake(from: saved, settings: settings, outputFormat: .mp4)

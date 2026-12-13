@@ -122,6 +122,8 @@ enum DesktopScene {
                                      settings: extras["exportRecipe"] as? Fields ?? [:],
                                      duration: request["editedDuration"] as? Double ?? 0)
         common["videoBitrate"] = profile.bitrate
+        common["audioBitrate"] = profile.audioBitrate
+        common["outputFormat"] = profile.format
         common["estimateMB"] = profile.summary["estimateMB"]
         common["canvasWidth"] = widthPx
         common["canvasHeight"] = heightPx

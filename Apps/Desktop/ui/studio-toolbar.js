@@ -6,6 +6,8 @@ const profileFields = [
   "cameraAngles",
   "resolution",
   "videoMbps",
+  "audioQuality",
+  "outputFormat",
   "includesRecorderUI",
   "preview",
   "minimize",

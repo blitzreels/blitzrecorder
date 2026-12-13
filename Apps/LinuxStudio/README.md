@@ -39,7 +39,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
 - Press S to split at the playhead. Pick a layout to change that segment. Track visibility applies across the recording.
 - Use Ctrl Z and Ctrl Shift Z for undo and redo. Changes save locally.
 - Both packages include whisper.cpp and the multilingual base model. Set WHISPER_MODEL to override the bundled model.
-- Export creates an H.264 MP4 with AAC when an audio track is enabled. Earlier exports remain in the recording folder.
+- Export creates H.264 in MOV, MP4 or M4V with optional AAC audio. Earlier exports remain in the recording folder.
 - Keep a copy of existing Mac projects. Some effects and app-specific settings do not transfer between platforms.
   Privacy masks cover the exported video. Original recordings still contain the masked content.
 

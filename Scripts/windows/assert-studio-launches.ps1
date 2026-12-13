@@ -89,7 +89,8 @@ try {
     if ($env:RUNNER_TEMP) {
         Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
         Copy-Item (Join-Path $fixture "export-2.mp4") (Join-Path $env:RUNNER_TEMP "studio-effects.mp4") -Force
-        Copy-Item (Join-Path $fixture "export-4.mp4") (Join-Path $env:RUNNER_TEMP "studio-voice.mp4") -Force
+        Copy-Item (Join-Path $fixture "export.mov") (Join-Path $env:RUNNER_TEMP "studio-voice.mov") -Force
+        Copy-Item (Join-Path $fixture "export.m4v") (Join-Path $env:RUNNER_TEMP "studio-apple.m4v") -Force
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null

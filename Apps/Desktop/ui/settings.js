@@ -93,6 +93,12 @@ const panes = [
   ["Accounts", "link", "Share videos and sign in"],
   ["Integrations", "terminal", "Connect AI clients and BlitzReels"],
 ];
+const videoFormats = ["mov", "mp4", "m4v"].map((id) => ({ id, label: id.toUpperCase() }));
+const audioQualities = [
+  { id: "standard", label: "Normal", kbps: 192 },
+  { id: "high", label: "High", kbps: 256 },
+  { id: "studio", label: "Studio", kbps: 320 },
+];
 const resolutions = [720, 1080, 1440, 2160].map((id) => ({ id, label: id === 2160 ? "4K" : id + "p" }));
 function recordingQuality() {
   const edge = resolutions.find((item) => item.id === prefs.resolution)?.id || 1080;
@@ -109,6 +115,8 @@ function recordingQuality() {
     fps,
     automatic,
     label,
+    format: videoFormats.find((file) => file.id === prefs.outputFormat)?.id || "mov",
+    audioQuality: audioQualities.find((level) => level.id === prefs.audioQuality)?.id || "standard",
     videoBitrate: Math.round(target * 1e6),
     screenBitrate: Math.round(automatic * 1e6 * factor * (vertical ? 0.9 : 1)),
     cameraFloor: Math.round(camera * 1e6 * factor),
@@ -193,7 +201,7 @@ function showPane(tab) {
       <div class="metrics">${[
         ["Resolution", quality.label],
         ["Frame rate", fps + " fps"],
-        ["Format", "MP4"],
+        ["Format", quality.format.toUpperCase()],
         ["Aspect ratio", aspect.id.split(" ").at(-1)],
       ]
         .map(([label, value]) => `<div class="column"><small>${label}</small><strong>${value}</strong></div>`)
@@ -307,6 +315,19 @@ function showPane(tab) {
           title: "Aspect ratio",
           detail: "Set the canvas for new recordings.",
           body: segment({ key: "defaultlayout", value: aspect.id, values: layouts }),
+        }),
+        settingRow({
+          title: "Video format",
+          detail: "Default export for new recordings. Watch links use MP4.",
+          body: segment({ key: "container", value: quality.format, values: videoFormats }),
+        }),
+        settingRow({
+          title: "Audio quality",
+          detail:
+            "AAC · " +
+            audioQualities.find((level) => level.id === quality.audioQuality).kbps +
+            " kbps in exports",
+          body: segment({ key: "sound", value: quality.audioQuality, values: audioQualities }),
         }),
         settingRow({
           title: "Video bitrate",
@@ -507,6 +528,17 @@ function showPane(tab) {
       refresh();
     };
   }
+  for (const [key, property] of [
+    ["container", "outputFormat"],
+    ["sound", "audioQuality"],
+  ])
+    all("#paneContent [data-" + key + "]").forEach(
+      (el) =>
+        (el.onclick = () => {
+          prefs[property] = el.dataset[key];
+          refresh();
+        }),
+    );
   for (const key of ["delay", "fps", "resolution"])
     all("[data-" + key + "]").forEach(
       (el) =>

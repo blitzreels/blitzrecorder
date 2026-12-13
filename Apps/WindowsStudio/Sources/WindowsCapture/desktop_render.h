@@ -145,6 +145,8 @@ struct DuckRange {
 struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
+    int audioBitrate = 192000;
+    std::string outputFormat = "mp4";
     std::vector<StudioZoomEvent> zoom;
     std::vector<DesktopZoomKey> zoomKeys;
     std::vector<SceneMarker> scenes;

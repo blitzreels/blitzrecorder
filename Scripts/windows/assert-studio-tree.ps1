@@ -21,6 +21,7 @@ $files = @(
     "Sources/WindowsCapture/mf_player.cpp",
     "Sources/WindowsCapture/mf_player.h",
     "Sources/WindowsCapture/music_track.h",
+    "Sources/WindowsCapture/desktop_muxer.h",
     "Sources/WindowsCapture/mf_rgb32.cpp",
     "Sources/WindowsCapture/mf_rgb32.h",
     "Sources/WindowsCapture/mf_sink.cpp",

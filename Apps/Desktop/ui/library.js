@@ -325,14 +325,16 @@ function libraryDetail() {
             i,
           ) => `<div class="line"><div class="column grow"><span class="ellipsis">${esc(file.name)}</span>
       <small>${esc(exportDescription(file))} · ${esc(new Date(file.created * 1000).toLocaleString())}</small></div>
-      <button id="shareVariant${i}">${icon("link")}Share</button></div>`,
+      ${file.name.endsWith(".mp4") ? `<button id="shareVariant${i}">${icon("link")}Share</button>` : ""}</div>`,
         )
         .join("") || "<p>No exports yet.</p>";
     if (metadata.exports.length) {
       info.insertAdjacentHTML("beforeend", '<button id="exportsFolder">Show exports in folder</button>');
       click({ id: "exportsFolder", run: reveal });
-      metadata.exports.forEach((file, i) =>
-        click({ id: "shareVariant" + i, run: () => shareSheet({ file: file.name }) }),
+      metadata.exports.forEach(
+        (file, i) =>
+          file.name.endsWith(".mp4") &&
+          click({ id: "shareVariant" + i, run: () => shareSheet({ file: file.name }) }),
       );
     }
   }

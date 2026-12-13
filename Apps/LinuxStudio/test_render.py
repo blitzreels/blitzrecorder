@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from library import import_music, thumbnail
-from media import FFMPEG, levels, music_gain, render_args
+from media import FFMPEG, export, levels, music_gain, probe, render_args
 
 
 class RenderTest(unittest.TestCase):
@@ -28,6 +28,32 @@ class RenderTest(unittest.TestCase):
             screenH=1,
         )
         self.timeline = dict(takeDuration=1.0, editedDuration=1.0, removedRanges=[])
+
+    def test_containers_quality_and_versioning(self):
+        track = self.root / "source.wav"
+        subprocess.run(
+            FFMPEG
+            + ["-f", "lavfi", "-i", "anoisesrc=seed=110:sample_rate=48000:duration=1", "-ac", "2", str(track)],
+            check=True,
+        )
+        take = dict(directory=self.root, screenPath=str(self.video), microphonePath=str(track))
+        for extension, rate, brand in [("mov", 256000, "qt"), ("m4v", 320000, "M4V"), ("mp4", 192000, "isom")]:
+            self.style.update(outputFormat=extension, audioBitrate=rate)
+            first = self.root / f"export.{extension}"
+            first.write_bytes(b"keep")
+            result = export(take=take, style=self.style, timeline=self.timeline)
+            path = Path(result["outputPath"])
+            self.assertEqual(path.name, f"export-2.{extension}")
+            self.assertEqual(first.read_bytes(), b"keep")
+            data = probe(path)
+            self.assertEqual(data["format"]["tags"]["major_brand"].strip(), brand)
+            streams = {stream["codec_type"]: stream for stream in data["streams"]}
+            self.assertEqual(streams["video"]["codec_name"], "h264")
+            self.assertEqual(streams["audio"]["codec_name"], "aac")
+            self.assertAlmostEqual(int(streams["audio"]["bit_rate"]), rate, delta=rate * 0.15)
+        self.style["outputFormat"] = "../mov"
+        with self.assertRaises(ValueError):
+            export(take=take, style=self.style, timeline=self.timeline)
 
     def test_music_under_speech_has_attack_and_release_on_exact_samples(self):
         filters = music_gain(

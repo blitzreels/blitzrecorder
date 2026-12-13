@@ -1,6 +1,12 @@
 "use strict";
 
-const exportPreferences = () => ({ preset: "custom", quality: "high", ...edit.extras.exportRecipe });
+const exportPreferences = () => ({
+  preset: "custom",
+  quality: "high",
+  format: "mp4",
+  audioQuality: "standard",
+  ...edit.extras.exportRecipe,
+});
 const exportChoices = [
   { id: "fast", label: "Sharing" },
   { id: "balanced", label: "Recommended" },
@@ -20,9 +26,11 @@ function customizeExport({
   height = config().exportHeight,
   fps = config().exportFps,
   targetMB = null,
+  format = exportPreferences().format,
+  audioQuality = exportPreferences().audioQuality,
 }) {
   change(() => {
-    edit.extras.exportRecipe = { preset, quality, changed: true };
+    edit.extras.exportRecipe = { preset, quality, format, audioQuality, changed: true };
     if (targetMB) edit.extras.exportRecipe.targetMB = targetMB;
     config().exportHeight = height;
     config().exportFps = fps;
@@ -32,7 +40,14 @@ function customizeExport({
 function chooseExportPreset(preset) {
   const fps = automaticRate();
   if (preset === "fast")
-    return customizeExport({ preset, quality: "web", height: 1080, fps: Math.min(fps, 30) });
+    return customizeExport({
+      preset,
+      quality: "web",
+      format: "mp4",
+      audioQuality: "standard",
+      height: 1080,
+      fps: Math.min(fps, 30),
+    });
   if (preset === "balanced") return customizeExport({ preset, quality: "high", height: 1080, fps });
   if (preset === "maximum") {
     const video = playback.inputs.screen || playback.inputs.camera;
@@ -45,6 +60,12 @@ function chooseExportPreset(preset) {
     });
   }
   return customizeExport({ preset });
+}
+async function setExportFile(options) {
+  change(() => {
+    edit.extras.exportRecipe = { ...exportPreferences(), ...options, preset: "custom", changed: true };
+  });
+  await exportSheet();
 }
 async function exportSheet() {
   if (audition) {
@@ -64,13 +85,15 @@ async function exportSheet() {
   if (!playback || !edit || page() !== "editor") return;
   const hasAudio =
     (take.microphonePath && edit.extras.microphoneVolume) ||
-    (take.systemAudioPath && edit.extras.systemAudioVolume);
-  const estimate = ((settings.videoBitrate + (hasAudio ? 192000 : 0)) * map.editedDuration) / 8000000;
+    (take.systemAudioPath && edit.extras.systemAudioVolume) ||
+    (edit.extras.music?.file && !edit.extras.music.muted && edit.extras.music.volume);
+  const estimate =
+    ((settings.videoBitrate + (hasAudio ? settings.audioBitrate : 0)) * map.editedDuration) / 8000000;
   modal(`<div class="stack exportOptions">
     <div class="line"><h1>Export video</h1><small>${precise(map.editedDuration)}</small></div>
     <div class="column"><strong class="ellipsis">${esc(take.title)}</strong><small>${sourceInfo()}</small></div>
     <div class="field"><label for="profile">Preset</label>${picker({ id: "profile", label: "Export preset", value: options.preset, values: exportChoices })}</div>
-    <div class="line"><span>Format</span><strong>MP4 · H.264</strong></div>
+    <div class="field"><span>Format</span>${segment({ key: "container", value: options.format, values: videoFormats })}</div>
     <div class="field"><label for="height">Resolution</label>${picker({
       id: "height",
       label: "Resolution",
@@ -95,13 +118,21 @@ async function exportSheet() {
       ],
     })}</div>
     ${options.targetMB ? `<label class="line">Target size (MB)<input id="targetSize" type="number" min="0.1" max="100000" step="0.1" value="${options.targetMB}"></label>` : ""}
+    ${hasAudio ? `<div class="field"><span>Audio quality</span>${segment({ key: "sound", value: options.audioQuality, values: audioQualities })}</div>` : ""}
     <div class="column exportSummary">
       <div class="line"><strong>${settings.canvasWidth} × ${settings.canvasHeight} · ${recipe.exportFps} fps</strong>
         <span>~${estimate.toFixed(1)} MB</span></div>
-      <small>${(settings.videoBitrate / 1000000).toFixed(1)} Mbps · ${hasAudio ? "AAC audio" : "Silent video"}</small>
+      <small>H.264 · ${(settings.videoBitrate / 1000000).toFixed(1)} Mbps · ${hasAudio ? "AAC " + settings.audioBitrate / 1000 + " kbps" : "Silent video"}</small>
       <p>Each export saves a new file in the recording folder.</p>
     </div></div>
     <div class="actions"><button data-close>Close</button><button id="saveVideo" class="accent big">${icon("export")}Export video</button></div>`);
+  for (const [key, property] of [
+    ["container", "format"],
+    ["sound", "audioQuality"],
+  ])
+    all("#sheet [data-" + key + "]").forEach((button) => {
+      button.onclick = () => setExportFile({ [property]: button.dataset[key] }).catch(failure);
+    });
   $("profile").onchange = (event) => chooseExportPreset(event.target.value).catch(failure);
   $("height").onchange = (event) => customizeExport({ height: Number(event.target.value) }).catch(failure);
   all("[data-rate]").forEach(
@@ -127,6 +158,7 @@ async function exportSheet() {
 }
 function exportDescription(file) {
   return [
+    file.format?.toUpperCase(),
     file.width && file.height ? file.width + " × " + file.height : "",
     file.framesPerSecond ? file.framesPerSecond + " fps" : "",
     file.quality ? (file.quality === "web" ? "Web" : "High") : "",
@@ -136,7 +168,7 @@ function exportDescription(file) {
     .join(" · ");
 }
 
-async function exportVideo() {
+async function exportVideo({ forSharing = false } = {}) {
   busy = true;
   modal(
     '<div class="stack"><div class="line"><h2>Exporting video…</h2><strong id="percent">0%</strong></div><progress id="progress" max="1"></progress></div>',
@@ -147,8 +179,12 @@ async function exportVideo() {
     const voiceToken = await exportVoice();
     const ducking = await musicDucking(voiceToken);
     const graphics = await exportTitles();
+    const settings = exportPreferences();
+    if (forSharing) settings.format = "mp4";
+    const data = payload();
+    data.extras = { ...data.extras, exportRecipe: settings };
     const result = await withCaptionImages((captionLayer) =>
-      native({ cmd: "exportTake", ...payload(), voiceToken, musicDucking: ducking, graphics, captionLayer }),
+      native({ cmd: "exportTake", ...data, voiceToken, musicDucking: ducking, graphics, captionLayer }),
     );
     let detail = "";
     try {
@@ -157,15 +193,18 @@ async function exportVideo() {
         ...project(),
         ...result,
         name: folderName(result.outputPath),
-        settings: exportPreferences(),
+        settings,
       });
       detail = exportDescription({ ...record, bytes: record.fileSizeBytes });
     } catch (error) {
       detail = "Video saved. Couldn’t save export details. " + error.message;
     }
     modal(`<div class="stack"><h2>Video exported</h2><p>${esc(result.outputPath)}</p><small>${esc(detail)}</small></div>
-      <div class="actions"><button data-close>Done</button><button id="shareExport">${icon("link")}Share</button><button class="accent" id="revealExport">Show in folder</button></div>`);
-    click({ id: "shareExport", run: () => shareSheet({ file: result.outputPath }) });
+      <div class="actions"><button data-close>Done</button><button id="shareExport">${icon("link")}${settings.format === "mp4" ? "Share" : "Share as MP4"}</button><button class="accent" id="revealExport">Show in folder</button></div>`);
+    click({
+      id: "shareExport",
+      run: () => shareSheet({ file: settings.format === "mp4" ? result.outputPath : null }),
+    });
     click({ id: "revealExport", run: reveal });
     return result;
   } catch (error) {

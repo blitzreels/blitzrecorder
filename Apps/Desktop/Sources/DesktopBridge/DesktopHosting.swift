@@ -37,7 +37,7 @@ final class DesktopHosting: @unchecked Sendable {
         init(_ request: Fields) throws {
             guard let directory = request["directory"] as? String, !directory.isEmpty,
                   let name = request["name"] as? String,
-                  name.range(of: #"^export(?:-[0-9]+|-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[a-f0-9]{4})?\.mp4$"#, options: .regularExpression) != nil else {
+                  name.range(of: #"^export(?:-[0-9]+|-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[a-f0-9]{4})?\.(?:mp4|mov|m4v)$"#, options: .regularExpression) != nil else {
                 throw DesktopError.invalid("Choose a video exported by BlitzRecorder.")
             }
             let folder = URL(fileURLWithPath: directory, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
@@ -116,6 +116,9 @@ final class DesktopHosting: @unchecked Sendable {
 
     private func begin(_ args: Fields) throws -> Fields {
         let file = try Export(args)
+        guard file.url.pathExtension == "mp4" else {
+            throw DesktopError.invalid("Use an MP4 export for a watch link.")
+        }
         guard let title = args["title"] as? String, !title.isEmpty,
               let duration = args["duration"] as? Double, duration > 0,
               let key = args["requestKey"] as? String, key.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,

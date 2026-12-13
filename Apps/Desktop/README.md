@@ -47,7 +47,9 @@ Device permissions, screen pickers and window frames follow the host system.
 The Mac iPhone camera connection, Apple voice isolation and other platform-specific effects do not run in these builds.
 To edit a project with Voice only on another platform, select a noise filter or turn cleanup off before export.
 An extended Mac effect can require the Mac editor to reproduce the original output.
-The desktop ports currently export H.264 MP4 with AAC audio.
+New recordings default to MOV. Select MOV, MP4 or M4V in Files & Quality or choose a format at export.
+Each video uses H.264. Normal, High and Studio audio target 192, 256 and 320 kbps AAC.
+Sharing the current edit creates an MP4 for the watch link without changing the saved export settings.
 
 The desktop CI run builds the Windows executable, installer and Linux packages.
 It checks both Windows installations, exercises the Linux package under X11 and compares the two interfaces.

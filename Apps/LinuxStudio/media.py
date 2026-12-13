@@ -649,6 +649,14 @@ def music_gain(style):
     return f"aeval='val(ch)*{volume}*({envelope(ranges)})':c=same"
 
 
+def export_format(style):
+    extension = style.get("outputFormat", "mp4")
+    bitrate = style.get("audioBitrate", 192000)
+    if extension not in ("mov", "mp4", "m4v") or bitrate not in (192000, 256000, 320000):
+        raise ValueError("Choose a supported file format and audio quality.")
+    return extension, "ipod" if extension == "m4v" else extension, bitrate
+
+
 def render_args(
     *, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1, graphics=()
 ):
@@ -836,8 +844,9 @@ def render_args(
         if audio:
             args += ["-map", "[audio]", "-f", "pulse", "BlitzRecorder"]
     else:
+        _, container, bitrate = export_format(style)
         if audio:
-            args += ["-map", "[audio]", "-c:a", "aac", "-b:a", "192k"]
+            args += ["-map", "[audio]", "-c:a", "aac", "-b:a", str(bitrate)]
         args += [
             "-t",
             str(timeline["editedDuration"]),
@@ -851,6 +860,8 @@ def render_args(
             "yuv420p",
             "-movflags",
             "+faststart",
+            "-f",
+            container,
         ]
     return args
 
@@ -941,7 +952,8 @@ def export(*, take, style, timeline, progress=None, graphics=()):
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         images = title_images(graphics=graphics, folder=tmp)
         args = render_args(take=take, style=style, timeline=timeline, graphics=images)
-        output = Path(tmp) / "export.mp4"
+        extension, _, _ = export_format(style)
+        output = Path(tmp) / f"export.{extension}"
         prepare_filters(args=args, folder=tmp)
         with (
             tempfile.TemporaryFile() as errors,
@@ -964,7 +976,7 @@ def export(*, take, style, timeline, progress=None, graphics=()):
         fps = round(Fraction(video["avg_frame_rate"]))
         index = 1
         while True:
-            destination = directory / ("export.mp4" if index == 1 else f"export-{index}.mp4")
+            destination = directory / (f"export.{extension}" if index == 1 else f"export-{index}.{extension}")
             try:
                 try:
                     os.link(output, destination)

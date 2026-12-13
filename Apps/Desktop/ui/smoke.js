@@ -79,6 +79,12 @@ async function smoke() {
     $("includesRecorderUI").click();
   }
   $("quality").click();
+  check(recordingQuality().format === "mov" && recordingQuality().audioQuality === "standard");
+  document.querySelector('#paneContent [data-container="m4v"]').click();
+  document.querySelector('#paneContent [data-sound="studio"]').click();
+  check(recordingQuality().format === "m4v" && recordingQuality().audioQuality === "studio");
+  document.querySelector('#paneContent [data-container="mov"]').click();
+  document.querySelector('#paneContent [data-sound="standard"]').click();
   document.querySelector('[data-resolution="2160"]').click();
   document.querySelector('[data-fps="60"]').click();
   check(recordingQuality().label === "4K" && recordingQuality().cameraFloor === 18000000);
@@ -609,9 +615,26 @@ async function smoke() {
   $("muteMusic").click();
   await saved;
   check(!voiceOptions().ducksMusic && edit.extras.music.muted && voiceBefore);
-  const voiceExport = await exportVideo();
-  if (!voiceExport?.outputPath) throw Error($("sheet").textContent);
-  $("sheet").close();
+  const saveVariant = async ({ format, audioQuality }) => {
+    await exportSheet();
+    for (const [key, value] of [
+      ["container", format],
+      ["sound", audioQuality],
+    ]) {
+      const current = $("saveVideo");
+      document.querySelector(`#sheet [data-${key}="${value}"]`).click();
+      await until(() => $("saveVideo") && $("saveVideo") !== current);
+    }
+    await saved;
+    check(exportPreferences().format === format && exportPreferences().audioQuality === audioQuality);
+    $("saveVideo").click();
+    await until(() => $("revealExport") || $("retry"));
+    if ($("retry") || !$("sheet").textContent.includes("export." + format))
+      throw Error($("sheet").textContent);
+    $("sheet").close();
+  };
+  await saveVariant({ format: "mov", audioQuality: "high" });
+  await saveVariant({ format: "m4v", audioQuality: "studio" });
   document.querySelector('[data-mute="microphone"]').click();
   await saved;
   $("muteMusic").click();
@@ -619,7 +642,9 @@ async function smoke() {
   await showLibrary();
   check(voiceOptions().isEnabled && voiceOptions().enhancesVoice && !voiceBefore);
   check(
-    metadata.exports.length === 4 &&
+    metadata.exports.length === 5 &&
+      metadata.exports.some((item) => item.format === "mov" && item.audioBitrate === 256000) &&
+      metadata.exports.some((item) => item.format === "m4v" && item.audioBitrate === 320000) &&
       metadata.exports.every((item) => item.duration > 1.8 && item.height === 360),
   );
   const original = take.directory;
