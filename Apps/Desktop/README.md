@@ -68,7 +68,12 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   Moving a title affects that title. Moving a caption changes the whole subtitle track.
 - The editor saves changes locally. Export creates a new file and adds it to the recording's export history.
 - Share sends the chosen exported video to the hosting service after sign-in. Editing and local export work offline.
-- Agents shows the configuration for the local read-only MCP tools. Access is limited to the configured library.
+- Agents shows the configuration for the local MCP tools. Access is limited to the configured library.
+  Read only is the default. Choose Allow edits for a client that should be able to cut or restore footage.
+  `project_edit` works on the original timeline in seconds. Use `dryRun` to preview changes.
+  Pass the `editRevision` from `project_get` as `baseRevision` to guard against conflicting edits.
+  Pause removal reads the local audio. Mistake removal requires a saved transcript.
+  Reopen a project if another client saves edits while it is open.
 
 ## Move a project
 

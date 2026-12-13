@@ -54,9 +54,10 @@ async function windowsCommand({ cmd, args }) {
       if (!source || take?.directory !== directory) throw Error("Open the recording before editing.");
       const style = await winStyle({ ...args, inputs: source.inputs });
       const timing = await engine({ command: "computeTimeMap", duration: source.durationSec, cuts });
-      await engine({
+      const result = await engine({
         command: "saveDesktopEdit",
         userEdit: true,
+        baseRevision: args.baseRevision,
         directory,
         scene,
         extras,
@@ -66,7 +67,7 @@ async function windowsCommand({ cmd, args }) {
       });
       await win({ cmd: "reloadKeptRanges", directory });
       await win({ cmd: "setSceneStyle", directory, ...style });
-      return timing;
+      return { ...timing, editRevision: result.editRevision };
     }
     case "exportTake": {
       const style = await winStyle({ ...args, inputs: playback.inputs, exporting: true });

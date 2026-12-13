@@ -2355,6 +2355,14 @@ std::wstring locateUiHtmlUri() {
 
 }  // namespace
 
+extern "C" double br_agent_video_duration(const char* path) {
+#if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+    VideoInfo info;
+    if (readVideoInfo(path, info, 0)) return info.duration;
+#endif
+    return 0;
+}
+
 extern "C" int br_agent_frame_jpeg(const char* path, double seconds, char* output, int capacity) {
 #if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
     br::ComInit com;

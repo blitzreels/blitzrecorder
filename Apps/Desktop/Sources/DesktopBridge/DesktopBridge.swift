@@ -1,5 +1,6 @@
 import BlitzRecorderDomain
 import BlitzRecorderEngine
+import CProjectLock
 import Foundation
 
 typealias Fields = [String: Any]
@@ -113,6 +114,16 @@ struct DesktopProject {
     let directory: URL
     let file: URL
     let state: Fields
+    private let originalBytes: Data?
+
+    var revision: Int { state["editRevision"] as? Int ?? 0 }
+
+    func nextRevision(_ expected: Int?) throws -> Int {
+        guard revision >= 0, revision < Int.max, expected == nil || expected == revision else {
+            throw DesktopError.invalid("This recording changed in another editor. Reopen it before making more edits.")
+        }
+        return revision + 1
+    }
 
     init(request: Fields) throws {
         guard let path = request["directory"] as? String, !path.isEmpty else {
@@ -120,12 +131,24 @@ struct DesktopProject {
         }
         directory = URL(fileURLWithPath: path, isDirectory: true)
         file = directory.appendingPathComponent(TakeFolderLayout.projectName)
-        state = try Self.read(file) ?? ["version": 1, "sources": []]
+        originalBytes = try Self.contents(file)
+        state = try Self.document(originalBytes) ?? ["version": 1, "sources": []]
     }
 
     static func read(_ file: URL) throws -> Fields? {
+        try document(contents(file))
+    }
+
+    private static func contents(_ file: URL) throws -> Data? {
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? Fields else {
+        let info = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else { throw CocoaError(.fileReadNoPermission) }
+        return try Data(contentsOf: file)
+    }
+
+    private static func document(_ bytes: Data?) throws -> Fields? {
+        guard let bytes else { return nil }
+        guard let value = try JSONSerialization.jsonObject(with: bytes) as? Fields else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return value
@@ -133,8 +156,16 @@ struct DesktopProject {
 
     func write(_ data: Fields) throws -> Fields {
         let bytes = try JSONSerialization.data(withJSONObject: data, options: [.prettyPrinted, .sortedKeys])
+        let lock = directory.appendingPathComponent(".blitzrecorder-edit.lock").path.withCString(br_project_lock)
+        guard lock != 0 else {
+            throw DesktopError.invalid("Could not lock this project for editing. Check folder access or try again.")
+        }
+        defer { br_project_unlock(lock) }
+        guard try Self.contents(file) == originalBytes else {
+            throw DesktopError.invalid("This recording changed while saving. Reopen it to get the latest edits.")
+        }
         try bytes.write(to: file, options: .atomic)
-        return ["saved": true]
+        return ["saved": true, "editRevision": data["editRevision"] as? Int ?? 0]
     }
 
     func importSpeech(_ request: Fields) throws -> Fields {
@@ -202,6 +233,8 @@ struct DesktopProject {
         var info: Fields = ["projectId": projectId, "created": created, "exports": exports, "extras": extras,
                             "original": original, "isMacProject": mac != nil]
         info["sourceFiles"] = try DesktopLibrary.sourceFiles(in: directory)
+        info["editRevision"] = revision
+        if let cuts = state["cuts"] as? [Fields] { info["cuts"] = cuts }
         if let captions = state["captions"] as? Fields, captions["cues"] is [Fields] {
             info["captions"] = try DesktopBridge.object(DesktopBridge.decode(captions) as CaptionTrack)
         }
@@ -231,6 +264,17 @@ struct DesktopProject {
         return try write(root)
     }
 
+    func includeSources(_ root: inout Fields) throws {
+        if let sources = root["sources"] as? [Fields], !sources.isEmpty { return }
+        guard MacProject(root) == nil else { return }
+        var roles: Set<String> = []
+        root["sources"] = try DesktopLibrary.sourceFiles(in: directory).compactMap { file -> [String: String]? in
+            guard let name = file["name"] as? String, let role = file["track"] as? String,
+                  roles.insert(role).inserted else { return nil }
+            return ["role": role == "systemAudio" ? "system-audio" : role, "path": name]
+        }
+    }
+
     func save(_ request: Fields) throws -> Fields {
         var scene: PortableSceneSnapshot = try DesktopBridge.decode(request["scene"])
         let cuts: [TimelineCut] = try DesktopBridge.decode(request["cuts"])
@@ -238,7 +282,11 @@ struct DesktopProject {
             throw DesktopError.invalid("Incomplete edit settings.")
         }
         var root = state
-        if request["userEdit"] as? Bool == true { root["desktopEditedAt"] = ISO8601DateFormatter().string(from: Date()) }
+        try includeSources(&root)
+        if request["userEdit"] as? Bool == true {
+            root["desktopEditedAt"] = ISO8601DateFormatter().string(from: Date())
+            root["editRevision"] = try nextRevision(request["baseRevision"] as? Int)
+        }
         scene.backgroundAnimated = extras["backgroundAnimated"] as? Bool ?? false
         root["scene"] = try DesktopBridge.object(scene.portableLayout)
         root["studioScene"] = try DesktopBridge.object(scene)
@@ -276,7 +324,7 @@ struct DesktopProject {
                                            zoomEvents: request["zoomEvents"] as? [Fields] ?? [])
             if let mac = MacProject(state) {
                 root.merge(try mac.changes(update)) { _, value in value }
-                root["editRevision"] = (state["editRevision"] as? Int ?? 0) + 1
+                if request["userEdit"] as? Bool != true { root["editRevision"] = try nextRevision(nil) }
                 try DesktopMusic.writeMacState(root: &root, extras: extras,
                                                previous: state["desktopEditor"] as? Fields ?? [:], directory: directory)
             } else {

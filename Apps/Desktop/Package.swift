@@ -10,6 +10,7 @@ let package = Package(
         .package(path: "../../Packages/BlitzRecorderEngine")
     ],
     targets: [
+        .target(name: "CProjectLock"),
         .target(
             name: "CColorCodec",
             linkerSettings: [
@@ -20,7 +21,7 @@ let package = Package(
         .target(
             name: "DesktopBridge",
             dependencies: [
-                "CColorCodec",
+                "CColorCodec", "CProjectLock",
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")
             ]

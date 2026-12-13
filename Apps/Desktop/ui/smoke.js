@@ -327,7 +327,17 @@ async function smoke(recovered) {
   check($("projectPrompt").value.includes("project_frame"));
   $("setupAgents").click();
   const entry = JSON.parse($("agentConfig").value).mcpServers.blitzrecorder;
-  check(entry.command && entry.args[2] === init.outputRoot);
+  check(entry.command && entry.args[2] === init.outputRoot && entry.args.length === 3);
+  document.querySelector('[data-agent-access="edit"]').click();
+  check(
+    !$("agentEditInfo").hidden &&
+      JSON.parse($("agentConfig").value).mcpServers.blitzrecorder.args.at(-1) === "--allow-edits",
+  );
+  document.querySelector('[data-agent-access="read"]').click();
+  check(
+    $("agentEditInfo").hidden &&
+      JSON.parse($("agentConfig").value).mcpServers.blitzrecorder.args.length === 3,
+  );
   $("sheet").close();
   $("share").click();
   await until(() => $("sheet").open && $("credential"));

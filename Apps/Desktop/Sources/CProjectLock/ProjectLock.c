@@ -1,0 +1,47 @@
+#include "ProjectLock.h"
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+intptr_t br_project_lock(const char* path) {
+    wchar_t file[32768];
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, file, 32768)) return 0;
+    HANDLE handle = CreateFileW(file, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_ALWAYS,
+                                FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(handle, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        info.nNumberOfLinks != 1) {
+        CloseHandle(handle);
+        return 0;
+    }
+    return (intptr_t)handle;
+}
+
+void br_project_unlock(intptr_t lock) {
+    CloseHandle((HANDLE)lock);
+}
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+intptr_t br_project_lock(const char* path) {
+    int descriptor = open(path, O_CREAT | O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+    if (descriptor == -1) return 0;
+    struct stat info;
+    if (fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
+        flock(descriptor, LOCK_EX | LOCK_NB) != 0) {
+        close(descriptor);
+        return 0;
+    }
+    return (intptr_t)descriptor + 1;
+}
+
+void br_project_unlock(intptr_t lock) {
+    close((int)(lock - 1));
+}
+#endif

@@ -2,13 +2,14 @@ import BlitzRecorderEngine
 import Foundation
 
 extension DesktopAgent {
-    private struct Project {
+    struct Project {
         let directory: URL
         let take: StudioTakeSummary
         let id: String
         let recordedAt: String
         let exports: [Fields]
         let cuts: Any
+        let revision: Int
 
         init?(_ directory: URL) {
             guard !DesktopLibrary.hasRecordingLock(directory),
@@ -27,13 +28,14 @@ extension DesktopAgent {
             self.id = id
             recordedAt = date
             exports = data["exports"] as? [Fields] ?? []
+            revision = data["editRevision"] as? Int ?? 0
             cuts = data["cuts"] ?? (try? DesktopBridge.object(take.cuts)) ?? []
         }
 
         var overview: Fields {
             let sources = ["screen": take.screenPath, "camera": take.cameraPath, "microphone": take.microphonePath,
                            "systemAudio": take.systemAudioPath].compactMapValues { $0 }
-            return ["projectId": id, "title": take.title, "recordedAt": recordedAt, "sources": sources.keys.sorted(),
+            return ["projectId": id, "projectID": id, "editRevision": revision, "title": take.title, "recordedAt": recordedAt, "sources": sources.keys.sorted(),
                     "hasTranscript": take.transcriptPath != nil, "hasExport": !exports.isEmpty]
         }
     }
@@ -89,9 +91,16 @@ extension DesktopAgent {
         let matching = projects().filter { $0.id.caseInsensitiveCompare(id) == .orderedSame }
         guard matching.count == 1, let project = matching.first else { throw DesktopError.invalid("Select one available project.") }
         switch name {
+        case "project_edit":
+            guard let editor else { throw DesktopError.invalid("This connection is read-only.") }
+            return try result(edit((project: project, media: editor, arguments: arguments)))
         case "project_get":
             var info = project.overview
             info["cuts"] = project.cuts
+            if let editor, let path = project.take.screenPath ?? project.take.cameraPath {
+                let seconds = try? editor.duration(path)
+                if let seconds, seconds.isFinite, seconds > 0 { info["takeDurationSeconds"] = seconds }
+            }
             info["exports"] = project.exports
             info["projectFolder"] = project.directory.path
             return try result(info)

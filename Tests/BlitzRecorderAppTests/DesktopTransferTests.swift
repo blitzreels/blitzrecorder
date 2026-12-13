@@ -95,6 +95,7 @@ final class DesktopTransferTests: XCTestCase {
             portable.scene.camera = NormalizedRect(x: 0.65, y: 0.6, width: 0.25, height: 0.3)
             var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: TakeJSON.encode(portable)) as? [String: Any])
             object["title"] = "Desktop recording"
+            object["editRevision"] = 17
             let data = try JSONSerialization.data(withJSONObject: object)
             let project = try RecordingProject.importedPortable(from: data, projectURL: url)
             XCTAssertEqual(project.settings.layout, layout.rawValue)
@@ -106,6 +107,7 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(returned.canvasWidth == returned.canvasHeight, layout == .square)
             XCTAssertEqual(returned.canvasHeight > returned.canvasWidth, layout == .vertical)
             XCTAssertEqual(project.title, "Desktop recording")
+            XCTAssertEqual(project.editRevision, 17)
             XCTAssertEqual(project.sources.first?.path, directory.appendingPathComponent("screen.mp4").path)
             XCTAssertEqual(project.sources.first?.exists, true)
         }

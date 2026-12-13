@@ -7,21 +7,28 @@ public struct DesktopAgent {
         public let seconds: Double
     }
 
+    public typealias EditorMedia = (duration: (String) throws -> Double, levels: (String) throws -> [Double])
+    public typealias Media = (frame: (Frame) throws -> Data, editor: EditorMedia)
+    typealias Configuration = (folder: String, frame: (Frame) throws -> Data, editor: EditorMedia?)
+
     let root: URL
     let frame: (Frame) throws -> Data
+    let editor: EditorMedia?
     private static let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
-    public init(folder: String, frame: @escaping (Frame) throws -> Data) {
-        root = URL(fileURLWithPath: folder, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
-        self.frame = frame
+    init(_ configuration: Configuration) {
+        root = URL(fileURLWithPath: configuration.folder, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+        frame = configuration.frame
+        editor = configuration.editor
     }
 
-    public static func serveIfRequested(_ frame: @escaping (Frame) throws -> Data) -> Bool {
+    public static func serveIfRequested(_ media: Media) -> Bool {
         let args = CommandLine.arguments
         guard args.dropFirst().first == "--mcp" else { return false }
-        guard args.count == 4, args[2] == "--output", !args[3].isEmpty,
+        let editing = args.count == 5 && args[4] == "--allow-edits"
+        guard args.count == 4 || editing, args[2] == "--output", !args[3].isEmpty,
               FileManager.default.fileExists(atPath: args[3]) else { return true }
-        DesktopAgent(folder: args[3], frame: frame).run()
+        DesktopAgent((folder: args[3], frame: media.frame, editor: editing ? media.editor : nil)).run()
         return true
     }
 
@@ -63,9 +70,9 @@ public struct DesktopAgent {
         case "ping":
             return response(["result": Fields()])
         case "tools/list":
-            return response(["result": ["tools": Self.tools]])
+            return response(["result": ["tools": tools]])
         case "tools/call":
-            guard let name = params["name"] as? String, Self.tools.contains(where: { $0["name"] as? String == name }) else {
+            guard let name = params["name"] as? String, tools.contains(where: { $0["name"] as? String == name }) else {
                 return response(["error": ["code": -32602, "message": "Unknown tool"]])
             }
             do {
@@ -80,7 +87,7 @@ public struct DesktopAgent {
         }
     }
 
-    private static var tools: [Fields] {
+    private var tools: [Fields] {
         func tool(name: String, description: String, properties: Fields, required: [String]) -> Fields {
             let schema: Fields = ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
             return ["name": name, "description": description, "inputSchema": schema, "annotations": [
@@ -97,7 +104,7 @@ public struct DesktopAgent {
             "offset": ["type": "integer", "minimum": 0] as Fields,
             "limit": ["type": "integer", "minimum": 1, "maximum": 200, "default": 50] as Fields
         ]
-        return [
+        var entries = [
             tool(name: "projects_list", description: "Search the selected BlitzRecorder library.", properties: filter, required: []),
             tool(name: "project_get", description: "Read a local project's sources, edits and exports.", properties: project, required: ["projectId"]),
             tool(name: "project_transcript", description: "Read the saved timestamped transcript before cuts.", properties: project, required: ["projectId"]),
@@ -105,5 +112,7 @@ public struct DesktopAgent {
             tool(name: "project_frame", description: "Read a JPEG from the original recording before edits or privacy masks.", properties: frame,
                  required: ["projectId", "source", "timeSeconds"])
         ]
+        if editor != nil { entries.append(Self.editTool) }
+        return entries
     }
 }

@@ -27,7 +27,17 @@ enum BlitzRecorderWindows {
 
     static func main() {
         #if os(Windows)
-        if DesktopAgent.serveIfRequested({ frame in
+        let media: DesktopAgent.EditorMedia = (duration: { path in
+            path.withCString { br_agent_video_duration($0) }
+        }, levels: { path in
+            let limit = 24 * 3600 * 20
+            var values = [Float](repeating: 0, count: limit + 1)
+            var count: Int32 = 0
+            let result = path.withCString { br_take_audio_rms_db($0, &values, Int32(limit + 1), &count) }
+            guard result == 0, count >= 1, Int(count) <= limit else { return [] }
+            return values.prefix(Int(count)).map { Double($0) }
+        })
+        if DesktopAgent.serveIfRequested((frame: { frame in
             var buffer = [CChar](repeating: 0, count: 4 * 1024 * 1024)
             let capacity = Int32(buffer.count)
             let result = frame.path.withCString { path in
@@ -35,7 +45,7 @@ enum BlitzRecorderWindows {
             }
             guard result == 0 else { return Data() }
             return Data(base64Encoded: String(cString: buffer)) ?? Data()
-        }) { return }
+        }, editor: media)) { return }
         let cli = Set(["-h", "--help", "--headless", "--bridge", "--export-fixture", "--export", "--play"])
         if CommandLine.arguments.contains(where: { cli.contains($0) }) {
             br_attach_parent_console()

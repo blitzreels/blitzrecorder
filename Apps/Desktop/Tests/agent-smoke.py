@@ -59,13 +59,80 @@ def check(*, executable, fixture):
         pictures = []
         for result in results[4:6]:
             image = result["content"][0]
-            assert image["type"] == "image" and image["mimeType"] == "image/jpeg", image.get("text", "Invalid frame type")
+            assert image["type"] == "image" and image["mimeType"] == "image/jpeg", image.get(
+                "text", "Invalid frame type"
+            )
             picture = base64.b64decode(image["data"], validate=True)
             assert picture.startswith(b"\xff\xd8") and len(picture) > 500
             pictures.append(picture)
         assert pictures[0] != pictures[1]
         assert results[6]["isError"], "Out-of-library request succeeded"
+        assert "project_edit" not in {tool["name"] for tool in results[1]["tools"]}
         print("Read-only MCP library, source frames and access checks passed")
+        check_edits(executable=executable, fixture=fixture, folder=folder)
+
+
+def check_edits(*, executable, fixture, folder):
+    project = folder / "project.blitzrecorder.json"
+    original = project.read_bytes()
+    shutil.copyfile(fixture / "audio.m4a", folder / "audio.m4a")
+    media = {path: path.read_bytes() for path in folder.glob("*.m*")}
+
+    def call(*, operations, revision=0, dry=False):
+        args = {"projectId": "test", "baseRevision": revision, "dryRun": dry, "operations": operations}
+        return "project_edit", args
+
+    def request(calls):
+        lines = [
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": index,
+                    "method": "tools/call",
+                    "params": {"name": name, "arguments": args},
+                }
+            )
+            for index, (name, args) in enumerate(calls)
+        ]
+        output = subprocess.run(
+            [executable, "--mcp", "--output", str(folder.parent), "--allow-edits"],
+            input="\n".join(lines) + "\n",
+            text=True,
+            encoding="utf-8",
+            stdout=subprocess.PIPE,
+            timeout=60,
+            check=True,
+        )
+        results = [json.loads(line)["result"] for line in output.stdout.splitlines()]
+        assert len(results) == len(lines)
+        return results
+
+    def content(result):
+        assert not result.get("isError"), result
+        return json.loads(result["content"][0]["text"])
+
+    inspect = ("project_get", {"projectId": "test"})
+    edit = {"type": "cut_range", "startSeconds": 0.25, "endSeconds": 1.75}
+    restore = {"type": "restore_range", "startSeconds": 0.5, "endSeconds": 1.25}
+    before, tentative, silence, invalid = request(
+        [
+            inspect,
+            call(operations=[edit, restore], dry=True),
+            call(operations=[{"type": "remove_pauses", "thresholdDB": -45}], dry=True),
+            call(operations=[edit, {"type": "restore_range", "startSeconds": -1, "endSeconds": 1}]),
+        ]
+    )
+    assert 2.8 < content(before)["takeDurationSeconds"] < 3.2
+    assert content(tentative)["cutCount"] == 2 and content(tentative)["editRevision"] == 0
+    assert content(silence)["dryRun"]
+    assert invalid["isError"] and project.read_bytes() == original
+    saved, stale, current = request([call(operations=[edit, restore]), call(operations=[restore]), inspect])
+    assert content(saved)["editRevision"] == 1 and content(saved)["removedSeconds"] == 0.75
+    assert stale["isError"] and content(current)["editRevision"] == 1
+    assert len(content(current)["cuts"]) == 2
+    assert json.loads(project.read_bytes())["cuts"][1]["start"] == 1.25
+    assert all(path.read_bytes() == data for path, data in media.items())
+    print("MCP dry run, atomic edits, audio analysis, conflict detection and media preservation passed")
 
 
 if __name__ == "__main__":

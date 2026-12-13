@@ -434,9 +434,10 @@ class Studio:
         elif cmd == "saveEdit":
             if not self.take or self.take["directory"] != request["directory"]:
                 raise ValueError("Open the recording before editing.")
-            self.engine(
+            result = self.engine(
                 command="saveDesktopEdit",
                 directory=request["directory"],
+                baseRevision=request.get("baseRevision"),
                 scene=request["scene"],
                 userEdit=True,
                 cuts=request["cuts"],
@@ -449,7 +450,7 @@ class Studio:
                 command="computeTimeMap", duration=self.timeline["takeDuration"], cuts=request["cuts"]
             )
             self.show()
-            return self.timeline
+            return {**self.timeline, "editRevision": result.get("editRevision")}
         elif cmd == "setSceneStyle":
             self.style = self.compose(request)
             if self.take:

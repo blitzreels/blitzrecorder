@@ -13,10 +13,36 @@ function agentSetup() {
     <h2>Agents</h2>
     <p>Use a local AI client with BlitzRecorder. Add this entry to its MCP configuration and restart the client.</p>
     <textarea id="agentConfig" aria-label="MCP configuration" readonly spellcheck="false" rows="9">${esc(JSON.stringify(config, null, 2))}</textarea>
-    <h3>Read-only access</h3>
+    ${segment({
+      key: "agent-access",
+      values: [
+        { id: "read", label: "Read only" },
+        { id: "edit", label: "Allow edits" },
+      ],
+      value: "read",
+    })}
     <p>Connected clients can search this folder, read transcripts and inspect original frames, including areas covered by privacy masks. Only connect clients you trust.</p>
+    <p id="agentEditInfo" hidden>Clients can also change timeline cuts in these recordings. Reopen an edited project to see the changes. Original tracks stay intact.</p>
     <small>${esc(init.outputRoot)}</small>
     </div><div class="actions"><button data-close>Close</button><button id="copyConfig" class="accent">Copy configuration</button></div>`);
+  for (const button of all("[data-agent-access]")) {
+    button.onclick = () => {
+      const edit = button.dataset.agentAccess === "edit";
+      config.mcpServers.blitzrecorder.args = [
+        "--mcp",
+        "--output",
+        init.outputRoot,
+        ...(edit ? ["--allow-edits"] : []),
+      ];
+      $("agentConfig").value = JSON.stringify(config, null, 2);
+      $("agentEditInfo").hidden = !edit;
+      $("copyConfig").textContent = "Copy configuration";
+      for (const row of all("[data-agent-access]")) {
+        row.classList.toggle("active", row === button);
+        row.setAttribute("aria-pressed", String(row === button));
+      }
+    };
+  }
   click({
     id: "copyConfig",
     run: async () => {
@@ -39,6 +65,7 @@ async function projectPrompt({ copyOnly = false } = {}) {
     projectId: info.projectId ?? take.id,
     title: take.title,
     recordedAt: info.created,
+    editRevision: info.editRevision,
     previewDurationSeconds: map.editedDuration,
     sources: ["screen", "camera", "microphone", "systemAudio"].filter((key) => take[key + "Path"]),
     projectFolder: folder,

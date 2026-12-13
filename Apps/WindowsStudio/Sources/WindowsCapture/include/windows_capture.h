@@ -244,6 +244,7 @@ int br_studio_run(
 );
 
 /* Attach stdout/stderr to the parent console for CLI (--play / --export / --help). */
+double br_agent_video_duration(const char* path);
 int br_agent_frame_jpeg(const char* path, double seconds, char* output, int capacity);
 void br_attach_parent_console(void);
 

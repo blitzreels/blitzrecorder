@@ -328,6 +328,7 @@ struct RecordingProject: Codable, Equatable {
         }
 
         let title: String?
+        let editRevision: Int?
         let captions: CaptionTrack?
         let desktopTransfer: Transfer?
         let desktopEditor: Effects?
@@ -454,7 +455,7 @@ struct RecordingProject: Codable, Equatable {
         let history = desktop.history(in: takeDir)
         let exported = takeDir.appendingPathComponent(TakeFolderLayout.exportName)
         let latest = history.max { $0.createdAt < $1.createdAt }?.path
-        return RecordingProject(
+        var project = RecordingProject(
             version: portable.version,
             id: manifest?.id ?? UUID(),
             createdAt: manifest?.createdAt ?? now,
@@ -470,6 +471,8 @@ struct RecordingProject: Codable, Equatable {
             exports: history,
             timelineEdits: TimelineEditsSnapshot(edits)
         )
+        project.editRevision = max(0, desktop.editRevision ?? 0)
+        return project
     }
 
     static func captureSource(forPortableRole role: String) -> CaptureSource? {

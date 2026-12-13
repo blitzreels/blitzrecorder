@@ -30,11 +30,13 @@ function save() {
   if (audition) endAudition().catch(failure);
   synchronizeVoice();
   const data = copy(payload());
+  const source = metadata;
   const token = opening;
   saved = saved
     .catch(() => {})
     .then(async () => {
-      const result = await native({ cmd: "saveEdit", ...data });
+      const result = await native({ cmd: "saveEdit", ...data, baseRevision: source.editRevision });
+      source.editRevision = result.editRevision;
       if (token === opening) {
         map = result;
         refreshCaptions().catch(failure);

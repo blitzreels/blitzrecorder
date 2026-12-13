@@ -14,7 +14,7 @@ final class AgentTests: XCTestCase {
     }
 
     func testReadOnlyHandshakeAndErrors() throws {
-        let server = DesktopAgent(folder: FileManager.default.temporaryDirectory.path) { _ in Data() }
+        let server = DesktopAgent((folder: FileManager.default.temporaryDirectory.path, frame: { _ in Data() }, editor: nil))
         XCTAssertNil(server.reply(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#))
         let request = #"{"jsonrpc":"2.0","id":"abc","method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#
         let hello = try parse(server.reply(request))
@@ -46,11 +46,11 @@ final class AgentTests: XCTestCase {
         #if !os(Windows)
         try fm.createSymbolicLink(at: root.appendingPathComponent("outside"), withDestinationURL: source)
         #endif
-        let server = DesktopAgent(folder: root.path) { frame in
+        let server = DesktopAgent((folder: root.path, frame: { frame in
             XCTAssertTrue(frame.path.hasSuffix("screen.mp4"))
             XCTAssertEqual(frame.seconds, 1)
             return Data([0xff, 0xd8, 0xff, 0xd9])
-        }
+        }, editor: nil))
         let all = try content(server.call(name: "projects_list", arguments: [:]))
         XCTAssertEqual(all["total"] as? Int, 1)
         XCTAssertEqual((all["projects"] as? [Fields])?.first?["projectId"] as? String, "sample")
