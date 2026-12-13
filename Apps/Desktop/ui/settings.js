@@ -421,11 +421,7 @@ function showPane(tab) {
         detail: "Create a transcript and title after each recording. Audio stays on this device.",
         checked: hasAutomaticSpeech(),
       }),
-      settingRow({
-        title: "Whisper Base",
-        detail: "Transcribe and time captions on this computer. Your audio stays on this device.",
-        body: '<span class="quiet">Installed</span>',
-      }),
+      '<div class="preferenceRow" id="speechModelList"></div>',
       settingRow({
         title: "Audio source",
         detail:
@@ -488,6 +484,10 @@ function showPane(tab) {
   const top = content.scrollTop;
   content.innerHTML = `<h1>${esc(tab)}</h1><p>${esc(panes.find(([label]) => label === tab)[2])}</p>${markup}`;
   content.scrollTop = top;
+  if (tab === "Transcription") {
+    showSpeechModels();
+    refreshSpeechModels({ action: "list", model: "" }).catch(failure);
+  } else chosenModel = "";
   const refresh = () => {
     storePrefs();
     applyAppearance();

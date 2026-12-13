@@ -11,6 +11,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "CProjectLock"),
+        .target(name: "CModelDigest", linkerSettings: [
+            .linkedLibrary("bcrypt", .when(platforms: [.windows])),
+            .linkedLibrary("crypto", .when(platforms: [.linux]))
+        ]),
         .target(
             name: "CColorCodec",
             linkerSettings: [
@@ -21,7 +25,7 @@ let package = Package(
         .target(
             name: "DesktopBridge",
             dependencies: [
-                "CColorCodec", "CProjectLock",
+                "CColorCodec", "CProjectLock", "CModelDigest",
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")
             ]

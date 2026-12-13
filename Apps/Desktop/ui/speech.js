@@ -10,6 +10,7 @@ function speechSourceSettings() {
     language: prefs.speechLanguage || "auto",
     audioSource: prefs.speechSource || "auto",
     vocabulary: prefs.speechVocabulary || "",
+    model: prefs.speechModel || "base",
     speakerNames: (transcript?.speakers || [])
       .map((speaker) => speaker.name)
       .filter((name) => name && name !== "You"),
@@ -100,6 +101,7 @@ async function recognizeSpeech(job) {
     const plan = await engine({
       command: "desktopSpeechPlan",
       vocabulary: job.vocabulary,
+      model: job.model,
       speakerNames: job.speakerNames,
     });
     const result = await native({
@@ -110,6 +112,7 @@ async function recognizeSpeech(job) {
       language: job.language,
       audioSource: job.audioSource,
       prompt: plan.prompt,
+      modelPath: plan.modelPath || "",
     });
     if (automatic)
       await applySpeechTitle({ job, suggestion: result.transcript.suggestedTitle }).catch(failure);
@@ -126,6 +129,7 @@ async function recognizeSpeech(job) {
     notify("Transcript ready");
   } finally {
     speechJob = "";
+    if ($("speechModelList")) showSpeechModels();
     refreshTranscript();
     nextSpeech();
   }

@@ -120,6 +120,17 @@ class Studio:
 
     def transcribe(self, *, request, worker):
         model = Path(os.environ.get("WHISPER_MODEL") or HERE / "models/ggml-base.bin")
+        if request.get("modelPath"):
+            selected = Path(request["modelPath"])
+            data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+            choices = {"ggml-medium-q5_0.bin", "ggml-large-v3-turbo-q5_0.bin", "ggml-large-v3-q5_0.bin"}
+            if (
+                selected.name not in choices
+                or selected.is_symlink()
+                or selected.resolve().parent != (data / "BlitzRecorder/Speech").resolve()
+            ):
+                raise ValueError("Choose a downloaded speech model in Settings.")
+            model = selected
         detector = HERE / "models/ggml-silero-v6.2.0.bin"
         cli = whisper_binary()
         if not cli or not model.is_file() or not detector.is_file():

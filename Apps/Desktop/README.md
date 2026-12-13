@@ -66,6 +66,10 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
   Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.
 - Transcription runs locally after recording by default. Change it in Settings → Transcription.
+  Whisper Base is included. Select Medium, Large Turbo or Large and choose Download for a larger model.
+  The app verifies the [Whisper model](https://huggingface.co/ggerganov/whisper.cpp) before installation.
+  Downloading requires an internet connection. Once installed, recognition works offline.
+  Removing a downloaded model keeps all previous transcripts.
   Automatic reads the microphone and system audio separately. Select either to limit it to that source.
   [Silero VAD](https://huggingface.co/ggml-org/whisper-vad) skips non-speech sections.
   Add comma-separated vocabulary hints for names and technical terms. The opening words suggest a title.

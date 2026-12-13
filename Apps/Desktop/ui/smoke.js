@@ -157,6 +157,11 @@ async function smoke(recovered) {
   $("includeCursor").click();
   document.querySelector('[data-pane="Transcription"]').click();
   check(hasAutomaticSpeech());
+  await until(() => all("[data-speech-model]").length === 4);
+  document.querySelector('[data-speech-model="whisperMedium"]').click();
+  check($("installModel") && $("installModel").textContent.includes("539 MB"));
+  document.querySelector('[data-speech-model="base"]').click();
+  check(prefs.speechModel === "base" && !$("installModel"));
   $("automaticSpeech").click();
   check(!hasAutomaticSpeech());
   $("automaticSpeech").click();

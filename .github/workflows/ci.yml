@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends cmake g++ ffmpeg python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils pulseaudio \
-            libxcomposite-dev libxrender-dev libxext-dev frei0r-plugins-dev libcurl4-openssl-dev libxml2-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
+            libxcomposite-dev libxrender-dev libxext-dev frei0r-plugins-dev libcurl4-openssl-dev libssl-dev libxml2-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
       - name: Build BlitzRecorder for Linux
         run: Apps/LinuxStudio/build.sh
       - uses: actions/download-artifact@v8

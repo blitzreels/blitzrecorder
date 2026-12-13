@@ -9,7 +9,7 @@ For the portable archive, extract it, install the runtime dependencies and launc
 
 ```sh
 sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-utils xdg-utils \
-  python3-xlib x11-xserver-utils libxcomposite1 libxrender1 libxext6 ca-certificates libcurl4t64 libxml2 \
+  python3-xlib x11-xserver-utils libxcomposite1 libxrender1 libxext6 ca-certificates libcurl4t64 libssl3t64 libxml2 \
   gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-pipewire xdg-desktop-portal
 ./BlitzRecorder
 ```
@@ -45,7 +45,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
 
 ## Build
 
-Install Swift, CMake, Node.js with npm, C and C++ compilers, libxcomposite-dev, libxrender-dev, libxext-dev, frei0r-plugins-dev and dpkg-dev.
+Install Swift, CMake, Node.js with npm, C and C++ compilers, libssl-dev, libxcomposite-dev, libxrender-dev, libxext-dev, frei0r-plugins-dev and dpkg-dev.
 Packaging checks pinned downloads of the speech, OCR and portrait models, whisper.cpp, tesseract-wasm and ONNX Runtime.
 Camera cutouts require the frei0r filter in FFmpeg. Ubuntu's FFmpeg package includes it.
 Run `./build.sh` to generate both packages in `.build`.

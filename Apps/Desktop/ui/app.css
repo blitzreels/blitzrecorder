@@ -990,3 +990,15 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .words .speakerTurn i { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--accent) }
 .words .speakerTurn svg { width: 12px; height: 12px; opacity: .7 }
 .words .speakerTurn [data-jump-speech] { font-variant-numeric: tabular-nums; flex: 0 0 auto }
+#speechModelList { container-type: inline-size }
+.speechOptions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(218px,100%),1fr)); gap: 8px; margin-block: 10px }
+.speechOption { display: flex; padding: 10px; align-items: flex-start; justify-content: flex-start; gap: 9px; white-space: normal; text-align: left; min-height: 65px; line-height: 1.4; background: var(--fill); border-radius: 9px }
+.speechOption > i { flex: 0 0 15px; height: 15px; border: 1px solid var(--sub); margin-top: 1px; border-radius: 50%; display: grid; place-items: center }
+.speechOption[aria-pressed=true] { border-color: color-mix(in srgb,var(--accent) 45%,transparent); background: color-mix(in srgb,var(--accent) 10%,var(--chrome)) }
+.speechOption[aria-pressed=true] > i { background:var(--accent); border-color:var(--accent) }
+.speechOption[aria-pressed=true] > i::after { content: ""; height: 7px; width: 3px; border: solid var(--on-accent); border-width: 0 1.6px 1.6px 0; transform: translateY(-1px) rotate(45deg) }
+.speechHeading { display:flex; flex-wrap:wrap; gap:2px 6px; align-items:center; margin-bottom:3px }
+.speechOption small { font-size:11.5px }
+.modelStatus { min-height: 28px }
+.modelStatus progress { accent-color: var(--accent) }
+@container (min-width: 680px) and (max-width:895px) { .speechOptions { grid-template-columns:repeat(2, minmax(0,1fr)) } }

@@ -2033,8 +2033,25 @@ void handleWebMessage(const std::string& msg) {
                 }
             }
             const auto whisperExe = findWhisperExe();
-            const auto modelPath = findWhisperModel();
+            auto modelPath = findWhisperModel();
             const auto detector = std::filesystem::path(modelPath).parent_path() / L"ggml-silero-v6.2.0.bin";
+            const auto selected = JsonObject::Parse(winrt::to_hstring(msg)).GetNamedString(L"modelPath", L"");
+            if (!selected.empty()) {
+                std::vector<wchar_t> local(32768);
+                const auto count = GetEnvironmentVariableW(L"LOCALAPPDATA", local.data(), static_cast<DWORD>(local.size()));
+                const auto model = std::filesystem::path(selected.c_str());
+                const auto file = model.filename().wstring();
+                const auto attributes = GetFileAttributesW(model.c_str());
+                std::error_code error;
+                if (!count || count >= local.size() || attributes == INVALID_FILE_ATTRIBUTES ||
+                    (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+                    (file != L"ggml-medium-q5_0.bin" && file != L"ggml-large-v3-turbo-q5_0.bin" && file != L"ggml-large-v3-q5_0.bin") ||
+                    !std::filesystem::equivalent(model.parent_path(), std::filesystem::path(local.data()) / L"BlitzRecorder" / L"Speech", error)) {
+                    reject("Choose a downloaded speech model in Settings.");
+                    return;
+                }
+                modelPath = model.wstring();
+            }
             std::error_code detectorError;
             if (whisperExe.empty() || modelPath.empty() || !std::filesystem::is_regular_file(detector, detectorError)) {
                 reject("Local transcription files are missing. Reinstall BlitzRecorder to restore them.");

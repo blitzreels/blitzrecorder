@@ -55,7 +55,9 @@ public enum DesktopBridge {
                 }
                 payload = ["presets": choices, "motion": motion, "aliases": DesktopBackground.aliases]
             case "desktopSpeechPlan":
-                payload = ["prompt": DesktopSpeech.prompt(request)]
+                payload = try SpeechModels.shared.plan(request)
+            case "speechModels":
+                payload = try SpeechModels.shared.handle(request)
             case "editTranscriptSpeaker":
                 payload = try DesktopProject(request: request).editSpeaker(request)
             case "importWhisperJson", "desktopCaptionCues":
