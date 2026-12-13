@@ -132,6 +132,19 @@ class RenderTest(unittest.TestCase):
             self.assertGreater(at(frame=frame, x=red)[0], 220)
             self.assertGreater(at(frame=frame, x=blue)[2], 220)
             self.assertLess(at(frame=frame, x=blue)[0], 30)
+        self.style["masks"] = [dict(source="camera", x=0, y=0, width=0.15, height=0.15, style="cover")]
+        args = render_args(
+            take=take, style=self.style, timeline=self.timeline, preview=True, start=0.81, still=True
+        )
+        jpeg = subprocess.check_output(args)
+        pixels = subprocess.check_output(
+            FFMPEG + ["-i", "-", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], input=jpeg
+        )
+        left = (128 * 36 + 30) * 3
+        right = (128 * 36 + 105) * 3
+        self.assertGreater(pixels[left + 2], 205)
+        self.assertGreater(pixels[right], 205)
+        self.assertLess(pixels[left], 40)
         del take["camera-2Path"]
         with self.assertRaisesRegex(ValueError, "Camera 2 is missing"):
             self.pixels(take)

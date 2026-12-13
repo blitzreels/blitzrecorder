@@ -496,7 +496,7 @@ def privacy_layers(*, graph, source, stream, style, start):
         enabled = f"gte(t,{begin - start})"
         if end > 0:
             enabled += f"*lt(t,{end - start})"
-        name = f"privacy{source}{index}"
+        name = f"privacy{source}{index}_{len(graph)}"
         gate = f":enable='{enabled}'"
         if mask.get("style") == "blur":
             graph.append(f"{stream}split=2[{name}base][{name}region]")
@@ -692,6 +692,10 @@ def render_args(
         if not slots:
             continue
         stream = f"[{inputs[key]}:v]"
+        if start > 0 and not live:
+            initial = f"[aligned{inputs[key]}]"
+            graph.append(f"{stream}setpts=PTS-STARTPTS{initial}")
+            stream = initial
         if live and key == "screen" and style.get("regionFilter"):
             graph.append(f"{stream}{style['regionFilter']}setsar=1[area]")
             stream = "[area]"
