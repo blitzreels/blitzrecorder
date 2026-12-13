@@ -134,6 +134,23 @@ jobs:
           swift build --package-path Apps/LinuxStudio --product StudioBridgeCLI
           tools_dir="$(swift build --package-path Apps/LinuxStudio --show-bin-path)"
           python3 Apps/Desktop/Tests/return-from-mac.py "$tools_dir/StudioBridgeCLI" "$BR_DESKTOP_TRANSFERS"
+      - name: Show test process backtrace on failure
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          for path in (Path.home() / "Library/Logs/DiagnosticReports").glob("xctest*.ips"):
+              with path.open() as stream:
+                  next(stream)
+                  crash = json.load(stream)
+              print(crash.get("exception"))
+              for thread in crash.get("threads", []):
+                  if thread.get("triggered"):
+                      for frame in thread["frames"][:48]:
+                          image = crash["usedImages"][frame["imageIndex"]]
+                          print(image.get("name"), frame.get("symbol"), frame.get("imageOffset"))
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: mac-round-trip

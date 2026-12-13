@@ -206,9 +206,7 @@ extension MacProject {
         if extras["audioRegions"] != nil { levels["regions"] = try DesktopScene.audioRegions(extras) }
         state["audioLevels"] = levels
         state["mutedAudioSources"] = muted
-        if let hidden = extras["hiddenVideoSources"] as? [String] {
-            state["hiddenVideoSources"] = hidden
-        }
+        state["hiddenVideoSources"] = extras["hiddenVideoSources"] as? [String] ?? state["hiddenVideoSources"] as? [String] ?? []
         var updatedSettings = settings
         if let quality = extras["recordingQuality"] as? Fields,
            let edge = quality["edge"] as? Int, [720, 1080, 1440, 2160].contains(edge) {

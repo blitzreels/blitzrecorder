@@ -95,6 +95,24 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertTrue(rows.allSatisfy { $0["bytes"] as? Int64 == 10 })
     }
 
+    func testLibraryWaitsForFinalizedProjectsAndKeepsInterruptedOriginalsPrivate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let source = root.appendingPathComponent("take-interrupted")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data().write(to: source.appendingPathComponent("screen.mp4"))
+        let marker = source.appendingPathComponent(".blitzrecorder-recording")
+        try Data().write(to: marker)
+        let request: Fields = ["command": "desktopLibrary", "root": root.path]
+        XCTAssertEqual((try call(request)["items"] as? [Fields])?.count, 0)
+        let recovered = root.appendingPathComponent("take-recovered")
+        try FileManager.default.createDirectory(at: recovered, withIntermediateDirectories: true)
+        try Data().write(to: recovered.appendingPathComponent("screen.mp4"))
+        XCTAssertEqual((try call(request)["items"] as? [Fields])?.count, 1)
+        try FileManager.default.removeItem(at: marker)
+        XCTAssertEqual((try call(request)["items"] as? [Fields])?.count, 2)
+    }
+
     func testSearchAcrossNestedTakesAndStatusFilters() throws {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -598,6 +616,14 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual((reopened["extras"] as? Fields)?["backdrop"] as? String, "ocean")
         XCTAssertEqual((reopened["scene"] as? Fields)?["backgroundStyle"] as? String, "midnight")
         XCTAssertEqual((reopened["cuts"] as? [Fields])?.first?["id"] as? String, cut["id"] as? String)
+    }
+
+    func testDefaultTracksAreExplicitInMacProject() throws {
+        let scene = try preset("Camera Inset")
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: [:], cuts: [], captions: nil, zoomEvents: []))
+        let state = try XCTUnwrap(transfer["editorState"] as? Fields)
+        XCTAssertEqual(state["hiddenVideoSources"] as? [String], [])
+        XCTAssertEqual(state["mutedAudioSources"] as? [String], [])
     }
 
     func testTrackControlsPreserveScenesAndUnmutedGainAcrossMacTransfer() throws {

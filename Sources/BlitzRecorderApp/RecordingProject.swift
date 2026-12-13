@@ -295,12 +295,21 @@ struct RecordingProject: Codable, Equatable {
     }
 
     private struct DesktopImport: Decodable {
+        struct Editor: Decodable {
+            let hiddenVideoSources: [String]?
+            let mutedAudioSources: [String]
+            let backgroundMusicPath: String?
+            let backgroundMusicVolume: Double?
+            let exportRecipe: ExportRecipeSnapshot?
+            let audioLevels: EditorAudioLevels?
+        }
+
         struct Transfer: Decodable {
             let version: Int
             let settings: SettingsSnapshot
             let sceneEvents: [SceneEventSnapshot]
             let timelineEdits: TimelineEditsSnapshot
-            let editorState: EditorStateSnapshot
+            let editorState: Editor
             let updatedAt: Date
             let hasCanvasMasks: Bool
         }
@@ -349,7 +358,7 @@ struct RecordingProject: Codable, Equatable {
                 }
                 musicPath = url.path
             }
-            return EditorStateSnapshot(hiddenVideoSources: editor.hiddenVideoSources, mutedAudioSources: editor.mutedAudioSources,
+            return EditorStateSnapshot(hiddenVideoSources: editor.hiddenVideoSources ?? [], mutedAudioSources: editor.mutedAudioSources,
                                        backgroundMusicPath: musicPath, backgroundMusicBookmarkData: nil,
                                        backgroundMusicVolume: editor.backgroundMusicVolume, exportRecipe: editor.exportRecipe,
                                        audioLevels: editor.audioLevels)

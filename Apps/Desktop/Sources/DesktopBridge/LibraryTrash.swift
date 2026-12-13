@@ -46,7 +46,7 @@ struct LibraryTrash {
 
     private func identity(_ directory: URL) throws -> String {
         let file = directory.appendingPathComponent(TakeFolderLayout.projectName)
-        guard folder(directory),
+        guard folder(directory), !DesktopLibrary.hasRecordingLock(directory),
               let attrs = try? manager.attributesOfItem(atPath: file.path),
               attrs[.type] as? FileAttributeType == .typeRegular,
               let data = try? DesktopProject.read(file), let tracks = data["sources"] as? [Fields], !tracks.isEmpty,

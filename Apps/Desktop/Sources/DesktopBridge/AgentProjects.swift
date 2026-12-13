@@ -11,7 +11,8 @@ extension DesktopAgent {
         let cuts: Any
 
         init?(_ directory: URL) {
-            guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
+            guard !DesktopLibrary.hasRecordingLock(directory),
+                  let files = try? FileManager.default.contentsOfDirectory(at: directory,
                         includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                   files.allSatisfy({ url in
                       guard let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])

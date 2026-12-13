@@ -2,6 +2,10 @@ import BlitzRecorderEngine
 import Foundation
 
 enum DesktopLibrary {
+    static func hasRecordingLock(_ directory: URL) -> Bool {
+        FileManager.default.fileExists(atPath: directory.appendingPathComponent(".blitzrecorder-recording").path)
+    }
+
     static func sourceFiles(in folder: URL) throws -> [Fields] {
         let manager = FileManager.default
         var sources: [Fields] = []
@@ -49,7 +53,9 @@ enum DesktopLibrary {
             throw DesktopError.invalid("Choose a recordings folder.")
         }
         let root = URL(fileURLWithPath: folder, isDirectory: true)
-        let takes = StudioBridge.scanTakes(in: root)
+        let takes = StudioBridge.scanTakes(in: root).filter {
+            !hasRecordingLock(URL(fileURLWithPath: $0.directory, isDirectory: true))
+        }
         if let paths = request["selection"] as? [String] {
             let selected = Set(paths)
             return ["items": takes.compactMap { result -> Fields? in
