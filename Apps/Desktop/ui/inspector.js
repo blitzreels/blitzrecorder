@@ -82,7 +82,7 @@ function undo(redo = false) {
 }
 function editor() {
   $("toolbar").innerHTML = `
-    <span class="title ellipsis" title="${esc(take.title)}"><span>${esc(take.title)}</span></span>${formatOptions()}
+    <span class="title ellipsis" title="${esc(recordingLabel(take.title))}"><span>${esc(recordingLabel(take.title))}</span></span>${formatOptions()}
     <button id="focus" class="bare ${focusMode ? "on" : ""}" title="Focus" aria-label="Focus">${icon("focus")}<span class="compact">Focus</span></button>
     ${tool({ id: "undo", glyph: "undo", label: "Undo" })}${tool({ id: "redo", glyph: "redo", label: "Redo" })}
     <button id="ai" title="Ask AI about this recording">${icon("ai")}AI${icon("down")}</button>

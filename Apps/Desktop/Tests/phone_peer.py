@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -81,6 +82,7 @@ class Companion:
         self.port = self.server.getsockname()[1]
         self.fingerprint = None
         self.peer = None
+        self.write_lock = threading.Lock()
         self.sequence = 0
         self.codec = None
         self.prepare()
@@ -144,11 +146,13 @@ class Companion:
         self.sequence += 1
         data = struct.pack(">BBHHQdd", 1, 15, 320, 180, self.sequence, self.sequence / 30, 1 / 30)
         frame = packet(data + self.codec)
-        self.peer.sendall(frame[:3])
-        self.peer.sendall(frame[3:])
+        with self.write_lock:
+            self.peer.sendall(frame[:3])
+            self.peer.sendall(frame[3:])
 
     def send(self, name, **values):
-        self.peer.sendall(json.dumps({name: values}, separators=(",", ":")).encode() + b"\n")
+        with self.write_lock:
+            self.peer.sendall(json.dumps({name: values}, separators=(",", ":")).encode() + b"\n")
 
     def read(self, expected):
         value = json.loads(self.reader.readline(1 << 20))

@@ -164,6 +164,14 @@ struct DesktopProject {
         state = try Self.document(originalBytes) ?? ["version": 1, "sources": []]
     }
 
+    static func linkMedia(_ pair: (source: URL, target: URL)) -> Bool {
+        #if os(Windows)
+        return br_link_project_source(pair.source.path, pair.target.path) != 0
+        #else
+        return (try? FileManager.default.linkItem(at: pair.source, to: pair.target)) != nil
+        #endif
+    }
+
     static func read(_ file: URL) throws -> Fields? {
         try document(contents(file))
     }

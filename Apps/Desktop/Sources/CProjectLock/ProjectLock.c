@@ -107,11 +107,21 @@ int br_phone_replace_proxy(const char* processed, const char* proxy) {
     wchar_t* next = malloc(32768 * sizeof(wchar_t));
     int ready = original && next && full_path(processed, next) && full_path(proxy, original);
     DWORD reject = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
-    int success = ready && !(GetFileAttributesW(next) & reject) && !(GetFileAttributesW(original) & reject)
-        && MoveFileExW(next, original, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    int result = -(int)ERROR_INVALID_NAME;
+    for (int attempt = 0; ready && attempt < 8; ++attempt) {
+        if ((GetFileAttributesW(next) & reject) || (GetFileAttributesW(original) & reject)) break;
+        if (MoveFileExW(next, original, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            result = 1;
+            break;
+        }
+        DWORD reason = GetLastError();
+        result = -(int)reason;
+        if (reason != ERROR_SHARING_VIOLATION && reason != ERROR_ACCESS_DENIED && reason != ERROR_LOCK_VIOLATION) break;
+        Sleep(25U << attempt);
+    }
     free(original);
     free(next);
-    return success;
+    return result;
 }
 #else
 #include <stdio.h>

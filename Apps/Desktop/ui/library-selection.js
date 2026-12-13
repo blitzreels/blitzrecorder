@@ -205,7 +205,7 @@ async function openTrash() {
   <div class="trashList">${items
     .map(
       (item) => `<div class="line">
-   <div class="column grow"><strong class="ellipsis">${esc(item.title)}</strong>
+   <div class="column grow"><strong class="ellipsis">${esc(recordingLabel(item.title))}</strong>
    <small>${esc(new Date(item.date * 1000).toLocaleString())}</small></div>
    <button data-restore="${esc(item.id)}">Restore</button></div>`,
     )

@@ -135,6 +135,7 @@ Copy-Item (Join-Path $uiDir "gradients\*.jpg") -Destination $gradients -Force
 if ((Get-ChildItem "$gradients\*.jpg").Count -ne 201) { throw "Missing canvas backgrounds" }
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\BlitzReelsWordmarkWhite.png") (Join-Path $StageDir "BlitzReelsWordmarkWhite.png") -Force
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\AppIcon.png") (Join-Path $StageDir "AppIcon.png") -Force
+Copy-Item (Join-Path $PackageRoot "..\..\Resources\CompanionAppIcon.png") (Join-Path $StageDir "CompanionAppIcon.png") -Force
 
 $wv2Dll = Join-Path $PackageRoot ".build\webview2\bin\$vsArch\WebView2Loader.dll"
 if (-not (Test-Path (Join-Path $StageDir "ui\index.html"))) { throw "Missing BlitzRecorder interface" }

@@ -73,8 +73,8 @@ final class DesktopPhone: @unchecked Sendable {
                 }
             case "cancel":
                 guard !bound && phase != "processing" else { throw Self.unavailable }
-                if take != nil && phase != "transferring" { try? command(.cancel) }
-                if phase == "transferring" || trust == nil {
+                if take != nil && recording == nil { try? command(.cancel) }
+                if recording != nil || trust == nil {
                     reset()
                 } else {
                     clearTake()

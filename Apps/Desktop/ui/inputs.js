@@ -65,7 +65,14 @@ function bindExtraInputs() {
         run: () => {
           if (key === "camera" && !unusedInputs(key).length) {
             modal(`<div class="stack"><h2>Add camera</h2><p>Connect another camera, then refresh your devices.</p></div>
-              <div class="actions"><button data-close>Cancel</button><button id="findCamera" class="primary">Refresh devices</button></div>`);
+              <div class="actions"><button data-close>Cancel</button><button id="findPhone">${icon("phone")}iPhone Camera</button><button id="findCamera" class="primary">Refresh devices</button></div>`);
+            click({
+              id: "findPhone",
+              run: () => {
+                $("sheet").close();
+                return openPhoneSettings(true);
+              },
+            });
             $("findCamera").onclick = () => {
               $("sheet").close();
               $("rescan").click();

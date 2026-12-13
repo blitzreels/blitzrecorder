@@ -38,7 +38,13 @@ const page = () => document.body.dataset.page;
 const project = () => ({ directory: take.directory });
 const prefs = JSON.parse(localStorage.getItem("preferences") || "{}");
 const storePrefs = () => {
-  if (!init?.smoke) localStorage.setItem("preferences", JSON.stringify(prefs));
+  if (!init?.smoke)
+    localStorage.setItem(
+      "preferences",
+      JSON.stringify(prefs, (key, value) =>
+        /^iphone:[a-f0-9]{32}$/.test(typeof value === "string" ? value : "") ? "iphone:paired" : value,
+      ),
+    );
 };
 const config = () => edit.scene.renderSettings;
 const defaults = {
@@ -110,6 +116,7 @@ window.receiveStudioMessage = (data) => {
   if (data.event === "voiceProgress") return voiceProgress(data);
   if (data.event === "recordingTime") {
     recordedSeconds = data.seconds;
+    phoneCamera.peak = data.micPeak || 0;
     updateMicrophone(data.micPeak);
     if ($("elapsed")) $("elapsed").textContent = timecode(recordedSeconds);
     return;
@@ -216,7 +223,9 @@ function nav() {
   }
   $("resume").disabled = !lastProject && !(page() === "library" && take && playback);
   $("resume").title =
-    lastProject?.title || (page() === "library" && take?.title) || "Choose a recording in Library";
+    recordingLabel(lastProject?.title) ||
+    (page() === "library" && recordingLabel(take?.title)) ||
+    "Choose a recording in Library";
   $("paneDivider").hidden = $("inspector").hidden;
   updatePaneWidth();
 }
@@ -246,6 +255,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  clearTimeout(phoneCamera.pageTimer);
   clearTimeout(colorPreviewTimer);
   layoutPane = "layout";
   textPane = "text";

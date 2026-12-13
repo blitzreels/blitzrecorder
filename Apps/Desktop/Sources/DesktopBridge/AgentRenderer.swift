@@ -128,14 +128,7 @@ struct AgentRenderer {
             }
             let destination = request.take.appendingPathComponent(name)
             if !sidecars.contains(name) {
-                #if os(Windows)
-                let linked = url.path.withCString { source in
-                    destination.path.withCString { br_link_project_source(source, $0) != 0 }
-                }
-                if linked { continue }
-                #else
-                if (try? manager.linkItem(at: url, to: destination)) != nil { continue }
-                #endif
+                if DesktopProject.linkMedia((url, destination)) { continue }
             }
             try manager.copyItem(at: url, to: destination)
         }

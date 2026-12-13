@@ -9,7 +9,10 @@ const normalizeSearch = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").t
 function filtered() {
   const lower = normalizeSearch(filter);
   const items = library.filter((item) => {
-    if (!inFolder(item) || (!matches.has(item.directory) && !normalizeSearch(item.title).includes(lower)))
+    if (
+      !inFolder(item) ||
+      (!matches.has(item.directory) && !normalizeSearch(recordingLabel(item.title)).includes(lower))
+    )
       return false;
     switch (collection) {
       case "Recorded":
@@ -250,7 +253,7 @@ function listClips() {
     }
     const button = document.createElement("button");
     button.className = "clip";
-    button.title = item.title;
+    button.title = recordingLabel(item.title);
     button.dataset.path = item.directory;
     const at = new Date(item.created).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
     button.innerHTML = `<img alt=""><span><strong>${esc(scopedTitle(item))}</strong><small>${esc(at)} · ${esc(item.resolution || describe(item))}</small></span>`;
@@ -402,7 +405,7 @@ function libraryDetail() {
     minute: "2-digit",
   });
   $("heading").innerHTML =
-    `<div class="line"><h1 id="recordingTitle" title="Double-click to rename" class="ellipsis">${esc(take.title)}</h1>
+    `<div class="line"><h1 id="recordingTitle" title="Double-click to rename" class="ellipsis">${esc(recordingLabel(take.title))}</h1>
     <div class="row">${tool({ id: "organize", glyph: "organize", label: "Rename or move to folder" })}
     ${tool({ id: "reveal", glyph: "folder", label: "Show recording folder" })}
     ${tool({ id: "removeProject", glyph: "trash", label: "Move to Trash…" })}</div></div>

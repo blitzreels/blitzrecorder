@@ -19,6 +19,10 @@ function bindCameraSettings() {
     const container = details.querySelector(".column");
     details.ontoggle = () => {
       if (!details.open || !deviceId || !details.isConnected) return;
+      if (isPhone(deviceId)) {
+        drawPhoneControls(container);
+        return;
+      }
       cameraPanel({
         container,
         request: (change) => native({ cmd: "cameraControls", deviceId, fps: capture.fps, ...change }),

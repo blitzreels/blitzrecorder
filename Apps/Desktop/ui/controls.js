@@ -12,6 +12,7 @@ const esc = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 const paths = {
+  phone: "M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2 M10 5h4 M11 19h2",
   sidebar: "M3 4h18v16H3z M9 4v16 M5.5 8h1 M5.5 12h1",
   send: "M2 10 22 2l-8 20-3-9z M11 13 22 2",
   terminal: "M2 4h20v16H2z M6 9l3 3-3 3 M12 15h5",

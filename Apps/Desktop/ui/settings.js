@@ -91,6 +91,7 @@ const panes = [
   ["Files & Quality", "file", "Save location, aspect ratio and frame rate"],
   ["Transcription", "text", "Local speech recognition and subtitles"],
   ["Speakers", "mic", "Familiar voices, recognized across your recordings."],
+  ["iPhone Camera", "phone", "Pair your iPhone, check its connection, and adjust the camera."],
   ["Accounts", "link", "Share videos and sign in"],
   ["Integrations", "terminal", "Connect AI clients and BlitzReels"],
 ];
@@ -466,6 +467,8 @@ function showPane(tab) {
     );
   } else if (tab === "Speakers") {
     markup = `<div class="column" id="speakerLibrary" aria-live="polite"></div>`;
+  } else if (tab === "iPhone Camera") {
+    markup = '<div id="phonePane"></div>';
   } else if (tab === "Accounts") {
     markup = group(
       settingRow({
@@ -500,6 +503,7 @@ function showPane(tab) {
   content.innerHTML = `<h1>${esc(tab)}</h1><p>${esc(panes.find(([label]) => label === tab)[2])}</p>${markup}`;
   content.scrollTop = top;
   stopSpeakerSample();
+  if (tab === "iPhone Camera") showPhonePage();
   if (tab === "Speakers") loadSpeakers(init.outputRoot).catch(failure);
   if (tab === "Transcription") {
     showSpeechModels();
@@ -678,7 +682,7 @@ async function settings() {
         ([
           title,
           glyph,
-        ]) => `${{ Appearance: "<h4>General</h4>", Recording: "<h4>Capture &amp; files</h4>", Accounts: "<h4>Connections</h4>" }[title] || ""}
+        ]) => `${{ Appearance: "<h4>General</h4>", Recording: "<h4>Capture &amp; files</h4>", "iPhone Camera": "<h4>Connections</h4>" }[title] || ""}
        <button class="navrow" data-pane="${esc(title)}">${icon(glyph)}${esc(title)}</button>`,
       )
       .join("")}

@@ -91,7 +91,7 @@ async function exportSheet() {
     ((settings.videoBitrate + (hasAudio ? settings.audioBitrate : 0)) * map.editedDuration) / 8000000;
   modal(`<div class="stack exportOptions">
     <div class="line"><h1>Export video</h1><small>${precise(map.editedDuration)}</small></div>
-    <div class="column"><strong class="ellipsis">${esc(take.title)}</strong><small>${sourceInfo()}</small></div>
+    <div class="column"><strong class="ellipsis">${esc(recordingLabel(take.title))}</strong><small>${sourceInfo()}</small></div>
     <div class="field"><label for="profile">Preset</label>${picker({ id: "profile", label: "Export preset", value: options.preset, values: exportChoices })}</div>
     <div class="field"><span>Format</span>${segment({ key: "container", value: options.format, values: videoFormats })}</div>
     <div class="field"><label for="height">Resolution</label>${picker({

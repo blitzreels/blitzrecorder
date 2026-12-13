@@ -1016,3 +1016,35 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 #rememberVoiceRow { gap:14px; align-items:center }
 #rememberVoiceRow .switch { flex-shrink:0 }
 @media (max-width:980px) { .savedSpeaker { flex-wrap:wrap } .savedSpeaker > .grow { flex-basis:70% } .savedSpeaker .row { margin-left:auto } }
+
+#phonePane .phoneIntro { gap: 16px; padding: 18px 0 }
+.phoneIntro img { border-radius: 14px }
+.phoneIntro h2 { font-size: 15px; margin-bottom: 4px }
+#phonePane .phoneWait { align-items: center; gap: 8px; text-align: center; padding: 30px 12px }
+#phonePane .phoneWait > svg { width: 30px; height: 30px; color: var(--sub) }
+#phoneDirect summary { padding: 14px 0; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 540 }
+#phoneDirect summary svg:last-child { margin-left: auto }
+#phoneDirect[open] summary svg:last-child { transform: rotate(180deg) }
+#phoneAddress { align-items: end; padding: 8px 0 2px; gap: 12px }
+#phoneAddress label { gap: 6px }
+#phoneAddress input, #phoneAddress button { height: 34px; min-width: 0 }
+#phonePort { width: 92px }
+#phoneError { color: var(--red, #e46161); padding-bottom: 14px; overflow-wrap: anywhere }
+#phoneCode { font: 18px ui-monospace, monospace; letter-spacing: 5px; width: 142px; padding: 5px 10px; text-align: center }
+.phoneGrid { display: grid; grid-template-columns: minmax(0,1.08fr) minmax(308px,1fr); gap: 18px; margin-top: 20px }
+.phoneGrid .column { min-width: 0 }
+.phonePreview { position: relative; display: grid; place-items: center; aspect-ratio: 16/10; background: #080808; border: 1px solid var(--line); border-radius: 12px; overflow: hidden }
+.phonePreview img { position: absolute; inset: 0; object-fit: contain; width: 100%; height: 100% }
+.phonePreview .phoneWait { color: #ddd }
+#phoneSettings fieldset, .cameraSettings fieldset.prefGroup { min-width: 0; margin: 0; padding: 2px 12px }
+#phoneSettings .preferenceRow, .cameraSettings fieldset.prefGroup .preferenceRow { padding: 9px 0; gap: 7px }
+#phoneSettings .picker, .cameraSettings fieldset.prefGroup .picker { width: min(57%, 194px) }
+#phoneSettings .picker select, .cameraSettings fieldset.prefGroup .picker select { width: 100%; text-overflow: ellipsis }
+#phoneScript { background: var(--fill); resize: vertical; font: inherit; line-height: 1.5; min-height: 74px; color: inherit; padding: 10px; border: 1px solid var(--line); border-radius: 10px }
+#phoneProgress { width: min(390px,80vw) }
+#phoneProgress progress { accent-color: var(--accent); width: 100% }
+@media (max-width: 1020px) {
+  .phoneGrid { grid-template-columns: minmax(0,1fr) }
+  #phonePane .phoneIntro, #phonePane .preferenceRow { flex-wrap: wrap }
+  #phonePane .phoneIntro .grow { min-width: 165px }
+}

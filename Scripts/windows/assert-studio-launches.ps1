@@ -62,6 +62,8 @@ try {
         if ($LASTEXITCODE) { throw "Local speaker analysis failed" }
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\phone_peer.py") $exe $env:BR_CHECK_FFMPEG
         if ($LASTEXITCODE) { throw "iPhone recording transfer failed" }
+        & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\phone_ui.py") $exe $fixture $env:BR_CHECK_FFMPEG
+        if ($LASTEXITCODE) { throw "iPhone live camera test failed" }
         Copy-Item "$env:RUNNER_TEMP\system-audio.m4a" $fixture
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\prepare-camera-fixture.py") $fixture "$env:RUNNER_TEMP\second-camera.mp4"
         if ($LASTEXITCODE) { throw "Could not prepare Camera 2" }

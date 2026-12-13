@@ -72,6 +72,7 @@ jobs:
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" prepare "$RUNNER_TEMP/Windows Take/portrait"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_peer.py" ./StudioBridgeCLI ffmpeg
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_ui.py" ./BlitzRecorder "$RUNNER_TEMP/Windows Take" ffmpeg
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/speaker-check.py" ./Portrait "$RUNNER_TEMP/Windows Take/portrait/voices" ffmpeg ./StudioBridgeCLI
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" verify "$BR_TRANSFER_PATH/Portrait"
@@ -83,6 +84,7 @@ jobs:
           path: |
             ${{ runner.temp }}/BlitzRecorder-Linux/*.png
             !${{ runner.temp }}/BlitzRecorder-Linux/AppIcon.png
+            !${{ runner.temp }}/BlitzRecorder-Linux/CompanionAppIcon.png
             !${{ runner.temp }}/BlitzRecorder-Linux/BlitzReelsWordmarkWhite.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
@@ -146,11 +148,22 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import json
-          for path in (Path.home() / "Library/Logs/DiagnosticReports").glob("xctest*.ips"):
-              with path.open() as stream:
-                  next(stream)
-                  crash = json.load(stream)
-              print(crash.get("exception"))
+          import time
+          reports = Path.home() / "Library/Logs/DiagnosticReports"
+          crashes = []
+          for _ in range(12):
+              for path in reports.glob("xctest*.ips"):
+                  try:
+                      with path.open() as stream:
+                          next(stream)
+                          crashes.append(json.load(stream))
+                  except (StopIteration, OSError, json.JSONDecodeError):
+                      continue
+              if crashes:
+                  break
+              time.sleep(1)
+          for crash in crashes:
+              print(crash.get("exception"), crash.get("termination"))
               for thread in crash.get("threads", []):
                   if thread.get("triggered"):
                       for frame in thread["frames"][:48]:

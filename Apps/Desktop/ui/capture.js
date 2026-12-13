@@ -230,6 +230,8 @@ async function newRecording({ reload = false } = {}) {
   try {
     await leave();
     init.devices = await native({ cmd: "devices" });
+    if (phoneCamera.status?.paired) await phoneRequest({ action: "state" });
+    phoneDeviceList();
     init.devices.screen = init.devices.screen.filter((source) => !source.isArea);
     capture = { fps: prefs.fps || 30 };
     for (const [key, items] of Object.entries(init.devices)) {
@@ -354,7 +356,7 @@ function inputs() {
         ];
         const volume = audio && enabled ? edit.extras[audio] : null;
         return `<div class="field device"><div class="line"><label for="${id}">${secondaryTitle({ key: id, label })}<i class="indicator ${enabled ? "active" : ""}"></i></label>
-          <div class="row">${extraInputButton(id)}<button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
+          <div class="row">${id === "camera" ? tool({ id: "pairCamera", glyph: "phone", label: "iPhone Camera" }) : ""}${extraInputButton(id)}<button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
           title="${audio ? title : visible ? "Hide in this scene without turning off capture" : "Show in this scene"}" aria-label="${title} ${label.toLowerCase()}">${title}</button>
           ${audio || !enabled ? "" : tool({ id: "configure" + id, glyph: "tune", label: label + " settings" })}</div></div>
           <div class="devicePicker" ${id === "systemAudio" && !enabled ? "hidden" : ""}><span>${icon(audio && id !== "mic" ? "audio" : id)}</span>
@@ -378,6 +380,7 @@ function inputs() {
       .join("") +
     `<div class="grow"></div><button id="rescan" class="quiet">${icon("refresh")}Refresh devices</button>
     <div class="liveControl">${previewSwitch()}<small>${enabledPreview() ? "On" : "Off"} · Ctrl L</small></div>`;
+  click({ id: "pairCamera", run: () => openPhoneSettings(false) });
   bindExtraInputs();
   bindCameraSettings();
   async function setInput({ key, value }) {
@@ -453,6 +456,8 @@ function inputs() {
     id: "rescan",
     run: async () => {
       init.devices = await native({ cmd: "devices" });
+      if (phoneCamera.status?.paired) await phoneRequest({ action: "state" });
+      phoneDeviceList();
       init.devices.screen = init.devices.screen.filter((source) => !source.isArea);
       for (const key of Object.keys(labels)) {
         if (!init.devices[key].some((item) => item.id === capture[key])) capture[key] = "";
@@ -622,7 +627,7 @@ async function record() {
     }
     $("dock").textContent = "Starting recording…";
     recordedSeconds = 0;
-    await native({ cmd: "startRecording", ...capturePayload(), minimize: preferredControls() === "hidden" });
+    await startDesktopCapture();
     recording = true;
     paused = false;
     placeholder({
@@ -638,6 +643,7 @@ async function record() {
     $("placement").hidden = true;
     $("dock").innerHTML = recordingDock();
     bindRecordingControls();
+    if (phoneCamera.active) recordingPhoneHUD();
     let liveSelection = angles();
     let liveLayout = { ...extractLayout(currentScene()), pauseMessage: activePause() || "" };
     if ($("switchAngle"))
@@ -679,6 +685,7 @@ async function record() {
         const reply = await native({ cmd: "pauseRecording" }).finally(() => (control.disabled = false));
         if (!$("pause")) return;
         paused = reply.paused;
+        if (phoneCamera.active) await phoneRequest({ action: "pause", paused }).catch(failure);
         showPauseState();
         placeholder({
           glyph: paused ? "pause" : "record",
@@ -702,7 +709,7 @@ async function stopRecording() {
   busy = true;
   $("dock").textContent = "Saving recording…";
   try {
-    const { takeDir } = await native({ cmd: "stopRecording" });
+    const { takeDir } = await stopDesktopCapture();
     recording = busy = false;
     showControlsInPage("window");
     lockCapture(false);

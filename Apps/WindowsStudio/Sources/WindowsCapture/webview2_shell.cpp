@@ -1240,6 +1240,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
+        name != "iPhone" && name != "PhoneEditor" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
@@ -1475,8 +1476,9 @@ void handleWebMessage(const std::string& msg) {
             if (gWv.smoke || copyText(gWv.hwnd, text.c_str())) return answer(reqId);
             return reject(reqId, "Couldn’t copy to the clipboard.");
         }
-        if (nativeCmd == "openBlitzReels" || nativeCmd == "openLuttie" || nativeCmd == "openDJILuts") {
-            const auto url = nativeCmd == "openLuttie" ? L"https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com" :
+        if (nativeCmd == "openCompanion" || nativeCmd == "openBlitzReels" || nativeCmd == "openLuttie" || nativeCmd == "openDJILuts") {
+            const auto url = nativeCmd == "openCompanion" ? L"https://blitzrecorder.com" :
+                nativeCmd == "openLuttie" ? L"https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com" :
                 nativeCmd == "openDJILuts" ? L"https://www.dji.com/lut" : L"https://blitzreels.com";
             if (gWv.smoke || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open",
                 url, nullptr, nullptr, SW_SHOWNORMAL)) > 32) return answer(reqId);
@@ -1498,8 +1500,11 @@ void handleWebMessage(const std::string& msg) {
             }
             wchar_t executable[32768] = {};
             GetModuleFileNameW(nullptr, executable, 32768);
+            wchar_t phonePort[12]{};
+            const DWORD portSize = gWv.smoke ? GetEnvironmentVariableW(L"BR_PHONE_TEST_PORT", phonePort, 12) : 0;
+            const auto testPort = portSize && portSize < 12 ? _wtoi(phonePort) : 0;
             std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
-                + "\",\"ok\":true,\"payload\":{\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
+                + "\",\"ok\":true,\"payload\":{\"phoneTestPort\":" + std::to_string(testPort) + ",\"outputRoot\":\"" + jsonEscape(gWv.outputRoot)
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"agentRender\":" + (gWv.agentRender ? "true" : "false")
                 + ",\"smoke\":" + (gWv.smoke ? "true" : "false")

@@ -428,6 +428,7 @@ class Studio:
                 floatingControls=bool(self.window_id),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
+                phoneTestPort=int(os.environ.get("BR_PHONE_TEST_PORT", "0")) if self.smoke else 0,
                 portraitTest=self.smoke and (self.root / "checks/portrait/camera.mp4").is_file(),
                 recoveryTest=self.smoke and os.environ.get("BR_RECOVERY_CHECK") == "1",
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
@@ -592,6 +593,10 @@ class Studio:
             self.stream_frames(
                 args=args, playback=False, source=source if self.style.get("screenEnabled", True) else None
             )
+        elif cmd == "recordingPosition":
+            if not self.capture:
+                raise ValueError("No recording in progress.")
+            return dict(time=self.capture.elapsed())
         elif cmd == "pauseRecording":
             if not self.capture:
                 raise ValueError("No recording in progress.")
@@ -933,7 +938,7 @@ def main():
             except Exception as exc:
                 studio.send(dict(requestId=request["requestId"], ok=False, error=str(exc)))
             return
-        if cmd in ("copyText", "openBlitzReels", "openDJILuts", "openLuttie"):
+        if cmd in ("copyText", "openCompanion", "openBlitzReels", "openDJILuts", "openLuttie"):
             try:
                 if not options.smoke:
                     if cmd == "copyText":
@@ -942,6 +947,7 @@ def main():
                         clipboard.store()
                     else:
                         links = {
+                            "openCompanion": "https://blitzrecorder.com",
                             "openBlitzReels": "https://blitzreels.com",
                             "openLuttie": "https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com",
                             "openDJILuts": "https://www.dji.com/lut",
@@ -982,6 +988,8 @@ def main():
                 "Returned",
                 "Transcription",
                 "Speakers",
+                "iPhone",
+                "PhoneEditor",
                 "Popout",
                 "Cutout",
             ):
@@ -1059,6 +1067,12 @@ def main():
             if not ready:
                 raise SystemExit("The WebKit edit test failed")
             if os.environ.get("BR_RECOVERY_CHECK") == "1":
+                return
+            if os.environ.get("BR_PHONE_TEST_PORT"):
+                takes = list(options.output.glob("take-*/iPhone/*.mov"))
+                if len(takes) != 1:
+                    raise RuntimeError("The iPhone camera recording was not imported")
+                shutil.copytree(takes[0].parent.parent, Path(os.environ["BR_PHONE_OUTPUT"]) / "Phone")
                 return
             if os.environ.get("BR_TRANSFER_PATH"):
                 destination = Path(os.environ["BR_TRANSFER_PATH"])

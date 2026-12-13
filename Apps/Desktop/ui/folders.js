@@ -66,8 +66,19 @@ function folderItem(item) {
 function inFolder(item) {
   return inside({ name: folderItem(item).folder, parent: activeFolder });
 }
+function recordingLabel(title) {
+  const match = title?.match(
+    /^(.*?)(?:take-)?(\d{4}-\d{2}-\d{2})[T-](\d{2})-(\d{2})-(\d{2})(Z?)(?:-[a-f\d]{8}| \(\d+\))?$/i,
+  );
+  if (!match || (match[1] && !match[1].endsWith(divider))) return title;
+  const when = new Date(`${match[2]}T${match[3]}:${match[4]}:${match[5]}${match[6]}`);
+  if (!Number.isFinite(when.getTime())) return title;
+  return (
+    match[1] + "Recording at " + when.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  );
+}
 function scopedTitle(item) {
-  return activeFolder ? folderItem(item).title : item.title;
+  return recordingLabel(activeFolder ? folderItem(item).title : item.title);
 }
 async function browseFolder(name) {
   if (busy || recording) return;
@@ -141,7 +152,7 @@ function arrangeRecording() {
   const item = folderItem(take),
     current = take.directory;
   modal(`<form id="arrange"><div class="stack"><h2>Organize recording</h2>
-    <label class="column">Name<input required id="name" autocomplete="off" maxlength="256" value="${esc(item.title)}"></label>
+    <label class="column">Name<input required id="name" autocomplete="off" maxlength="256" value="${esc(recordingLabel(item.title))}"></label>
     <label class="column">Folder${folderPicker({ id: "destinationFolder", value: item.folder })}</label>
   </div><div class="actions"><button type="button" data-close>Cancel</button>
     <button class="accent" id="renameNow" type="submit">Save</button></div></form>`);

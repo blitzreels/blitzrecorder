@@ -123,6 +123,12 @@ async function smoke(recovered) {
       view.style.opacity = "";
     }
   }
+  if (init.phoneTestPort) {
+    await phoneSmoke({ check, until, snapshot });
+    if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
+    send({ nativeCommand: "studioReady", result: "ready" });
+    return;
+  }
   await until(() => $("edit") && $("frame").complete && !$("frame").hidden);
   const sampleDirectory = take.directory;
   if (windowsHost) check(pathKey("/C:/Video files/new") === pathKey("C:\\Video files\\new"));
@@ -1682,4 +1688,64 @@ async function speakersSmoke({ root, snapshot, check, until }) {
   $("updateSpeaker").requestSubmit();
   await until(() => !$("sheet").open && !document.querySelector("[data-forget-voice]"));
   check((await engine({ command: "voiceLibrary", action: "list" })).speakers.length === 0);
+}
+
+async function phoneSmoke({ check, until, snapshot }) {
+  Object.assign(prefs, {
+    preview: true,
+    automaticSpeech: false,
+    devices: { camera: "", screen: "", mic: "", systemAudio: "" },
+    layout: "YouTube 16:9",
+    fps: 30,
+    delay: 0,
+    recordingControls: "window",
+  });
+  await settings();
+  document.querySelector('[data-pane="iPhone Camera"]').click();
+  await until(() => $("phoneDirect"));
+  $("phoneDirect").open = true;
+  $("phoneHost").value = "127.0.0.1";
+  $("phonePort").value = init.phoneTestPort;
+  $("phoneAddress").requestSubmit();
+  await until(() => $("phoneCode") || $("phoneError")?.textContent);
+  if (!$("phoneCode")) throw Error($("phoneError").textContent);
+  $("phoneCode").value = "457821";
+  $("pairCode").requestSubmit();
+  await until(
+    () =>
+      $("phoneUse") &&
+      !$("phoneUse").disabled &&
+      $("phonePreview").naturalWidth === 320 &&
+      document.querySelector("[data-phone-panel]"),
+  );
+  $("phoneScript").value = "Read this on the iPhone.";
+  $("phoneScript").dispatchEvent(new Event("input"));
+  document.querySelector('[data-phone-size="large"]').click();
+  document.querySelector('[data-phone-panel="advanced"]').click();
+  const focus = $("phone_focusMode");
+  focus.value = "manual";
+  focus.dispatchEvent(new Event("change"));
+  await until(() => $("phone_focusPosition"));
+  check(phoneCamera.status.settings.focusMode === "manual");
+  await snapshot("iPhone");
+  $("phoneUse").click();
+  await until(
+    () =>
+      page() === "capture" &&
+      $("record") &&
+      !$("record").disabled &&
+      !$("frame").hidden &&
+      $("frame").complete,
+  );
+  check(isPhone(capture.camera) && !capture.screen);
+  $("record").click();
+  await until(() => recording && $("stop") && recordedSeconds >= 1.15);
+  check(phoneCamera.active.angle === 1 && phoneCamera.status.bound);
+  $("stop").click();
+  await until(() => page() === "editor" && $("split") && !$("frame").hidden && $("frame").complete);
+  if (phoneCamera.status.phase !== "imported")
+    throw Error(phoneCamera.status.error || phoneCamera.status.phase);
+  check(playback.inputs.camera.width === 640 && playback.inputs.camera.height === 360 && duration >= 0.9);
+  await snapshot("PhoneEditor");
+  await phoneRequest({ action: "disconnect" });
 }

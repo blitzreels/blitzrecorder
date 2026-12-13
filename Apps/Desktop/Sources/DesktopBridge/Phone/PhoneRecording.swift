@@ -147,11 +147,14 @@ struct PhoneRecording: Codable {
             throw DesktopError.invalid("Finish the recording before importing the iPhone clip.")
         }
         if !manager.fileExists(atPath: preview.path) {
-            do { try manager.linkItem(at: proxy, to: preview) }
-            catch { try manager.copyItem(at: proxy, to: preview) }
+            if !DesktopProject.linkMedia((proxy, preview)) { try manager.copyItem(at: proxy, to: preview) }
         }
-        guard Self.regular(preview), br_phone_replace_proxy(movie.path, proxy.path) == 1 else {
-            throw DesktopError.invalid("Close the recording before replacing its live preview.")
+        guard Self.regular(preview) else {
+            throw DesktopError.invalid("Could not save an independent copy of the iPhone preview.")
+        }
+        let result = br_phone_replace_proxy(movie.path, proxy.path)
+        guard result == 1 else {
+            throw DesktopError.invalid("Close the recording before replacing its live preview (file error \(abs(result))).")
         }
     }
 

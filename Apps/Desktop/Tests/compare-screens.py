@@ -37,6 +37,8 @@ def compare(*, windows, linux):
         "Transcript": 12,
         "Transcription": 7,
         "Speakers": 7,
+        "iPhone": 7,
+        "PhoneEditor": 11,
         "Text": 12,
         "Formats": 11,
         "Crop": 12,

@@ -209,7 +209,7 @@ async function shareSheet({ file = null } = {}) {
     return;
   }
   modal(`<div class="stack"><h2>Share a watch link</h2>
-    <label class="column">Video title<input id="shareTitle" value="${esc(take.title)}" maxlength="160"></label>
+    <label class="column">Video title<input id="shareTitle" value="${esc(recordingLabel(take.title))}" maxlength="160"></label>
     <p>${file ? esc(folderName(file)) + " will be uploaded" : "Your current edit will be exported as MP4 and uploaded"} to BlitzRecorder as ${esc(account.email)}.
     Anyone with the link can watch it.</p><small>The source tracks stay on this computer.</small>
     </div><div class="actions"><button data-close>Cancel</button>
