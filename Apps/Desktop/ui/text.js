@@ -139,7 +139,9 @@ function updateTitles() {
   const width = edit.scene.canvasWidth;
   const height = edit.scene.canvasHeight;
   const scale = Math.min(1, 1600 / Math.max(width, height));
-  const visible = titleItems().filter((item) => item.start <= time && time < item.end);
+  const visible = titleItems()
+    .filter((item) => item.start <= time && time < item.end)
+    .map(titlePreview);
   while (parent.children.length > visible.length) parent.lastChild.remove();
   for (const [i, item] of visible.entries()) {
     let canvas = parent.children[i];
@@ -227,7 +229,7 @@ function titleControls() {
         slider({
           id: "text" + id,
           label,
-          min: ["x", "y"].includes(id) ? 0 : 5,
+          min: ["x", "y"].includes(id) ? 0 : id === "width" ? 4 : 2.5,
           max: 100,
           value: selected.frame[id] * 100,
           unit: "%",

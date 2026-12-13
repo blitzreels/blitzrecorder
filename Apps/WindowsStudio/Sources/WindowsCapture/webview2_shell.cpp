@@ -1212,7 +1212,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" &&
+        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }

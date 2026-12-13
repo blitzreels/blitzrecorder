@@ -745,6 +745,49 @@ async function smoke(recovered) {
   await saved;
   await openEditor(take);
   check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].text === "Test title");
+  async function dragType({ kind, handle, dx, dy }) {
+    const findNode = () => textCanvas.querySelector(`[data-kind="${kind}"]`);
+    await until(() => !textCanvas.hidden && findNode());
+    const node = findNode();
+    const button = handle ? node.querySelector(`[data-grip="${handle}"]`) : node;
+    const rect = button.getBoundingClientRect();
+    const stage = textCanvas.getBoundingClientRect();
+    for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+      const offset = type === "pointerdown" ? 0 : 1;
+      (offset ? node : button).dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          isPrimary: true,
+          pointerId: 66,
+          clientX: rect.left + rect.width / 2 + dx * stage.width * offset,
+          clientY: rect.top + rect.height / 2 + dy * stage.height * offset,
+        }),
+      );
+    }
+    await saved;
+  }
+  await seek(0.32);
+  const titleBounds = copy(edit.extras.textOverlays[0].frame);
+  await dragType({ kind: "text", handle: "", dx: 0, dy: -0.12 });
+  await dragType({ kind: "text", handle: "se", dx: -0.23, dy: -0.02 });
+  check(
+    Math.abs(edit.extras.textOverlays[0].frame.y - titleBounds.y + 0.12) < 0.01 &&
+      Math.abs(edit.extras.textOverlays[0].frame.width - titleBounds.width + 0.23) < 0.01,
+  );
+  await snapshot("Text");
+  undo();
+  await saved;
+  undo();
+  await saved;
+  await seek(2);
+  const captionBounds = copy(edit.captions.frame);
+  await dragType({ kind: "caption", handle: "", dx: 0, dy: -0.1 });
+  check(Math.abs(edit.captions.frame[0][1] - captionBounds[0][1] + 0.1) < 0.01);
+  undo();
+  await saved;
+  check(JSON.stringify(edit.captions.frame) === JSON.stringify(captionBounds));
+  clearRange();
+  showRange();
   const titleStrip = document.querySelector('[data-placed="text"]');
   const titleBox = titleStrip.getBoundingClientRect();
   const shiftTitle = ({ type, delta }) =>

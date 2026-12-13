@@ -42,6 +42,7 @@ function paintLayer({ node, box, pad }) {
 
 function updatePlacement() {
   showMaskOverlay();
+  updateTextCanvas();
   if (draggingLayer) return;
   const capturePage = page() === "capture";
   const off =
@@ -162,6 +163,10 @@ function selectPlacement(node) {
 function beginPlacement(event) {
   if (event.button !== 0 || draggingLayer || busy || playing || recording) return;
   const node = event.currentTarget;
+  if (page() === "editor" && placedChoice) {
+    clearRange();
+    showRange();
+  }
   const key = node.dataset.place;
   const scene = currentScene();
   const frame = fitLayer({ scene, key });

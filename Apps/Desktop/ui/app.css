@@ -212,6 +212,16 @@ body[data-page=library] #viewport.empty { background: transparent }
 [data-grip=nw],[data-grip=se] { cursor:nwse-resize }
 [data-grip=ne],[data-grip=sw] { cursor:nesw-resize }
 #caption { position: absolute; pointer-events: none }
+#textCanvas { position:absolute; inset:0; z-index:7; pointer-events:none; color:var(--accent) }
+#textCanvas > div { position:absolute; pointer-events:auto; touch-action:none; cursor:grab; outline:none }
+#textCanvas > div:hover { box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--accent) 60%,transparent) }
+#textCanvas > div:is(.chosen,:focus-visible) { box-shadow:inset 0 0 0 1.5px currentColor; z-index:1 }
+#textCanvas > div.dragging { cursor:grabbing }
+#textCanvas [data-grip] { width:18px; height:18px; border-width:5px; border-radius:0 }
+#textCanvas [data-grip*=n] { top:-9px }
+#textCanvas [data-grip*=s] { bottom:-9px }
+#textCanvas [data-grip*=w] { left:-9px }
+#textCanvas [data-grip*=e] { right:-9px }
 #captionText { font-size: 13px; padding: 9px; resize: vertical; line-height: 1.45 }
 .cueList { max-height: 250px; overflow-y: auto }
 .cueList .cue { display: grid; width: 100%; gap: 5px; text-align:left; justify-content:stretch; padding:9px; white-space:normal; overflow-wrap:anywhere; line-height:1.35 }

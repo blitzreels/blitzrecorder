@@ -22,6 +22,7 @@ function showRange() {
   const total = extras.reduce((sum, row) => sum + railTime.output(row.end) - railTime.output(row.start), 0);
   const hasRange = visible >= 1 / 600 - 1e-8;
   refreshSpokenSelection();
+  highlightTextFrames();
   const prior = $("rangeSet");
   if (prior) prior.remove();
   if (extras.length) {
@@ -285,6 +286,11 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (busy) return;
+  if (cancelTextDrag) {
+    if (key === "escape") cancelTextDrag();
+    event.preventDefault();
+    return;
+  }
   if (cancelPlacedDrag) {
     if (key === "escape") cancelPlacedDrag();
     event.preventDefault();

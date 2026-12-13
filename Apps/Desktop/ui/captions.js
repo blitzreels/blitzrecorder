@@ -14,15 +14,17 @@ async function captionTimeline() {
 async function refreshCaptions() {
   const token = ++captionLoad;
   const { captions } = edit;
-  visibleCaptions = [];
   if (!captions.isEnabled || !captions.cues.length) {
+    visibleCaptions = [];
     $("caption").hidden = true;
+    updateTextCanvas();
     return;
   }
   const cues = await captionTimeline();
   if (token !== captionLoad || edit?.captions !== captions || !playback) return;
   visibleCaptions = cues;
   updateCaption();
+  updateTextCanvas();
 }
 function captionAt(time) {
   let left = 0,
@@ -98,10 +100,10 @@ function drawCaption({ canvas, text, width, height, track }) {
       ctx.restore();
     } else ctx.fillText(line, w / 2, baseline);
   }
-  return { x, y };
+  return { x, y, top, block };
 }
 function updateCaption() {
-  const track = edit.captions;
+  const track = captionPreview();
   const cue = track.isEnabled && captionAt(position);
   const canvas = $("caption");
   canvas.hidden = !cue;
@@ -118,7 +120,18 @@ function updateCaption() {
     height,
   ]);
   if (canvas.dataset.key === key) return;
-  const { x, y } = drawCaption({ canvas, track, text: cue.text, width, height });
+  const {
+    x,
+    y,
+    top = 0,
+    block = canvas.height,
+  } = drawCaption({ canvas, track, text: cue.text, width, height });
+  canvas.dataset.bounds = JSON.stringify({
+    x: x / width,
+    y: (y + top) / height,
+    width: canvas.width / width,
+    height: block / height,
+  });
   Object.assign(canvas.style, {
     left: (100 * x) / width + "%",
     top: (100 * y) / height + "%",
@@ -188,8 +201,8 @@ function captionControls({ sw }) {
       ${[
         ["Left", x, 0, 1 - width],
         ["Top", y, 0, 1 - height],
-        ["Width", width, 0.1, 1 - x],
-        ["Height", height, 0.04, 1 - y],
+        ["Width", width, 0.04, 1 - x],
+        ["Height", height, 0.025, 1 - y],
       ]
         .map(([label, value, min, max]) =>
           slider({

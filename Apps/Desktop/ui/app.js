@@ -234,6 +234,10 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  cancelTextDrag?.();
+  textCanvas.hidden = true;
+  speechObserver?.disconnect();
+  speechStrip = null;
   stopPrivacyScan();
   resetPrivacy();
   clearLookPreview(false);
