@@ -599,8 +599,7 @@ function inspector() {
   all("[data-mute]").forEach(
     (button) =>
       (button.onclick = () => {
-        const key = button.dataset.mute + "Volume";
-        change(() => (extras[key] = extras[key] ? 0 : 1));
+        change(() => toggleSound(button.dataset.mute));
         inspector();
       }),
   );

@@ -140,6 +140,12 @@ async function chooseScene({ id, layout = layoutName() }) {
     layout,
   });
   if (token !== opening || recording || busy) return;
+  if (
+    page() === "editor" &&
+    id !== "pause" &&
+    !Object.keys(videoNames).some((key) => next[key + "Enabled"] && !isHidden(key))
+  )
+    return notify("Show the hidden source track before choosing this scene.");
   if (page() === "capture" && !["camera", "screen", "pause", "pair"].includes(id)) {
     (prefs.combined ||= {})[layout] = id;
   }

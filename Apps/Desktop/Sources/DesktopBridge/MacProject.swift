@@ -45,7 +45,6 @@ struct MacProject {
     private func fields(_ scene: Fields) -> Fields {
         let layout = scene["sceneLayout"] as? Fields ?? [:]
         let enabled = scene["enabledSources"] as? [String] ?? sourceNames
-        let hidden = editor["hiddenVideoSources"] as? [String] ?? []
         let opacity = scene["sourceOpacities"] as? [String: Double] ?? [:]
         var result: Fields = ["layerOrder": layerNames(scene).map { $0.lowercased() },
                               "cameraShape": (layout["cameraMask"] as? String) == "circle" ? "circle" : "rectangle"]
@@ -53,11 +52,11 @@ struct MacProject {
         result["cameraAngle"] = CameraFeed.number(scene["cameraFeed"]) ?? 1
         result["secondCameraAngle"] = CameraFeed.number(scene["secondCameraFeed"]) ?? 2
         result["secondCameraFrame"] = layout["secondCameraFrame"]
-        result["secondCameraEnabled"] = layout["secondCameraFrame"] != nil && enabled.contains("Camera") && !hidden.contains("Camera")
+        result["secondCameraEnabled"] = layout["secondCameraFrame"] != nil && enabled.contains("Camera")
         result["secondCameraOpacity"] = opacity["Camera"] ?? 1
         for name in sourceNames {
             let key = name.lowercased()
-            result[key + "Enabled"] = enabled.contains(name) && !hidden.contains(name)
+            result[key + "Enabled"] = enabled.contains(name)
             result[key + "Opacity"] = opacity[name] ?? 1
             if let frame = layout[key + "Frame"] as? Fields {
                 result[key + "Frame"] = frame
@@ -94,6 +93,9 @@ struct MacProject {
         let zoom = timeline["zoom"] as? Fields ?? [:]
         let intensity = zoom["intensity"] as? Double ?? 1.7
         var extras: Fields = [
+            "hiddenVideoSources": editor["hiddenVideoSources"] as? [String] ?? [],
+            "unmutedVolumes": ["microphone": levels["microphone"] as? Double ?? 1.0,
+                               "systemAudio": levels["systemAudio"] as? Double ?? 1.0],
             "microphoneVolume": muted.contains("Microphone") ? 0.0 : levels["microphone"] as? Double ?? 1.0,
             "systemAudioVolume": muted.contains("System Audio") ? 0.0 : levels["systemAudio"] as? Double ?? 1.0,
             "smartCamera": timeline["cameraFollowsZoom"] as? Bool ?? false,

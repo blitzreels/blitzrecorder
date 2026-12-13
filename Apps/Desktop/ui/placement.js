@@ -58,7 +58,11 @@ function updatePlacement() {
   for (const node of placement.querySelectorAll("[data-place]")) {
     const key = node.dataset.place;
     node.hidden =
-      !has(key) || !scene[key + "Enabled"] || (key === "camera" && moved) || scene[key + "Opacity"] === 0;
+      !has(key) ||
+      isHidden(key) ||
+      !scene[key + "Enabled"] ||
+      (key === "camera" && moved) ||
+      scene[key + "Opacity"] === 0;
     if (node.hidden) continue;
     node.style.zIndex = String(1 + scene.layerOrder.indexOf(key));
     paintLayer({ node, box: fitLayer({ scene, key }), pad: scene.canvasPadding });
@@ -161,7 +165,8 @@ function beginPlacement(event) {
   const scene = currentScene();
   const frame = fitLayer({ scene, key });
   const peer = key === "screen" ? "camera" : "screen";
-  const other = has(peer) && scene[peer + "Enabled"] ? fitLayer({ scene, key: peer }) : null;
+  const other =
+    has(peer) && !isHidden(peer) && scene[peer + "Enabled"] ? fitLayer({ scene, key: peer }) : null;
   const bounds = $("stage").getBoundingClientRect();
   const pad = scene.canvasPadding;
   const pixels = { width: bounds.width * (1 - 2 * pad), height: bounds.height * (1 - 2 * pad) };

@@ -194,12 +194,21 @@ extension MacProject {
         for (key, name) in [("microphone", "Microphone"), ("systemAudio", "System Audio")] {
             guard let volume = extras[key + "Volume"] as? Double else { continue }
             muted.removeAll { $0 == name }
-            if volume == 0 { muted.append(name) } else { levels[key] = volume }
+            if volume == 0 {
+                muted.append(name)
+                if let level = (extras["unmutedVolumes"] as? Fields)?[key] as? Double, level > 0, level <= 2 {
+                    levels[key] = level
+                }
+            } else {
+                levels[key] = volume
+            }
         }
         if extras["audioRegions"] != nil { levels["regions"] = try DesktopScene.audioRegions(extras) }
         state["audioLevels"] = levels
         state["mutedAudioSources"] = muted
-        state["hiddenVideoSources"] = (state["hiddenVideoSources"] as? [String] ?? []).filter { !sourceNames.contains($0) }
+        if let hidden = extras["hiddenVideoSources"] as? [String] {
+            state["hiddenVideoSources"] = hidden
+        }
         var updatedSettings = settings
         if let quality = extras["recordingQuality"] as? Fields,
            let edge = quality["edge"] as? Int, [720, 1080, 1440, 2160].contains(edge) {

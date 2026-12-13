@@ -384,7 +384,12 @@ class Studio:
             return dict(rmsDb=levels(audio))
         if cmd == "thumbnail":
             directory = Path(request["directory"])
-            names = ["camera"] if request.get("track") == "camera" else ["screen", "camera"]
+            track = request.get("track")
+            names = ["screen", "camera"]
+            if track == "camera" or (
+                isinstance(track, str) and track.startswith("camera-") and track[7:].isdigit() and len(track) <= 12
+            ):
+                names = [track]
             path = next(
                 (
                     p
@@ -844,6 +849,7 @@ def main():
                 "Guides",
                 "Files",
                 "Selection",
+                "Timeline",
                 "Background",
                 "Layout",
                 "Audio",

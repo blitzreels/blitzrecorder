@@ -8,69 +8,61 @@ let markIn = null,
   activeScene = 0;
 function clearRange() {
   markIn = markOut = null;
+  selectedTrack = "";
 }
 function showRange() {
-  const hasRange = markIn !== null && markOut !== null && Math.abs(markOut - markIn) > 0.035;
-  if (!$("range")) return;
+  if (!$("range") || !railTime) return;
+  const valid = markIn !== null && markOut !== null;
+  const start = valid ? Math.min(markIn, markOut) : 0;
+  const end = valid ? Math.max(markIn, markOut) : 0;
+  const visible = railTime.output(end) - railTime.output(start);
+  const hasRange = visible >= 1 / 600 - 1e-8;
   if ($("audioRegions")) renderAudioRegions();
   $("range").hidden = !hasRange;
-  $("delete").disabled = !hasRange;
+  $("delete").disabled = !hasRange && !selectedTrack;
   $("rangeStatus").textContent = hasRange
-    ? `Selected ${precise(Math.min(markIn, markOut))} – ${precise(Math.max(markIn, markOut))} · ${precise(Math.abs(markOut - markIn))}`
-    : markIn !== null
-      ? `In ${precise(markIn)} · Press O to mark the end.`
-      : markOut !== null
-        ? `Out ${precise(markOut)} · Press I to mark the start.`
-        : "Drag to select a range. Press Delete to cut. Space to play. Ctrl Z to undo.";
+    ? `Selected ${precise(railTime.output(start))} – ${precise(railTime.output(end))} · ${precise(visible)}`
+    : selectedTrack
+      ? "M or H to toggle selected track · Esc to clear"
+      : markIn !== null && !valid
+        ? `In ${precise(railTime.output(markIn))} · Press O to mark the end.`
+        : markOut !== null && !valid
+          ? `Out ${precise(railTime.output(markOut))} · Press I to mark the start.`
+          : "Drag to select, edges stick to clips · Ctrl drag for a free range · Enter to delete";
   if (hasRange) {
-    $("range").style.left = (100 * Math.min(markIn, markOut)) / duration + "%";
-    $("range").style.width = (100 * Math.abs(markOut - markIn)) / duration + "%";
+    $("range").style.left = railTime.left(start);
+    $("range").style.width = railTime.percent(visible);
   }
+  for (const label of all("[data-track-label]"))
+    label.classList.toggle("chosen", label.dataset.trackLabel === selectedTrack);
 }
 function cutRange({ a, b }) {
-  if (a === null || b === null || Math.abs(a - b) < 0.035) return;
-  const start = Math.min(a, b),
-    end = Math.max(a, b);
-  if (start <= 0 && end >= duration - 0.01) return notify("Keep part of the recording.");
-  clearRange();
-  change(() =>
-    edit.cuts.push({ id: crypto.randomUUID(), start, end, kind: "manual", source: "user", isEnabled: true }),
-  );
-  inspector();
+  if (a === null || b === null || Math.abs(a - b) < 1 / 600) return;
+  trimClip({ start: Math.min(a, b), end: Math.max(a, b), restore: false });
 }
 function split() {
   if (
+    !map.keptRanges.some((part) => position >= part.takeStart && position < part.takeEnd) ||
     position < 0.04 ||
     duration - position < 0.04 ||
     edit.extras.segments.some((s) => Math.abs(s.time - position) < 0.04)
   ) {
     return notify("Move the playhead inside a clip to split it.");
   }
-  change(() => {
-    const current = currentScene();
-    const layout = extractLayout(current);
-    Object.assign(layout, angles());
-    layout.pauseMessage = activePause() || "";
-    layout.backdrop = fullBackdrop();
-    layout.backgroundStyle = current.backgroundStyle;
-    layout.backgroundAnimated = backgroundMoves();
-    for (const key of canvasKeys) layout[key] = current[key];
-    edit.extras.segments.push({ time: position, layout });
-    edit.extras.segments.sort((a, b) => a.time - b.time);
-  });
+  change(() => addPart({ time: position, layout: segmentLayout() }));
   if (tab === "layout") inspector();
   notify("Split at " + precise(position) + ". Layout changes apply to this segment.");
 }
 function updatePosition() {
   if (!edit || page() === "capture") return;
   if ($("play")) $("play").innerHTML = icon(playing ? "pause" : "play");
-  if ($("clock")) $("clock").textContent = timecode(position);
+  if ($("clock") && railTime) $("clock").textContent = timecode(railTime.output(position));
   if ($("scrub") && document.activeElement !== $("scrub")) {
     $("scrub").value = position;
     $("scrub").style.setProperty("--pct", (100 * position) / duration + "%");
   }
-  if ($("playhead")) {
-    $("playhead").style.left = (100 * position) / duration + "%";
+  if ($("playhead") && railTime) {
+    $("playhead").style.left = railTime.left(position);
     if (playing && zoom > 1) {
       const area = $("scroll");
       const x = $("playhead").getBoundingClientRect().left - area.getBoundingClientRect().left;
@@ -117,28 +109,14 @@ async function seek(seconds) {
 }
 function drawWaveform() {
   if (!playback?.peaks.length || !$("wave")) return;
-  const ctx = $("wave").getContext("2d");
-  ctx.clearRect(0, 0, 1000, 44);
-  ctx.fillStyle = "#4bcda5";
-  const step = 1000 / playback.peaks.length;
-  playback.peaks.forEach((v, i) =>
-    ctx.fillRect(step * i, 22 - 20 * v, Math.max(1, step - 1), Math.max(1, 40 * v)),
-  );
+  paintWave({ canvas: $("wave"), peaks: playback.peaks });
 }
 function audioLevels() {
   const media = playback;
   if (media.analysis) return media.analysis;
   media.analysis = native({ cmd: "audioLevels", ...project() })
     .then((result) => {
-      const values = result.rmsDb;
-      const count = Math.min(300, values.length);
-      const peaks = Array(count).fill(0);
-      for (let i = 0; i < values.length; i++) {
-        const bin = Math.floor((i * count) / values.length);
-        peaks[bin] = Math.max(peaks[bin], Math.pow(10, values[i] / 20));
-      }
-      const max = Math.max(0.01, ...peaks);
-      media.peaks = peaks.map((v) => v / max);
+      media.peaks = wavePeaks(result.rmsDb);
       if (playback === media) drawWaveform();
       return result;
     })
@@ -152,20 +130,21 @@ function timeline() {
   if (!playback || page() !== "editor") return;
   const scroll = $("scroll")?.scrollLeft || 0;
   const top = $("scroll")?.scrollTop || 0;
-  const pitch = (duration * 90) / Math.max(1, $("timeline").clientWidth * zoom - 254);
+  railTime = clipClock({ timing: map, showRemoved: originalTime && !!map.removedRanges.length });
+  videoClips = railTime.clips(railSplits());
+  const pitch = (railTime.length * 90) / Math.max(1, $("timeline").clientWidth * zoom - 254);
   const interval =
     [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400].find(
       (n) => n >= pitch,
     ) || 28800;
   const ticks = Array.from(
-    { length: Math.ceil(duration / interval - 0.00001) },
+    { length: Math.ceil(railTime.length / interval - 0.00001) },
     (_, index) => index * interval,
   );
-  const fraction = (time) => (100 * time) / duration + "%";
+  const fraction = railTime.percent;
   function lane({ name, glyph, kind = "", body = "", short = false, track }) {
-    const visible = track && currentScene()[track + "Enabled"];
-    return `<div class="track ${short ? "short" : ""}"><div class="row label">${icon(glyph)}${name}
-      ${track ? tool({ id: "toggle" + track, glyph: visible ? "eye" : "privacy", label: (visible ? "Hide " : "Show ") + name }) : ""}</div>
+    return `<div class="track ${short ? "short" : ""}"><div class="row label" ${track ? `data-track-label="${track}"` : ""}>${icon(glyph)}${name}
+      ${track ? trackControl({ key: track, name }) : ""}</div>
       <div class="strip ${kind}">${body}</div></div>`;
   }
   $("timeline").innerHTML = `<div id="resize"></div>${transport()}
@@ -181,7 +160,7 @@ function timeline() {
         )
         .join(""),
     })}
-    ${lane({ name: "Video", glyph: "library", kind: "media composite" })}
+    ${lane({ name: "Video", glyph: "library", kind: "media composite", body: videoTiles("") })}
     ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : playback.hasAudio ? '<button id="generate">Generate transcript</button>' : "No audio to transcribe" })}
     ${lane({
       name: "Zoom",
@@ -190,7 +169,7 @@ function timeline() {
       kind: "zoomLane",
       body: zoomMarkers(),
     })}
-    ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="left:${fraction(item.start)};width:${fraction(item.end - item.start)}">${esc(item.text)}</span>`).join("") }) : ""}
+    ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="${railTime.style(item)}">${esc(item.text)}</span>`).join("") }) : ""}
     ${
       edit.captions.cues.length
         ? lane({
@@ -200,20 +179,27 @@ function timeline() {
             body: edit.captions.cues
               .map(
                 (cue, i) =>
-                  `<button class="cueClip ellipsis ${edit.captions.isEnabled ? "" : "muted"}" data-timedcue="${i}" style="left:${fraction(cue.start)};width:${fraction(cue.end - cue.start)}" title="${esc(cue.text)}">${esc(cue.text)}</button>`,
+                  `<button class="cueClip ellipsis ${edit.captions.isEnabled ? "" : "muted"}" data-timedcue="${i}" style="${railTime.style(cue)}" title="${esc(cue.text)}">${esc(cue.text)}</button>`,
               )
               .join(""),
           })
         : ""
     }
-    ${has("screen") && !sourceTracksHidden() ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
-    ${has("camera") && !sourceTracksHidden() ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
+    ${sourceLanes(lane)}
     ${playback.hasAudio ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' + audioMarkers() }) : ""}
-    ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
-    <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
-    ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
-    ${cleanupMarkers(fraction)}<i id="range" hidden></i><i id="playhead"></i></div></div></div>
-    <footer class="line"><span id="rangeStatus"></span><span>Edited ${precise(map.editedDuration)} · ${edit.extras.segments.length + 1} ${edit.extras.segments.length ? "clips" : "clip"}</span></footer>`;
+    ${edit.extras.music ? lane({ name: "Music", track: "music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
+    <div id="markers">${edit.extras.segments
+      .filter((s) => railTime.visible(s.time))
+      .map((s) => `<i class="splitAt" style="left:${railTime.left(s.time)}"></i>`)
+      .join("")}
+    ${map.removedRanges.map((c) => (railTime.showRemoved ? `<i class="cut" style="${railTime.style(c)}"></i>` : `<i class="splice" style="left:${railTime.left(c.start)}"></i>`)).join("")}
+    ${cleanupMarkers()}<i id="range" hidden></i><i id="playhead"></i></div></div></div>
+    <footer class="line"><span id="rangeStatus" class="ellipsis"></span><span class="row">${map.removedRanges.length ? `<button id="removedTime" class="quiet" title="Switch between original and edited time" aria-pressed="${railTime.showRemoved}">${railTime.showRemoved ? "Hide removed" : "Show removed"}</button>` : ""} ${videoClips.length} ${videoClips.length === 1 ? "clip" : "clips"}</span></footer>`;
+  if ($("removedTime"))
+    $("removedTime").onclick = () => {
+      originalTime = !originalTime;
+      timeline();
+    };
   $("scroll").scrollLeft = scroll;
   $("scroll").scrollTop = top;
   $("undo").disabled = !historyBack.length;
@@ -225,45 +211,7 @@ function timeline() {
         if ($("wave")) $("wave").title = error.message;
       });
   }
-  for (const key of ["screen", "camera"]) {
-    if (!has(key)) continue;
-    const elements = all("." + key + ".media" + (key === "screen" || !has("screen") ? ", .composite" : ""));
-    if (!elements.length) continue;
-    if (key === (has("screen") ? "screen" : "camera")) {
-      clipPreview(take.directory).then((result) => {
-        if (result)
-          elements.forEach((element) => {
-            if (!element.style.backgroundImage) element.style.backgroundImage = `url("${result.image}")`;
-          });
-      });
-    }
-    mediaPreview({ directory: take.directory, track: key }).then((result) => {
-      if (!result) return;
-      elements.forEach((el) => {
-        if (result.filmstrip) el.style.backgroundSize = "100% 100%";
-        el.style.backgroundImage = `url("${result.image}")`;
-      });
-    });
-    if (sourceTracksHidden()) continue;
-    click({
-      id: "toggle" + key,
-      run: () => {
-        const next = !currentScene()[key + "Enabled"],
-          other = key === "screen" ? "camera" : "screen";
-        const scenes = [edit.scene, ...edit.extras.segments.map((item) => item.layout)];
-        if (!next && scenes.some((item) => !item[other + "Enabled"]))
-          return notify("Keep one video track visible in each scene.");
-        change(() =>
-          scenes.forEach((item) => {
-            item[key + "Enabled"] = next;
-            if (key === "camera" && item.secondCameraFrame) item.secondCameraEnabled = next;
-            item.layerOrder = ["screen", "camera"];
-          }),
-        );
-        inspector();
-      },
-    });
-  }
+  bindSourceLanes();
   bindZoomMarkers();
   all("[data-timedcue]").forEach(
     (button) =>
@@ -279,12 +227,12 @@ function timeline() {
     },
   });
   $("zoom").onchange = (e) => {
-    zoom = Number(e.target.value);
-    timeline();
+    zoomTimeline(Number(e.target.value));
   };
   click({
     id: "toggleTracks",
     run: () => {
+      selectedTrack = "";
       prefs.collapsedTracks = !sourceTracksHidden();
       storePrefs();
       updatePaneWidth();
@@ -312,32 +260,8 @@ function timeline() {
       storePrefs();
     };
   };
-  $("markers").oncontextmenu = (event) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    if (keepPauseAt(duration * clamp({ value: (event.clientX - rect.left) / rect.width })))
-      event.preventDefault();
-  };
-  $("markers").onpointerdown = (event) => {
-    if (event.button !== 0) return;
-    const target = $("markers");
-    const bounds = target.getBoundingClientRect();
-    const at = (e) => duration * clamp({ value: (e.clientX - bounds.left) / bounds.width });
-    const origin = at(event);
-    clearRange();
-    showRange();
-    target.setPointerCapture(event.pointerId);
-    target.onpointermove = (e) => {
-      if (Math.abs(e.clientX - event.clientX) > 3) {
-        markIn = origin;
-        markOut = at(e);
-        showRange();
-      }
-    };
-    target.onpointerup = (e) => {
-      target.onpointermove = null;
-      seek(at(e));
-    };
-  };
+  populateTiles();
+  bindRailSelection();
   showRange();
   updatePosition();
 }
@@ -406,25 +330,69 @@ document.addEventListener("keydown", (event) => {
   if (!playback) return;
   if (key === " ") {
     event.preventDefault();
-    togglePlay();
+    togglePlay().catch(failure);
     return;
   }
   if (key === "arrowleft" || key === "arrowright") {
     event.preventDefault();
     const direction = key === "arrowleft" ? -1 : 1;
-    (event.shiftKey ? seek(position + direction * 5) : stepFrame(direction)).catch(failure);
+    (event.shiftKey ? seekRelative(direction) : stepFrame(direction)).catch(failure);
     return;
   }
-  if (page() !== "editor") return;
+  if (page() !== "editor" || !railTime) return;
   if (mod && (key === "a" || key === "e")) {
     event.preventDefault();
     $(key === "a" ? "selectClip" : "export").click();
     return;
   }
-  if (!mod && key === "m") {
+  if (event.altKey) return;
+  if (["=", "+", "-"].includes(key)) {
     event.preventDefault();
-    $("monitorMute").click();
+    zoomTimeline(zoom + (key === "-" ? -0.5 : 0.5));
     return;
+  }
+  if (mod && event.shiftKey && key === "f") {
+    event.preventDefault();
+    $("focus").click();
+    return;
+  }
+  if (!mod && !event.shiftKey && ["m", "h"].includes(key)) {
+    event.preventDefault();
+    if (selectedTrack) toggleSource(selectedTrack);
+    else if (key === "m") $("monitorMute").click();
+    return;
+  }
+  if (!event.shiftKey && key === "b") {
+    event.preventDefault();
+    split();
+    return;
+  }
+  if (!mod && event.shiftKey && ["delete", "backspace"].includes(key)) {
+    event.preventDefault();
+    restoreSelected();
+    return;
+  }
+  if (!mod && !event.shiftKey) {
+    const commands = {
+      j: () => seekRelative(-3),
+      k: () => playing && togglePlay(),
+      l: playFaster,
+      arrowup: () => jumpBoundary(-1),
+      arrowdown: () => jumpBoundary(1),
+      home: () => seek(railTime.source({ time: 0 })),
+      end: () => seek(railTime.source({ time: railTime.length })),
+      f: () => $("fit").click(),
+    };
+    if (Object.hasOwn(commands, key)) {
+      event.preventDefault();
+      Promise.resolve(commands[key]()).catch(failure);
+      return;
+    }
+    if (/^[1-9]$/.test(key) && cameraChoices().length > 1) {
+      event.preventDefault();
+      cutCamera(Number(key)).catch(failure);
+      return;
+    }
   }
   if (mod && key === "z") {
     event.preventDefault();
@@ -436,7 +404,7 @@ document.addEventListener("keydown", (event) => {
     saved.then(() => notify("Changes saved"));
     return;
   }
-  if (!mod && key === "k" && has("screen")) {
+  if (!mod && event.shiftKey && key === "k" && has("screen")) {
     event.preventDefault();
     addZoomPoint().catch(failure);
     return;
@@ -444,6 +412,9 @@ document.addEventListener("keydown", (event) => {
   if (
     !mod &&
     ["delete", "backspace"].includes(key) &&
+    !selectedTrack &&
+    markIn === null &&
+    markOut === null &&
     tab === "motion" &&
     selectedZoomPoint >= 0 &&
     $("removePoint")
@@ -459,10 +430,16 @@ document.addEventListener("keydown", (event) => {
     showRange();
     return;
   }
-  const action = { i: "start", o: "end", delete: "delete", backspace: "delete", x: "delete", s: "split" }[
-    key
-  ];
-  if (!mod && action) {
+  const action = {
+    enter: "delete",
+    i: "start",
+    o: "end",
+    delete: "delete",
+    backspace: "delete",
+    x: "delete",
+    s: "split",
+  }[key];
+  if (!mod && !event.shiftKey && typeof action === "string") {
     event.preventDefault();
     $(action).click();
   }

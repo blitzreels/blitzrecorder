@@ -31,12 +31,15 @@ The host desktop controls screen selection, capture permissions and which window
 ## Edit, export and share
 
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
-- S splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
+- S or Ctrl B splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
+- Click a source label and press M or H to mute or hide it. With several cameras, number keys cut to a shot as you play.
+- Drag either video edge to trim or restore footage. Use Show removed to see the originals and Shift Delete to restore.
+- J goes back three seconds, K pauses and L plays or speeds up. Use the up and down arrows to jump between clips.
 - Select a clip after a split and choose Cut, Quick, Smooth or Glide in Layout. Replay starts just before that clip.
 - In Layout, hover over a canvas look to preview it. Selecting one changes spacing, corners and shadow for that segment.
   More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
   Gentle motion animates 27 gradient backgrounds on an eight-second loop that follows the edited timeline.
-- Use the framing handles to move or resize layers. Alt bypasses snapping. K adds a zoom point.
+- Use the framing handles to move or resize layers. Alt bypasses snapping. Shift K adds a zoom point.
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
   Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.

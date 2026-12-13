@@ -93,7 +93,7 @@ function audioMarkers() {
   return edit.extras.audioRegions
     .map((part) => {
       const top = part.source === audioKeys.microphone ? 0 : 50;
-      return `<i class="regionVolume" style="top:${top}%;left:${(100 * part.start) / duration}%;width:${(100 * (part.end - part.start)) / duration}%;opacity:${1 - 0.6 * part.volume}">
+      return `<i class="regionVolume" style="top:${top}%;${railTime.style(part)};opacity:${1 - 0.6 * part.volume}">
       ${part.volume ? Math.round(part.volume * 100) + "%" : icon("muted")}</i>`;
     })
     .join("");

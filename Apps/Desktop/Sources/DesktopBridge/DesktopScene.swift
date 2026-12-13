@@ -147,7 +147,12 @@ enum DesktopScene {
             aspects[.screen] = aspectsByRole["screen"]
             aspects[.camera] = aspectsByRole[CameraFeed.role(primary)]
             aspects[.secondCamera] = aspectsByRole[CameraFeed.role(secondary)]
-            let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
+            let hidden = extras["hiddenVideoSources"] as? [String] ?? []
+            var visible = snapshot
+            if hidden.contains("Screen") { visible.screenEnabled = false }
+            if hidden.contains("Camera") { visible.cameraEnabled = false }
+            if hidden.contains("Second Camera") { visible.secondCameraEnabled = false }
+            let resolved = PortableSceneResolver.resolve(scene: visible, sourceAspects: aspects, origin: .upperLeft)
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
             let motion = selection["backgroundAnimated"] as? Bool ?? extras["backgroundAnimated"] as? Bool ?? false

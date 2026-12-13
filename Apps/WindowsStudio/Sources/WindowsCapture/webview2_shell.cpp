@@ -1166,7 +1166,9 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
         auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
         br::ComInit com;
         ComPtr<IWICImagingFactory> factory;
-        auto path = videoPath(dir, track == "camera" ? "camera" : "screen");
+        const bool numbered = track.size() > 7 && track.size() <= 12 && track.compare(0, 7, "camera-") == 0
+            && track.find_first_not_of("0123456789", 7) == std::string::npos;
+        auto path = videoPath(dir, numbered || track == "camera" ? track : "screen");
         if (track.empty() && path.empty()) path = videoPath(dir, "camera");
         VideoInfo info;
         std::string image;
@@ -1186,7 +1188,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Files" && name != "Timeline" && name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");

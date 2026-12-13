@@ -63,13 +63,10 @@ function selectedCuts() {
     cleanup.mode === "silence" ? !cleanup.ignored.has(item.id) : cleanup.include.has(item.kind),
   );
 }
-function cleanupMarkers(fraction) {
+function cleanupMarkers() {
   if (!currentCleanup()) return "";
   return selectedCuts()
-    .map(
-      (item) =>
-        `<i class="suggestion" style="left:${fraction(item.start)};width:${fraction(item.end - item.start)}"></i>`,
-    )
+    .map((item) => `<i class="suggestion" style="${railTime.style(item)}"></i>`)
     .join("");
 }
 function refreshCleanup() {

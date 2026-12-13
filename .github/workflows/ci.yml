@@ -35,6 +35,7 @@ jobs:
           swift --version
           c++ -std=c++17 -Wall -Wextra -Werror Apps/Desktop/Tests/RenderTests.cpp -o "$RUNNER_TEMP/render-check"
           "$RUNNER_TEMP/render-check"
+          node --test Apps/Desktop/Tests/clip-timing.test.js
           swift test --package-path Packages/BlitzRecorderDomain
           swift test --package-path Packages/BlitzRecorderEngine
           swift test --package-path Apps/Desktop

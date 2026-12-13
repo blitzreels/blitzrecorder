@@ -600,6 +600,31 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual((reopened["cuts"] as? [Fields])?.first?["id"] as? String, cut["id"] as? String)
     }
 
+    func testTrackControlsPreserveScenesAndUnmutedGainAcrossMacTransfer() throws {
+        let scene = try preset("Camera Inset")
+        let segment: Fields = ["time": 0.3, "layout": ["cameraFrame": ["x": 0.1, "y": 0.1, "width": 0.3, "height": 0.3]]]
+        let extras: Fields = ["hiddenVideoSources": ["Camera"], "microphoneVolume": 0.0,
+                            "unmutedVolumes": ["microphone": 1.25], "segments": [segment]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras])
+        let parts = try XCTUnwrap(render["segments"] as? [Fields])
+        XCTAssertEqual(parts.compactMap { ($0["style"] as? Fields)?["cameraEnabled"] as? Bool }, [false, false])
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+        let mac = try XCTUnwrap(MacProject(transfer))
+        XCTAssertEqual(mac.editor["hiddenVideoSources"] as? [String], ["Camera"])
+        XCTAssertTrue(mac.events.allSatisfy {
+            (($0["scene"] as? Fields)?["enabledSources"] as? [String])?.contains("Camera") == true
+        })
+        let imported = try mac.imported()
+        var values = try XCTUnwrap(imported["extras"] as? Fields)
+        XCTAssertEqual(values["hiddenVideoSources"] as? [String], ["Camera"])
+        XCTAssertEqual(values["microphoneVolume"] as? Double, 0)
+        XCTAssertEqual((values["unmutedVolumes"] as? Fields)?["microphone"] as? Double, 1.25)
+        values["hiddenVideoSources"] = [String]()
+        let restored = try call(["command": "resolveDesktopScene", "scene": scene, "extras": values])
+        let visible = try XCTUnwrap(restored["segments"] as? [Fields])
+        XCTAssertEqual(visible.compactMap { ($0["style"] as? Fields)?["cameraEnabled"] as? Bool }, [true, true])
+    }
+
     func testAudioSelectionSurvivesMacTransferAndRejectsBadRanges() throws {
         let scene = try preset("Camera Inset")
         let microphone: Fields = ["start": 2.0, "end": 3.5, "volume": 0.0, "source": "Microphone"]

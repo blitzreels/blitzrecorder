@@ -52,7 +52,7 @@ function zoomMarkers() {
         point,
         index,
       ) => `<button class="zoomPoint ${index === selectedZoomPoint ? "selected" : ""}" data-zoompoint="${index}"
-   style="left:${(100 * point.time) / duration}%" title="Zoom point · ${precise(point.time)} · ${(1 / (1 - point.amount)).toFixed(2)}×"
+   style="left:${railTime.left(point.time)}" ${railTime.visible(point.time) ? "" : "hidden"} title="Zoom point · ${precise(point.time)} · ${(1 / (1 - point.amount)).toFixed(2)}×"
    aria-label="Zoom point ${index + 1} at ${precise(point.time)}"><i></i></button>`,
     )
     .join("");
@@ -127,11 +127,14 @@ function bindZoomMarkers() {
       button.setPointerCapture(event.pointerId);
       button.onpointermove = (move) => {
         if (Math.abs(move.clientX - event.clientX) < 3) return;
-        time = clamp({ value: ((move.clientX - lane.left) / lane.width) * duration, ...bounds });
-        button.style.left = (100 * time) / duration + "%";
+        time = clamp({
+          value: railTime.source({ time: ((move.clientX - lane.left) / lane.width) * railTime.length }),
+          ...bounds,
+        });
+        button.style.left = railTime.left(time);
       };
       button.onpointercancel = () => {
-        button.style.left = (100 * points[index].time) / duration + "%";
+        button.style.left = railTime.left(points[index].time);
         button.onpointermove = button.onpointerup = null;
       };
       button.onpointerup = async () => {

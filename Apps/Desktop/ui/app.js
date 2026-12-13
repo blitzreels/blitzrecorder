@@ -309,6 +309,8 @@ async function load(item) {
   position = duration = 0;
   historyBack.length = historyForward.length = 0;
   clearRange();
+  originalTime = false;
+  railTime = null;
   highlight();
   $("heading").replaceChildren();
   $("detail").replaceChildren();
