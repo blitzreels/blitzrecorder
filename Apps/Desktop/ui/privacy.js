@@ -111,6 +111,8 @@ async function beginMask(style) {
   if (!privacyTab()) return;
   clearMaskGesture();
   selectedMask = null;
+  placedChoice = null;
+  showRange();
   drawStyle = style;
   const range = maskTime({ clock: railTime, playhead: position, selection: maskSelection() });
   if (position < range.start || position >= range.end) await seek(range.start);
@@ -126,8 +128,7 @@ function removeMask(mask) {
 async function selectMask(mask) {
   if (playing) await togglePlay();
   if (!privacyTab() || !edit.extras.masks.includes(mask)) return;
-  clearMaskGesture();
-  selectedMask = mask.id;
+  choosePlaced({ kind: "mask", item: mask });
   if (!maskVisible(mask)) await seek(Math.min((mask.start || 0) + 0.01, mask.end || duration));
   inspector();
 }
@@ -279,7 +280,7 @@ function maskDragStart(event) {
   const first = maskPoint({ point: local(event), layer });
   const draft = document.createElement("div");
   draft.className = "privacyBox draft " + (drawStyle || original.style || "cover");
-  if (original) selectedMask = original.id;
+  if (original) choosePlaced({ kind: "mask", item: original });
   privacyCanvas.append(draft);
   if (event.isTrusted) privacyCanvas.setPointerCapture(event.pointerId);
   privacyDrag = {
@@ -331,10 +332,13 @@ function maskShortcut(key) {
   if (key === "escape" && (privacyDrag || drawStyle || selectedMask)) {
     clearMaskGesture();
     selectedMask = null;
+    clearRange();
+    showRange();
     inspector();
     return true;
   }
   if (privacyDrag || drawStyle) return true;
+  if (selectedPlaced() || selectedTrack || markIn !== null || markOut !== null) return false;
   if ((key === "delete" || key === "backspace") && activeMask()) {
     removeMask(activeMask());
     return true;

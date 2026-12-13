@@ -53,7 +53,7 @@ async function startRecognition(signal) {
   const url = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
   let worker;
   try {
-    worker = new Worker(url, { type: "module" });
+    worker = new Worker(url);
     await readPrivacyWorker({ worker, pixels: null, signal });
     return worker;
   } catch (error) {

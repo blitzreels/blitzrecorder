@@ -108,6 +108,10 @@ function editor() {
         const leaving = tab === "cleanup" && button.dataset.tab !== "cleanup";
         if (leaving) endAudition().catch(failure);
         tab = button.dataset.tab;
+        if (placedChoice && tab !== (placedChoice.kind === "mask" ? "privacy" : "text")) {
+          placedChoice = null;
+          showRange();
+        }
         if (leaving) timeline();
         $("inspector").scrollTop = 0;
         all("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));

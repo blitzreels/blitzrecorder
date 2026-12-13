@@ -7,6 +7,7 @@ let markIn = null,
   zoom = 1,
   activeScene = 0;
 function clearRange() {
+  placedChoice = null;
   markIn = markOut = null;
   selectedTrack = "";
 }
@@ -19,16 +20,26 @@ function showRange() {
   const hasRange = visible >= 1 / 600 - 1e-8;
   if ($("audioRegions")) renderAudioRegions();
   $("range").hidden = !hasRange;
-  $("delete").disabled = !hasRange && !selectedTrack;
+  const placed = selectedPlaced();
+  $("delete").disabled = !hasRange && !selectedTrack && !placed;
+  for (const node of all('[data-placed][aria-pressed="true"]')) {
+    if (node.dataset.id !== placed?.item.id) node.setAttribute("aria-pressed", "false");
+  }
+  if (placed)
+    document
+      .querySelector(`[data-placed="${placed.kind}"][data-id="${CSS.escape(placed.item.id)}"]`)
+      ?.setAttribute("aria-pressed", "true");
   $("rangeStatus").textContent = hasRange
     ? `Selected ${precise(railTime.output(start))} – ${precise(railTime.output(end))} · ${precise(visible)}`
-    : selectedTrack
-      ? "M or H to toggle selected track · Esc to clear"
-      : markIn !== null && !valid
-        ? `In ${precise(railTime.output(markIn))} · Press O to mark the end.`
-        : markOut !== null && !valid
-          ? `Out ${precise(railTime.output(markOut))} · Press I to mark the start.`
-          : "Drag to select, edges stick to clips · Ctrl drag for a free range · Enter to delete";
+    : placed
+      ? `Selected ${itemNames[placed.kind]} · Drag to move or trim · S to split · Delete to remove`
+      : selectedTrack
+        ? "M or H to toggle selected track · Esc to clear"
+        : markIn !== null && !valid
+          ? `In ${precise(railTime.output(markIn))} · Press O to mark the end.`
+          : markOut !== null && !valid
+            ? `Out ${precise(railTime.output(markOut))} · Press I to mark the start.`
+            : "Drag to select, edges stick to clips · Ctrl drag for a free range · Enter to delete";
   if (hasRange) {
     $("range").style.left = railTime.left(start);
     $("range").style.width = railTime.percent(visible);
@@ -41,6 +52,8 @@ function cutRange({ a, b }) {
   trimClip({ start: Math.min(a, b), end: Math.max(a, b), restore: false });
 }
 function split() {
+  const placed = selectedPlaced();
+  if (placed) return splitPlaced(placed);
   if (
     !map.keptRanges.some((part) => position >= part.takeStart && position < part.takeEnd) ||
     position < 0.04 ||
@@ -128,6 +141,7 @@ function audioLevels() {
 }
 function timeline() {
   if (!playback || page() !== "editor") return;
+  cancelPlacedDrag?.();
   const scroll = $("scroll")?.scrollLeft || 0;
   const top = $("scroll")?.scrollTop || 0;
   railTime = clipClock({ timing: map, showRemoved: originalTime && !!map.removedRanges.length });
@@ -162,6 +176,7 @@ function timeline() {
     })}
     ${lane({ name: "Video", glyph: "library", kind: "media composite", body: videoTiles("") })}
     ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : playback.hasAudio ? '<button id="generate">Generate transcript</button>' : "No audio to transcribe" })}
+    ${placedLanes(lane)}
     ${lane({
       name: "Zoom",
       glyph: "zoom",
@@ -169,22 +184,6 @@ function timeline() {
       kind: "zoomLane",
       body: zoomMarkers(),
     })}
-    ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="${railTime.style(item)}">${esc(item.text)}</span>`).join("") }) : ""}
-    ${
-      edit.captions.cues.length
-        ? lane({
-            name: "Captions",
-            glyph: "text",
-            short: true,
-            body: edit.captions.cues
-              .map(
-                (cue, i) =>
-                  `<button class="cueClip ellipsis ${edit.captions.isEnabled ? "" : "muted"}" data-timedcue="${i}" style="${railTime.style(cue)}" title="${esc(cue.text)}">${esc(cue.text)}</button>`,
-              )
-              .join(""),
-          })
-        : ""
-    }
     ${sourceLanes(lane)}
     ${playback.hasAudio ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' + audioMarkers() }) : ""}
     ${edit.extras.music ? lane({ name: "Music", track: "music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
@@ -213,11 +212,7 @@ function timeline() {
   }
   bindSourceLanes();
   bindZoomMarkers();
-  all("[data-timedcue]").forEach(
-    (button) =>
-      (button.onclick = () =>
-        selectCaption(edit.captions.cues[Number(button.dataset.timedcue)]).catch(failure)),
-  );
+  bindPlacedItems();
   bindTransport();
   click({
     id: "fit",
@@ -278,6 +273,12 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (busy) return;
+  if (cancelPlacedDrag) {
+    if (key === "escape") cancelPlacedDrag();
+    event.preventDefault();
+    return;
+  }
+  if ((key === "enter" || key === " ") && event.target.closest?.("[data-placed]")) return;
   if (maskShortcut(key)) {
     event.preventDefault();
     return;
@@ -417,6 +418,7 @@ document.addEventListener("keydown", (event) => {
     !mod &&
     ["delete", "backspace"].includes(key) &&
     !selectedTrack &&
+    !selectedPlaced() &&
     markIn === null &&
     markOut === null &&
     tab === "motion" &&

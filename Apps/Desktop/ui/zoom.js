@@ -61,6 +61,8 @@ async function selectZoomPoint(index) {
   const point = zoomPoints()[index];
   if (!point || page() !== "editor") return;
   if (playing) await togglePlay();
+  clearRange();
+  showRange();
   selectedZoomPoint = index;
   if (tab !== "motion") document.querySelector('[data-tab="motion"]').click();
   all("[data-zoompoint]").forEach((button) =>

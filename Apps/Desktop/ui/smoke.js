@@ -713,6 +713,48 @@ async function smoke(recovered) {
   await saved;
   await openEditor(take);
   check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].text === "Test title");
+  const titleStrip = document.querySelector('[data-placed="text"]');
+  const titleBox = titleStrip.getBoundingClientRect();
+  const shiftTitle = ({ type, delta }) =>
+    titleStrip.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        isPrimary: true,
+        pointerId: 47,
+        ctrlKey: true,
+        clientX:
+          titleBox.left +
+          titleBox.width * 0.5 +
+          (delta * $("markers").getBoundingClientRect().width) / railTime.length,
+      }),
+    );
+  shiftTitle({ type: "pointerdown", delta: 0 });
+  shiftTitle({ type: "pointermove", delta: 0.12 });
+  shiftTitle({ type: "pointerup", delta: 0.12 });
+  await saved;
+  check(
+    selectedPlaced()?.kind === "text" &&
+      Math.abs(edit.extras.textOverlays[0].start - 0.22) < 0.015 &&
+      Math.abs(edit.extras.textOverlays[0].end - 1.77) < 0.015,
+  );
+  await seek(0.36);
+  $("split").click();
+  await saved;
+  check(edit.extras.textOverlays.length === 2 && Math.abs(edit.extras.textOverlays[1].start - 0.36) < 0.015);
+  $("delete").click();
+  await saved;
+  check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].end < 0.4);
+  for (let i = 0; i < 3; i++) {
+    undo();
+    await saved;
+  }
+  check(
+    edit.extras.textOverlays.length === 1 &&
+      edit.extras.textOverlays[0].start === 0.1 &&
+      edit.extras.textOverlays[0].end === 1.65,
+  );
+  clearRange();
+  showRange();
   await seek(2);
   await until(() => $("titles").childElementCount === 1 && sceneId() === "pause");
   const isBlue = (x) => {

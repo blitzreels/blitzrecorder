@@ -280,6 +280,7 @@ function bindTitles() {
       };
       currentTitle = item.id;
       change(() => list.push(item));
+      choosePlaced({ kind: "text", item });
       refresh();
       $("titleText").select();
       if (position < item.start || position >= item.end) seek(item.start);
@@ -291,6 +292,7 @@ function bindTitles() {
     $("selectTitle").onchange = (event) => {
       currentTitle = event.target.value;
       const selected = list.find((row) => row.id === currentTitle);
+      choosePlaced({ kind: "text", item: selected });
       seek((selected.start + selected.end) / 2);
       inspector();
     };

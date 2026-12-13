@@ -265,7 +265,7 @@ function parseSubtitles({ text, limit }) {
 async function selectCaption(cue) {
   if (focusMode) $("focus").click();
   if (playing) await togglePlay();
-  selectedCaption = cue.id;
+  choosePlaced({ kind: "caption", item: cue });
   document.querySelector('[data-tab="text"]').click();
   await seek(cue.start);
   $("captionText")?.scrollIntoView({ block: "nearest" });

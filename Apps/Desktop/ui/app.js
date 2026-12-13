@@ -341,7 +341,8 @@ async function load(item) {
       captions: info.captions ?? opened.captions,
       extras: { ...copy(baseExtras), ...info.extras },
     };
-    for (const mask of edit.extras.masks) mask.id ||= crypto.randomUUID();
+    for (const item of [...edit.extras.masks, ...edit.extras.textOverlays, ...edit.captions.cues])
+      item.id ||= crypto.randomUUID();
     edit.extras.cursor = { ...baseExtras.cursor, ...info.extras?.cursor };
     const original = info.original || {};
     if (original.canvasBackgroundStyle && !edit.extras.backdrop)

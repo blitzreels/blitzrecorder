@@ -83,7 +83,7 @@ function shortcuts() {
     </div></div><div class="actions"><button data-close>Done</button></div>`);
 }
 function setSelection({ start, end }) {
-  selectedTrack = "";
+  clearRange();
   markIn = start;
   markOut = end;
   $("rangeMenu").open = false;
@@ -132,7 +132,12 @@ function bindTransport() {
     });
   click({
     id: "delete",
-    run: () => (selectedTrack ? toggleSource(selectedTrack) : cutRange({ a: markIn, b: markOut })),
+    run: () => {
+      const row = selectedPlaced();
+      if (row) return deletePlaced(row);
+      if (selectedTrack) return toggleSource(selectedTrack);
+      cutRange({ a: markIn, b: markOut });
+    },
   });
   click({ id: "shortcuts", run: shortcuts });
   click({
