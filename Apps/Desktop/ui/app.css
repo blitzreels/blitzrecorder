@@ -719,8 +719,8 @@ body[data-page=capture] #dock { container-type:inline-size }
 #scenes .choice:hover { color:var(--text); background:var(--fill) }
 #scenes .choice.active { background:linear-gradient(var(--selected),var(--fill)); border-color:var(--pressed); color:var(--text) }
 #scenes .choice:disabled { opacity:.63 }
-.miniScene { position:relative; height:37px }
-.miniScene .picture { height:100%; width:auto; display:block; border:1px solid #ffffff2a; border-radius:4px; background:#171719 }
+.miniScene { position:relative; height:37px; width:100%; display:grid; place-items:center; grid-template-columns:minmax(0,1fr) }
+.miniScene .picture { aspect-ratio:var(--scene-ratio); height:auto; width:min(100%,calc(var(--scene-ratio) * 37px)); max-height:100%; display:block; border:1px solid #ffffff2a; border-radius:4px; background:#171719 }
 .miniScene .picture i { background:#444448; border:1px solid #77777e }
 .miniScene .picture b { background:#a7a7a9 }
 .miniScene .picture.pause { background:#09090a; color:#aaa }
@@ -1088,3 +1088,32 @@ button.callLine:hover { background:var(--selected) }
 .callMark img { max-width:30%; max-height:72px; border-radius:6px; border:1px solid var(--line) }
 .callPanel input { min-width:0; color:inherit; background:var(--fill); padding-inline:8px; height:30px }
 .callPanel form { flex:none }
+
+#studioRecording { gap:8px; padding:0 10px 0 12px; font-size:12px; color:var(--sub); white-space:nowrap; border-left:1px solid var(--line) }
+#studioTime, #navTime { font-variant-numeric:tabular-nums; color:var(--text); font-weight:650 }
+#navTime { font-size:10px }
+#navTime::before { content:""; position:absolute; top:8px; right:10px; height:7px; width:7px; background:#ff524c; border-radius:50% }
+.recordingPaused #navTime::before { background:#ffb23e }
+.recordingNow #new { position:relative }
+.recordingNow .captureConfig > :not(#studioRecording), .recordingNow #left .picker { opacity:.55 }
+#recordingBadge { position:absolute; top:14px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:5px; background:#1b1915eb; color:#ffc36a; font-weight:600; padding:6px 12px; border:1px solid #ffc36a48; border-radius:15px; font-size:12px; pointer-events:none }
+#recordingBadge svg { width:13px }
+.recordingNow:not([data-hud]) #dock { container-type:inline-size }
+@container (min-width: 555px) {
+  .recordingNow:not([data-hud]) .recordingPanel { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; width:min(636px,100%); padding:9px; background:var(--chrome); box-shadow:0 5px 16px #0005,inset 0 1px 0 #ffffff09; border-radius:19px; color:var(--text) }
+  .recordingNow:not([data-hud]) #scenes { grid-area:1 / 1; align-items:center; border:0; padding:0; gap:5px }
+  .recordingNow:not([data-hud]) #scenes .choice { min-width:36px; min-height:62px; position:relative }
+  .recordingNow:not([data-hud]) #scenes .sceneLabel, .recordingNow:not([data-hud]) #scenes .unavailable { display:none }
+  .recordingNow:not([data-hud]) #scenes .choice.active::after { content:""; position:absolute; right:4px; top:4px; background:#ff524c; width:6px; height:6px; border-radius:50% }
+  .recordingNow:not([data-hud]) #scenes .miniScene { height:44px }
+  .recordingNow:not([data-hud]) #scenes .picture { width:min(100%,calc(var(--scene-ratio) * 44px)) }
+  .recordingNow:not([data-hud]) #scenes .choice:not(.active,:hover) { background:transparent }
+  .recordingNow:not([data-hud]) .liveRow { grid-area:1 / 2; align-self:center; padding-left:10px; border-left:1px solid #ffffff20; gap:7px }
+  .recordingNow:not([data-hud]) #livePanel { grid-area:2 / 1 / 3 / span 2 }
+  .recordingNow:not([data-hud]) #pause { order:-1; width:40px; height:40px; border-radius:12px }
+  .recordingNow:not([data-hud]) #elapsed { font-size:15px; font-variant-numeric:tabular-nums }
+  .recordingNow:not([data-hud]) #meter, .recordingNow:not([data-hud]) .skippedAudio, .recordingNow:not([data-hud]) #stop span { display:none }
+  .recordingNow:not([data-hud]) #stop { min-width:69px; height:54px; border-radius:12px }
+  .recordingNow:not([data-hud]) #stop i { width:16px; height:16px; border-radius:4px }
+}
+@media (max-width:1000px) { #studioPhase { display:none } }

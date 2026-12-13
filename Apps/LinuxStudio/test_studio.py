@@ -514,6 +514,36 @@ class StudioTest(unittest.TestCase):
         self.assertTrue(all(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1 for point in points if point["visible"]))
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_watch_capture_without_sampling_the_screen_for_notes(self):
+        scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="YouTube 16:9")
+        scene.update(canvasWidth=320, canvasHeight=180)
+        request = dict(
+            scene=scene,
+            screen="desktop",
+            camera=False,
+            mic=False,
+            systemAudio=False,
+            fps=24,
+            monitorRecording=True,
+            readsScreen=False,
+            display=dict(width=640, height=480),
+        )
+        self.studio.handle(dict(nativeCommand="startRecording", **request))
+        for index in range(2):
+            self.frame.clear()
+            self.studio.handle(dict(nativeCommand="monitorRecording", enabled=True, scene=scene, extras={}))
+            self.assertTrue(self.frame.wait(10))
+            self.assertEqual(self.studio.handle(dict(nativeCommand="liveScreen")), {})
+            if index == 0:
+                self.studio.handle(dict(nativeCommand="pauseRecording"))
+                self.assertIsNone(self.studio.stream)
+                self.studio.handle(dict(nativeCommand="pauseRecording"))
+        directory = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        self.assertIsNone(self.studio.stream)
+        self.assertFalse(list(directory.glob("**/*.jpg")))
+        self.assertGreater(float(probe(directory / "screen.mp4")["format"]["duration"]), 0.3)
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_preview_pause_and_restore_scene(self):
         scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="Shorts 9:16")
         scene.update(canvasWidth=180, canvasHeight=320, canvasPadding=0.08, backgroundStyle="midnight")

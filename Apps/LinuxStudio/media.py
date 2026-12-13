@@ -57,7 +57,7 @@ class Capture:
         self.names = [path.name for path in self.part.files]
 
     def live_screen(self):
-        if self.part and self.part.live_folder:
+        if self.request.get("readsScreen") and self.part and self.part.live_folder:
             try:
                 jpeg = (Path(self.part.live_folder.name) / "screen.jpg").read_bytes()
                 if jpeg and len(jpeg) <= 4_000_000:
@@ -65,6 +65,33 @@ class Capture:
             except FileNotFoundError:
                 pass
         return {}
+
+    def monitor_sources(self):
+        if not self.part or not self.part.monitor_files:
+            return {}
+        sources = {}
+        deadline = time.monotonic() + 1.5
+        for name, path in self.part.monitor_files.items():
+            while not path.is_file() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if not path.is_file():
+                raise RuntimeError("The live preview is unavailable. Recording continues.")
+            sources[name] = [
+                "-re",
+                "-f",
+                "image2",
+                "-pattern_type",
+                "none",
+                "-loop",
+                "1",
+                "-framerate",
+                "15",
+                "-threads",
+                "1",
+                "-i",
+                str(path),
+            ]
+        return sources
 
     def interrupted(self):
         self.send(dict(event="captureStopped"))
@@ -250,15 +277,33 @@ class CapturePart:
                 file,
             ]
         self.live_folder = None
-        if request.get("readsScreen") and "screen.mp4" in videos:
-            self.live_folder = tempfile.TemporaryDirectory(prefix="blitz-live-")
-            screen = list(videos).index("screen.mp4")
+        self.monitor_files = {}
+        self.monitor_inputs = {Path(name).stem: mode for name, mode in cameras.items() if mode}
+        if "screen.mp4" in videos:
+            display = request.get("region") or request.get("display") or {}
+            if not request.get("region") and portal and portal.size:
+                display = dict(width=portal.size[0], height=portal.size[1])
+            self.monitor_inputs["screen"] = display
+        monitor = request.get("monitorRecording") is True
+        for index, name in enumerate(videos):
+            screen = name == "screen.mp4"
+            if not monitor and not (request.get("readsScreen") and screen):
+                continue
+            if self.live_folder is None:
+                self.live_folder = tempfile.TemporaryDirectory(
+                    prefix="blitz-live-", dir="/dev/shm" if os.access("/dev/shm", os.W_OK) else None
+                )
+            latest = Path(self.live_folder.name) / Path(name).with_suffix(".jpg")
+            if monitor:
+                self.monitor_files[name] = latest
+            scale = r"scale=w=min(iw\,1600):h=min(ih\,1080):force_original_aspect_ratio=decrease"
+            step = "0.055" if monitor else "1"
+            sample = rf"select=isnan(prev_selected_t)+gte(t-prev_selected_t\,{step}),"
             args += [
                 "-map",
-                f"{screen}:0",
+                f"{index}:0",
                 "-vf",
-                crop
-                + r"select=isnan(prev_selected_t)+gte(t-prev_selected_t\,1),scale=w=min(iw\,1600):h=min(ih\,1080):force_original_aspect_ratio=decrease",
+                (crop if screen else "") + sample + scale,
                 "-fps_mode",
                 "vfr",
                 "-threads",
@@ -266,12 +311,12 @@ class CapturePart:
                 "-f",
                 "image2",
                 "-q:v",
-                "3",
+                "4",
                 "-update",
                 "1",
                 "-atomic_writing",
                 "1",
-                str(Path(self.live_folder.name) / "screen.jpg"),
+                str(latest),
             ]
         self.errors = tempfile.TemporaryFile()
         self.audio = audio

@@ -84,9 +84,8 @@ int CaptureSession::start(
         preview_.clear();
         previewW_ = 0;
         previewH_ = 0;
-        cameraPreview_.clear();
-        cameraPreviewW_ = 0;
-        cameraPreviewH_ = 0;
+        cameraSamples_.clear();
+        if (camera) cameraSamples_.resize(1 + options_.extraCameraIds.size());
     }
     videoReady_ = false;
     camerasPending_ = camera ? options_.extraCameraIds.size() + 1 : 0;
@@ -281,9 +280,11 @@ int CaptureSession::copyPreview(unsigned char* bgra, unsigned int maxBytes, unsi
         screen = preview_;
         screenW = previewW_;
         screenH = previewH_;
-        camera = cameraPreview_;
-        camW = cameraPreviewW_;
-        camH = cameraPreviewH_;
+        if (!cameraSamples_.empty()) {
+            camera = cameraSamples_.front().frame;
+            camW = cameraSamples_.front().width;
+            camH = cameraSamples_.front().height;
+        }
     }
     if (width) {
         *width = screenW;
@@ -329,11 +330,40 @@ void CaptureSession::publishPreview(const std::vector<std::uint8_t>& bgra, unsig
     previewH_ = height;
 }
 
-void CaptureSession::publishCameraPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height) {
+void CaptureSession::publishCameraPreview(std::size_t angle, const std::vector<std::uint8_t>& bgra, unsigned width, unsigned height) {
     std::lock_guard<std::mutex> lock(previewMu_);
-    cameraPreview_ = bgra;
-    cameraPreviewW_ = width;
-    cameraPreviewH_ = height;
+    auto& sample = cameraSamples_[angle];
+    sample.frame = bgra;
+    sample.width = width;
+    sample.height = height;
+}
+
+int CaptureSession::copyMonitor(const br_scene_style& style, unsigned char* pixels, unsigned capacity,
+                                unsigned* width, unsigned* height) {
+    if (!options_.monitorRecording) return 1;
+    CameraSample main, second;
+    unsigned sw = 0, sh = 0;
+    std::vector<std::uint8_t> screen;
+    {
+        std::lock_guard<std::mutex> lock(previewMu_);
+        if (style.screen_enabled) {
+            if (preview_.empty()) return 1;
+            screen = preview_;
+            sw = previewW_;
+            sh = previewH_;
+        }
+        auto select = [this](int angle, CameraSample& sample) {
+            if (angle < 1 || static_cast<std::size_t>(angle) > cameraSamples_.size()) return false;
+            sample = cameraSamples_[static_cast<std::size_t>(angle - 1)];
+            return !sample.frame.empty();
+        };
+        if (style.camera_enabled && !select(style.camera_angle, main)) return 1;
+        if (style.second_camera_enabled && !select(style.second_camera_angle, second)) return 1;
+    }
+    return composeStyledBGRA(screen.empty() ? nullptr : screen.data(), sw, sh,
+        main.frame.empty() ? nullptr : main.frame.data(), main.width, main.height,
+        &style, pixels, capacity, width, height,
+        {second.frame.empty() ? nullptr : second.frame.data(), second.width, second.height});
 }
 
 bool CaptureSession::waitForVideoReady() {
@@ -754,7 +784,7 @@ void CaptureSession::cameraMain(std::wstring directory, std::size_t index) {
         }
         if (!options_.screen && index == 0) videoLooping_ = true;
         signal(S_OK);
-        if (index == 0) publishCameraPreview(bgra, width, height);
+        if (index == 0 || options_.monitorRecording) publishCameraPreview(index, bgra, width, height);
     }
     if (!options_.screen && index == 0) videoLooping_ = false;
     if (sinkOpen && FAILED(sink.finalize())) inputInterrupted_ = true;

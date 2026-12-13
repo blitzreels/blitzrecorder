@@ -1,6 +1,6 @@
 "use strict";
 
-let liveTake;
+let liveTake, recordingInputs;
 const win = ({ cmd, ...args }) => request({ nativeCommand: cmd, ...args });
 
 function winStyle({ scene, extras, directory, zoomEvents = [], inputs, exporting = false }) {
@@ -120,10 +120,12 @@ async function windowsCommand({ cmd, args }) {
         cameraScale: args.cameraScale,
         includesRecorderUI: args.includesRecorderUI,
         liveNotes: args.liveNotes,
+        monitorRecording: args.monitorRecording,
         readsScreen: args.readsScreen,
         minimize: args.minimize,
       });
       if (cmd === "startRecording") {
+        recordingInputs = { screen: display, ...feeds };
         liveTake = {
           command: "saveDesktopEdit",
           scene: copy(scene),
@@ -139,6 +141,11 @@ async function windowsCommand({ cmd, args }) {
         }
       }
       return reply;
+    }
+    case "monitorRecording": {
+      if (!args.enabled) return win({ cmd, enabled: false });
+      const style = await winStyle({ scene, extras, inputs: recordingInputs });
+      return win({ cmd, ...style, enabled: true });
     }
     case "switchScene": {
       const { time } = await win({ cmd: "recordingPosition" });

@@ -402,9 +402,8 @@ int br_preview_copy_composed(
     unsigned int* height
 ) {
     std::lock_guard<std::mutex> lock(gSessionMu);
-    if (!gPreview) {
-        return 1;
-    }
+    if (gSession && style) return gSession->copyMonitor(*style, bgra, max_bytes, width, height);
+    if (!gPreview) return 1;
     return gPreview->copyComposed(style, bgra, max_bytes, width, height);
 }
 

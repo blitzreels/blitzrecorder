@@ -43,7 +43,7 @@ function recordingDock() {
       ${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
       ${init.floatingControls ? tool({ id: "toggleControls", glyph: "focus", label: "Expand recording controls" }) : ""}
       ${tool({ id: "hideControls", glyph: "hideControls", label: "Hide recording controls" })}
-      <button class="record stop" id="stop"><i></i>Stop</button>
+      <button class="record stop" id="stop" aria-label="Stop recording" title="Stop recording"><i></i><span>Stop</span></button>
     </div>
     <div id="scenes">${sceneChoices(true)}</div>
     <div id="livePanel" hidden></div>
@@ -101,6 +101,7 @@ async function changeControls({ mode, remember = true }) {
     });
     if (!recording) return;
     showControlsInPage(mode);
+    await refreshRecordingPreview();
     if (remember) {
       prefs.recordingControls = mode;
       storePrefs();

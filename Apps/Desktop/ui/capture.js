@@ -90,7 +90,7 @@ function sceneDock() {
       const unavailable = !!missing.length && (recording || !init.devices[missing[0]].length);
       const selected = id === current;
       return `<button class="choice ${selected ? "active" : ""}" data-scene="${id}" aria-pressed="${selected}" aria-label="${label}" title="${warning || label}" ${unavailable ? "disabled" : ""}>
-      <span class="miniScene"><span class="picture ${id}" style="aspect-ratio:${aspect}"><i></i><b></b></span>
+      <span class="miniScene"><span class="picture ${id}" style="--scene-ratio:${aspect}"><i></i><b></b></span>
       ${warning ? `<span class="unavailable">${icon("warning")}</span>` : ""}</span>
       <span class="sceneLabel">${label}</span></button>`;
     })
@@ -212,6 +212,7 @@ function applyCaptureQuality() {
 function capturePayload() {
   return {
     ...capture,
+    monitorRecording: monitorRecording(),
     liveNotes: listensLive(),
     readsScreen: readsLiveScreen(),
     includesRecorderUI: prefs.includesRecorderUI === true,
@@ -629,26 +630,24 @@ async function record() {
     }
     $("dock").textContent = "Starting recording…";
     recordedSeconds = 0;
+    const available = monitorRecording();
     const started = await startDesktopCapture();
     await startCallNotes(started);
     recording = true;
     paused = false;
-    placeholder({
-      glyph: "record",
-      title: "Recording",
-      detail: describe({
-        screenPath: capture.screen,
-        cameraPath: capture.camera,
-        microphonePath: capture.mic,
-        systemAudioPath: capture.systemAudio,
-      }),
-    });
+    $("titles").replaceChildren();
+    $("unpicked").hidden = true;
     $("placement").hidden = true;
     $("dock").innerHTML = recordingDock();
     bindRecordingControls();
     if (phoneCamera.active) recordingPhoneHUD();
     let liveSelection = angles();
-    let liveLayout = { ...extractLayout(currentScene()), pauseMessage: activePause() || "" };
+    let liveLayout = {
+      ...extractLayout(currentScene()),
+      ...liveSelection,
+      pauseMessage: activePause() || "",
+    };
+    beginRecordingPreview({ available, layout: liveLayout });
     if ($("switchAngle"))
       click({
         id: "switchAngle",
@@ -657,7 +656,8 @@ async function record() {
           const index = feeds.findIndex((feed) => feed.id === liveSelection.cameraAngle);
           const value = feeds[(index + 1) % feeds.length].id;
           const next = switchAngle({ selection: liveSelection, key: "cameraAngle", value });
-          await native({ cmd: "switchScene", layout: { ...liveLayout, ...next } });
+          await recordScene({ layout: { ...liveLayout, ...next }, transition: null });
+          liveLayout = { ...liveLayout, ...next };
           liveSelection = next;
           if ($("switchAngle")) $("switchAngle").textContent = String(value);
         },
@@ -672,7 +672,7 @@ async function record() {
             ...liveSelection,
             pauseMessage: id === "pause" ? prefs.pauseMessage || pauseTitle : "",
           };
-          await native({ cmd: "switchScene", layout, transition: { curve: "easeInOut", duration: 0.35 } });
+          await recordScene({ layout, transition: { curve: "easeInOut", duration: 0.35 } });
           liveLayout = layout;
           all("#scenes [data-scene]").forEach((item) => {
             item.classList.toggle("active", button === item);
@@ -690,11 +690,7 @@ async function record() {
         paused = reply.paused;
         if (phoneCamera.active) await phoneRequest({ action: "pause", paused }).catch(failure);
         showPauseState();
-        placeholder({
-          glyph: paused ? "pause" : "record",
-          title: paused ? "Paused" : "Recording",
-          detail: paused ? "Capture has stopped. Resume to continue this recording." : "",
-        });
+        await refreshRecordingPreview();
       },
     });
     click({ id: "stop", run: stopRecording });
@@ -714,6 +710,7 @@ async function stopRecording() {
   try {
     const { takeDir } = await stopDesktopCapture();
     recording = busy = false;
+    showStudioRecording();
     showControlsInPage("window");
     lockCapture(false);
     filter = "";
@@ -723,6 +720,7 @@ async function stopRecording() {
     if (pathKey(take?.directory) === pathKey(takeDir)) enqueueAutomaticSpeech();
   } catch (error) {
     recording = busy = false;
+    showStudioRecording();
     showControlsInPage("window");
     lockCapture(false);
     captureChrome();

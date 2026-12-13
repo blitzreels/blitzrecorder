@@ -119,9 +119,10 @@ window.receiveStudioMessage = (data) => {
     updateLiveCall(recordedSeconds);
     phoneCamera.peak = data.micPeak || 0;
     updateMicrophone(data.micPeak);
-    if ($("elapsed")) $("elapsed").textContent = timecode(recordedSeconds);
+    if (recording) recordingClock();
     return;
   }
+  if (data.event === "monitorFailed") return monitorFailed();
   if (data.event === "toggleControls") {
     toggleHiddenControls().catch(failure);
     return;
@@ -138,6 +139,7 @@ window.receiveStudioMessage = (data) => {
       data.ok ? handler.resolve(data.payload) : handler.reject(Error(data.error));
     }
   } else if (data.event === "frame") {
+    if (data.mode === "recording") return showMonitorFrame(data);
     if (data.mode === "preview" && recordingAreaReady(data.dataUrl)) return;
     if ((page() === "capture") !== (data.mode === "preview") || recording) return;
     if (page() === "capture" && (!enabledPreview() || (!capture?.screen && !capture?.camera))) return;

@@ -17,6 +17,7 @@
 struct CaptureOptions {
     bool screen = true;
     bool separateCursor = false;
+    bool monitorRecording = false;
     int fps = 30;
     UINT screenBitrate = 0;
     UINT cameraFloor = 0;
@@ -63,6 +64,7 @@ public:
     double takeMicPeak() { return micPeak_.exchange(0) / 32768.0; }
     bool hasScreen() const { return options_.screen; }
     int copyPreview(unsigned char* bgra, unsigned int maxBytes, unsigned int* width, unsigned int* height);
+    int copyMonitor(const br_scene_style& style, unsigned char* pixels, unsigned capacity, unsigned* width, unsigned* height);
     bool videoLooping() const { return videoLooping_.load() && !inputInterrupted_; }
 
 private:
@@ -72,7 +74,7 @@ private:
     void recordMicrophones(std::wstring directory);
     void updateMicPeak(const std::vector<std::int16_t>& pcm);
     void publishPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height);
-    void publishCameraPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height);
+    void publishCameraPreview(std::size_t angle, const std::vector<std::uint8_t>& bgra, unsigned width, unsigned height);
     bool waitForVideoReady();
 
     const CaptureOptions options_;
@@ -105,9 +107,11 @@ private:
     std::vector<std::uint8_t> preview_;
     unsigned int previewW_ = 0;
     unsigned int previewH_ = 0;
-    std::vector<std::uint8_t> cameraPreview_;
-    unsigned int cameraPreviewW_ = 0;
-    unsigned int cameraPreviewH_ = 0;
+    struct CameraSample {
+        std::vector<std::uint8_t> frame;
+        unsigned width = 0, height = 0;
+    };
+    std::vector<CameraSample> cameraSamples_;
     bool previewCamera_ = false;
     std::string takeDir_;
     double pipX_ = 0.68;

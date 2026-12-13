@@ -121,6 +121,8 @@ struct WebViewStudioState {
     RECT editorBounds{};
     bool recording = false;
     bool previewActive = false;
+    bool monitorRecording = false;
+    ULONGLONG nextMonitorFrame = 0;
     ULONGLONG previewDeadline = 0;
     ULONGLONG previewSince = 0;
     bool playbackOpen = false;
@@ -760,15 +762,17 @@ void pumpLiveOrPlaybackFrame() {
         }
         postJsonToUi("{\"event\":\"recordingTime\",\"seconds\":" + std::to_string(captureSeconds())
                      + ",\"micPeak\":" + std::to_string(takeCaptureMicPeak()) + "}");
-        return;
+        const auto now = GetTickCount64();
+        if (!gWv.monitorRecording || gWv.compact || IsIconic(gWv.hwnd) || gWv.nextMonitorFrame > now) return;
+        gWv.nextMonitorFrame = now + 65;
     }
 
-    if (gWv.previewActive && !gWv.playbackOpen) {
+    if ((gWv.previewActive || gWv.recording) && !gWv.playbackOpen) {
         if (gWv.frameBuf.size() < 1920u * 1080u * 4u) {
             gWv.frameBuf.resize(1920u * 1080u * 4u);
         }
         unsigned int w = 0, h = 0;
-        gWv.style.background_frame = desktop_background::frame((GetTickCount64() - gWv.previewSince) / 1000.0);
+        gWv.style.background_frame = desktop_background::frame(gWv.recording ? captureSeconds() : (GetTickCount64() - gWv.previewSince) / 1000.0);
         int rc = br_preview_copy_composed(
             &gWv.style,
             gWv.frameBuf.data(),
@@ -791,7 +795,7 @@ void pumpLiveOrPlaybackFrame() {
         }
         if (rc == 0 && w >= 2 && h >= 2) {
             gWv.previewDeadline = 0;
-            pushFrameToUi(gWv.frameBuf.data(), w, h, "preview", 0.0);
+            pushFrameToUi(gWv.frameBuf.data(), w, h, gWv.recording ? "recording" : "preview", 0.0);
         } else if (gWv.previewDeadline && GetTickCount64() >= gWv.previewDeadline) {
             gWv.previewDeadline = 0;
             std::string message = br::lastErrorCStr();
@@ -1227,7 +1231,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "iPhone" && name != "PhoneEditor" &&
+        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "LiveNotes" && name != "CallNotes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
@@ -1267,6 +1271,7 @@ void snapshot(const std::string& id, const std::string& name) {
 CaptureOptions captureOptions(const JsonObject& request) {
     CaptureOptions options;
     options.separateCursor = true;
+    options.monitorRecording = request.GetNamedBoolean(L"monitorRecording", false);
     options.screen = static_cast<int>(request.GetNamedNumber(L"targetIndex", -1)) >= 0;
     const auto fps = static_cast<int>(request.GetNamedNumber(L"fps", 30));
     options.fps = fps == 24 || fps == 60 ? fps : 30;
@@ -1883,6 +1888,8 @@ void handleWebMessage(const std::string& msg) {
                 GetEnvironmentVariableW(L"BR_TEST_WINDOW_BACKEND", backend, 64);
                 traceStudioCheck("Test window recording backend: " + br::wideToUtf8(backend));
             }
+            gWv.monitorRecording = false;
+            gWv.previewDeadline = 0;
             gWv.recording = true;
             gWv.lastTake = takeDir;
             updateFrameTimer();
@@ -1917,6 +1924,16 @@ void handleWebMessage(const std::string& msg) {
                 return answer(reqId, toggleCapturePause() ? "{\"paused\":true}" : "{\"paused\":false}");
             }
             return answer(reqId, "{\"time\":" + std::to_string(captureSeconds()) + "}");
+        }
+        if (nativeCmd == "monitorRecording") {
+            if (!gWv.recording) return answer(reqId);
+            const auto render = JsonObject::Parse(winrt::to_hstring(msg));
+            gWv.monitorRecording = render.GetNamedBoolean(L"enabled", false);
+            if (gWv.monitorRecording) {
+                gWv.style = readStyle(render, defaultStudioStyle());
+                gWv.nextMonitorFrame = 0;
+            }
+            return answer(reqId);
         }
         if (nativeCmd == "liveScreen") {
             if (!gWv.recording) return answer(reqId);

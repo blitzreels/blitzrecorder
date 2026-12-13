@@ -203,7 +203,7 @@ class Studio:
             self.preview_source.wait()
             self.preview_source = None
 
-    def stream_frames(self, *, args, playback, still=False, source=None):
+    def stream_frames(self, *, args, playback, still=False, source=None, monitor=False):
         self.stop_stream()
         prepare_filters(args=args, folder=self.scratch.name)
         if source:
@@ -237,7 +237,7 @@ class Studio:
                 self.send(
                     dict(
                         event="frame",
-                        mode="playback" if playback else "preview",
+                        mode="recording" if monitor else "playback" if playback else "preview",
                         timeSec=self.position,
                         dataUrl=image,
                     )
@@ -246,7 +246,9 @@ class Studio:
             process.stdout.close()
             status = process.wait()
             if self.stream is process:
-                if status or not count:
+                if monitor and (status or not count):
+                    self.send(dict(event="monitorFailed"))
+                elif status or not count:
                     self.send(
                         dict(event="mediaError", error="Cannot display frames. Check video and audio devices.")
                     )
@@ -359,6 +361,7 @@ class Studio:
         if self.shortcut:
             self.shortcut.close()
             self.shortcut = None
+        self.stop_stream()
         capture, self.capture = self.capture, None
         if not capture:
             raise ValueError("No recording in progress.")
@@ -604,6 +607,31 @@ class Studio:
             self.stream_frames(
                 args=args, playback=False, source=source if self.style.get("screenEnabled", True) else None
             )
+        elif cmd == "monitorRecording":
+            if not self.capture:
+                return {}
+            self.stop_stream()
+            if not request.get("enabled") or not self.capture.part:
+                return {}
+            sources = self.capture.monitor_sources()
+            if not sources:
+                return {}
+            style = self.engine(
+                command="resolveDesktopScene",
+                scene=request["scene"],
+                extras=request["extras"],
+                inputs=self.capture.part.monitor_inputs,
+            )
+            args = render_args(
+                take={},
+                style=style,
+                preview=True,
+                live=sources,
+                start=self.capture.elapsed(),
+                timeline=dict(takeDuration=86400, removedRanges=[]),
+            )
+            self.stream_frames(args=args, playback=False, monitor=True)
+            return {}
         elif cmd == "recordingPosition":
             if not self.capture:
                 raise ValueError("No recording in progress.")
@@ -612,6 +640,7 @@ class Studio:
             if not self.capture:
                 raise ValueError("No recording in progress.")
             if self.capture.part:
+                self.stop_stream()
                 self.capture.pause()
             else:
                 self.capture.resume()
@@ -1004,6 +1033,7 @@ def main():
                 "Speakers",
                 "iPhone",
                 "PhoneEditor",
+                "WindowRecording",
                 "Popout",
                 "Cutout",
             ):

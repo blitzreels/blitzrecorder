@@ -1771,8 +1771,18 @@ async function phoneSmoke({ check, until, snapshot }) {
   );
   check(isPhone(capture.camera) && !capture.screen);
   $("record").click();
-  await until(() => recording && $("stop") && recordedSeconds >= 1.15);
+  await until(
+    () => recording && $("stop") && recordedSeconds >= 1.15 && liveMonitor?.ready && $("frame").complete,
+  );
+  for (const tile of $("scenes").querySelectorAll(".choice")) {
+    const art = tile.querySelector(".picture").getBoundingClientRect();
+    const box = tile.getBoundingClientRect();
+    check(art.width >= 14 && art.left >= box.left && art.right <= box.right);
+  }
   check(phoneCamera.active.angle === 1 && phoneCamera.status.bound);
+  check(!$("frame").hidden && $("frame").complete && $("frame").naturalWidth > $("frame").naturalHeight);
+  check($("navTime").textContent === $("studioTime").textContent && $("studioTime").textContent !== "00:00");
+  await snapshot("WindowRecording");
   $("stop").click();
   await until(() => page() === "editor" && $("split") && !$("frame").hidden && $("frame").complete);
   if (phoneCamera.status.phase !== "imported")
