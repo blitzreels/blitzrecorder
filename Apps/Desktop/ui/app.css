@@ -178,13 +178,27 @@ body[data-page=library] #heading small { display:block; font-size: 12px; margin-
 .find .sort .picker { opacity: 0 }
 .find .sort:focus-within { outline: 1px solid var(--accent) }
 body[data-page=library] #viewport.empty { background: transparent }
-#stage { overflow: hidden; position: absolute; background: #09090a; container-type: inline-size }
+#stage { overflow:visible; position: absolute; background: #09090a; container-type: inline-size }
 #frame, #guides { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
 #guides { pointer-events: none; background-image: linear-gradient(to right, #fff5 1px, transparent 1px),linear-gradient(to bottom, #fff5 1px, transparent 1px); background-size: 33.333% 33.333% }
-#pip { position: absolute; cursor: move; touch-action: none }
-#pip:hover, #pip.drag { outline: 2px solid var(--accent) }
-#pip i { position: absolute; right: -5px; bottom: -5px; width: 11px; height: 11px; border-radius: 3px; background: white; opacity: 0; cursor: nwse-resize }
-#pip:hover i { opacity: 1 }
+#placement { position:absolute; inset:0; pointer-events:none; color:var(--accent) }
+[data-place] { position:absolute; touch-action:none; pointer-events:auto; cursor:move; outline:none }
+[data-place]:hover { box-shadow:inset 0 0 0 1px #fff8 }
+[data-place].chosen { box-shadow:inset 0 0 0 1.5px currentColor }
+[data-place].drag { background:color-mix(in srgb,currentColor 10%,transparent); z-index:5 !important }
+#snapx,#snapy { position:absolute; z-index:6; background:#ffd64a; box-shadow:0 0 2px #0007 }
+#snapx { top:0; bottom:0; width:1px }
+#snapy { left:0; right:0; height:1px }
+[data-grip] { position:absolute; display:none; width:13px; height:13px; border:2px solid transparent; background:currentColor; background-clip:padding-box; border-radius:4px; filter:drop-shadow(0 1px 2px #000b) }
+.chosen [data-grip] { display:block }
+[data-grip*=n] { top:-5px }
+[data-grip*=s] { bottom:-5px }
+[data-grip*=w] { left:-5px }
+[data-grip*=e] { right:-5px }
+[data-grip=n],[data-grip=s] { cursor:ns-resize; left:50%; transform:translateX(-50%); width:28px; height:8px; border-radius:5px }
+[data-grip=w],[data-grip=e] { cursor:ew-resize; top:50%; transform:translateY(-50%); height:28px; width:8px; border-radius:5px }
+[data-grip=nw],[data-grip=se] { cursor:nwse-resize }
+[data-grip=ne],[data-grip=sw] { cursor:nesw-resize }
 #caption { position: absolute; pointer-events: none }
 #captionText { font-size: 13px; padding: 9px; resize: vertical; line-height: 1.45 }
 .cueList { max-height: 250px; overflow-y: auto }
@@ -319,6 +333,7 @@ progress { width: 100%; accent-color: var(--accent) }
 .zoomPoint:hover i, .zoomPoint.selected i { box-shadow: 0 0 0 2px var(--text); background:#da3be3 }
 .zoomPoint.selected, .zoomPoint:not(:disabled):hover { background:none }
 #lanes .zoomLane { overflow: visible; background: var(--fill) }
+#lanes .zoomPoint { z-index:4 }
 #pointTime { max-width:110px }
 #inspector .motionActions { flex-wrap:wrap }
 footer { color: var(--sub); font-size: 10px; padding: 5px 11px; border-top: 1px solid var(--line) }
@@ -341,12 +356,14 @@ header .seg button { flex: none; gap: 4px; padding-inline: 8px }
 header .seg button .compact { flex-shrink: 0 }
 header .picker { flex: none }
 header .picker select { width: auto }
-#markers { overflow: hidden }
+#markers { overflow: visible }
 #lanes { display: flex; flex-direction: column }
 .track { height: clamp(29px, 4.1vh, 40px); flex-shrink: 0 }
 .track.short { height: 22px }
 body[data-page=editor] #center { padding: 14px; background: #09090a }
 body[data-page=editor] #stage { border-radius: 9px }
+#frame, #guides { border-radius: inherit }
+body[data-page=capture] #stage { border-radius:11px }
 .strip { font-size: 11px; color: var(--sub) }
 
 .framing summary { color: var(--sub); cursor: pointer; font-size: 12px }
@@ -564,7 +581,7 @@ dialog { overflow-y: auto }
 
 #toggleTracks { margin-left: -5px; font-size: 11px; gap: 5px; padding: 0 3px }
 #toggleTracks svg { width: 11px }
-body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
+body[data-page=capture] #left { padding: 15px 13px 18px; gap: clamp(16px,2.7vh,25px) }
 .device { gap: 5px }
 .device .line { height: 23px }
 .device .line label { font-size: 13px; font-weight: 640 }
@@ -572,6 +589,7 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 .device .line svg { width: 13px }
 .indicator { width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; display: inline-block; vertical-align: 2px; background: var(--sub) }
 .indicator.active { background: var(--accent) }
+.device:has(#screen) .indicator:not(.active) { background:#ffb02c }
 .devicePicker, .formatPicker { position: relative; display: flex; align-items: center }
 .devicePicker > span, .formatPicker > svg { position: absolute; z-index: 1; pointer-events: none; left: 7px; color: var(--sub) }
 .devicePicker > span { display: grid; place-items: center; left: 5px; height: 30px; width: 44px; border-radius: 6px; background: var(--fill) }
@@ -585,7 +603,7 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 .captureConfig .divider { cursor:default; background:none; width:0; height: 16px; border-left: 1px solid var(--line); margin-right: 7px }
 .captureConfig .warning { color: #ffb02c; line-height: 14px; padding: 1px 9px 1px 13px; font-weight: 600; border-left: 1px solid var(--line) }
 .captureConfig .warning::before { content:""; display:inline-block; width: 8px; height: 8px; background: currentColor; margin-right: 7px; border-radius: 50% }
-.capsule .record { min-width: min(14vw,184px); height: 55px; font-size: 16px }
+.capsule .record { min-width: clamp(140px,16.5vw,184px); height: 55px; font-size: 16px }
 .capsule #scenes:empty { display: none }
 @media (max-width: 1010px) { .captureConfig .warning { display:none } }
 @media (max-height: 700px) {
@@ -647,7 +665,7 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 body[data-page=capture] #dock { container-type:inline-size }
 #dock .capsule { background:var(--chrome); box-shadow:0 4px 14px #0005,inset 0 1px 0 #ffffff09; max-width:100% }
 #scenes { min-width:0 }
-#scenes .choice { padding:4px 7px; min-width:66px; min-height:67px; justify-content:center; gap:4px; font-weight:550; color:var(--sub); font-size:10px; border-radius:10px }
+#scenes .choice { padding:4px 9px; min-width:72px; min-height:72px; justify-content:center; gap:4px; font-weight:550; color:var(--sub); font-size:10px; border-radius:10px }
 #scenes .choice:hover { color:var(--text); background:var(--fill) }
 #scenes .choice.active { background:linear-gradient(var(--selected),var(--fill)); border-color:var(--pressed); color:var(--text) }
 #scenes .choice:disabled { opacity:.63 }

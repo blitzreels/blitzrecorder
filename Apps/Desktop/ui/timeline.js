@@ -56,62 +56,6 @@ function split() {
   });
   notify("Split at " + precise(position) + ". Layout changes apply to this segment.");
 }
-function positionCamera() {
-  if (!edit || page() === "library" || recording) {
-    $("pip").hidden = true;
-    return;
-  }
-  const scene = currentScene();
-  const pip = $("pip");
-  pip.hidden = sceneId() !== "pip" || !has("camera") || !has("screen");
-  if (pip.hidden) return;
-  const pad = scene.canvasPadding,
-    frame = scene.cameraFrame;
-  if (page() === "editor" && edit.extras.smartCamera && zoomAtPlayhead()) {
-    pip.hidden = true;
-    return;
-  }
-  const toPct = (value) => 100 * value * (1 - 2 * pad) + "%";
-  Object.assign(pip.style, {
-    width: toPct(frame.width),
-    height: toPct(frame.height),
-    left: toPct(frame.x + pad / (1 - 2 * pad)),
-    top: toPct(frame.y + pad / (1 - 2 * pad)),
-  });
-}
-$("pip").onpointerdown = (event) => {
-  const pip = $("pip"),
-    bounds = $("stage").getBoundingClientRect();
-  const frame = currentScene().cameraFrame;
-  const resize = event.target.tagName === "I";
-  const scale = 1 - 2 * edit.scene.canvasPadding;
-  let next = { ...frame };
-  pip.setPointerCapture(event.pointerId);
-  pip.classList.add("drag");
-  pip.onpointermove = (e) => {
-    const dx = (e.clientX - event.clientX) / bounds.width / scale,
-      dy = (e.clientY - event.clientY) / bounds.height / scale;
-    if (resize) {
-      next.width = clamp({ value: frame.width + dx, min: 0.1, max: 1 - frame.x });
-      next.height = clamp({ value: frame.height + dy, min: 0.1, max: 1 - frame.y });
-    } else {
-      next.x = clamp({ value: frame.x + dx, max: 1 - frame.width });
-      next.y = clamp({ value: frame.y + dy, max: 1 - frame.height });
-    }
-    const pad = edit.scene.canvasPadding;
-    Object.assign(pip.style, {
-      left: 100 * (pad + next.x * scale) + "%",
-      top: 100 * (pad + next.y * scale) + "%",
-      width: 100 * next.width * scale + "%",
-      height: 100 * next.height * scale + "%",
-    });
-  };
-  pip.onlostpointercapture = () => {
-    pip.classList.remove("drag");
-    pip.onpointermove = null;
-    change(() => Object.assign(frame, next));
-  };
-};
 function updatePosition() {
   if (!edit || page() === "capture") return;
   if ($("play")) $("play").innerHTML = icon(playing ? "pause" : "play");
@@ -138,7 +82,7 @@ function updatePosition() {
   const sceneIndex = edit.extras.segments.filter((section) => section.time <= position).length;
   if (sceneIndex !== activeScene && page() === "editor" && playback && tab === "layout") inspector();
   activeScene = sceneIndex;
-  positionCamera();
+  updatePlacement();
 }
 async function togglePlay() {
   if (!playback || page() === "capture" || busy) return;

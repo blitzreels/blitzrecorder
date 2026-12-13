@@ -666,6 +666,8 @@ def main():
                 "Settings",
                 "Shared",
                 "Cleanup",
+                "Layout",
+                "Audio",
             ):
                 return
 

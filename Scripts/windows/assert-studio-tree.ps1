@@ -68,6 +68,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/region.js",
         "../Desktop/ui/controls.js",
         "../Desktop/ui/timeline.js",
+        "../Desktop/ui/placement.js",
         "../Desktop/ui/windows.js",
         "../Desktop/ui/inspector.js",
         "../Desktop/ui/smoke.js",

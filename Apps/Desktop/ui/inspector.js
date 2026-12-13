@@ -249,7 +249,16 @@ function inspector() {
   function sourceBlock(key) {
     if (!has(key)) return "";
     const mode = key + "ContentMode";
-    return `<h3>${names[key]}</h3>${choices({ key: "mode-" + key, values: ["fit", "fill"], value: scene[mode] })}
+    const canRaise =
+      has("camera") &&
+      has("screen") &&
+      current.cameraEnabled &&
+      current.screenEnabled &&
+      current.layerOrder.at(-1) !== key;
+    return `<div class="line"><h3>${names[key]}</h3><div class="row">
+      ${canRaise ? `<button class="quiet" id="raise${key}">Bring to front</button>` : ""}
+      <button class="quiet" id="frame${key}" ${current[key + "Enabled"] && !activePause() ? "" : "disabled"}>Adjust frame</button>
+    </div></div>${choices({ key: "mode-" + key, values: ["fit", "fill"], value: scene[mode] })}
       ${range({ key: key + "CornerRadius", label: "Corners", max: 120, unit: " px" })}
       ${sw({ key: key + "ShadowEnabled", label: "Shadow" })}
       <details class="framing"><summary>Crop &amp; opacity</summary>
@@ -474,6 +483,28 @@ function inspector() {
       };
   }
   for (const source of ["screen", "camera"]) {
+    if ($("raise" + source))
+      click({
+        id: "raise" + source,
+        run: () => {
+          const dest =
+            edit.extras.segments.filter((part) => part.time <= position).at(-1)?.layout || edit.scene;
+          const order = currentScene().layerOrder;
+          change(() => (dest.layerOrder = [...order.filter((key) => key !== source), source]));
+          inspector();
+        },
+      });
+    if ($("frame" + source))
+      click({
+        id: "frame" + source,
+        run: async () => {
+          if (playing) await togglePlay();
+          if (isCapture && !enabledPreview()) $("live").click();
+          const node = document.querySelector(`[data-place="${source}"]`);
+          selectPlacement(node);
+          node.focus({ preventScroll: true });
+        },
+      });
     const reset = $("resetCrop" + source);
     if (reset)
       reset.onclick = () => {

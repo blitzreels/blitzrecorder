@@ -121,7 +121,10 @@ window.receiveStudioMessage = (data) => {
     $("frame").src = data.dataUrl;
     $("frame").hidden = false;
     $("placeholder").replaceChildren();
-    if (data.mode === "preview") updateTitles();
+    if (data.mode === "preview") {
+      updateTitles();
+      if ($("placement").hidden) updatePlacement();
+    }
     if (data.mode === "playback") {
       position = Math.min(duration, data.timeSec);
       updatePosition();
@@ -148,7 +151,7 @@ window.receiveStudioMessage = (data) => {
 };
 
 function placeholder({ glyph, title, detail = "", action = "" }) {
-  $("frame").hidden = true;
+  $("frame").hidden = $("placement").hidden = true;
   $("titles").replaceChildren();
   $("placeholder").innerHTML = `${icon(glyph)}<h2>${esc(title)}</h2><p>${esc(detail)}</p>${action}`;
 }
@@ -156,10 +159,11 @@ function fitStage() {
   const view = $("viewport");
   if (!edit || !view.clientWidth) return;
   const ratio = edit.scene.canvasWidth / edit.scene.canvasHeight;
-  const width = Math.min(view.clientWidth, view.clientHeight * ratio);
+  const inset = page() === "capture" ? Math.min(42, view.clientHeight * 0.05) : 0;
+  const width = Math.min(view.clientWidth - inset, (view.clientHeight - inset) * ratio);
   $("stage").style.width = width + "px";
   $("stage").style.height = width / ratio + "px";
-  positionCamera();
+  updatePlacement();
 }
 new ResizeObserver(fitStage).observe($("viewport"));
 function previewSwitch() {
@@ -202,6 +206,7 @@ function nav() {
 }
 function setPage(next) {
   document.body.dataset.page = next;
+  selectPlacement(null);
   focusMode = false;
   for (const id of ["left", "heading", "dock", "detail", "inspector", "tools", "timeline", "toolbar"])
     $(id).replaceChildren();
@@ -215,7 +220,7 @@ function setPage(next) {
   $("inspector").hidden = next !== "editor";
   $("tools").hidden = next !== "editor";
   $("guides").hidden = next !== "capture" || !guides;
-  $("pip").hidden = $("caption").hidden = true;
+  $("placement").hidden = $("caption").hidden = true;
   $("viewport").classList.remove("empty");
   $("titles").replaceChildren();
   $("unpicked").hidden = true;
@@ -290,7 +295,7 @@ async function load(item) {
   $("heading").replaceChildren();
   $("detail").replaceChildren();
   $("dock").replaceChildren();
-  $("caption").hidden = $("pip").hidden = true;
+  $("caption").hidden = $("placement").hidden = true;
   placeholder({ glyph: "library", title: "Opening recording…" });
   try {
     await native({ cmd: "closePlayback" });

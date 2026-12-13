@@ -486,7 +486,7 @@ function preview() {
   $("unpicked").hidden = true;
   if (!capture.screen && !capture.camera) {
     native({ cmd: "stopPreview" });
-    $("frame").hidden = true;
+    $("frame").hidden = $("placement").hidden = true;
     $("titles").replaceChildren();
     $("placeholder").replaceChildren();
     emptyCanvas();
@@ -514,7 +514,7 @@ function preview() {
   }, 110);
 }
 function lockCapture(locked) {
-  for (const id of ["left", "inspector", "toolbar", "pip", "nav", "sidebar", "paneDivider"])
+  for (const id of ["left", "inspector", "toolbar", "placement", "nav", "sidebar", "paneDivider"])
     $(id).inert = locked;
 }
 let cancelCountdown = false;
@@ -553,7 +553,7 @@ async function record() {
         systemAudioPath: capture.systemAudio,
       }),
     });
-    $("pip").hidden = true;
+    $("placement").hidden = true;
     $("dock").innerHTML =
       `<div class="capsule row"><div id="scenes">${sceneChoices(true)}</div><button id="pause">${icon("pause")}Pause</button>
       <strong id="elapsed">${timecode(recordedSeconds)}</strong><button class="record stop" id="stop"><i></i>Stop</button></div>`;

@@ -70,7 +70,7 @@ jobs:
         if: always()
         with:
           name: linux-interface
-          path: ${{ runner.temp }}/BlitzRecorder-Linux/[CEMRS]*.png
+          path: ${{ runner.temp }}/BlitzRecorder-Linux/[ACELMRS]*.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         if: always()
@@ -306,18 +306,19 @@ jobs:
           path: ${{ runner.temp }}/studio-*.mp4
           if-no-files-found: error
 
-      - name: Upload portable zip
+      - name: Upload the extracted portable app
         uses: actions/upload-artifact@v7
         with:
           name: windows-studio-portable
           path: build/windows-stage
           if-no-files-found: error
 
-      - name: Upload staged studio
+      - name: Upload the portable ZIP
         uses: actions/upload-artifact@v7
         with:
           name: windows-studio-x64
-          path: build/windows-stage/**
+          path: build/windows-portable/BlitzRecorder-Windows-ci.zip
+          compression-level: 0
           if-no-files-found: error
 
       - name: Compile installer script

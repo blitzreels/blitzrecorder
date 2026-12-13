@@ -242,6 +242,34 @@ async function smoke() {
     const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
     return blue > 140 && blue > red + 90 && green > 50;
   });
+  await until(() => !$("placement").hidden);
+  const cameraControl = document.querySelector('[data-place="camera"]');
+  check(!cameraControl.hidden && cameraControl.querySelectorAll("[data-grip]").length === 8);
+  const before = currentScene().cameraFrame.x;
+  const originalPosition = position;
+  cameraControl.focus();
+  await snapshot("Layout");
+  cameraControl.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+  await saved;
+  check(currentScene().cameraFrame.x < before && position === originalPosition);
+  const currentMeta = (await engine({ command: "openTake", directory: take.directory })).take;
+  check(currentMeta.scene.cameraFrame.x < before);
+  $("undo").click();
+  await saved;
+  check(currentScene().cameraFrame.x === before);
+  const box = movedFrame({
+    frame: { x: 0.2, y: 0.3, width: 0.4, height: 0.3 },
+    key: "screen",
+    dx: -0.197,
+    dy: 0.05,
+    pixels: { width: 500, height: 300 },
+    handle: "nw",
+    other: null,
+    snap: true,
+  });
+  check(
+    box.box.x === 0 && Math.abs(box.box.width - 0.6) < 0.0001 && Math.abs(box.box.height - 0.25) < 0.0001,
+  );
   const row = ctx.getImageData(0, 26, 160, 1).data;
   if (row[44] < 170 || row[46] < 170 || row[512] > 100 || row[514] < 130)
     throw Error("Preview pixels differ");
@@ -317,6 +345,9 @@ async function smoke() {
   $("muteRangemicrophone").click();
   await saved;
   check(edit.extras.audioRegions.length === 1 && edit.extras.audioRegions[0].volume === 0);
+  await until(() => !$("frame").hidden && $("frame").complete && $("frame").naturalWidth === 640);
+  $("audioRegions").scrollIntoView({block:"start"});
+  await snapshot("Audio");
   setSelection({ start: 1.7, end: 1.9 });
   $("rangeGainmicrophone").value = "40";
   $("rangeGainmicrophone").dispatchEvent(new Event("change"));
