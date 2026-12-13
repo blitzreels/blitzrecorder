@@ -15,7 +15,7 @@
 #pragma comment(lib, "shell32.lib")
 
 static bool pickPath(void* ownerHwnd, std::string& outUtf8, const char* startDir, const wchar_t* title,
-                     const COMDLG_FILTERSPEC* filter) {
+                     const COMDLG_FILTERSPEC* filter, std::vector<std::string>* multiple = nullptr) {
     br::ensureCom();
     IFileOpenDialog* dialog = nullptr;
     HRESULT hr = CoCreateInstance(
@@ -30,7 +30,8 @@ static bool pickPath(void* ownerHwnd, std::string& outUtf8, const char* startDir
     }
     DWORD options = 0;
     dialog->GetOptions(&options);
-    dialog->SetOptions(options | (filter ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM);
+    dialog->SetOptions(options | (filter ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM
+                       | (multiple ? FOS_ALLOWMULTISELECT : 0));
     if (filter) dialog->SetFileTypes(1, filter);
     dialog->SetTitle(title);
     if (startDir && startDir[0]) {
@@ -52,6 +53,26 @@ static bool pickPath(void* ownerHwnd, std::string& outUtf8, const char* startDir
         dialog->Release();
         br::setLastError("folder picker failed", hr);
         return false;
+    }
+    if (multiple) {
+        IShellItemArray* items = nullptr;
+        hr = dialog->GetResults(&items);
+        dialog->Release();
+        if (FAILED(hr) || !items) return false;
+        DWORD count = 0;
+        items->GetCount(&count);
+        for (DWORD i = 0; i < count; ++i) {
+            IShellItem* selection = nullptr;
+            if (FAILED(items->GetItemAt(i, &selection)) || !selection) continue;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(selection->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) {
+                multiple->push_back(br::wideToUtf8(path));
+                CoTaskMemFree(path);
+            }
+            selection->Release();
+        }
+        items->Release();
+        return !multiple->empty();
     }
     IShellItem* item = nullptr;
     hr = dialog->GetResult(&item);
@@ -83,9 +104,10 @@ bool pickMusicFile(void* ownerHwnd, std::string& path) {
     return pickPath(ownerHwnd, path, nullptr, L"Add music", &types);
 }
 
-bool pickVideoFile(void* ownerHwnd, std::string& path) {
+bool pickVideoFiles(void* ownerHwnd, std::vector<std::string>& paths) {
     const COMDLG_FILTERSPEC types{L"Video", L"*.mp4;*.mov;*.m4v;*.wmv;*.avi;*.mkv"};
-    return pickPath(ownerHwnd, path, nullptr, L"Import video", &types);
+    std::string unused;
+    return pickPath(ownerHwnd, unused, nullptr, L"Import videos", &types, &paths);
 }
 
 namespace {

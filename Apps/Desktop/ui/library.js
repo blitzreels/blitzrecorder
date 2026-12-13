@@ -65,23 +65,41 @@ function displayDate(value) {
     year: date.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
   });
 }
-async function importVideo() {
+async function importVideo({ batch = false } = {}) {
   if (busy || recording) return;
   busy = true;
   const previous = page();
   let selected;
   try {
     await leave();
-    if (previous === "library") placeholder({ glyph: "import", title: "Importing video…" });
-    const result = await native({ cmd: "importVideo" });
+    if (previous === "library")
+      placeholder({
+        glyph: "import",
+        title: "Importing videos…",
+        detail: "BlitzRecorder syncs cameras that recorded the same sound.",
+      });
+    const result = await native({ cmd: "importVideo", batch: !!init.smoke && batch });
     if (result.takeDir) {
       selected = result.takeDir;
       filter = "";
       collection = "All";
       duration = 0;
       take = { directory: selected };
-      await assignFolder(selected);
+      for (const directory of result.directories || [selected]) await assignFolder(directory);
+      if (result.directories) {
+        const messages = [];
+        if (result.synced) messages.push(`Synced ${result.synced} cameras by sound.`);
+        const individual = result.directories.length - (result.synced ? 1 : 0);
+        if (individual)
+          messages.push(`Imported ${individual} ${individual === 1 ? "video" : "videos"} separately.`);
+        if (result.separate) messages.push("The cameras could not be aligned.");
+        if (result.checkSync) messages.push("Check sync before exporting.");
+        if (result.failed)
+          messages.push(`Could not import ${result.failed} ${result.failed === 1 ? "file" : "files"}.`);
+        notify(messages.join(" "));
+      }
     }
+    return result;
   } finally {
     busy = false;
     if (selected || previous === "library") await showLibrary();
@@ -152,7 +170,7 @@ async function showLibrary() {
     ],
   })}
     ${removedBatch().length ? `<button id="undoTrash" title="Undo move to Trash (Ctrl+Z)">${icon("undo")}Undo</button>` : ""}
-    <button id="import">${icon("import")}Import video…</button>${tool({ id: "libraryLocations", glyph: "drive", label: "Library folders" })}${tool({ id: "libraryTrash", glyph: "trash", label: "BlitzRecorder Trash" })}${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
+    <button id="import" title="Pick one video or sync several cameras by sound">${icon("import")}Import videos…</button>${tool({ id: "libraryLocations", glyph: "drive", label: "Library folders" })}${tool({ id: "libraryTrash", glyph: "trash", label: "BlitzRecorder Trash" })}${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
   $("left").innerHTML =
     `<div class="row find"><label class="row grow">${icon("search")}<input type="search" id="search"
     placeholder="Search titles and spoken words" aria-label="Search titles and spoken words" value="${esc(filter)}"></label>

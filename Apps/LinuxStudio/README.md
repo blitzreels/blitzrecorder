@@ -17,7 +17,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
 ## Recordings
 
 - New recordings go in `~/Videos/BlitzRecorder`. Change the location in Settings or use `--output /path/to/library`.
-- Import video copies the selected video into a new project with separate video and audio tracks.
+- Import videos copies the selected files into the library and syncs angles with matching audio.
 - Open Studio or press Ctrl N. Pick a screen or window, select an area if needed, then choose cameras and microphones.
 - See the [desktop guide](../Desktop/README.md) for recording profiles, shortcuts, editing and moving projects.
 - On X11, XComposite keeps BlitzRecorder out of display previews and saved recordings by default.

@@ -1176,7 +1176,7 @@ def main():
             elif request.get("nativeCommand") == "transcribeTake":
                 payload = studio.transcribe(request=request, worker=worker)
             elif request.get("nativeCommand") == "importVideo":
-                payload = library.import_video(source=Path(request["source"]), root=studio.root)
+                payload = library.import_videos(sources=request["videos"], root=studio.root, engine=studio.engine)
             else:
                 payload = studio.handle(request)
             reply = dict(ok=True, payload=payload)
@@ -1292,7 +1292,14 @@ def main():
             view.get_snapshot(WebKit2.SnapshotRegion.VISIBLE, WebKit2.SnapshotOptions.NONE, None, snapshot_ready)
             return
         if options.smoke and cmd == "importVideo":
-            request["source"] = str(fixture / "export.mp4")
+            request["videos"] = (
+                [
+                    str(studio.root / "checks" / "portrait" / "sync" / (name + ".mp4"))
+                    for name in ("Room A", "Room B", "Silent")
+                ]
+                if request.get("batch")
+                else [str(fixture / "export.mp4")]
+            )
         elif options.smoke and cmd == "importMusic":
             request["source"] = str(fixture / "audio.m4a")
         elif cmd == "chooseExportFolder" and options.smoke:
@@ -1327,12 +1334,19 @@ def main():
                 file_filter.set_name("Music" if music else "Videos")
                 file_filter.add_mime_type("audio/*" if music else "video/*")
                 dialog.add_filter(file_filter)
-            source = dialog.get_filename() if dialog.run() == Gtk.ResponseType.OK else None
+            videos = cmd == "importVideo"
+            if videos:
+                dialog.set_select_multiple(True)
+                dialog.set_title("Import videos")
+            selected = dialog.get_filenames() if dialog.run() == Gtk.ResponseType.OK else []
             dialog.destroy()
-            if not source:
+            if not selected:
                 studio.send(dict(requestId=request["requestId"], ok=True, payload={}))
                 return
-            request["source"] = source
+            if videos:
+                request["videos"] = selected
+            else:
+                request["source"] = selected[0]
         if cmd == "startRecording" and request.get("minimize") and not options.smoke:
             if not (
                 wayland_controls

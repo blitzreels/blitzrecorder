@@ -317,9 +317,43 @@ def import_video(*, source, root):
             directory / "screen.mp4",
         ]
         if any(s["codec_type"] == "audio" for s in video["streams"]):
-            args += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k", directory / "audio.m4a"]
+            args += [
+                "-map",
+                "0:a:0",
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                directory / "audio.m4a",
+            ]
         run(args)
         create_manifest(directory)
         update(project(directory), title=source.stem)
         directory.rename(destination)
     return dict(takeDir=str(destination))
+
+
+def import_videos(*, sources, root, engine):
+    if len(sources) == 1:
+        return import_video(source=Path(sources[0]), root=root)
+    with tempfile.TemporaryDirectory(prefix=".BlitzRecorder-Import-", dir=root) as temp:
+        stage = Path(temp)
+        entries = []
+        failed = 0
+        for path in sources:
+            source = Path(path)
+            try:
+                result = import_video(source=source, root=stage)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                failed += 1
+                continue
+            entries.append(dict(name=Path(result["takeDir"]).name, title=source.stem))
+        if not entries:
+            raise ValueError("Could not read the selected videos.")
+        return engine(
+            command="desktopImportBatch", root=str(root), stage=stage.name, entries=entries, failed=failed
+        )

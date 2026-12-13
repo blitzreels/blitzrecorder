@@ -41,6 +41,11 @@ Choose Open in editor to review a copy. The final seconds and any tracks with no
 Recovery keeps the original files in place. If there is no space for a copy, free disk space and reopen the app.
 
 - Use Review folders to add other libraries. Removing a folder from the list leaves its projects in place.
+- Choose Import videos and select the camera files from one shoot together.
+  BlitzRecorder matches the sound, aligns each camera on the timeline and uses the strongest audio track.
+  The editor shows two cameras while both are running. Change the angle or split the scene to change shots.
+  Check sync flags a less certain match. Unrelated or silent files open as separate projects.
+  The import creates local copies. Keep the originals in case you need to realign them or change source quality.
 - Search by title or spoken words. Select a match in Transcript to play from that word.
 - Open Files to see each original track. Open Exports to locate or share a rendered file.
 - Ctrl click selects multiple projects. Shift click selects a range. Ctrl A selects the filtered list.

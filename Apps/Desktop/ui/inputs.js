@@ -117,7 +117,11 @@ function cameraChoices() {
     .filter((key) => /^camera(-[0-9]+)?$/.test(key))
     .map((key) => (key === "camera" ? 1 : Number(key.slice(7))))
     .sort((a, b) => a - b)
-    .map((id) => ({ id, label: "Camera " + id }));
+    .map((id) => {
+      const source = metadata?.importedAngles?.find((row) => row.role === cameraRole(id));
+      if (!source?.title) return { id, label: "Camera " + id };
+      return { id, label: String(source.title) + (source.checkSync ? " · Check sync" : "") };
+    });
 }
 function angleControls() {
   return edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.extras;

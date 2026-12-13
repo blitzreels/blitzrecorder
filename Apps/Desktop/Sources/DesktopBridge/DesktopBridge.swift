@@ -59,6 +59,8 @@ public enum DesktopBridge {
                 payload = try DesktopHosting.shared.handle(request)
             case "libraryTrash":
                 payload = try DesktopLocations.shared.trash(request)
+            case "desktopImportBatch":
+                payload = try DesktopVideoBatch(request).finish()
             case "desktopLocations":
                 payload = try DesktopLocations.shared.handle(request)
             case "desktopLibrary":
@@ -258,6 +260,7 @@ struct DesktopProject {
                             "hasLiveNotes": manager.fileExists(atPath: directory.appendingPathComponent(LiveDocument.filename).path)]
         info["sourceFiles"] = try DesktopLibrary.sourceFiles(in: directory)
         info["editRevision"] = revision
+        info["importedAngles"] = state["importedAngles"] as? [Fields] ?? []
         if let cuts = state["cuts"] as? [Fields] { info["cuts"] = cuts }
         if let captions = state["captions"] as? Fields, captions["cues"] is [Fields] {
             info["captions"] = try DesktopBridge.object(DesktopBridge.decode(captions) as CaptionTrack)

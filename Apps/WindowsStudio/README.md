@@ -15,6 +15,7 @@ See the [desktop guide](../Desktop/README.md) for profiles, editing, export, sha
 - Media Foundation captures camera angles. Camera settings show the controls exposed by the driver.
 - D3D11 composition with WARP fallback. Media Foundation captures H.264 video and AAC audio.
 - The bundled encoder adds HEVC and ProRes 422 export. Export can save several aspect ratios at once.
+- Import videos aligns the sound from multiple camera files. Unmatched clips stay separate.
 - The package includes whisper.cpp and the multilingual base model for local transcription.
 
 Requires **Windows 10 version 2004** (build 19041) for WGC free-threaded capture; 1903 still runs via DXGI fallback.

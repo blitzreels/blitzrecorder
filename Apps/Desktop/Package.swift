@@ -11,6 +11,7 @@ let package = Package(
         .package(path: "../../Packages/BlitzRecorderEngine")
     ],
     targets: [
+        .target(name: "CAngleSync"),
         .target(name: "CProjectLock"),
         .target(name: "CCompanion", linkerSettings: [
             .linkedLibrary("ws2_32", .when(platforms: [.windows])),
@@ -35,7 +36,7 @@ let package = Package(
         .target(
             name: "DesktopBridge",
             dependencies: [
-                "CColorCodec", "CProjectLock", "CModelDigest", "CCompanion",
+                "CColorCodec", "CProjectLock", "CModelDigest", "CCompanion", "CAngleSync",
                 .product(name: "BlitzRecorderCore", package: "BlitzRecorderCore"),
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")

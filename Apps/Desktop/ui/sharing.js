@@ -103,7 +103,7 @@ async function showShared() {
   playback = null;
   setPage("shared");
   $("toolbar").innerHTML =
-    `<h2 class="grow">Shared</h2><button id="import">${icon("import")}Import video…</button>${tool({ id: "reloadShared", glyph: "refresh", label: "Refresh shared videos" })}`;
+    `<h2 class="grow">Shared</h2><button id="import" title="Pick one video or sync several cameras by sound">${icon("import")}Import videos…</button>${tool({ id: "reloadShared", glyph: "refresh", label: "Refresh shared videos" })}`;
   click({ id: "reloadShared", run: showShared });
   click({ id: "import", run: importVideo });
   const container = $("sharedLibrary");

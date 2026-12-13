@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from import_fixture import import_samples
+
 
 def long_call(folder):
     sample = folder / "long"
@@ -184,6 +186,7 @@ def prepare(*, folder, ffmpeg):
     (folder / "project.blitzrecorder.json").write_text(json.dumps(project), encoding="utf-8")
     long_call(folder)
     export_sample(folder=folder, ffmpeg=ffmpeg)
+    import_samples(folder=folder / "sync", ffmpeg=ffmpeg)
 
 
 def verify(*, folder, ffmpeg):

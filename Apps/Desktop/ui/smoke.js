@@ -1608,11 +1608,40 @@ async function smoke(recovered) {
     await portraitSmoke({ snapshot, check, until });
     await exportSmoke({ snapshot, check, until });
     await locationsSmoke({ check, until });
+    await batchImportSmoke({ check, until });
   }
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
 }
 
+async function batchImportSmoke({ check, until }) {
+  const count = library.length;
+  const result = await importVideo({ batch: true });
+  if (result.synced !== 2 || result.failed || result.directories?.length !== 2) {
+    throw Error("Batch import did not find both cameras and one separate project " + JSON.stringify(result));
+  }
+  await until(() => take?.directory === result.takeDir && playback && library.length === count + 2);
+  check(!take.screenPath && take.cameraPath && take.microphonePath && Math.abs(duration - 8) < 0.15);
+  check(cameraChoices().length === 2 && cameraChoices()[1].label === "Room B");
+  const imported = metadata.importedAngles;
+  check(imported[0].method === "reference" && Math.abs(imported[1].offsetSeconds - 0.75) < 0.025);
+  check(edit.extras.segments.length === 2 && edit.extras.segments[0].layout.secondCameraEnabled);
+  const single = library.find((item) => item.directory === result.directories[1]);
+  check(single?.title === "Silent" && single.screenPath && !single.microphonePath);
+  const probe = async (timeSec) => {
+    const { image } = await native({ cmd: "sourceFrame", ...project(), track: "camera-2", timeSec });
+    const frame = new Image();
+    frame.src = image;
+    await frame.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    context.drawImage(frame, 0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[2];
+  };
+  check((await probe(0.25)) < 50 && (await probe(1.25)) > 180);
+  console.log("Imported two camera angles in sync and kept the silent video separate");
+}
 async function windowSmoke({ snapshot, check, until }) {
   const sources = (await native({ cmd: "devices" })).screen.filter(
     (item) => item.isWindow && (!windowsHost || item.isTestSource),

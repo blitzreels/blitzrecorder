@@ -20,7 +20,7 @@ async function windowsCommand({ cmd, args }) {
   const { directory, scene, extras, captions, cuts } = args;
   switch (cmd) {
     case "importVideo": {
-      const result = await win({ cmd });
+      const result = await win({ cmd, batch: args.batch === true });
       if (result.takeDir && result.title) {
         await engine({ command: "renameRecording", directory: result.takeDir, title: result.title });
       }

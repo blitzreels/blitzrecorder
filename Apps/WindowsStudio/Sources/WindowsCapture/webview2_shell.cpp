@@ -1380,6 +1380,40 @@ std::string bridgeReply(const std::string& msg, const std::string& id) {
     return value;
 }
 
+std::string importVideoBatch(const std::string& id, const std::string& root, const std::vector<std::string>& sources) {
+    namespace fs = std::filesystem;
+    const auto name = ".BlitzRecorder-Import-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64());
+    const auto stage = fs::path(br::utf8ToWide(root)) / br::utf8ToWide(name);
+    const auto error = "{\"requestId\":\"" + jsonEscape(id) + "\",\"ok\":false,\"error\":\"Could not import these videos.\"}";
+    std::error_code status;
+    if (!fs::create_directory(stage, status)) return error;
+    struct Cleanup {
+        fs::path folder;
+        ~Cleanup() {
+            std::error_code ignored;
+            fs::remove_all(folder, ignored);
+        }
+    } cleanup{stage};
+    std::string entries;
+    size_t failed = 0;
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const auto leaf = "take-" + std::to_string(i + 1);
+        const auto directory = stage / br::utf8ToWide(leaf);
+        if (!fs::create_directory(directory, status)
+            || !importDesktopVideo(sources[i].c_str(), br::wideToUtf8(directory.c_str()).c_str())) {
+            ++failed;
+            continue;
+        }
+        const auto stem = fs::path(br::utf8ToWide(sources[i])).stem().wstring();
+        if (!entries.empty()) entries += ",";
+        entries += "{\"name\":\"" + leaf + "\",\"title\":\"" + jsonEscape(br::wideToUtf8(stem.c_str())) + "\"}";
+    }
+    if (entries.empty()) return error;
+    return bridgeReply("{\"command\":\"desktopImportBatch\",\"root\":\"" + jsonEscape(root)
+        + "\",\"stage\":\"" + name + "\",\"failed\":" + std::to_string(failed)
+        + ",\"entries\":[" + entries + "]}", id);
+}
+
 void copyDesktopExport(const std::string& id, const std::string& layout) {
     ExportResult result;
     {
@@ -1530,12 +1564,29 @@ void handleWebMessage(const std::string& msg) {
         }
         if (nativeCmd == "importVideo") {
             if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
-            std::string source;
-            if (gWv.smoke) {
-                source = br::joinUtf8Path(gWv.activeTakeDir, "export.mp4");
-            } else if (!pickVideoFile(gWv.hwnd, source)) {
+            std::vector<std::string> paths;
+            if (gWv.smoke && extractJsonBoolField(msg, "batch", false)) {
+                const auto folder = br::joinUtf8Path(gWv.outputRoot, "checks\\portrait\\sync");
+                for (auto file : {"Room A.mp4", "Room B.mp4", "Silent.mp4"}) paths.push_back(br::joinUtf8Path(folder, file));
+            } else if (gWv.smoke) {
+                paths.push_back(br::joinUtf8Path(gWv.activeTakeDir, "export.mp4"));
+            } else if (!pickVideoFiles(gWv.hwnd, paths) || paths.empty()) {
                 return answer(reqId);
             }
+            if (paths.size() > 1) {
+                gWv.importing = true;
+                std::thread([paths = std::move(paths), root = gWv.outputRoot, hwnd = gWv.hwnd, reqId] {
+                    auto reply = std::make_unique<std::string>();
+                    try {
+                        *reply = importVideoBatch(reqId, root, paths);
+                    } catch (...) {
+                        *reply = "{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Import failed.\"}";
+                    }
+                    if (PostMessageW(hwnd, kWmImportDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+                }).detach();
+                return;
+            }
+            const auto& source = paths.front();
             char takeDir[32768] = {};
             if (!gWv.prepare || gWv.prepare(gWv.outputRoot.c_str(), 0, 0, 0, takeDir, sizeof(takeDir), gWv.ctx) != 0) {
                 return reject(reqId, "Could not create an import folder.");
