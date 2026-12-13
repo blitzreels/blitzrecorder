@@ -14,7 +14,7 @@ import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
 from portal import ScreenCast
-from sources import StopShortcut, devices, portal_crop, selected_area, source_args, x11
+from sources import StopShortcut, composite_source, devices, portal_crop, selected_area, source_args, x11
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
@@ -416,34 +416,8 @@ class Studio:
                 and "screen.mp4" in sources
                 and not display.get("id", "").startswith("window:")
             ):
-                w, h = display["width"], display["height"]
-                ratio = min(1, 1280 / max(w, h))
-                sw, sh = [max(2, 2 * round(value * ratio / 2)) for value in (w, h)]
-                helper = HERE / "preview"
-                if not helper.is_file():
-                    helper = HERE / ".build/BlitzRecorder-Linux/preview"
-                source = [
-                    helper,
-                    str(self.window_id),
-                    str(display.get("x", 0)),
-                    str(display.get("y", 0)),
-                    str(w),
-                    str(h),
-                    str(sw),
-                    str(sh),
-                ]
-                sources["screen.mp4"] = [
-                    "-f",
-                    "rawvideo",
-                    "-pixel_format",
-                    "bgr0",
-                    "-video_size",
-                    f"{sw}x{sh}",
-                    "-framerate",
-                    "15",
-                    "-i",
-                    "pipe:0",
-                ]
+                source, options = composite_source(window=self.window_id, area=display, fps=15, preview=True)
+                sources["screen.mp4"] = [*options, "-i", "pipe:0"]
             self.style = self.compose(request)
             if wayland and request.get("region"):
                 self.style["regionFilter"] = portal_crop(region=request["region"], size=self.portal.size)
@@ -486,6 +460,7 @@ class Studio:
             if request.get("screen") != "portal":
                 self.close_portal()
             try:
+                request["excludeWindow"] = self.window_id if x11() else None
                 self.capture = Capture(root=self.root, request=request, portal=self.portal, send=self.send)
             except Exception:
                 self.close_portal()

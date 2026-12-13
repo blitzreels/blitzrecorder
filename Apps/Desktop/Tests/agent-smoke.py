@@ -59,7 +59,7 @@ def check(*, executable, fixture):
         pictures = []
         for result in results[4:6]:
             image = result["content"][0]
-            assert image["type"] == "image" and image["mimeType"] == "image/jpeg"
+            assert image["type"] == "image" and image["mimeType"] == "image/jpeg", image.get("text", "Invalid frame type")
             picture = base64.b64decode(image["data"], validate=True)
             assert picture.startswith(b"\xff\xd8") and len(picture) > 500
             pictures.append(picture)

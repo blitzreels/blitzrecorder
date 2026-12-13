@@ -46,6 +46,61 @@ class StudioTest(unittest.TestCase):
         self.assertGreater(float(probe(Path(path) / "screen.mp4")["format"]["duration"]), 1)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_recorder_is_excluded_from_saved_display_even_after_pause(self):
+        from Xlib import X, display
+
+        connection = display.Display()
+        self.addCleanup(connection.close)
+        root = connection.screen().root
+
+        def panel(color):
+            window = root.create_window(
+                0,
+                0,
+                320,
+                180,
+                0,
+                connection.screen().root_depth,
+                X.InputOutput,
+                X.CopyFromParent,
+                background_pixel=color,
+            )
+            window.map()
+            connection.sync()
+            return window
+
+        scene = panel(0x10DB21)
+        recorder = panel(0xEC1315)
+        self.studio.window_id = recorder.id
+        self.studio.handle(
+            dict(
+                nativeCommand="startRecording",
+                screen="desktop",
+                camera=False,
+                mic=False,
+                systemAudio=False,
+                fps=30,
+                region=dict(x=0, y=0, width=320, height=180, sourceWidth=640, sourceHeight=480),
+            )
+        )
+        self.wait_for_media(0.7)
+        self.studio.handle(dict(nativeCommand="pauseRecording"))
+        scene.change_attributes(background_pixel=0x203CE0)
+        scene.clear_area()
+        connection.sync()
+        self.studio.handle(dict(nativeCommand="pauseRecording"))
+        self.wait_for_media(1.7)
+        path = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"]) / "screen.mp4"
+        stream = probe(path)["streams"][0]
+        self.assertEqual(stream["r_frame_rate"], "30/1")
+        self.assertEqual((stream["width"], stream["height"]), (320, 180))
+        data = run(FFMPEG + ["-i", path, "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        self.assertGreater(len(data), 30 * 3)
+        self.assertGreater(data[1], 160)
+        self.assertGreater(data[-1], 160)
+        self.assertLess(max(data[0::3]), 85)
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_region_limits_the_raw_video_and_rejects_stale_coordinates(self):
         region = dict(x=40, y=32, width=320, height=180, sourceWidth=640, sourceHeight=480)
         request = dict(

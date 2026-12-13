@@ -117,6 +117,30 @@ def portal_crop(*, region, size):
     )
 
 
+def composite_source(*, window, area, fps, preview):
+    w, h = area["width"], area["height"]
+    scale = min(1, 1280 / max(w, h)) if preview else 1
+    width, height = [max(2, 2 * round(v * scale / 2)) for v in (w, h)] if preview else (w, h)
+    folder = Path(__file__).resolve().parent
+    helper = folder / "preview"
+    if not helper.is_file():
+        helper = folder / ".build/BlitzRecorder-Linux/preview"
+    source = [helper, *map(str, (window, area.get("x", 0), area.get("y", 0), w, h, width, height, fps))]
+    options = [
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "bgr0",
+        "-video_size",
+        f"{width}x{height}",
+        "-framerate",
+        str(fps),
+    ]
+    if not preview:
+        options += ["-use_wallclock_as_timestamps", "1"]
+    return source, options
+
+
 def source_args(request, *, pipe=None, separate_cursor=False):
     fps = request.get("fps", 30)
     if fps not in (24, 30, 60):

@@ -12,7 +12,7 @@ import uuid
 from fractions import Fraction
 from pathlib import Path
 
-from sources import CursorTrack, portal_crop, source_args
+from sources import CursorTrack, composite_source, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 GRADIENTS = Path(__file__).parent / "ui/gradients"
@@ -100,20 +100,34 @@ class Capture:
 class CapturePart:
     def __init__(self, *, root, request, portal, on_time):
         crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
-        self.source = portal.stream(request["fps"]) if portal else None
-        fd = self.source.stdout.fileno() if self.source else None
         target = request.get("screen", "desktop")
         self.cursor = CursorTrack(target, region=request.get("region")) if target and not portal else None
-        inputs = source_args(request, pipe=fd, separate_cursor=bool(self.cursor and self.cursor.available))
+        inputs = source_args(
+            request, pipe=0 if portal else None, separate_cursor=bool(self.cursor and self.cursor.available)
+        )
         stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
         self.directory = root / f"take-{stamp}-{uuid.uuid4().hex[:8]}"
         self.directory.mkdir(parents=True)
+        self.source = None
+        if portal:
+            self.source = portal.stream(request["fps"])
+        elif self.cursor and request.get("excludeWindow") and not target.startswith("window:"):
+            if not self.cursor.available:
+                raise ValueError("This desktop did not report the size of the selected display.")
+            source, options = composite_source(
+                window=request["excludeWindow"], area=self.cursor.source, fps=request.get("fps", 30), preview=False
+            )
+            self.source = subprocess.Popen(source, stdout=subprocess.PIPE)
+            inputs["screen.mp4"] = [*options, "-i", "pipe:0"]
+        if self.source:
+            fd = self.source.stdout.fileno()
+            inputs["screen.mp4"][-1] = f"pipe:{fd}"
         self.started = time.monotonic()
         self.request = request
         self.files = [self.directory / name for name in inputs]
         args = FFMPEG[:-1] + ["-stdin", "-progress", "pipe:1", "-stats_period", "0.2"]
-        for source in inputs.values():
-            args += ["-thread_queue_size", "128", *source]
+        for name, source in inputs.items():
+            args += ["-thread_queue_size", "4" if name.endswith(".mp4") else "128", *source]
         for index, file in enumerate(self.files):
             args += ["-map", f"{index}:0"]
             if file.suffix == ".mp4":

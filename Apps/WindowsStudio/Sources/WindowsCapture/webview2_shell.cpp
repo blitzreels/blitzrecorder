@@ -1972,11 +1972,13 @@ std::wstring locateUiHtmlUri() {
 
 extern "C" int br_agent_frame_jpeg(const char* path, double seconds, char* output, int capacity) {
 #if defined(BR_HAS_WEBVIEW2) && BR_HAS_WEBVIEW2
+    br::ComInit com;
+    ComPtr<IWICImagingFactory> factory;
     VideoInfo info;
     std::string url;
     if (!output || capacity <= 0 || !std::isfinite(seconds) || seconds < 0 || seconds > 864000 ||
-        !readVideoInfo(path, info, 0, seconds) ||
-        !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, 1280, url)) return 1;
+        FAILED(com.init(COINIT_APARTMENTTHREADED)) || !readVideoInfo(path, info, 0, seconds) ||
+        !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, 1280, url, factory)) return 1;
     const auto offset = url.find(',');
     if (offset == std::string::npos || url.size() - offset > static_cast<size_t>(capacity)) return 1;
     std::memcpy(output, url.c_str() + offset + 1, url.size() - offset);
