@@ -80,7 +80,7 @@ function undo(redo = false) {
 }
 function editor() {
   $("toolbar").innerHTML = `
-    <span class="title ellipsis">${esc(take.title)}</span>${formatOptions()}
+    <span class="title ellipsis" title="${esc(take.title)}"><span class="appName">BlitzRecorder — </span>${esc(take.title)}</span>${formatOptions()}
     <button id="focus" class="bare ${focusMode ? "on" : ""}" title="Focus" aria-label="Focus">${icon("focus")}<span class="compact">Focus</span></button>
     ${tool({ id: "undo", glyph: "undo", label: "Undo" })}${tool({ id: "redo", glyph: "redo", label: "Redo" })}
     <button id="ai" title="Ask AI about this recording">${icon("ai")}AI${icon("down")}</button>
@@ -114,6 +114,7 @@ function editor() {
         if (leaving) endAudition().catch(failure);
         restoreColor();
         if (button.dataset.tab === "layout") layoutPane = "layout";
+        if (button.dataset.tab === "text") textPane = "text";
         tab = button.dataset.tab;
         if (placedChoice && tab !== (placedChoice.kind === "mask" ? "privacy" : "text")) {
           placedChoice = null;
@@ -262,7 +263,8 @@ function inspector() {
   const target = $("inspector");
   const isCapture = page() === "capture";
   const layoutTabs = !isCapture && tab === "layout" && has("camera");
-  const active = isCapture ? layer : layoutTabs ? layoutPane : tab;
+  const textTabs = !isCapture && tab === "text";
+  const active = isCapture ? layer : layoutTabs ? layoutPane : textTabs ? textPane : tab;
   const scene = edit.scene,
     current = currentScene(),
     extras = edit.extras;
@@ -457,27 +459,33 @@ function inspector() {
     );
   if (active === "privacy") markup = privacyInspector();
   if (active === "cleanup") markup = cleanupPanel();
-  if (active === "text") {
-    markup = sections(
-      titleControls(),
-      ...captionControls({ sw }),
-      `<h3>Transcript</h3><div id="words" class="column"></div>`,
-    );
+  if (active === "text") markup = titleControls();
+  if (active === "captions") {
+    markup = sections(...captionControls({ sw }), `<h3>Transcript</h3><div id="words" class="column"></div>`);
   }
   target.innerHTML =
     (isCapture ? layerList() : "") +
-    (layoutTabs
+    (textTabs
       ? segment({
-          key: "layout-pane",
+          key: "text-pane",
           values: [
-            { id: "layout", label: "Layout" },
-            { id: "color", label: "Color" },
+            { id: "text", label: "Text" },
+            { id: "captions", label: "Captions" },
           ],
           value: active,
         })
-      : active === "cleanup"
-        ? ""
-        : `<h2>${names[active]}</h2>`) +
+      : layoutTabs
+        ? segment({
+            key: "layout-pane",
+            values: [
+              { id: "layout", label: "Layout" },
+              { id: "color", label: "Color" },
+            ],
+            value: active,
+          })
+        : active === "cleanup"
+          ? ""
+          : `<h2>${names[active]}</h2>`) +
     markup;
   all("[data-layout-pane]").forEach(
     (button) =>
@@ -488,6 +496,9 @@ function inspector() {
         inspector();
       }),
   );
+  all("[data-text-pane]").forEach((button) => {
+    button.onclick = () => openTextPane(button.dataset.textPane);
+  });
   if (active === "color") bindColor();
   bindChoices();
   bindTransition();
@@ -508,7 +519,7 @@ function inspector() {
       },
     });
   if ($("words")) showTranscript($("words"));
-  if ($("addTitle")) bindTitles();
+  if (active === "text" && textTabs) bindTitles();
   if ($("pauseMessage"))
     $("pauseMessage").onchange = (event) => {
       const value = event.target.value.trim() || pauseTitle;

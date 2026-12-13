@@ -133,6 +133,7 @@ window.receiveStudioMessage = (data) => {
     if (data.mode === "preview" && recordingAreaReady(data.dataUrl)) return;
     if ((page() === "capture") !== (data.mode === "preview") || recording) return;
     if (page() === "capture" && (!enabledPreview() || (!capture?.screen && !capture?.camera))) return;
+    $("frame").onload = page() === "editor" && tab === "text" ? refreshTitleStyles : null;
     $("frame").src = data.dataUrl;
     $("frame").hidden = false;
     $("placeholder").replaceChildren();
@@ -246,6 +247,10 @@ function setPage(next) {
 async function leave() {
   clearTimeout(colorPreviewTimer);
   layoutPane = "layout";
+  textPane = "text";
+  currentTitle = null;
+  newTitle = "";
+  newPreset = "title";
   compareOriginal = false;
   gradeRole = "camera";
   colorPane = "looks";

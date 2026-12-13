@@ -163,7 +163,7 @@ function bindTransport() {
       id: "generate",
       run: () => {
         if (focusMode) $("focus").click();
-        document.querySelector('[data-tab="text"]').click();
+        openTextPane("captions");
         $("transcribe")?.click();
       },
     });

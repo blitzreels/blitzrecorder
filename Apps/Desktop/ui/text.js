@@ -7,12 +7,21 @@ const textStyles = {
 };
 const textNames = { title: "Title", caption: "Caption", lowerThird: "Lower third" };
 const defaultStyle = (preset) => ({ preset, color: "#ffffff", ...textStyles[preset] });
-const textFrame = (preset) => ({
-  x: 0.08,
-  y: { title: 0.36, caption: 0.72, lowerThird: 0.76 }[preset],
-  width: 0.84,
-  height: preset === "title" ? 0.28 : 0.15,
-});
+const textFrame = (preset) =>
+  ({
+    title: { x: 0.1, y: 0.12, width: 0.8, height: 0.2 },
+    caption: { x: 0.15, y: 0.78, width: 0.7, height: 0.12 },
+    lowerThird: { x: 0.06, y: 0.8, width: 0.6, height: 0.1 },
+  })[preset];
+let textPane = "text",
+  newTitle = "",
+  newPreset = "title";
+function openTextPane(pane) {
+  if (tab !== "text") document.querySelector('[data-tab="text"]').click();
+  textPane = pane;
+  $("inspector").scrollTop = 0;
+  inspector();
+}
 const pauseTitle = "Be right back";
 function pauseCards() {
   const starts = [
@@ -36,7 +45,7 @@ function pauseCards() {
       text: entry.message,
       style: defaultStyle("title"),
       fadeSeconds: 0,
-      frame: textFrame("title"),
+      frame: { x: 0.08, y: 0.36, width: 0.84, height: 0.28 },
     });
   }
   return cards;
@@ -199,31 +208,83 @@ function selectionTimes() {
   const start = Math.min(position, Math.max(0, duration - 0.5));
   return { start, end: Math.min(duration, start + 3) };
 }
+function titleStyles(value) {
+  return `<div class="titleStyles">${Object.entries(textNames)
+    .map(
+      ([id, label]) =>
+        `<button class="choice ${value === id ? "active" : ""}" data-title-preset="${id}" aria-pressed="${value === id}">
+      <canvas aria-hidden="true"></canvas><span>${label}</span></button>`,
+    )
+    .join("")}</div>`;
+}
+let titleStyleFrame = 0;
+function refreshTitleStyles() {
+  if (page() !== "editor" || !document.querySelector("[data-title-preset]")) return;
+  if (playing && performance.now() - titleStyleFrame < 350) return;
+  titleStyleFrame = performance.now();
+  drawTitleStyles();
+}
+function drawTitleStyles() {
+  const preview = $("frame");
+  const aspect = edit.scene.canvasWidth / edit.scene.canvasHeight;
+  const width = Math.max(1, Math.min(400, Math.round(600 * aspect)));
+  const height = Math.max(1, Math.min(600, Math.round(width / aspect)));
+  const text = ($("titleText") || $("newTitle")).value.trim().slice(0, 160) || "Your text";
+  for (const button of all("[data-title-preset]")) {
+    const preset = button.dataset.titlePreset;
+    const canvas = button.querySelector("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (preview.complete && preview.naturalWidth) ctx.drawImage(preview, 0, 0, width, height);
+    const item = { text, style: defaultStyle(preset), frame: textFrame(preset) };
+    const layer = drawTitle({ item, width, height });
+    ctx.drawImage(layer.canvas, layer.x, layer.y);
+  }
+}
+function titleTiming(item) {
+  return `From ${precise(item.start)} · ${Number((item.end - item.start).toFixed(2))}s long · ${textNames[item.style.preset]}`;
+}
 function titleControls() {
   const overlays = edit.extras.textOverlays;
-  const selected = overlays.find((item) => item.id === currentTitle) || overlays[0];
-  const add = `<div class="line"><h3>Text overlays</h3><button class="quiet" id="addTitle">${icon("plus")}Add text</button></div>`;
-  if (!selected) return add;
-  currentTitle = selected.id;
+  const selected = overlays.find((item) => item.id === currentTitle);
+  const listing = overlays.length
+    ? `<h3>In this video</h3><div class="column overlayList">
+    ${[...overlays]
+      .sort((a, b) => a.start - b.start)
+      .map(
+        (item) =>
+          `<button class="quiet ${item === selected ? "selected" : ""}" data-select-title="${esc(item.id)}">
+          ${icon("text")}<span class="column"><b class="ellipsis">${esc(item.text)}</b>
+          <small class="ellipsis">${titleTiming(item)}</small></span>
+       </button>`,
+      )
+      .join("")}</div>`
+    : "";
+  if (!selected)
+    return sections(
+      `<h3>Add text</h3>
+    <textarea id="newTitle" rows="2" maxlength="1600" placeholder="What would you like to say?" aria-label="New text">${esc(newTitle)}</textarea>
+    ${titleStyles(newPreset)}
+    <button class="accent" id="addTitle" ${newTitle.trim() ? "" : "disabled"}>${icon("plus")}Add at playhead</button>`,
+      listing,
+    );
   const style = selected.style;
   const pickerFor = ({ key, values, label }) =>
     picker({
       id: "text" + key,
       label,
       value: style[key],
-      values: values.map((id) => ({ id, label: textNames[id] || id[0].toUpperCase() + id.slice(1) })),
+      values: values.map((id) => ({ id, label: id[0].toUpperCase() + id.slice(1) })),
     });
-  return (
-    add +
-    `<div class="stack textControls">
-    ${overlays.length > 1 ? picker({ id: "selectTitle", label: "Selected text", value: currentTitle, values: overlays.map((item) => ({ id: item.id, label: timecode(item.start) + " · " + (item.text || "Empty text") })) }) : ""}
+  const appearance = `<h3>Edit text</h3>
     <textarea id="titleText" aria-label="Overlay text" rows="2" maxlength="1600">${esc(selected.text)}</textarea>
-    <div class="row">${pickerFor({ key: "preset", values: Object.keys(textStyles), label: "Style" })}${pickerFor({ key: "weight", values: ["regular", "semibold", "bold", "black"], label: "Weight" })}
+    ${titleStyles(style.preset)}
+    <details class="textMore"><summary>Style &amp; position</summary><div class="stack textControls">
+    <div class="row">${pickerFor({ key: "weight", values: ["regular", "semibold", "bold", "black"], label: "Weight" })}
     <input id="textcolor" type="color" aria-label="Text color" value="${esc(style.color)}"></div>
     <div class="row">${pickerFor({ key: "alignment", values: ["leading", "center", "trailing"], label: "Alignment" })}${pickerFor({ key: "background", values: ["none", "pill", "bar"], label: "Background" })}</div>
     ${slider({ id: "textsize", label: "Size", value: style.size * 100, min: 1, step: 0.5, max: 20, unit: "%" })}
-    <div class="row times">${timeFields({ item: selected, id: "title" })}</div>
-    <details><summary>Position &amp; fade</summary><div class="stack">
     ${Object.entries({ x: "Horizontal", y: "Vertical", width: "Width", height: "Height" })
       .map(([id, label]) =>
         slider({
@@ -236,10 +297,12 @@ function titleControls() {
         }),
       )
       .join("")}
-    ${slider({ id: "textfade", label: "Fade", min: 0, max: 1.5, step: 0.05, value: selected.fadeSeconds, unit: " s" })}</div></details>
-    <div class="line"><button class="quiet" id="showTitle">Show on timeline</button><button class="quiet" id="removeTitle">${icon("trash")}Remove</button></div>
-    </div>`
-  );
+    </div></details>`;
+  const timing = `<h3>When</h3><div class="row times">${timeFields({ item: selected, id: "title" })}</div>
+    ${toggle({ id: "fadeText", label: "Fade in and out", on: selected.fadeSeconds > 0 })}
+    <div id="fadeTime" ${selected.fadeSeconds > 0 ? "" : "hidden"}>${slider({ id: "textfade", label: "Fade", min: 0, max: 1.5, step: 0.05, value: selected.fadeSeconds, unit: " s" })}</div>
+    <div class="line"><button class="quiet" id="removeTitle">${icon("trash")}Remove</button><button id="finishTitle">Done</button></div>`;
+  return sections(appearance, timing, listing);
 }
 function timeFields({ item, id }) {
   return ["start", "end"]
@@ -265,53 +328,109 @@ function bindTimes({ item, id, commit }) {
 }
 function bindTitles() {
   const list = edit.extras.textOverlays;
+  const item = list.find((row) => row.id === currentTitle);
+  const field = $("titleText") || $("newTitle");
   function refresh() {
     inspector();
     timeline();
   }
-  click({
-    id: "addTitle",
-    run: () => {
-      const item = {
-        id: crypto.randomUUID(),
-        ...selectionTimes(),
-        text: "Title",
-        style: defaultStyle("title"),
-        frame: textFrame("title"),
-        fadeSeconds: 0,
-      };
-      currentTitle = item.id;
-      change(() => list.push(item));
-      choosePlaced({ kind: "text", item });
-      refresh();
-      $("titleText").select();
-      if (position < item.start || position >= item.end) seek(item.start);
-    },
-  });
-  const item = list.find((row) => row.id === currentTitle);
-  if (!item) return;
-  if ($("selectTitle"))
-    $("selectTitle").onchange = (event) => {
-      currentTitle = event.target.value;
-      const selected = list.find((row) => row.id === currentTitle);
-      choosePlaced({ kind: "text", item: selected });
-      seek((selected.start + selected.end) / 2);
+  function finish() {
+    currentTitle = null;
+    if (placedChoice?.kind === "text") clearRange();
+    refresh();
+  }
+  async function selectTitle(selected) {
+    const token = opening;
+    if (playing) await togglePlay();
+    if (token !== opening || !edit.extras.textOverlays.includes(selected)) return;
+    choosePlaced({ kind: "text", item: selected });
+    $("inspector").scrollTop = 0;
+    refresh();
+    await seek(selected.start + Math.min(0.3, (selected.end - selected.start) / 2));
+  }
+  for (const button of all("[data-select-title]")) {
+    button.onclick = () => {
+      const selected = list.find((row) => row.id === button.dataset.selectTitle);
+      if (selected) selectTitle(selected).catch(failure);
+    };
+  }
+  for (const button of all("[data-title-preset]")) {
+    button.onclick = () => {
+      const preset = button.dataset.titlePreset;
+      if (item) {
+        if (preset === item.style.preset) return;
+        change(() => {
+          item.style = defaultStyle(preset);
+          item.frame = textFrame(preset);
+        });
+      } else newPreset = preset;
       inspector();
     };
-  $("titleText").onchange = (e) => {
-    change(() => (item.text = e.target.value));
+  }
+  drawTitleStyles();
+  field.oninput = () => {
+    if (!item) {
+      newTitle = field.value;
+      $("addTitle").disabled = !newTitle.trim();
+    } else updateTitles();
+    drawTitleStyles();
+  };
+  field.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (item) field.blur();
+      else $("addTitle").click();
+    } else if (e.key === "Escape" && item) {
+      e.preventDefault();
+      field.value = item.text;
+      field.blur();
+      updateTitles();
+      drawTitleStyles();
+    }
+  };
+  if (!item) {
+    click({
+      id: "addTitle",
+      run: async () => {
+        const text = field.value.trim();
+        if (!text || !duration) return;
+        const start = Math.min(Math.max(0, position), Math.max(0, duration - 0.5));
+        const added = {
+          id: crypto.randomUUID(),
+          start,
+          end: Math.min(duration, start + 3),
+          text,
+          style: defaultStyle(newPreset),
+          frame: textFrame(newPreset),
+          fadeSeconds: 0.25,
+        };
+        newTitle = "";
+        change(() => list.push(added));
+        await selectTitle(added);
+      },
+    });
+    return;
+  }
+  field.onchange = () => {
+    const text = field.value.trim();
+    field.value = text || item.text;
+    if (!text || item.text === text) {
+      drawTitleStyles();
+      updateTitles();
+      return;
+    }
+    change(() => (item.text = text));
+    const row = document.querySelector("[data-select-title].selected b");
+    if (row) row.textContent = text;
     timeline();
   };
-  for (const key of ["preset", "size", "weight", "color", "alignment", "background"]) {
+  for (const key of ["size", "weight", "color", "alignment", "background"]) {
     $("text" + key).onchange = (e) => {
       const value = e.target.value;
       change(() => {
-        if (key === "preset") {
-          item.style = defaultStyle(value);
-          item.frame = textFrame(value);
-        } else item.style[key] = key === "size" ? Number(value) / 100 : value;
+        item.style[key] = key === "size" ? Number(value) / 100 : value;
       });
-      if (key === "preset") inspector();
     };
   }
   for (const key of ["x", "y", "width", "height"])
@@ -327,22 +446,32 @@ function bindTitles() {
         $("text" + axis).dispatchEvent(new Event("input", { bubbles: true }));
       }
     };
-  $("textfade").onchange = (e) => change(() => (item.fadeSeconds = Number(e.target.value)));
+  const setFade = (value) => {
+    change(() => (item.fadeSeconds = value));
+    $("fadeTime").hidden = !value;
+    $("fadeText").classList.toggle("on", !!value);
+    $("fadeText").setAttribute("aria-checked", String(!!value));
+    $("textfade").value = value;
+    $("textfade").dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  $("textfade").onchange = (e) => setFade(Number(e.target.value));
+  click({ id: "fadeText", run: () => setFade(item.fadeSeconds ? 0 : 0.25) });
   bindTimes({
     item,
     id: "title",
     commit: (times) => {
       change(() => Object.assign(item, times));
+      const line = document.querySelector("[data-select-title].selected small");
+      if (line) line.textContent = titleTiming(item);
       timeline();
     },
   });
-  click({ id: "showTitle", run: () => seek((item.start + item.end) / 2) });
+  click({ id: "finishTitle", run: finish });
   click({
     id: "removeTitle",
     run: () => {
       change(() => list.splice(list.indexOf(item), 1));
-      currentTitle = null;
-      refresh();
+      finish();
     },
   });
 }

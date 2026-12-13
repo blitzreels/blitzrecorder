@@ -115,7 +115,9 @@ if len(sys.argv) > 3:
                 for j in [frame*size+(160*y+x)*3]]
 
     def pink(frame):
-        return sum(r > 160 and b > 140 and g < 95 for i,(r,g,b) in enumerate(center(frame)) if i % 122 < 59)
+        return sum(r > 160 and b > 140 and g < 95
+                   for y in range(12, 28) for x in range(19, 78)
+                   for r, g, b in [color(frame=frame, x=x, y=y)])
 
     def white(frame):
         return sum(min(pixel) > 168 for pixel in center(frame))

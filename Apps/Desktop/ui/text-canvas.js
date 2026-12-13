@@ -5,6 +5,8 @@ let textDraft = null,
   cancelTextDrag;
 
 function titlePreview(item) {
+  if (item.id === currentTitle && $("titleText") === document.activeElement && $("titleText")?.value.trim())
+    item = { ...item, text: $("titleText").value.trim() };
   if (item.id && textDraft?.kind === "text" && textDraft.id === item.id)
     return { ...item, frame: textDraft.frame };
   return item;
@@ -82,8 +84,7 @@ function textTarget(node) {
 
 function focusTextFrame({ item, kind }) {
   choosePlaced({ item, kind });
-  if (!focusMode && tab !== "text") document.querySelector('[data-tab="text"]').click();
-  else if (tab === "text") inspector();
+  if (!focusMode || tab === "text") openTextPane(kind === "caption" ? "captions" : "text");
 }
 
 function commitTextFrame({ target, frame }) {

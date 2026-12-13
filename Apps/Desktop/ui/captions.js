@@ -279,7 +279,7 @@ async function selectCaption(cue) {
   if (focusMode) $("focus").click();
   if (playing) await togglePlay();
   choosePlaced({ kind: "caption", item: cue });
-  document.querySelector('[data-tab="text"]').click();
+  openTextPane("captions");
   await seek(cue.start);
   $("captionText")?.scrollIntoView({ block: "nearest" });
 }

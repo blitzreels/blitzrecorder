@@ -61,7 +61,9 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
   Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.
-- Generate a transcript locally, edit captions, import or export subtitle files and add timed text overlays.
+- In Text, type a draft and choose Title, Caption or Lower third to preview it on the video.
+  Add at playhead places it on the timeline. Change its timing, size, position, style or fade in Edit text.
+  Open Captions to generate a transcript locally, edit captions and import or export subtitle files.
   Drag text on the paused preview or resize it by the square handles. Arrow keys move it by one pixel.
   Moving a title affects that title. Moving a caption changes the whole subtitle track.
 - The editor saves changes locally. Export creates a new file and adds it to the recording's export history.

@@ -275,11 +275,13 @@ async function smoke(recovered) {
   document.querySelector('[data-tab="layout"]').click();
   if (take.systemAudioPath) {
     document.querySelector('[data-tab="text"]').click();
+    document.querySelector('[data-text-pane="captions"]').click();
     await transcribe();
     check(transcript.words?.length && /country/i.test(transcript.text) && edit.captions.cues.length);
     await openEditor(take);
     check(/country/i.test(transcript.text) && edit.captions.cues.length > 0);
     document.querySelector('[data-tab="text"]').click();
+    document.querySelector('[data-text-pane="captions"]').click();
     await until(() => $("speechStrip")?.width > 300);
     await until(() => !$("frame").hidden && $("frame").naturalWidth > 0);
     const spoken = speechStrip.layout.runs.filter((run) => run.item.kind === "word");
@@ -634,6 +636,7 @@ async function smoke(recovered) {
   });
   await saved;
   document.querySelector('[data-tab="text"]').click();
+  document.querySelector('[data-text-pane="captions"]').click();
   check(
     parseSubtitles({ text: "WEBVTT\n\n00:01.200 --> 00:02.200\nA subtitle", limit: duration })[0].start ===
       1.2,
@@ -740,7 +743,19 @@ async function smoke(recovered) {
     ];
   });
   document.querySelector('[data-tab="text"]').click();
+  check($("addTitle").disabled && !$("addCaption"));
+  $("newTitle").value = "A draft";
+  $("newTitle").dispatchEvent(new Event("input"));
+  document.querySelector('[data-title-preset="lowerThird"]').click();
+  check(!$("addTitle").disabled && !edit.extras.textOverlays.length);
   $("addTitle").click();
+  await until(() => $("titleText"));
+  check($("titleText").value === "A draft" && edit.extras.textOverlays[0].frame.x === 0.06);
+  document.querySelector('[data-title-preset="title"]').click();
+  check(edit.extras.textOverlays[0].frame.y === 0.12 && edit.extras.textOverlays[0].fadeSeconds === 0.25);
+  $("finishTitle").click();
+  check($("newTitle") && !$("newTitle").value && !$("titleText"));
+  document.querySelector("[data-select-title]").click();
   await until(() => $("titleText"));
   for (const [id, value] of Object.entries({
     titleText: "Test title",

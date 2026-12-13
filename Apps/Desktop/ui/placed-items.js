@@ -91,7 +91,8 @@ async function focusPlaced({ choice, time }) {
   const { start, end } = placedTime(item);
   choosePlaced(row);
   if (focusMode) $("focus").click();
-  document.querySelector(kind === "mask" ? '[data-tab="privacy"]' : '[data-tab="text"]').click();
+  if (kind === "mask") document.querySelector('[data-tab="privacy"]').click();
+  else openTextPane(kind === "caption" ? "captions" : "text");
   await seek(time >= start && time < end ? time : start);
   if (token !== opening || placedChoice?.id !== item.id) return;
   const field = kind === "caption" ? "captionText" : kind === "text" ? "titleText" : "wholeMask";

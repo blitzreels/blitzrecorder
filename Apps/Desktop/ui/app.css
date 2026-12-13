@@ -597,6 +597,9 @@ dialog { overflow-y: auto }
   #transport .zoom input { width: 47px }
   #transport .zoom { padding-left: 3px }
 }
+@media(max-width:1099px) {
+  #toolbar .appName { display:none }
+}
 @media(max-width:1000px) {
   #transport #fit { font-size: 0; gap: 0 }
   #transport #fit svg { display: block }
@@ -669,9 +672,20 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: clamp(16px,2.7vh,2
 #titles, #titles canvas { position:absolute; pointer-events:none }
 #titles { inset:0; overflow:hidden }
 .textControls input[type=color] { width:42px; padding: 3px }
-.textControls textarea { padding:9px; resize:vertical; line-height:1.45 }
+#newTitle, #titleText { padding:9px; resize:vertical; line-height:1.45; min-height:62px }
+.titleStyles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px }
+.titleStyles .choice { background:transparent; padding:4px; display:flex; align-items:stretch; gap:7px; color:var(--sub); font-weight:550; min-width:0 }
+.titleStyles .choice.active { color:var(--text); background:var(--selected); border-color:var(--accent) }
+.titleStyles canvas { display:block; width:100%; aspect-ratio:16/10; object-fit:contain; border-radius:5px; background:#0b0c0e }
+.overlayList { gap:3px }
+.overlayList button { height:auto; text-align:left; justify-content:flex-start; padding:9px 7px; gap:9px }
+.overlayList button .column { min-width:0; gap:3px }
+.overlayList b { font-size:12px; font-weight:570 }
+.overlayList small { font-size:10px; font-variant-numeric:tabular-nums }
+#addTitle { min-height:33px }
+.textMore summary { font-size:12px }
+.textMore .stack { padding-top:14px }
 .textControls .picker, .textControls select, .times input { min-width:0; width:100% }
-.textControls details > .stack { padding-top:14px }
 .picture.pause i,.picture.pause b { display:none }
 .picture.pause::after { position:absolute; content:""; top:38%; width:3px; height:26%; left:40%; background:currentColor; box-shadow:6px 0 currentColor }
 
