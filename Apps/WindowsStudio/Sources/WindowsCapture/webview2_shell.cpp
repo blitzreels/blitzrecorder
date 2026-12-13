@@ -342,6 +342,7 @@ br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults)
     s.screen_enabled = item.GetNamedBoolean(L"screenEnabled", s.screen_enabled != 0);
     s.camera_enabled = item.GetNamedBoolean(L"cameraEnabled", s.camera_enabled != 0);
     s.camera_shape = static_cast<int>(item.GetNamedNumber(L"cameraShape", 0));
+    s.camera_headroom = item.GetNamedNumber(L"cameraHeadroom", 0);
     s.screen_x = item.GetNamedNumber(L"screenX", s.screen_x);
     s.screen_y = item.GetNamedNumber(L"screenY", s.screen_y);
     s.screen_w = item.GetNamedNumber(L"screenW", s.screen_w);
@@ -1229,6 +1230,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
+        name != "Popout" && name != "Cutout" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -1486,6 +1488,7 @@ void handleWebMessage(const std::string& msg) {
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"agentRender\":" + (gWv.agentRender ? "true" : "false")
                 + ",\"smoke\":" + (gWv.smoke ? "true" : "false")
+                + ",\"portraitTest\":" + (gWv.smoke && br::fileExistsUtf8((gWv.outputRoot + "/checks/portrait/camera.mp4").c_str()) ? "true" : "false")
                 + ",\"recoveryTest\":" + (gWv.smoke && GetEnvironmentVariableW(L"BR_RECOVERY_CHECK", nullptr, 0) ? "true" : "false")
                 + ",\"privateDisplay\":" + (gWv.captureTestPid ? "true" : "false")
                 + ",\"floatingControls\":" + (gWv.floatingControls ? "true" : "false")

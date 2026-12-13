@@ -10,6 +10,7 @@
 #include "desktop_muxer.h"
 #include "desktop_background.h"
 #include "desktop_color.h"
+#include "desktop_portrait.h"
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +105,7 @@ Texture2D secondTex : register(t3);
 Texture2D previousTex : register(t4);
 Texture3D firstLook : register(t5);
 Texture3D secondLook : register(t6);
+Texture2D personMask : register(t7);
 SamplerState samp : register(s0);
 
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
@@ -270,17 +272,21 @@ float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
         float radiusC = max(0.0, params.z);
         float circleR = min(halfC.x, halfC.y);
 
-        if (layer.y > 0.5) {
+        float headroom = secondary ? 0.0 : lookFlags.z;
+        float2 halfPanel = halfC * float2(1.0, 1.0 - headroom);
+        float2 panelCenter = centerC + float2(0, halfC.y * headroom);
+        float panelRadius = min(radiusC, min(halfPanel.x, halfPanel.y));
+        if (layer.y > 0.5 && headroom < 1.0) {
             float dSh = isCircle
                 ? sdCircle(p - float2(0.0, 10.0), centerC, circleR)
-                : sdRoundedBox(p - float2(0.0, 10.0), centerC, halfC, radiusC);
+                : sdRoundedBox(p - float2(0.0, 10.0), panelCenter, halfPanel, panelRadius);
             float tSh = saturate(1.0 - smoothstep(-2.0, 24.0, dSh));
             color = lerp(color, float3(0.0, 0.0, 0.0), 0.56 * tSh * tSh);
         }
 
         float dC = isCircle
             ? sdCircle(p, centerC, circleR)
-            : sdRoundedBox(p, centerC, halfC, radiusC);
+            : sdRoundedBox(p, centerC, halfC, headroom > 0.0 ? 0.0 : radiusC);
         float maskC = 1.0 - smoothstep(-0.75, 0.75, dC);
         if (maskC > 0.001) {
             float2 boxOrigin = isCircle ? (centerC - float2(circleR, circleR)) : frameRect.xy;
@@ -288,6 +294,13 @@ float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
             float2 localUv = (p - boxOrigin) / boxSize;
             float2 sampledUv = uvRect.z > 0.0 ? uvRect.xy + localUv * uvRect.zw :
                 coverUv(localUv, boxSize.x, boxSize.y, params.x, params.y);
+            if (headroom > 0.0) {
+                float panelDistance = sdRoundedBox(p, panelCenter, halfPanel, panelRadius);
+                float panel = headroom < 1.0 ? 1.0 - smoothstep(-0.75, 0.75, panelDistance) : 0.0;
+                float person = personMask.SampleLevel(samp, sampledUv, 0).r;
+                if (p.y > panelCenter.y - halfPanel.y + 2.0) person = 0.0;
+                maskC *= max(person, panel);
+            }
             float3 texColor = secondary ? secondTex.Sample(samp, sampledUv).rgb : cameraTex.Sample(samp, sampledUv).rgb;
             if ((secondary ? lookFlags.y : lookFlags.x) > 0.5) {
                 float3 lookupUV = (saturate(texColor) * 32.0 + 0.5) / 33.0;
@@ -301,7 +314,7 @@ float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
                 texColor = lerp(float3(luma, luma, luma), texColor, max(0.0, 1.0 + camGrade.z));
                 texColor = saturate(texColor);
             }
-            if (borderOn > 0.5 && (radiusC > 0.5 || isCircle)) {
+            if (borderOn > 0.5 && headroom == 0.0 && (radiusC > 0.5 || isCircle)) {
                 float rim = smoothstep(-1.8, -0.5, dC) * (1.0 - smoothstep(-0.5, 0.6, dC));
                 texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.16 * rim);
             }
@@ -618,6 +631,7 @@ struct GpuComposer {
     int backdropCode = 0;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousSRV;
     desktop_color::CameraTable primaryLook, secondaryLook;
+    desktop_portrait::CameraMatte portrait;
     int previousCode = 0;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
@@ -667,6 +681,7 @@ struct GpuComposer {
         cameraSRV.Reset();
         backdropSRV.Reset();
         previousSRV.Reset();
+        portrait.reset();
         primaryLook = {};
         secondaryLook = {};
         previousCode = 0;
@@ -1140,6 +1155,11 @@ struct GpuComposer {
         if (FAILED(otherGrade)) return otherGrade;
         cbData.lookFlags[0] = primaryLook.index ? 1.0f : 0.0f;
         cbData.lookFlags[1] = secondaryLook.index ? 1.0f : 0.0f;
+        if (style.camera_enabled && style.camera_headroom > 0 && camera) {
+            const auto result = portrait.update({device.Get(), context.Get(), camera, camW, camH});
+            if (FAILED(result)) return result;
+            cbData.lookFlags[2] = static_cast<float>((std::min)(1.0, style.camera_headroom));
+        }
         cbData.camGrade[0] = static_cast<float>(style.cam_exposure);
         cbData.camGrade[1] = static_cast<float>(style.cam_contrast);
         cbData.camGrade[2] = static_cast<float>(style.cam_saturation);
@@ -1168,13 +1188,13 @@ struct GpuComposer {
         context->PSSetShader(ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        ID3D11ShaderResourceView* srvs[7] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get(),
-            previousSRV.Get(), primaryLook.view.Get(), secondaryLook.view.Get()};
-        context->PSSetShaderResources(0, 7, srvs);
+        ID3D11ShaderResourceView* srvs[8] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get(),
+            previousSRV.Get(), primaryLook.view.Get(), secondaryLook.view.Get(), portrait.view.Get()};
+        context->PSSetShaderResources(0, 8, srvs);
         context->Draw(4, 0);
 
-        ID3D11ShaderResourceView* nulls[7] = {};
-        context->PSSetShaderResources(0, 7, nulls);
+        ID3D11ShaderResourceView* nulls[8] = {};
+        context->PSSetShaderResources(0, 8, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
 
         if (captionText && !captionText->empty()) {
@@ -2225,7 +2245,7 @@ int composeStyledBGRA(
     std::lock_guard<std::mutex> lock(gSharedComposerMu);
     if (!gSharedComposer.matches(canvasW, canvasH, safeScrW, safeScrH, safeCamW, safeCamH)) {
         if (FAILED(gSharedComposer.init(canvasW, canvasH, safeScrW, safeScrH, safeCamW, safeCamH))) {
-            if (screen && canvasW == screenW && canvasH == screenH) {
+            if (screen && style->camera_headroom == 0 && canvasW == screenW && canvasH == screenH) {
                 cpuComposeNormalized(
                     screen,
                     screenW,

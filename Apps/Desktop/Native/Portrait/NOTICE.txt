@@ -1,0 +1,6 @@
+BlitzRecorder uses MediaPipe Selfie Segmentation by Google, converted to ONNX by the ONNX Community.
+https://huggingface.co/onnx-community/mediapipe_selfie_segmentation/tree/d1eb4b9905988be58be2f6a3782e606ac9a3ca2f
+The bundled selfie.onnx is the unmodified model.onnx under the Apache License, Version 2.0.
+The model is processed on this computer by ONNX Runtime from Microsoft.
+https://github.com/microsoft/onnxruntime/releases/tag/v1.24.3
+See Apache-2.0.txt, ONNX-Runtime-LICENSE.txt and ThirdPartyNotices.txt.

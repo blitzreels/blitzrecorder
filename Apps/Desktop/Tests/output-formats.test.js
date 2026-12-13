@@ -2,7 +2,14 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { cameraTiles, outputFraming, formatsAfterSwitch } = require("../ui/output-formats.js");
+const {
+  cameraTiles,
+  outputFraming,
+  formatsAfterSwitch,
+  stackedArrangement,
+  sideArrangement,
+  popoutArrangement,
+} = require("../ui/output-formats.js");
 
 const wide = "YouTube 16:9",
   vertical = "Shorts 9:16",
@@ -120,4 +127,26 @@ test("wide presets retain camera side and camera-only clips fill the canvas", ()
   const solo = outputFraming({ layout: vertical, source: { ...source, screenEnabled: false }, ratios });
   assert.deepEqual(solo.cameraFrame, { x: 0, y: 0, width: 1, height: 1 });
   assert.equal(solo.screenEnabled, false);
+});
+
+test("camera arrangements keep the panel below the screen with a separate pop out region", () => {
+  for (const screenHeight of [0.3, 0.5, 0.75]) {
+    for (const headroom of [0.1, 0.2, 0.45]) {
+      const { screenFrame, cameraFrame, cameraShape } = stackedArrangement({
+        screenHeight,
+        headroom,
+        cameraFirst: true,
+      });
+      assert.equal(cameraShape, "popout");
+      assert.equal(screenFrame.y, 0);
+      assert.ok(Math.abs(cameraFrame.y + cameraFrame.height * headroom - screenHeight) < 1e-6);
+      assert.ok(Math.abs(cameraFrame.y + cameraFrame.height - 1) < 1e-6);
+    }
+    const reversed = stackedArrangement({ screenHeight, headroom: 0, cameraFirst: true });
+    assert.equal(reversed.screenFrame.y, 1 - screenHeight);
+    assert.equal(reversed.cameraFrame.y, 0);
+  }
+  assert.equal(sideArrangement({ cameraWidth: 0.29, cameraFirst: false }).cameraFrame.x, 0.71);
+  assert.equal(popoutArrangement({ layout: wide, source: null }).cameraFrame.width, 0.28);
+  assert.equal(popoutArrangement({ layout: vertical, source: null }).cameraFrame.width, 1);
 });

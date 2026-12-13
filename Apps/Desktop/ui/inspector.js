@@ -166,6 +166,90 @@ function choices({ key, values, value }) {
     value,
   });
 }
+function splitDetails() {
+  const scene = currentScene(),
+    id = sceneId();
+  if (!scene.screenEnabled || !scene.cameraEnabled || scene.secondCameraEnabled || activePause()) return null;
+  const camera = scene.cameraFrame,
+    screen = scene.screenFrame;
+  if (id === "stack" || (id === "popout" && camera.width >= 0.999 && screen.height <= 0.75)) {
+    const headroom =
+      id === "popout" ? Math.min(0.45, Math.max(0.1, 1 - (1 - screen.height) / camera.height)) : 0;
+    return { stacked: true, cameraFirst: camera.y < screen.y, screenHeight: screen.height, headroom };
+  }
+  if (["split", "side", "right"].includes(id))
+    return { stacked: false, cameraFirst: camera.x < screen.x, cameraWidth: camera.width };
+  return null;
+}
+function arrangementFields() {
+  const split = splitDetails();
+  if (!split) return "";
+  const { stacked, cameraFirst, screenHeight, headroom, cameraWidth } = split;
+  const options = headroom
+    ? ""
+    : segment({
+        key: "camera-order",
+        values: [
+          { id: "first", label: stacked ? "Camera above" : "Camera left" },
+          { id: "last", label: stacked ? "Camera below" : "Camera right" },
+        ],
+        value: cameraFirst ? "first" : "last",
+      });
+  const main = stacked
+    ? slider({
+        id: "screenHeight",
+        label: "Screen",
+        min: 30,
+        max: 75,
+        value: Math.round(screenHeight * 100),
+        unit: "%",
+      })
+    : slider({
+        id: "cameraWidth",
+        label: "Camera width",
+        min: 20,
+        max: 60,
+        value: Math.round(cameraWidth * 100),
+        unit: "%",
+      });
+  return (
+    options +
+    main +
+    (headroom
+      ? slider({
+          id: "headroom",
+          label: "Pop out height",
+          min: 10,
+          max: 45,
+          value: Math.round(headroom * 100),
+          unit: "%",
+        })
+      : "")
+  );
+}
+function bindArrangement() {
+  const update = (patch) => {
+    const split = splitDetails();
+    if (!split) return;
+    const values = { ...split, ...patch };
+    change(() => applyLayerEdit(split.stacked ? stackedArrangement(values) : sideArrangement(values)));
+    inspector();
+  };
+  for (const id of ["cameraWidth", "screenHeight", "headroom"]) {
+    if ($(id)) $(id).onchange = ({ target }) => update({ [id]: Number(target.value) / 100 });
+  }
+  for (const button of all("[data-camera-order]"))
+    button.onclick = () => update({ cameraFirst: button.dataset.cameraOrder === "first" });
+  if ($("removeBackground"))
+    $("removeBackground").onclick = () => {
+      change(() => {
+        const enable = !cameraCutout();
+        if (enable) applyLayerEdit({ cameraShape: "rectangle" });
+        setCameraCutout(enable);
+      });
+      inspector();
+    };
+}
 function musicPanel() {
   const song = edit.extras.music;
   const title = `<h3>Background music</h3>`;
@@ -350,12 +434,22 @@ function inspector() {
         .join("")}
       ${range({ key: key + "Opacity", label: "Opacity", min: 1, max: 100, scale: 100, unit: "%" })}
       <button id="resetCrop${key}" class="quiet">Reset crop &amp; opacity</button></details>
-      ${key === "camera" ? toggle({ id: "circle", label: "Circle camera", on: current.cameraShape === "circle" }) : ""}`;
+      ${
+        key === "camera" && current.cameraShape !== "popout"
+          ? (cameraCutout()
+              ? ""
+              : toggle({ id: "circle", label: "Circle camera", on: current.cameraShape === "circle" })) +
+            toggle({ id: "removeBackground", label: "Remove background", on: cameraCutout() }) +
+            (cameraCutout()
+              ? "<small>Only the person appears in the video. The original camera track still includes the room.</small>"
+              : "")
+          : ""
+      }`;
   }
   const bg = `<div class="line"><h3>Background</h3><small>${esc(currentBackground().label)}</small></div>
     ${range({ key: "canvasPadding", label: "Spacing", max: 12, scale: 100, step: 0.5, unit: "%" })}
     ${backgroundPalette()}`;
-  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${anglePicker()}${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
+  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${arrangementFields()}${anglePicker()}${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
   let markup;
   if (active === "layout")
     markup = isCapture
@@ -504,6 +598,7 @@ function inspector() {
   if (active === "color") bindColor();
   bindChoices();
   bindTransition();
+  bindArrangement();
   bindAngles();
   if ($("audioRegions")) renderAudioRegions();
   if ($("cleanVoice")) {
@@ -593,8 +688,9 @@ function inspector() {
   }
   if ($("circle"))
     $("circle").onclick = () => {
-      const dest = edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || scene;
-      change(() => (dest.cameraShape = dest.cameraShape === "circle" ? "rectangle" : "circle"));
+      change(() =>
+        applyLayerEdit({ cameraShape: currentScene().cameraShape === "circle" ? "rectangle" : "circle" }),
+      );
       inspector();
     };
   for (const key of ["screen", "camera"])

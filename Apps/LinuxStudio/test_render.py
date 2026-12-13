@@ -207,6 +207,56 @@ class RenderTest(unittest.TestCase):
         )
         self.assertAlmostEqual(pixels[(36 * 128 + 20) * 3], 80, delta=16)
 
+    def test_camera_person_can_fill_a_cutout_or_rise_above_the_panel(self):
+        image = Path(__file__).parent / "ui/looks/original.jpg"
+        camera = self.root / "camera.mp4"
+        subprocess.run(
+            FFMPEG
+            + [
+                "-loop",
+                "1",
+                "-framerate",
+                "24",
+                "-i",
+                str(image),
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(camera),
+            ],
+            check=True,
+        )
+        style = dict(
+            cameraEnabled=True,
+            cameraX=0,
+            cameraY=0,
+            cameraW=1,
+            cameraH=1,
+            cameraUV=dict(x=0, y=0, width=1, height=1),
+            screenEnabled=False,
+            layerOrder=["camera"],
+            cameraShadowEnabled=True,
+            cameraCornerRadius=6,
+            backgroundStyle=0,
+        )
+        self.style["segments"] = [
+            dict(time=0, style=style),
+            dict(time=0.25, style=dict(style, cameraHeadroom=0.35)),
+            dict(time=0.5, style=dict(style, cameraHeadroom=1)),
+            dict(time=0.75, style=dict(style, cameraHeadroom=1, cameraOpacity=0.5)),
+        ]
+        at = self.pixels(dict(cameraPath=str(camera), directory=str(self.root)))
+        self.assertGreater(at(frame=2, x=10, y=9)[0], 80)
+        for frame in (8, 15, 20):
+            self.assertLess(max(at(frame=frame, x=10, y=9)), 38)
+            self.assertGreater(at(frame=frame, x=77, y=18)[0], 44)
+        self.assertGreater(at(frame=8, x=10, y=46)[0], 80)
+        self.assertLess(max(at(frame=15, x=10, y=46)), 38)
+        self.assertAlmostEqual(at(frame=20, x=77, y=18)[0] * 2, at(frame=15, x=77, y=18)[0], delta=24)
+
     def test_angle_cut_swaps_tracks_without_losing_the_second_camera(self):
         from library import add_camera_angles, describe
 

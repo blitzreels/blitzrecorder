@@ -67,6 +67,7 @@ typedef struct br_scene_style {
     int background_frame;
     int camera_look;
     int second_camera_look;
+    double camera_headroom;
 } br_scene_style;
 
 typedef struct br_caption_burn_options {

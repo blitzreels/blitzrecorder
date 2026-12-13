@@ -54,6 +54,10 @@ try {
     $export = Join-Path $fixture "export.mp4"
     Remove-Item $export
     if ($env:GITHUB_ACTIONS -eq "true") {
+        $portrait = Join-Path $root "checks\portrait"
+        $portraitCheck = Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\portrait-fixture.py"
+        & $PythonPath $portraitCheck prepare $portrait $env:BR_CHECK_FFMPEG
+        if ($LASTEXITCODE) { throw "Could not prepare camera background test" }
         Copy-Item "$env:RUNNER_TEMP\system-audio.m4a" $fixture
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\prepare-camera-fixture.py") $fixture "$env:RUNNER_TEMP\second-camera.mp4"
         if ($LASTEXITCODE) { throw "Could not prepare Camera 2" }
@@ -90,6 +94,14 @@ try {
     }
     $result = Get-Content -Raw (Join-Path $root "studio-ready.txt")
     if ($result -ne "ready") { throw "Studio smoke failed at $result" }
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        & $PythonPath $portraitCheck verify $portrait $env:BR_CHECK_FFMPEG
+        if ($LASTEXITCODE) { throw "Camera background check failed" }
+        if ($env:BR_TRANSFER_PATH) {
+            New-Item -ItemType Directory -Force -Path $env:BR_TRANSFER_PATH | Out-Null
+            Copy-Item -LiteralPath $portrait -Destination (Join-Path $env:BR_TRANSFER_PATH "Portrait") -Recurse
+        }
+    }
     if ((Get-Item $export).Length -lt 1000) { throw "Studio MP4 is empty" }
     if ($env:RUNNER_TEMP) {
         Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
@@ -100,6 +112,7 @@ try {
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
         $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Timeline", "Transcript", "Text", "Formats", "Crop", "Color", "Privacy", "Background")
+        if ($env:GITHUB_ACTIONS -eq "true") { $screens += @("Popout", "Cutout") }
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force

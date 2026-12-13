@@ -312,6 +312,8 @@ Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 if ($LASTEXITCODE) { throw "Could not package on-device privacy detection." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-color.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Could not package camera color tools." }
+& cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-portrait.cmake")
+if ($LASTEXITCODE -ne 0) { throw "Could not package camera background removal." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
 $muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"

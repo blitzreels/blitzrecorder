@@ -46,6 +46,10 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 - Drag either video edge to trim or restore footage. Use Show removed to see the originals and Shift Delete to restore.
 - J goes back three seconds, K pauses and L plays or speeds up. Use the up and down arrows to jump between clips.
 - Select a clip after a split and choose Cut, Quick, Smooth or Glide in Layout. Replay starts just before that clip.
+- Choose Pop out to let the person extend above the camera panel. In a stacked layout, drag Pop out height.
+  Use Remove background in Camera for a full cutout. The original camera track still includes the room.
+  These effects use [MediaPipe Selfie Segmentation](https://huggingface.co/onnx-community/mediapipe_selfie_segmentation)
+  and [ONNX Runtime](https://github.com/microsoft/onnxruntime) locally. Their outlines can differ from Apple Vision.
 - In Layout, hover over a canvas look to preview it. Selecting one changes spacing, corners and shadow for that segment.
   More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
   Gentle motion animates 27 gradient backgrounds on an eight-second loop that follows the edited timeline.

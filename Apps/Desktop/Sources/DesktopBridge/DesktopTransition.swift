@@ -30,7 +30,7 @@ struct DesktopTransition {
     private static let geometry = ["X", "Y", "W", "H", "CornerRadius", "Opacity"]
     private static let attributes = geometry + ["Enabled", "UV", "ShadowEnabled"]
     private static let keys = channels.flatMap { channel in attributes.map { channel + $0 } } +
-        ["backgroundStyle", "backgroundImage", "backgroundBlur", "cameraShape", "cameraAngle", "secondCameraAngle", "cameraLook", "secondCameraLook", "layerOrder"]
+        ["backgroundStyle", "backgroundImage", "backgroundBlur", "cameraShape", "cameraHeadroom", "cameraAngle", "secondCameraAngle", "cameraLook", "secondCameraLook", "layerOrder"]
 
     private static func properties(_ style: Fields) -> Fields {
         var result: Fields = [:]
@@ -64,6 +64,7 @@ struct DesktopTransition {
                 if key == "camera" {
                     hidden["cameraAngle"] = visible["cameraAngle"]
                     hidden["cameraShape"] = visible["cameraShape"]
+                    hidden["cameraHeadroom"] = visible["cameraHeadroom"]
                 }
                 hidden[key + "Opacity"] = 0.0
             }

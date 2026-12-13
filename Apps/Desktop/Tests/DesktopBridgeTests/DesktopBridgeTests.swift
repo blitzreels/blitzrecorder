@@ -713,6 +713,31 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual((try call(query)["layers"] as? [Fields])?.count, 0)
     }
 
+    func testPopOutAndFullCutoutSurviveSceneChangesAndMacEdits() throws {
+        var scene = try preset("Camera Inset")
+        scene["cameraShape"] = "popout"
+        scene["screenFrame"] = ["x": 0.0, "y": 0.0, "width": 1.0, "height": 0.55]
+        scene["cameraFrame"] = ["x": 0.0, "y": 0.4, "width": 1.0, "height": 0.6]
+        let changes: Fields = ["cameraShape": "rectangle", "cameraCutoutEnabled": true]
+        let extras: Fields = ["segments": [["time": 0.5, "layout": changes] as Fields]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras])
+        let layers = try XCTUnwrap(render["segments"] as? [Fields])
+        XCTAssertEqual(layers.count, 2)
+        let first = try XCTUnwrap(layers.first?["style"] as? Fields)
+        let last = try XCTUnwrap(layers.last?["style"] as? Fields)
+        XCTAssertEqual(try XCTUnwrap(first["cameraHeadroom"] as? Double), 0.25, accuracy: 1e-8)
+        XCTAssertEqual(last["cameraHeadroom"] as? Double, 1)
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+        let imported = try XCTUnwrap(MacProject(transfer)).importedCurrent()
+        let main = try XCTUnwrap(imported["scene"] as? Fields)
+        let controls = try XCTUnwrap(imported["extras"] as? Fields)
+        let segment = try XCTUnwrap((controls["segments"] as? [Fields])?.first?["layout"] as? Fields)
+        XCTAssertEqual(main["cameraShape"] as? String, "popout")
+        XCTAssertEqual(controls["cameraCutoutEnabled"] as? Bool, false)
+        XCTAssertEqual(segment["cameraShape"] as? String, "rectangle")
+        XCTAssertEqual(segment["cameraCutoutEnabled"] as? Bool, true)
+    }
+
     func testInvalidPrivacyDataFailsClosed() throws {
         let scene = try preset("Screen Fullscreen")
         let request: Fields = ["command": "resolveDesktopScene", "scene": scene,

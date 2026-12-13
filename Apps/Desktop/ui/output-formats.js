@@ -6,6 +6,7 @@ const localFormatFields = [
   "pauseMessage",
   "cameraAngle",
   "secondCameraAngle",
+  "cameraCutoutEnabled",
   "backdrop",
   "backgroundAnimated",
   "segments",
@@ -90,6 +91,63 @@ function cameraTiles({ layout, withScreen, screenAspect, cameraAspect }) {
   };
 }
 
+function stackedArrangement({ screenHeight, cameraFirst, headroom }) {
+  const panel = Math.min(0.75, Math.max(0.3, screenHeight));
+  const top = cameraFirst && !headroom;
+  const height = (1 - panel) / (1 - (headroom ? Math.min(0.45, Math.max(0.1, headroom)) : 0));
+  return {
+    screenFrame: { x: 0, y: top ? 1 - panel : 0, width: 1, height: panel },
+    cameraFrame: { x: 0, y: top ? 0 : 1 - height, width: 1, height },
+    cameraShape: headroom ? "popout" : "rectangle",
+    layerOrder: ["screen", "camera"],
+  };
+}
+
+function sideArrangement({ cameraWidth, cameraFirst }) {
+  const width = Math.min(0.6, Math.max(0.2, cameraWidth));
+  return {
+    screenFrame: { x: cameraFirst ? width : 0, y: 0, width: 1 - width, height: 1 },
+    cameraFrame: { x: cameraFirst ? 0 : 1 - width, y: 0, width, height: 1 },
+    cameraShape: "rectangle",
+    layerOrder: ["screen", "camera"],
+  };
+}
+
+function popoutArrangement({ layout, source }) {
+  const camera = source?.cameraFrame;
+  const floating =
+    source?.screenEnabled &&
+    source?.cameraEnabled &&
+    !source.secondCameraEnabled &&
+    source.screenFrame.width > 0.9 &&
+    source.screenFrame.height > 0.9 &&
+    camera.width < 1;
+  if (layout === portraitLayout && !floating) {
+    const stack =
+      source?.screenEnabled &&
+      source?.cameraEnabled &&
+      !source.secondCameraEnabled &&
+      source?.screenFrame.width > 0.99 &&
+      source.screenFrame.height <= 0.75;
+    const screenHeight = stack ? source.screenFrame.height : 0.5;
+    const rise = stack && source.cameraShape === "popout" ? 1 - (1 - screenHeight) / camera.height : 0.2;
+    return stackedArrangement({ screenHeight, cameraFirst: false, headroom: rise });
+  }
+  const max = layout === portraitLayout ? 0.93 : 0.52;
+  const width = Math.min(
+    max,
+    Math.max(0.18, floating ? camera.width : layout === portraitLayout ? max : 0.28),
+  );
+  const height = (width * (layout === portraitLayout ? 9 / 16 : layout === wideLayout ? 16 / 9 : 1) * 9) / 16;
+  const left = floating && camera.x + camera.width / 2 < 0.5;
+  return {
+    screenFrame: { x: 0, y: 0, width: 1, height: 1 },
+    cameraFrame: { x: left ? 0.035 : 0.965 - width, y: 0.965 - height, width, height },
+    cameraShape: "popout",
+    layerOrder: ["screen", "camera"],
+  };
+}
+
 function outputFraming({ layout, source, ratios }) {
   const full = { x: 0, y: 0, width: 1, height: 1 };
   const common = {
@@ -107,6 +165,8 @@ function outputFraming({ layout, source, ratios }) {
   if (!source.cameraEnabled || !source.screenEnabled) {
     return { ...common, cameraFrame: { ...full }, screenFrame: { ...full } };
   }
+  if (source.cameraShape === "popout")
+    return { ...common, ...popoutArrangement({ layout, source: { ...source, screenEnabled: false } }) };
   if (layout === portraitLayout)
     return {
       ...common,
@@ -213,4 +273,12 @@ function selectOutput(layout) {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { cameraTiles, outputFraming, formatsAfterSwitch };
+if (typeof module !== "undefined")
+  module.exports = {
+    cameraTiles,
+    outputFraming,
+    formatsAfterSwitch,
+    stackedArrangement,
+    sideArrangement,
+    popoutArrangement,
+  };

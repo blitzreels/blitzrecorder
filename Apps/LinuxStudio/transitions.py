@@ -36,7 +36,7 @@ def sections(*, scenes, start, duration, fps, still):
             if finish > start:
                 before, after = effect["from"], effect["to"]
                 switch = at + effect["duration"] * (0.385727568 if effect["curve"] == "quick" else 0.5)
-                feeds = ("cameraAngle", "secondCameraAngle")
+                feeds = ("cameraAngle", "secondCameraAngle", "cameraHeadroom")
                 changes = any(before.get(key) != after.get(key) for key in feeds)
                 intervals = (
                     [(at, min(finish, switch), before), (switch, finish, after)]

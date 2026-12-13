@@ -2,6 +2,16 @@ import BlitzRecorderDomain
 import Foundation
 
 enum DesktopScene {
+    static func cameraHeadroom(_ scene: PortableSceneSnapshot) -> Double {
+        guard scene.cameraShape == .popout else { return 0 }
+        let camera = scene.cameraFrame
+        let overlap = scene.screenFrame.y + scene.screenFrame.height - camera.y
+        guard scene.screenEnabled, camera.height > 0, abs(camera.x) < 0.001,
+              abs(camera.width - 1) < 0.001, abs(camera.y + camera.height - 1) < 0.001,
+              overlap > 0, overlap < camera.height else { return 0.2 }
+        return max(0.1, min(0.45, overlap / camera.height))
+    }
+
     static func voiceCleanup(_ extras: Fields) throws -> Fields? {
         guard extras["voiceCleanup"] != nil else { return nil }
         guard var settings = extras["voiceCleanup"] as? Fields,
@@ -198,7 +208,11 @@ enum DesktopScene {
                     style[key + "UV"] = ["x": layer.sourceUV.x, "y": layer.sourceUV.y,
                                          "width": layer.sourceUV.width, "height": layer.sourceUV.height]
                 }
-                if layer.kind == .camera { style["cameraShape"] = layer.isCircular ? 1 : 0 }
+                if layer.kind == .camera {
+                    let cutout = selection["cameraCutoutEnabled"] as? Bool ?? extras["cameraCutoutEnabled"] as? Bool ?? false
+                    style["cameraShape"] = !cutout && layer.isCircular ? 1 : 0
+                    style["cameraHeadroom"] = cutout ? 1 : cameraHeadroom(snapshot)
+                }
             }
             return style
         }

@@ -43,7 +43,9 @@ extension MacProject {
                 let other = (layout["layerOrder"] as? [String] ?? []).filter { !sourceNames.contains($0) }
                 layout["layerOrder"] = order.map(\.capitalized).filter(sourceNames.contains) + other
             }
-            layout["cameraMask"] = values["cameraShape"]
+            let cutout = values["cameraCutoutEnabled"] as? Bool ?? edit.extras["cameraCutoutEnabled"] as? Bool ?? false
+            layout["cameraMask"] = cutout ? "popout" : values["cameraShape"]
+            layout["cameraCutoutEnabled"] = cutout ? true : nil
             let primary = values["cameraAngle"] as? Int ?? edit.extras["cameraAngle"] as? Int ?? 1
             let secondary = values["secondCameraAngle"] as? Int ?? edit.extras["secondCameraAngle"] as? Int ?? 2
             let pair = values["secondCameraEnabled"] as? Bool == true

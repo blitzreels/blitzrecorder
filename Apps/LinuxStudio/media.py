@@ -18,6 +18,8 @@ from audio_capture import AudioCapture
 from recording_journal import CURSOR
 from sources import CursorTrack, camera_devices, camera_format, composite_source, portal_crop, source_args
 
+PORTRAIT = Path(__file__).resolve().parent / "Portrait"
+os.environ["FREI0R_PATH"] = str(PORTRAIT)
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 GRADIENTS = Path(__file__).parent / "ui/gradients"
 if not GRADIENTS.is_dir():
@@ -842,6 +844,23 @@ def render_args(
         )
         if key == "screen" and (overlay := style.get("cursorOverlay")):
             chain += f"setpts=PTS+{start}/TB,ass={overlay},setpts=PTS-{start}/TB,"
+        mattes = [
+            f"[portrait{i}]"
+            for i, layer in enumerate(layers)
+            if layer[0] == "camera" and feed(layer[0], layer[1]) == key and layer[1].get("cameraHeadroom", 0) > 0
+        ]
+        if mattes:
+            if not (PORTRAIT / "blitzportrait.so").is_file() or not (PORTRAIT / "selfie.onnx").is_file():
+                raise ValueError(
+                    "Camera background removal is unavailable. Reinstall BlitzRecorder to restore the model."
+                )
+            index = inputs[key]
+            graph.append(f"{chain}split[image{index}][subject{index}]")
+            chain = f"[image{index}]"
+            graph.append(
+                f"[subject{index}]scale=256:256:flags=bilinear,format=bgra,frei0r=filter_name=blitzportrait,"
+                f"format=gray,split={len(mattes)}{''.join(mattes)}"
+            )
         if len(slots) > 1:
             graph.append(f"{chain}split={len(slots)}{''.join(slots)}")
         else:
@@ -994,6 +1013,18 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     elif zoom > 1:
         cx, cy = [style.get("zoomCenter" + axis, 0.5) for axis in "XY"]
         filters.append(f"crop={sw}:{sh}:{round(cx * tw - sw / 2)}:{round(cy * th - sh / 2)}")
+    headroom = float(style.get("cameraHeadroom", 0)) if key == "camera" else 0
+    if headroom:
+        if headroom != 1 and not (0.1 <= headroom <= 0.45):
+            raise ValueError("Invalid camera pop out height.")
+        matte_filters = list(filters)
+        if not (style.get(key + "UV") or (motion and motion["uv"])):
+            matte_filters = [f"scale={tw}:{th}", "setsar=1"]
+            if motion:
+                matte_filters.insert(0, motion["begin"])
+        if headroom < 1:
+            matte_filters.append(f"drawbox=y={round(sh * headroom) + 2}:h=ih:color=black:t=fill")
+        graph.append(f"[portrait{index}]{','.join(matte_filters)},format=gray[person{index}]")
     if key in ("camera", "secondCamera") and style.get(key + "Look"):
         table = Path(style[key + "Look"])
         if (
@@ -1023,15 +1054,34 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     layer = name
     circle = key == "camera" and style.get("cameraShape")
     radius = min(sw / 2, sh / 2, max(0, style.get(key + "CornerRadius", 0) * ratio))
-    shadow = style.get(key + "ShadowEnabled", style.get("shadowEnabled", False))
+    shadow = headroom < 1 and style.get(key + "ShadowEnabled", style.get("shadowEnabled", False))
     left = camera_position(style=style, x=x, width=sw, canvas=w, offset=start) if key == "camera" else str(x)
     opacity = min(1.0, max(0.0, style.get(key + "Opacity", 1)))
     top = str(y)
     if motion:
         left = motion["x"] if left == str(x) else f"({left})-{x}+{motion['x']}"
         top = motion["y"]
-    if radius or circle or shadow or opacity < 1 or (motion and effect["from"].get(key + "Opacity", 1) < 1):
-        if circle:
+    if (
+        headroom
+        or radius
+        or circle
+        or shadow
+        or opacity < 1
+        or (motion and effect["from"].get(key + "Opacity", 1) < 1)
+    ):
+        if headroom == 1:
+            edge = "1"
+        elif headroom > 0:
+            limit = round(sh * headroom)
+            radius = min(radius, (sh - limit) / 2)
+            edge = (
+                f"{radius}-hypot(max(0,abs(X+.5-W/2)-W/2+{radius}),"
+                f"max(0,abs(Y+.5-(H+{limit})/2)-(H-{limit})/2+{radius}))"
+                if radius
+                else f"Y+.5-{limit}"
+            )
+            edge = f"min(Y+.5-{limit},{edge})"
+        elif circle:
             edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
         else:
             edge = (
@@ -1039,10 +1089,14 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
                 if radius
                 else "1"
             )
-        mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='{round(255 * opacity)}*clip({edge}+.5,0,1)'"
+        mask_alpha = 1 if headroom else opacity
+        mask = (
+            f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='{round(255 * mask_alpha)}*clip({edge}+.5,0,1)'"
+        )
         if motion:
             length = motion["frames"] / fps
-            mask = f"color=black:s={sw}x{sh}:r={fps}:d={length:.8f},format=gray,geq=lum='255*{motion['alpha']}*clip({edge}+.5,0,1)'"
+            moving_alpha = 1 if headroom else motion["alpha"]
+            mask = f"color=black:s={sw}x{sh}:r={fps}:d={length:.8f},format=gray,geq=lum='255*{moving_alpha}*clip({edge}+.5,0,1)'"
         if shadow:
             pad = max(4, round(28 * ratio / 2) * 2)
             move_shadow = ""
@@ -1059,7 +1113,19 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
             base = name + "back"
         else:
             graph.append(f"{mask}[{name}mask]")
-        graph.append(f"[{name}][{name}mask]alphamerge[{name}masked]")
+        matte = f"[{name}mask]"
+        if headroom:
+            combine = "multiply" if headroom == 1 else "lighten"
+            scale = (
+                f",geq=lum='lum(X,Y)*({motion['alpha']})'"
+                if motion
+                else f",lut=y=val*{opacity}"
+                if opacity < 1
+                else ""
+            )
+            graph.append(f"[person{index}]{matte}blend=all_mode={combine}{scale}[{name}alpha]")
+            matte = f"[{name}alpha]"
+        graph.append(f"[{name}]{matte}alphamerge[{name}masked]")
         layer = name + "masked"
     if motion:
         graph.append(f"[{layer}]{motion['scale']},{motion['end']}[{name}moving]")

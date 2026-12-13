@@ -371,6 +371,7 @@ class Studio:
                 floatingControls=bool(self.window_id),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
+                portraitTest=self.smoke and (self.root / "checks/portrait/camera.mp4").is_file(),
                 recoveryTest=self.smoke and os.environ.get("BR_RECOVERY_CHECK") == "1",
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
             )
@@ -743,6 +744,8 @@ def main():
             for name in ("system-audio.m4a", "camera-2.mp4"):
                 if (options.smoke / name).is_file():
                     shutil.copyfile(options.smoke / name, fixture / name)
+            if (options.smoke / "portrait").is_dir():
+                shutil.copytree(options.smoke / "portrait", options.output / "checks/portrait")
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
     window = Gtk.OffscreenWindow() if is_agent_render(options.output) else Gtk.Window(title="BlitzRecorder")
@@ -920,6 +923,8 @@ def main():
                 "Recording",
                 "Scenes",
                 "Returned",
+                "Popout",
+                "Cutout",
             ):
                 return
 
@@ -998,6 +1003,8 @@ def main():
                 return
             if os.environ.get("BR_TRANSFER_PATH"):
                 destination = Path(os.environ["BR_TRANSFER_PATH"])
+                if (options.output / "checks/portrait").is_dir():
+                    shutil.copytree(options.output / "checks/portrait", destination / "Portrait")
                 for project in options.output.glob("*/project.blitzrecorder.json"):
                     shutil.copytree(project.parent, destination / project.parent.name)
             for filename, name in [

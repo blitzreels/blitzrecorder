@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreImage
 import XCTest
 @testable import BlitzRecorderApp
 
@@ -124,6 +125,27 @@ final class DesktopTransferTests: XCTestCase {
         }
     }
 
+    func testCameraCutoutIsPreservedByTheNativeProjectLoader() throws {
+        var layout = SceneLayout()
+        layout.cameraMask = .popout
+        layout.cameraCutoutEnabled = true
+        let restored = RecordingProject.SceneLayoutSnapshot(layout)
+        XCTAssertEqual(restored.cameraCutoutEnabled, true)
+        XCTAssertEqual(layout.cameraPopoutHeadroom, 1)
+        let frame = CGRect(x: 0, y: 0, width: 128, height: 72)
+        let camera = CIImage(color: .white).cropped(to: frame)
+        let mask = CIImage(color: .black).cropped(to: frame)
+        let style = CameraPopoutStyle(.init(
+            target: frame, cropAmount: .zero, cropPosition: .zero, fitsSource: false,
+            cornerRadius: 0, headroom: layout.cameraPopoutHeadroom
+        ))
+        let result = CameraPopoutRenderer.composite(.init(image: camera, personMask: mask, style: style))
+        var bytes = [UInt8](repeating: 255, count: 4)
+        CIContext().render(result, toBitmap: &bytes, rowBytes: 4, bounds: CGRect(x: 60, y: 11, width: 1, height: 1),
+                           format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        XCTAssertEqual(bytes[3], 0)
+    }
+
     func testNativeOpenAndRenderSavedDesktopEdits() async throws {
         guard let parent = ProcessInfo.processInfo.environment["BR_DESKTOP_TRANSFERS"] else {
             throw XCTSkip("Runs with the packaged Windows and Linux test recordings.")
@@ -135,6 +157,10 @@ final class DesktopTransferTests: XCTestCase {
             let paths = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             log("\(os) opening projects")
             let projects = try loadProjects(store: store, paths: paths)
+            let portrait = try XCTUnwrap(projects.first { $0.title == "Camera background" }, os)
+            let scenes = try portrait.sceneEvents.map { try XCTUnwrap(RecordingScene(snapshot: $0.scene)) }
+            XCTAssertEqual(scenes.map { $0.sceneLayout.cameraPopoutHeadroom }, [0.2, 1])
+            XCTAssertEqual(scenes.map { $0.sceneLayout.cameraMask }, [.popout, .popout])
             try await inspectCaptureAndBackgrounds(folder: folder, projects: projects, os: os)
             try await checkRendering(folder: folder, store: store, projects: projects, os: os)
         }

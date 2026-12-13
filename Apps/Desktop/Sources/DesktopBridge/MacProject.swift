@@ -67,8 +67,11 @@ struct MacProject {
         let layout = scene["sceneLayout"] as? Fields ?? [:]
         let enabled = scene["enabledSources"] as? [String] ?? sourceNames
         let opacity = scene["sourceOpacities"] as? [String: Double] ?? [:]
+        let cutout = layout["cameraCutoutEnabled"] as? Bool == true
+        let shape = cutout ? "rectangle" : (layout["cameraMask"] as? String ?? "rectangle")
         var result: Fields = ["layerOrder": layerNames(scene).map { $0.lowercased() },
-                              "cameraShape": (layout["cameraMask"] as? String) == "circle" ? "circle" : "rectangle"]
+                              "cameraShape": ["circle", "popout"].contains(shape) ? shape : "rectangle"]
+        result["cameraCutoutEnabled"] = cutout
         result["pauseMessage"] = scene["pauseMessage"] as? String ?? ""
         result["cameraAngle"] = CameraFeed.number(scene["cameraFeed"]) ?? 1
         result["secondCameraAngle"] = CameraFeed.number(scene["secondCameraFeed"]) ?? 2
@@ -171,7 +174,7 @@ struct MacProject {
                 if copiedKeys.contains(key) || ["screenOpacity", "cameraOpacity", "secondCameraOpacity",
                     "pauseMessage", "backdrop", "backgroundAnimated", "backgroundStyle",
                     "screenCornerRadius", "screenShadowEnabled", "cameraCornerRadius", "cameraShadowEnabled",
-                    "cameraAngle", "secondCameraAngle", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
+                    "cameraAngle", "secondCameraAngle", "cameraCutoutEnabled", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
                     return true
                 }
                 return !Self.same(value, as: first[key])
@@ -181,7 +184,7 @@ struct MacProject {
                try DesktopTransition(effect) != nil { segment["transition"] = effect }
             segments.append(segment)
         }
-        for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { extras[key] = first.removeValue(forKey: key) }
+        for key in ["pauseMessage", "cameraAngle", "secondCameraAngle", "cameraCutoutEnabled"] { extras[key] = first.removeValue(forKey: key) }
         extras["segments"] = segments
         extras["backdrop"] = first.removeValue(forKey: "backdrop")
         extras["backgroundAnimated"] = first.removeValue(forKey: "backgroundAnimated")

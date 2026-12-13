@@ -1,4 +1,5 @@
 import BlitzRecorderDomain
+import CProjectLock
 import Foundation
 
 struct AgentRenderer {
@@ -57,6 +58,13 @@ struct AgentRenderer {
 
     static func destination(_ input: (root: URL, path: String?)) throws -> URL {
         let error = DesktopError.invalid("Choose the recordings folder or one of its existing subfolders.")
+        #if os(Windows)
+        let path = input.path ?? input.root.path
+        guard !path.contains("\0"), input.root.path.withCString({ root in
+            path.withCString { br_project_output_directory(root, $0) != 0 }
+        }) else { throw error }
+        return URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        #else
         let manager = FileManager.default
         let selected: URL
         if let path = input.path {
@@ -77,6 +85,7 @@ struct AgentRenderer {
                   folder.deletingLastPathComponent().path != folder.path else { throw error }
             folder.deleteLastPathComponent()
         }
+        #endif
     }
 
     private static func slug(_ title: String) -> String {

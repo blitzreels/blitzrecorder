@@ -3,7 +3,7 @@ import Foundation
 
 extension MacProject {
     private static let formatExtras: Set<String> = [
-        "pauseMessage", "cameraAngle", "secondCameraAngle", "backdrop", "backgroundAnimated", "segments", "textOverlays"
+        "pauseMessage", "cameraAngle", "secondCameraAngle", "cameraCutoutEnabled", "backdrop", "backgroundAnimated", "segments", "textOverlays"
     ]
 
     private struct Version {

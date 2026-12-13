@@ -44,7 +44,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends cmake g++ ffmpeg python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth pulseaudio-utils pulseaudio \
-            libxcomposite-dev libxrender-dev libxext-dev libcurl4-openssl-dev libxml2-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
+            libxcomposite-dev libxrender-dev libxext-dev frei0r-plugins-dev libcurl4-openssl-dev libxml2-dev python3-xlib x11-xserver-utils gstreamer1.0-tools gstreamer1.0-plugins-good
       - name: Build BlitzRecorder for Linux
         run: Apps/LinuxStudio/build.sh
       - uses: actions/download-artifact@v8
@@ -69,7 +69,9 @@ jobs:
           ffmpeg -v error -i "$GITHUB_WORKSPACE/Apps/Desktop/.build/speech/jfk.wav" -ss 4.4 -t 3 -ar 48000 -b:a 128k "$RUNNER_TEMP/Windows Take/system-audio.m4a"
           ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" prepare "$RUNNER_TEMP/Windows Take/portrait"
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" verify "$BR_TRANSFER_PATH/Portrait"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4 studio-voice.mov studio-apple.m4v
       - uses: actions/upload-artifact@v7
         if: always()
@@ -353,6 +355,7 @@ jobs:
           $tools = Join-Path $env:RUNNER_TEMP speech-tools
           python -m pip install --no-deps --only-binary=:all: --target "$tools" "imageio-ffmpeg==0.6.0"
           $ffmpeg = (Get-ChildItem "$tools\imageio_ffmpeg\binaries\ffmpeg-win-*.exe" | Select-Object -First 1).FullName
+          "BR_CHECK_FFMPEG=$ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           & $ffmpeg -v error -y -i Apps\Desktop\.build\speech\jfk.wav -ss 4.4 -t 3 -ar 48000 -b:a 128k "$env:RUNNER_TEMP\system-audio.m4a"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $ffmpeg -v error -y -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$env:RUNNER_TEMP\second-camera.mp4"

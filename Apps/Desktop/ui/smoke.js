@@ -1508,6 +1508,78 @@ async function smoke(recovered) {
     }
     console.log("Recorded and reopened a vertical desktop take through the capture controls");
   }
+  if (init.portraitTest) await portraitSmoke({ snapshot, check, until });
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
+}
+
+async function portraitSmoke({ snapshot, check, until }) {
+  const slash = windowsHost ? "\\" : "/";
+  const item = { directory: [init.outputRoot, "checks", "portrait"].join(slash) };
+  await openEditor(item);
+  await until(() => take?.directory && folderName(take.directory) === "portrait" && playback && $("split"));
+  await chooseScene({ id: "popout", layout: wideLayout });
+  await saved;
+  check(sceneId() === "popout");
+  const full = { x: 0, y: 0, width: 1, height: 1 };
+  change(() => {
+    Object.assign(edit.scene, {
+      screenFrame: full,
+      cameraFrame: { ...full },
+      cameraContentMode: "fill",
+      screenContentMode: "fill",
+      cameraShadowEnabled: false,
+      screenShadowEnabled: false,
+      canvasPadding: 0,
+      cameraCornerRadius: 0,
+      screenCornerRadius: 0,
+      canvasWidth: 512,
+      canvasHeight: 288,
+      renderSettings: { ...defaults, exportFps: 24 },
+    });
+    edit.extras.segments = [
+      { time: 0.5, layout: { ...extractLayout(edit.scene), cameraShape: "rectangle" } },
+    ];
+    edit.extras.exportRecipe = { ...exportPreferences(), format: "mp4" };
+  });
+  await saved;
+  editor();
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 72;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  async function checkPerson(removed) {
+    await until(() => {
+      if (!$("frame").complete || $("frame").naturalWidth !== 512) return false;
+      ctx.drawImage($("frame"), 0, 0, 128, 72);
+      const pixel = ({ x, y }) => ctx.getImageData(x, y, 1, 1).data;
+      const isBlue = (c) => c[2] > 150 && c[2] - c[0] > 110;
+      const face = pixel({ x: 78, y: 16 });
+      return (
+        isBlue(pixel({ x: 10, y: 8 })) &&
+        isBlue(pixel({ x: 10, y: 39 })) === removed &&
+        face[0] > 85 &&
+        face[0] > face[2]
+      );
+    });
+  }
+  await checkPerson(false);
+  await snapshot("Popout");
+  await seek(0.75);
+  await until(() => $("removeBackground") && sceneId() === "pip");
+  $("removeBackground").click();
+  await saved;
+  check(cameraCutout() && !edit.extras.cameraCutoutEnabled);
+  await checkPerson(true);
+  $("removeBackground").scrollIntoView({ block: "center" });
+  await snapshot("Cutout");
+  await openEditor(item);
+  await until(() => playback && edit.extras.segments.length === 1 && sceneId() === "popout");
+  await checkPerson(false);
+  await seek(0.75);
+  await until(() => cameraCutout());
+  await checkPerson(true);
+  const movie = await exportVideo();
+  check(folderName(movie.outputPath) === "export.mp4");
+  $("sheet").close();
 }

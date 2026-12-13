@@ -74,6 +74,7 @@ struct SceneTransition {
         style.camera_angle = active.camera_angle;
         style.second_camera_angle = active.second_camera_angle;
         style.camera_shape = from.camera_shape;
+        style.camera_headroom = active.camera_headroom;
         style.camera_behind = from.camera_behind;
         style.screen_shadow = from.screen_shadow;
         style.camera_shadow = from.camera_shadow;

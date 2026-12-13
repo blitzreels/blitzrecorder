@@ -553,6 +553,7 @@ function showPane(tab) {
         prefs.layout = el.dataset.defaultlayout;
         delete prefs.scene;
         delete prefs.cameraGrades;
+        delete prefs.cameraCutoutEnabled;
         refresh();
       }),
   );

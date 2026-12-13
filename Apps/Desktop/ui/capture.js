@@ -8,10 +8,11 @@ const layouts = [
 const scenes = [
   { id: "screen", label: "Screen only", preset: "Screen Fullscreen" },
   { id: "pip", label: "Picture in picture", preset: "Camera Inset" },
+  { id: "popout", label: "Pop out", preset: "Camera Inset" },
   { id: "side", label: "Side by side", preset: "Webcam Left" },
   { id: "right", label: "Camera right", preset: "Camera Right" },
   { id: "split", label: "Split", preset: "Equal Split" },
-  { id: "stack", label: "Split", preset: "Screen 50%" },
+  { id: "stack", label: "Stacked", preset: "Screen 50%" },
   { id: "pair", label: "Two cameras", preset: "Webcam Fullscreen" },
   { id: "panel", label: "Screen + two cameras", preset: "Screen Fullscreen" },
   { id: "camera", label: "Camera only", preset: "Webcam Fullscreen" },
@@ -50,6 +51,7 @@ function sceneId() {
   if (!s.cameraEnabled) return "screen";
   if (s.secondCameraEnabled) return s.screenEnabled ? "panel" : "pair";
   if (!s.screenEnabled) return "camera";
+  if (s.cameraShape === "popout") return "popout";
   if (s.screenFrame.height < 0.8) return "stack";
   if (s.screenFrame.width > 0.9) return "pip";
   return s.cameraFrame.x < s.screenFrame.x ? "side" : s.screenFrame.width < 0.55 ? "split" : "right";
@@ -104,13 +106,13 @@ function sceneChoices(dock) {
       if (item.id === "pair") return cameraChoices().length > 1;
       if (item.id === "panel") return cameraChoices().length > 1 && has("screen");
       if (!has("screen") || !has("camera")) return false;
-      if (item.id === "pip") return true;
+      if (item.id === "pip" || item.id === "popout") return true;
       if (layoutName() === layouts[0].id) return item.id === "stack";
       return item.id !== "stack";
     })
     .map(
       (item) => `<button class="choice ${item.id === sceneId() ? "active" : ""}" data-scene="${item.id}"
-    aria-label="${item.label}" title="${item.label}"><span class="picture ${item.id}"><i></i><b></b></span>
+    aria-label="${item.label}" title="${item.label}"><span class="picture ${item.id} ${layoutName() === portraitLayout ? "stacked" : ""}"><i></i><b></b></span>
     <span>${item.label}</span></button>`,
     )
     .join("");
@@ -120,6 +122,10 @@ async function preset({ id, layout = layoutName() }) {
   if (layout !== layouts[0].id && id === "stack") id = "side";
   const item = scenes.find((scene) => scene.id === id);
   const result = await engine({ command: "applyPreset", preset: item.preset, layout });
+  if (id === "popout") {
+    const source = edit?.scene && layout === layoutName() ? currentScene() : null;
+    Object.assign(result, popoutArrangement({ layout, source }));
+  }
   if (id === "pair" || id === "panel") {
     Object.assign(result, cameraTiles({ layout, withScreen: id === "panel", ...outputRatios() }));
   }
@@ -163,10 +169,22 @@ async function chooseScene({ id, layout = layoutName() }) {
     const control = target === edit.scene ? edit.extras : target;
     control.pauseMessage = id === "pause" ? activePause() || prefs.pauseMessage || pauseTitle : "";
     Object.assign(control, angles());
+    if (id === "popout") setCameraCutout(false);
     Object.assign(target, extractLayout(next));
   });
   if (page() === "capture") captureChrome();
   else editor();
+}
+function cameraCutout() {
+  return selectedSection()?.layout.cameraCutoutEnabled ?? !!edit.extras.cameraCutoutEnabled;
+}
+function setCameraCutout(enabled) {
+  const part = selectedSection();
+  if (!part) {
+    for (const segment of edit.extras.segments)
+      segment.layout.cameraCutoutEnabled ??= !!edit.extras.cameraCutoutEnabled;
+  }
+  (part?.layout || edit.extras).cameraCutoutEnabled = enabled;
 }
 function bindChoices() {
   all("[data-scene]").forEach(
@@ -235,6 +253,7 @@ async function newRecording({ reload = false } = {}) {
     edit.extras.cursor.visible = prefs.includeCursor !== false;
     Object.assign(edit.extras, prefs.cameraAngles || {});
     if (prefs.cameraGrades) edit.extras.cameraGrades = copy(prefs.cameraGrades);
+    edit.extras.cameraCutoutEnabled = !!prefs.cameraCutoutEnabled;
     if (prefs.hideToolbar)
       edit.extras.browserPrivacy = {
         options: { enabled: true, bookmarks: false, extraHeight: 0 },
@@ -538,6 +557,7 @@ function preview() {
   prefs.scene = copy(edit.scene);
   prefs.cameraAngles = angles();
   if (edit.extras.cameraGrades) prefs.cameraGrades = copy(edit.extras.cameraGrades);
+  prefs.cameraCutoutEnabled = !!edit.extras.cameraCutoutEnabled;
   prefs.layout = layoutName();
   prefs.backdrop = edit.extras.backdrop;
   prefs.backgroundAnimated = !!edit.extras.backgroundAnimated;

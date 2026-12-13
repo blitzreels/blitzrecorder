@@ -3,6 +3,46 @@
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <wchar.h>
+#include <stdlib.h>
+
+static int full_path(const char* input, wchar_t* output) {
+    wchar_t* path = malloc(32768 * sizeof(wchar_t));
+    if (!path) return 0;
+    int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, -1, path, 32768);
+    for (int i = 0; i < count; ++i) if (path[i] == L'/') path[i] = L'\\';
+    int absolute = count > 3 && ((path[1] == L':' && path[2] == L'\\') ||
+        (path[0] == L'\\' && path[1] == L'\\' && path[2] != L'.' && path[2] != L'?'));
+    DWORD length = absolute ? GetFullPathNameW(path, 32768, output, NULL) : 0;
+    free(path);
+    if (!length || length >= 32768) return 0;
+    length = GetLongPathNameW(output, output, 32768);
+    if (!length || length >= 32768) return 0;
+    while (length > 3 && output[length - 1] == L'\\') output[--length] = L'\0';
+    return 1;
+}
+
+int br_project_output_directory(const char* root, const char* path) {
+    wchar_t* library = malloc(32768 * sizeof(wchar_t));
+    wchar_t* directory = malloc(32768 * sizeof(wchar_t));
+    int allowed = library && directory && full_path(root, library) && full_path(path, directory);
+    while (allowed) {
+        DWORD flags = GetFileAttributesW(directory);
+        allowed = flags != INVALID_FILE_ATTRIBUTES && (flags & FILE_ATTRIBUTE_DIRECTORY) &&
+                  !(flags & FILE_ATTRIBUTE_REPARSE_POINT);
+        if (!allowed || wcscmp(library, directory) == 0) break;
+        wchar_t* split = wcsrchr(directory, L'\\');
+        if (!split || !split[1] || split[1] == L'.' || wcschr(split + 1, L':')) {
+            allowed = 0;
+            break;
+        }
+        if (split == directory + 2 && directory[1] == L':') split++;
+        *split = L'\0';
+    }
+    free(library);
+    free(directory);
+    return allowed;
+}
 
 intptr_t br_project_lock(const char* path) {
     wchar_t file[32768];
