@@ -1,3 +1,4 @@
+import BlitzRecorderDomain
 import Foundation
 
 enum LibraryMetrics {
@@ -15,6 +16,15 @@ enum LibraryMetrics {
             if ["camera.mp4", "screen.mp4", "camera.mov", "screen.mov"].contains(path),
                let seconds = try? movieSeconds(at: file) {
                 duration = max(duration, seconds)
+            }
+        }
+        let assets = ProjectBackgroundImage.projectFolder(folder)
+        if ProjectBackgroundImage.isFolder(assets) {
+            for name in (try? manager.contentsOfDirectory(atPath: assets.path)) ?? [] {
+                guard let image = ProjectBackgroundImage("image:" + name), let file = image.file(in: assets),
+                      let attrs = try? manager.attributesOfItem(atPath: file.path),
+                      let bytes = attrs[.size] as? NSNumber else { continue }
+                size += bytes.int64Value
             }
         }
         return ["directory": folder.path, "bytes": size, "duration": duration]

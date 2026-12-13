@@ -447,8 +447,36 @@ def click_zoom(*, events, width, height, fps, offset=0):
     )
 
 
+def background_key(style):
+    if "backgroundImage" in style:
+        return (Path(style["backgroundImage"]), round(float(style.get("backgroundBlur", 0)), 6))
+    return style.get("backgroundStyle", 0)
+
+
 def background(*, inputs, args, index, w, h, fps, duration):
-    if not isinstance(index, int) or not -16777216 <= index <= 40:
+    if isinstance(index, tuple):
+        path, blur = index
+        if (
+            path.parent.name != "Backgrounds"
+            or not path.is_absolute()
+            or path.suffix.lower() not in {".jpg", ".jpeg", ".png"}
+            or str(uuid.UUID(path.stem)) != path.stem.lower()
+            or blur not in (0, 0.012, 0.035)
+            or not path.is_file()
+            or path.is_symlink()
+            or path.parent.is_symlink()
+        ):
+            raise ValueError("Check the background image in this recording.")
+        slot = len(inputs)
+        inputs[f"backdrop{slot}"] = slot
+        args += ["-f", "image2", "-pattern_type", "none", "-framerate", str(fps), "-i", path]
+        effect = f"gblur=sigma={blur * max(w, h)}:steps=3," if blur else ""
+        return (
+            f"[{slot}:v]crop=w='min(iw,round(ih*{w}/{h}))':h='min(ih,round(iw*{h}/{w}))':exact=1,"
+            f"scale={w}:{h},format=yuv420p,setsar=1,{effect}loop=loop=-1:size=1:start=0,"
+            f"setpts=N/({fps}*TB),trim=duration={duration}"
+        )
+    if not isinstance(index, int) or not -16777216 <= index <= 44:
         raise ValueError("Unsupported canvas background")
     if index <= 0:
         rgb = max(0, -1 - index)
@@ -712,7 +740,7 @@ def render_args(
         end = scenes[i + 1]["time"] - start if i + 1 < len(scenes) else duration
         if end <= 0 or (still and begin > 0):
             continue
-        intervals.setdefault(segment["style"].get("backgroundStyle", 0), []).append((begin, end))
+        intervals.setdefault(background_key(segment["style"]), []).append((begin, end))
         for key in segment["style"].get("layerOrder", ["screen", "camera"]):
             layout = segment["style"]
             if key not in ("screen", "camera", "secondCamera") or not layout.get(key + "Enabled", True):
@@ -732,8 +760,8 @@ def render_args(
     for index, part in enumerate(scenes):
         if not (effect := part["style"].get("motion")):
             continue
-        prior = effect["from"]["backgroundStyle"]
-        if prior == part["style"]["backgroundStyle"]:
+        prior = background_key(effect["from"])
+        if prior == background_key(part["style"]):
             continue
         image = background(inputs=inputs, args=args, index=prior, w=w, h=h, fps=fps, duration=duration)
         begin = max(0, part["time"] - start)

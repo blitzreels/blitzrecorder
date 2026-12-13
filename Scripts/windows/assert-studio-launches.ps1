@@ -37,6 +37,7 @@ foreach ($asset in @("ui\index.html", "WebView2Loader.dll", "whisper\whisper-cli
 $root = Join-Path ([IO.Path]::GetTempPath()) ("Studio Smoke " + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
 $previousSmoke = $env:BR_STUDIO_SMOKE
+$previousBackgrounds = $env:BR_TEST_BACKGROUND_FOLDER
 $previousProfile = $env:WEBVIEW2_USER_DATA_FOLDER
 $previousPID = $env:BR_CAPTURE_CHECK_PID
 $testWindow = $null
@@ -73,6 +74,7 @@ try {
         $env:BR_CAPTURE_CHECK_PID = [string]$testWindow.Id
     }
     $env:BR_STUDIO_SMOKE = "1"
+    $env:BR_TEST_BACKGROUND_FOLDER = Join-Path $root "Backgrounds"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $root "profile"
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
     if (-not $p.WaitForExit(220000)) {
@@ -94,7 +96,7 @@ try {
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection")
+        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Background")
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force
@@ -124,6 +126,7 @@ try {
     if ($testWindow -and !$testWindow.HasExited) { Stop-Process -Id $testWindow.Id -Force -ErrorAction SilentlyContinue }
     $env:BR_CAPTURE_CHECK_PID = $previousPID
     $env:BR_STUDIO_SMOKE = $previousSmoke
+    $env:BR_TEST_BACKGROUND_FOLDER = $previousBackgrounds
     $env:WEBVIEW2_USER_DATA_FOLDER = $previousProfile
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }

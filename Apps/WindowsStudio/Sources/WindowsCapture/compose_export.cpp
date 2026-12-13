@@ -8,6 +8,7 @@
 #include "mf_sink.h"
 #include "music_track.h"
 #include "desktop_muxer.h"
+#include "desktop_background.h"
 
 #include <algorithm>
 #include <cmath>
@@ -911,7 +912,10 @@ struct GpuComposer {
 
     HRESULT loadBackground(int code, int& loadedCode, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& loadedView) {
         if (code < 5 || loadedCode == code) return S_OK;
-        if (code > 40) return E_INVALIDARG;
+        const bool imported = code >= desktop_background::custom;
+        if (!imported && code > 44) return E_INVALIDARG;
+        const auto asset = desktop_background::library.image(code);
+        if (imported && asset.path.empty()) return E_INVALIDARG;
         using Microsoft::WRL::ComPtr;
         std::wstring module(32768, L'\0');
         const DWORD length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
@@ -919,7 +923,8 @@ struct GpuComposer {
         module.resize(length);
         const int aspect = width == height ? 2 : (width < height ? 1 : 0);
         const auto name = std::to_wstring(code) + L"-" + std::to_wstring(aspect) + L".jpg";
-        const auto file = std::filesystem::path(module).parent_path() / L"ui" / L"gradients" / name;
+        const auto file = imported ? std::filesystem::path(asset.path)
+                                   : std::filesystem::path(module).parent_path() / L"ui" / L"gradients" / name;
         ComPtr<IWICImagingFactory> factory;
         HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
         if (FAILED(hr)) return hr;
@@ -932,15 +937,41 @@ struct GpuComposer {
         ComPtr<IWICFormatConverter> image;
         hr = factory->CreateFormatConverter(&image);
         if (FAILED(hr)) return hr;
-        hr = image->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+        ComPtr<IWICBitmapClipper> clip;
+        ComPtr<IWICBitmapScaler> scale;
+        IWICBitmapSource* source = frame.Get();
+        if (imported) {
+            UINT iw = 0, ih = 0;
+            hr = frame->GetSize(&iw, &ih);
+            if (FAILED(hr) || !iw || !ih || iw > 32768 || ih > 32768 || uint64_t(iw) * ih > 100'000'000) return E_INVALIDARG;
+            const auto crop = desktop_background::cover(static_cast<int>(iw), static_cast<int>(ih),
+                static_cast<int>(width), static_cast<int>(height));
+            WICRect rect{crop.x, crop.y, crop.width, crop.height};
+            if (FAILED(hr = factory->CreateBitmapClipper(&clip))) return hr;
+            if (FAILED(hr = clip->Initialize(source, &rect))) return hr;
+            source = clip.Get();
+            const auto longest = (std::max)(crop.width, crop.height);
+            const auto limit = asset.blur > 0 ? 1080 : 4096;
+            if (longest > limit) {
+                const auto scaled = [=](int n) {
+                    return static_cast<UINT>((std::max)(1, n * limit / longest));
+                };
+                if (FAILED(hr = factory->CreateBitmapScaler(&scale))) return hr;
+                hr = scale->Initialize(source, scaled(crop.width), scaled(crop.height), WICBitmapInterpolationModeFant);
+                if (FAILED(hr)) return hr;
+                source = scale.Get();
+            }
+        }
+        hr = image->Initialize(source, GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
                                nullptr, 0, WICBitmapPaletteTypeCustom);
         if (FAILED(hr)) return hr;
         UINT w = 0, h = 0;
         hr = image->GetSize(&w, &h);
-        if (FAILED(hr) || !w || !h || w > 2048 || h > 2048) return E_INVALIDARG;
+        if (FAILED(hr) || !w || !h || w > 4096 || h > 4096) return E_INVALIDARG;
         std::vector<BYTE> pixels(w * h * 4);
         hr = image->CopyPixels(nullptr, w * 4, static_cast<UINT>(pixels.size()), pixels.data());
         if (FAILED(hr)) return hr;
+        desktop_background::blur(pixels, static_cast<int>(w), static_cast<int>(h), asset.blur);
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = w;
         desc.Height = h;

@@ -681,6 +681,7 @@ def main():
     if options.smoke:
         sandbox = tempfile.TemporaryDirectory(prefix="BlitzRecorder Test ")
         options.output = Path(sandbox.name)
+        os.environ["BR_TEST_BACKGROUND_FOLDER"] = str(options.output / "Backgrounds")
         fixture = options.output / "take-sample"
         fixture.mkdir()
         for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
@@ -843,6 +844,7 @@ def main():
                 "Guides",
                 "Files",
                 "Selection",
+                "Background",
                 "Layout",
                 "Audio",
                 "Recording",

@@ -55,6 +55,7 @@ if (-not $NativeOnly) {
         "Sources/WindowsCapture/mf_camera.cpp",
         "Sources/WindowsCapture/mf_camera.h",
         "Sources/WindowsCapture/camera_controls_win.h",
+        "Sources/WindowsCapture/desktop_background.h",
         "Sources/WindowsCapture/voice_files.h",
         "Sources/WindowsCapture/wasapi_capture.cpp",
         "Sources/WindowsCapture/wasapi_capture.h",
@@ -84,6 +85,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/placement.js",
         "../Desktop/ui/windows.js",
         "../Desktop/ui/inspector.js",
+        "../Desktop/ui/backgrounds.js",
         "../Desktop/ui/smoke.js",
         "../Desktop/ui/folders.js",
         "../Desktop/ui/settings.js",
@@ -102,6 +104,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/app.css",
         "../Desktop/ui/gradients/5-0.jpg",
         "../Desktop/ui/gradients/40-2.jpg",
+        "../Desktop/ui/gradients/44-2.jpg",
         "../Desktop/Sources/DesktopBridge/DesktopBridge.swift",
         "cmake/winui_probe.cpp"
     )

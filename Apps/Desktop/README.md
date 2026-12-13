@@ -33,6 +33,8 @@ The host desktop controls screen selection, capture permissions and which window
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
 - S splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
 - Select a clip after a split and choose Cut, Quick, Smooth or Glide in Layout. Replay starts just before that clip.
+- In Layout, hover over a canvas look to preview it. Selecting one changes spacing, corners and shadow for that segment.
+  More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
 - Use the framing handles to move or resize layers. Alt bypasses snapping. K adds a zoom point.
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
@@ -44,7 +46,9 @@ The host desktop controls screen selection, capture permissions and which window
 
 ## Move a project
 
-Copy the whole recording folder, including its JSON files, audio, video, pointer track and imported music.
+Copy the whole recording folder, including its JSON files, audio, video, pointer track, imported music and Backgrounds.
+The ports store imported images as JPEG. Supported project backgrounds include JPEG and PNG files saved with the project.
+Choose an image again if an older project only references a background on the original device.
 Keep a backup before editing on another platform.
 Mac and the ports exchange scene changes, both camera angles, trim points, zoom, titles, audio edits and captions.
 External music can require relinking.

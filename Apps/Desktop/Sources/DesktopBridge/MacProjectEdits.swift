@@ -1,3 +1,4 @@
+import BlitzRecorderDomain
 import Foundation
 
 extension MacProject {
@@ -60,7 +61,7 @@ extension MacProject {
             scene["sourceOpacities"] = opacity
             let previous = scene["canvasBackgroundStyle"] as? String ?? ""
             let backdrop = changes["backdrop"] as? String ?? edit.extras["backdrop"] as? String
-            if let backdrop, DesktopBackground.code(backdrop) != nil {
+            if let backdrop, DesktopBackground.code(backdrop) != nil || ProjectBackgroundImage(backdrop) != nil {
                 scene["canvasBackgroundStyle"] = backdrop
             } else if let color = values["backgroundStyle"] as? String, (backgrounds[previous] ?? "midnight") != color {
                 scene["canvasBackgroundStyle"] = ["obsidian": "graphite", "darkSlate": "slate", "emeraldMesh": "aurora"][color] ?? color

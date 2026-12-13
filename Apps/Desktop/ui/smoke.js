@@ -726,7 +726,12 @@ async function smoke() {
   selectAll();
   await until(() => $("bulkSize") && $("bulkSize").textContent !== "—");
   check(all(".bulkCard").length === 2 && $("bulkTime").textContent !== "—");
-  await until(() => all(".bulkCard img").every((img) => img.naturalWidth > 0) && $("toast").hidden);
+  await until(() => {
+    const images = all(".bulkCard img");
+    if (images.some((img) => img.dataset.error))
+      throw Error("The new recording thumbnail could not be decoded");
+    return images.every((img) => img.naturalWidth > 0) && $("toast").hidden;
+  });
   await snapshot("Selection");
   $("removeProjects").click();
   $("sheet").querySelector("[data-close]").click();
@@ -741,6 +746,69 @@ async function smoke() {
   $("undoTrash").click();
   await until(() => !busy && library.length === 2 && !removedBatch().length && $("edit") && playback);
   check(library.some((item) => item.directory === imported));
+  await openEditor(library.find((item) => item.directory === imported));
+  check($("allBackgrounds") && all("[data-look]").length === 4);
+  const initialLook = fullBackdrop(),
+    initialHistory = historyBack.length;
+  const trial = document.querySelector('[data-look="tide"]');
+  trial.dispatchEvent(new Event("pointerenter"));
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) await until(() => !!shownLook);
+  trial.dispatchEvent(new Event("pointerleave"));
+  check(!shownLook && fullBackdrop() === initialLook && historyBack.length === initialHistory);
+  document.querySelector('[data-look="linen"]').click();
+  await saved;
+  check(
+    currentBackground().id === "linen" &&
+      currentScene().canvasPadding === 0.09 &&
+      currentScene().screenShadowEnabled,
+  );
+  document.querySelector('[data-look="bloom"]').click();
+  await saved;
+  check(currentBackground().id === "bloom" && currentScene().canvasPadding === 0.065);
+  undo();
+  await saved;
+  check(currentBackground().id === "linen");
+  const photo = document.createElement("canvas");
+  photo.width = 512;
+  photo.height = 512;
+  const paint = photo.getContext("2d");
+  paint.fillStyle = "#25cfd3";
+  paint.fillRect(0, 0, 256, 512);
+  paint.fillStyle = "#e24670";
+  paint.fillRect(256, 0, 256, 512);
+  const blob = await new Promise((resolve) => photo.toBlob(resolve, "image/png"));
+  $("allBackgrounds").click();
+  const dropped = new DataTransfer();
+  dropped.items.add(new File([blob], "Canvas sample.png", { type: "image/png" }));
+  $("backgroundImage").files = dropped.files;
+  $("backgroundImage").dispatchEvent(new Event("change"));
+  await until(() => document.querySelector('[data-blurphoto="strong"]'));
+  document.querySelector('[data-blurphoto="strong"]').click();
+  await saved;
+  check(fullBackdrop().startsWith("image:") && currentBackground().blur === "strong");
+  const photoID = fullBackdrop();
+  change(() => {
+    edit.scene.canvasWidth = 640;
+    edit.scene.canvasHeight = 360;
+    config().exportHeight = 0;
+    config().exportFps = 24;
+    edit.extras.exportRecipe = { ...exportPreferences(), format: "mp4", changed: true };
+  });
+  await saved;
+  await openEditor(take);
+  check(fullBackdrop() === photoID && !metadata.missingBackgrounds?.length);
+  await until(() => {
+    if (!$("frame").complete || !$("frame").naturalWidth) return false;
+    paint.drawImage($("frame"), 0, 0, 512, 512);
+    const [r, g, b] = paint.getImageData(5, 5, 1, 1).data;
+    const [red, green] = paint.getImageData(507, 5, 1, 1).data;
+    return g > 130 && b > 130 && r < 100 && red > 140 && green < 120;
+  });
+  $("chooseImage").scrollIntoView({ block: "center" });
+  await snapshot("Background");
+  await exportVideo();
+  if ($("retry") || !$("revealExport")) throw Error($("sheet").textContent);
+  $("sheet").close();
   await openEditor(library.find((item) => item.directory === original));
   check(metadata.exports.length === 5 && voiceOptions().enhancesVoice);
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });

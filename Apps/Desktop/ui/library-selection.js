@@ -51,7 +51,8 @@ async function showSelection(items) {
     card.onclick = () => selectRecording(items[index]);
     const img = card.querySelector("img");
     img.dataset.path = items[index].directory;
-    observer.observe(img);
+    if (index < 8) loadCardImage(img);
+    else observer.observe(img);
   });
   const result = await engine({
     command: "desktopLibrary",

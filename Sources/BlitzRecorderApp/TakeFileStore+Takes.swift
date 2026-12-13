@@ -122,6 +122,7 @@ extension TakeFileStore {
             : nil
         let project = recordingProject(.init(edits: edits, existing: existingProject, sources: projectSourceFiles(for: take)))
         let data = try Self.projectEncoder().encode(project)
+        try project.attachBackgrounds(to: projectURL)
         try data.write(to: projectURL, options: .atomic)
         if let existingProject, existingProject.editRevision != project.editRevision {
             Self.postProjectEdited(project)
@@ -199,6 +200,7 @@ extension TakeFileStore {
             throw ProjectEditConflict(current: current)
         }
         let project = save.project.keepingSavedMetadata(from: current)
+        try project.attachBackgrounds(to: save.projectURL)
         try Self.projectEncoder().encode(project).write(to: save.projectURL, options: .atomic)
         if current.editRevision != project.editRevision { Self.postProjectEdited(project) }
         do {

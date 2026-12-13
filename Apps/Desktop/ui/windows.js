@@ -36,6 +36,13 @@ async function windowsCommand({ cmd, args }) {
       const media = await win({ cmd, directory, ...style });
       return { ...media, ...info };
     }
+    case "setSceneStyle": {
+      const info = playback;
+      if (!info || take?.directory !== directory) return;
+      const style = await winStyle({ ...args, inputs: info.inputs });
+      if (playback === info && take?.directory === directory) await win({ cmd, directory, ...style });
+      return;
+    }
     case "previewCuts": {
       const timing = await engine({ command: "computeTimeMap", duration: playback.durationSec, cuts });
       if (timing.editedDuration < 0.1) throw Error("Keep at least 0.1 seconds of your recording.");

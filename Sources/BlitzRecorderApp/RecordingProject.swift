@@ -373,6 +373,22 @@ struct RecordingProject: Codable, Equatable {
         }
     }
 
+    var backgroundFiles: Set<ProjectBackgroundImage> {
+        let styles = [settings.canvasBackgroundStyle] + sceneEvents.map(\.scene.canvasBackgroundStyle)
+        return Set(styles.compactMap(ProjectBackgroundImage.init))
+    }
+
+    func attachBackgrounds(to projectURL: URL, library: URL = CanvasBackgroundLibrary.directory) throws {
+        let folder = ProjectBackgroundImage.projectFolder(projectURL.deletingLastPathComponent())
+        for image in backgroundFiles { try image.copyIfNeeded(from: library, to: folder) }
+    }
+
+    func restoreBackgrounds(in library: URL = CanvasBackgroundLibrary.directory) {
+        let directory = URL(fileURLWithPath: takeDirectoryPath, isDirectory: true)
+        let folder = ProjectBackgroundImage.projectFolder(directory)
+        for image in backgroundFiles { _ = try? image.copyIfNeeded(from: folder, to: library) }
+    }
+
     static func importedPortable(from data: Data, projectURL: URL) throws -> RecordingProject {
         let portable = try JSONDecoder().decode(PortableProject.self, from: data)
         let desktop = try TakeFileStore.projectDecoder().decode(DesktopImport.self, from: data)

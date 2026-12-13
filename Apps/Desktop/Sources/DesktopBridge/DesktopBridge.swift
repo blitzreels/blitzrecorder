@@ -39,6 +39,10 @@ public enum DesktopBridge {
                 payload = try DesktopMusic.ducking(request)
             case "previewSilence":
                 payload = try DesktopProject(request: request).previewSilence(request)
+            case "storeDesktopImage":
+                payload = try DesktopImages.library.store(request)
+            case "recentDesktopImages":
+                payload = ["items": DesktopImages.library.recent()]
             case "desktopBackgrounds":
                 payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
             case "importWhisperJson", "desktopCaptionCues":
@@ -196,6 +200,9 @@ struct DesktopProject {
             info["original"] = [:] as Fields
         }
         var settings = info["extras"] as? Fields ?? [:]
+        info["missingBackgrounds"] = DesktopImages.names(in: settings).filter {
+            DesktopImages.library.find($0, directory: directory.path) == nil
+        }
         if var track = settings["music"] as? Fields {
             track["missing"] = DesktopMusic(track, directory: directory) == nil
             let name = track["title"] as? String ?? "Music"
@@ -231,6 +238,7 @@ struct DesktopProject {
         for part in extras["segments"] as? [Fields] ?? [] {
             _ = try DesktopTransition(part["transition"])
         }
+        try DesktopImages.library.attach(extras, in: directory)
         var local = extras
         if var track = extras["music"] as? Fields {
             track.removeValue(forKey: "missing")

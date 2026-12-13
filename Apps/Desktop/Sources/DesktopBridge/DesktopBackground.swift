@@ -3,7 +3,8 @@ import Foundation
 
 enum DesktopBackground {
     static let aliases = ["obsidian": "graphite", "darkSlate": "slate", "emeraldMesh": "aurora"]
-    static let catalog = BackgroundCatalog.presets.enumerated().map { index, item in
+    static let folds = ["tide", "bloom", "linen", "iris"].map { ["id": $0, "label": $0.capitalized] }
+    static let catalog = (BackgroundCatalog.presets + folds).enumerated().map { index, item in
         ["id": item["id"]!, "label": item["label"]!, "file": "\(index + 5)"]
     }
 

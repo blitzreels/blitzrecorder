@@ -51,7 +51,10 @@ function split() {
     const layout = extractLayout(current);
     Object.assign(layout, angles());
     layout.pauseMessage = activePause() || "";
-    if (current.backdrop) layout.backdrop = current.backdrop;
+    layout.backdrop = fullBackdrop();
+    layout.backgroundStyle = current.backgroundStyle;
+    layout.backgroundAnimated = current.backgroundAnimated ?? edit.extras.backgroundAnimated ?? false;
+    for (const key of canvasKeys) layout[key] = current[key];
     edit.extras.segments.push({ time: position, layout });
     edit.extras.segments.sort((a, b) => a.time - b.time);
   });
@@ -87,6 +90,7 @@ function updatePosition() {
   updatePlacement();
 }
 async function togglePlay() {
+  clearLookPreview(true);
   if (!playback || page() === "capture" || busy) return;
   if (!playing && page() === "library" && edit.extras.microphoneVolume) {
     const openingTake = opening;

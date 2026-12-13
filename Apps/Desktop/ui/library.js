@@ -209,18 +209,26 @@ async function showLibrary() {
     filtered().find((item) => pathKey(item.directory) === pathKey(selected)) || filtered()[0],
   );
 }
+function loadCardImage(target) {
+  clipPreview(target.dataset.path).then((result) => {
+    if (!target.isConnected) return;
+    if (result) target.src = result.image;
+    else target.dataset.error = "unreadable";
+  });
+}
 function observeClips() {
   clipObserver?.disconnect();
-  const observer = (clipObserver = new IntersectionObserver((entries) => {
-    for (const { target, isIntersecting } of entries) {
-      if (!isIntersecting) continue;
-      observer.unobserve(target);
-      clipPreview(target.dataset.path).then((result) => {
-        if (result && target.isConnected) target.src = result.image;
-      });
-    }
-  }));
-  return observer;
+  clipObserver = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        clipObserver.unobserve(target);
+        loadCardImage(target);
+      }
+    },
+    { rootMargin: "160px" },
+  );
+  return clipObserver;
 }
 function listClips() {
   const list = $("clips");
@@ -230,6 +238,7 @@ function listClips() {
   list.classList.toggle("grid", prefs.view === "grid");
   list.replaceChildren();
   const observer = observeClips();
+  let eager = 8;
   let previous;
   for (const item of filtered()) {
     const day = displayDate(item.created);
@@ -252,7 +261,8 @@ function listClips() {
     list.append(button);
     const img = button.querySelector("img");
     img.dataset.path = item.directory;
-    observer.observe(img);
+    if (eager-- > 0) loadCardImage(img);
+    else observer.observe(img);
   }
   highlight();
 }

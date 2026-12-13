@@ -1,3 +1,4 @@
+import BlitzRecorderDomain
 import Foundation
 import XCTest
 @testable import DesktopBridge
@@ -226,9 +227,54 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testBackgroundImportTravelsWithProjectAndRejectsReferencesOutsideIt() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let images = DesktopImages(folder: root.appendingPathComponent("User/Backgrounds"))
+        defer { try? manager.removeItem(at: root) }
+        let image = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("ui/gradients/42-0.jpg")
+        let data = try Data(contentsOf: image)
+        let inputs: Fields = ["jpeg": data.base64EncodedString(), "thumbnail": data.prefix(2048).base64EncodedString()]
+        let id = try XCTUnwrap(try images.store(inputs)["id"] as? String)
+        XCTAssertEqual(images.recent().first?["id"] as? String, id)
+        let project = root.appendingPathComponent("Movie")
+        let blurred = id + "|blur=strong"
+        let segments: [Fields] = [["time": 1.0, "layout": ["backdrop": blurred]]]
+        let extras: Fields = ["segments": segments, "backdrop": "linen"]
+        try images.attach(extras, in: project)
+        try manager.removeItem(at: images.folder)
+        let copy = try XCTUnwrap(images.find(blurred, directory: project.path))
+        XCTAssertEqual(copy.blur, 0.035)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: copy.path)), data)
+        let scene = try preset("Screen Fullscreen")
+        let request: Fields = ["command": "resolveDesktopScene", "scene": scene, "extras": extras,
+                               "directory": project.path, "exporting": true]
+        let render = try call(request)
+        XCTAssertEqual(render["backgroundStyle"] as? Int, 43)
+        let sections = try XCTUnwrap(render["segments"] as? [Fields])
+        let part = try XCTUnwrap(sections.last?["style"] as? Fields)
+        XCTAssertEqual(part["backgroundImage"] as? String, copy.path)
+        XCTAssertEqual(try XCTUnwrap(part["backgroundBlur"] as? Double), 0.035, accuracy: 1e-10)
+        let file = URL(fileURLWithPath: copy.path)
+        try manager.removeItem(at: file)
+        XCTAssertThrowsError(try call(request))
+        for invalid in [id + "|blur=abc", "image:../file.jpg", "image:" + file.lastPathComponent + ".txt",
+                        "image:/tmp/test.jpg", "image:.." + file.lastPathComponent] {
+            XCTAssertNil(images.find(invalid, directory: project.path))
+        }
+        #if !os(Windows)
+        try manager.createSymbolicLink(at: file, withDestinationURL: image)
+        XCTAssertNil(images.find(id, directory: project.path))
+        try manager.removeItem(at: file.deletingLastPathComponent())
+        try manager.createSymbolicLink(at: file.deletingLastPathComponent(), withDestinationURL: image.deletingLastPathComponent())
+        XCTAssertFalse(ProjectBackgroundImage.isFolder(file.deletingLastPathComponent()))
+        #endif
+    }
+
     func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
         let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
-        XCTAssertEqual(catalog.count, 36)
+        XCTAssertEqual(catalog.count, 40)
         for preset in catalog {
             let code = try XCTUnwrap(DesktopBackground.code(try XCTUnwrap(preset["id"])))
             XCTAssertEqual(preset["file"], String(code))

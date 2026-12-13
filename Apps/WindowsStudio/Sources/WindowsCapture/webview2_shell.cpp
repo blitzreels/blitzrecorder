@@ -1,6 +1,7 @@
 #if defined(_WIN32)
 
 #include "webview2_shell.h"
+#include "desktop_background.h"
 
 #include "capture_common.h"
 #include "compose_export.h"
@@ -329,6 +330,11 @@ br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults)
     s.canvas_width = static_cast<int>(item.GetNamedNumber(L"canvasWidth", s.canvas_width));
     s.canvas_height = static_cast<int>(item.GetNamedNumber(L"canvasHeight", s.canvas_height));
     s.background_style = static_cast<int>(item.GetNamedNumber(L"backgroundStyle", s.background_style));
+    const auto image = item.GetNamedString(L"backgroundImage", L"");
+    if (!image.empty()) {
+        s.background_style = desktop_background::library.insert({br::utf8ToWide(winrt::to_string(image)),
+            item.GetNamedNumber(L"backgroundBlur", 0)});
+    }
     s.screen_enabled = item.GetNamedBoolean(L"screenEnabled", s.screen_enabled != 0);
     s.camera_enabled = item.GetNamedBoolean(L"cameraEnabled", s.camera_enabled != 0);
     s.camera_shape = static_cast<int>(item.GetNamedNumber(L"cameraShape", 0));
@@ -1178,7 +1184,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Selection" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Files" && name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");

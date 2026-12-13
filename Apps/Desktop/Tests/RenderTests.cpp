@@ -1,3 +1,4 @@
+#include "../../WindowsStudio/Sources/WindowsCapture/desktop_background.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/desktop_render.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
@@ -146,7 +147,32 @@ void checkMicrophoneMixer() {
     assert(unavailable.stalled() && unavailable.read(isolated, mix, false) == 0);
 }
 
+void checkBackgroundImages() {
+    using namespace desktop_background;
+    const int token = library.insert({L"test.jpg", 0.012});
+    assert(library.insert({L"test.jpg", 0.012}) == token);
+    assert(library.image(token).path == L"test.jpg");
+    assert(library.image(library.insert({L"test.jpg", 0.035})).blur == 0.035);
+    assert(library.insert({L"test.jpg", 0.1}) < custom);
+    const auto horizontal = cover(1000, 1000, 16, 9);
+    const auto vertical = cover(1000, 1000, 9, 16);
+    assert(horizontal.x == 0 && horizontal.height == 563 && horizontal.y == 218);
+    assert(vertical.y == 0 && vertical.width == 563 && vertical.x == 218);
+    std::vector<uint8_t> grid(128 * 64 * 4);
+    for (int i = 0; i < 128 * 64; ++i) {
+        grid[4*i] = i % 128 < 64 ? 0 : 255;
+        grid[4*i+1] = i < 128 * 32 ? 255 : 0;
+        grid[4*i+2] = 110;
+    }
+    blur(grid, 128, 64, 0.035);
+    assert(grid[0] == 0 && grid[127*4] == 255);
+    assert(grid[63*4] > 80 && grid[63*4] < 128);
+    assert(grid[(128*32)*4+1] > 80 && grid[(128*32)*4+1] < 128);
+    for (int i = 0; i < 128 * 64; ++i) assert(grid[4*i+2] == 110 && grid[4*i+3] == 255);
+}
+
 int main() {
+    checkBackgroundImages();
     desktop_camera::Setting exposure{"exposure", -13, -1, 2, -3, -5, false};
     assert(exposure.accepts(-13) && exposure.accepts(-1) && exposure.accepts(-7));
     assert(!exposure.accepts(-12) && !exposure.accepts(1) && !exposure.accepts(-15));

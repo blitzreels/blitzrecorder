@@ -234,6 +234,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  clearLookPreview(false);
   voiceJob = null;
   voiceBefore = false;
   selectedZoomPoint = -1;
@@ -365,6 +366,10 @@ async function load(item) {
     }
     fitStage();
     const media = await native({ cmd: "openTakePlayback", ...payload() });
+    if (token === opening && info.missingBackgrounds?.length)
+      notify(
+        "A background image is missing. Restore the Backgrounds folder or choose another image in Layout.",
+      );
     if (token !== opening) return;
     playback = media;
     if (page() === "editor" && edit.extras.microphoneVolume) synchronizeVoice();
@@ -414,6 +419,7 @@ async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
   init.backgrounds = await engine({ command: "desktopBackgrounds" });
+  recentImages = (await engine({ command: "recentDesktopImages" })).items;
   applyAppearance();
   bindPaneResize();
   sidebarActions();

@@ -13,43 +13,6 @@ const names = {
   privacy: "Privacy",
 };
 const tools = ["layout", "motion", "text", "cleanup", "audio", "privacy"];
-function currentBackground() {
-  const { aliases, presets } = init.backgrounds;
-  const current = currentScene();
-  const fallback = aliases[current.backgroundStyle] ?? current.backgroundStyle;
-  const value = (current.backdrop ?? edit.extras.backdrop ?? fallback).split("|")[0];
-  const preset = presets.find((item) => item.id === (aliases[value] ?? value));
-  if (preset) return preset;
-  if (/^color:[0-9a-f]{6}$/i.test(value))
-    return { id: value, label: "Custom color", color: "#" + value.slice(6) };
-  return { id: "", label: "Mac background" };
-}
-function chooseBackground(id) {
-  change(() => {
-    const dest = edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout;
-    (dest || edit.extras).backdrop = id;
-    const portable = Object.entries(init.backgrounds.aliases).find(([, target]) => target === id)?.[0];
-    (dest || edit.scene).backgroundStyle = portable || (id === "black" ? "black" : "midnight");
-  });
-  inspector();
-}
-function backgroundPalette() {
-  const current = currentBackground();
-  const { presets } = init.backgrounds;
-  const expanded = $("moreBackgrounds")?.open || presets.slice(10).some((item) => item.id === current.id);
-  const swatches = (items) =>
-    `<div class="swatches">${items
-      .map(
-        ({ id, file, label }) =>
-          `<button data-bg="${id}" title="${esc(label)}" aria-label="${esc(label)}" aria-pressed="${id === current.id}"
-      class="${id === current.id ? "active" : ""}" style="background-image:url('gradients/${file}-0.jpg')"></button>`,
-      )
-      .join("")}</div>`;
-  return `<div class="line"><h3>Background</h3><small>${esc(current.label)}</small></div>
-    ${swatches(presets.slice(0, 10))}
-    <details id="moreBackgrounds" ${expanded ? "open" : ""}><summary>More backgrounds</summary>${swatches(presets.slice(10))}</details>
-    <label class="line" for="customColor">Custom color<input type="color" id="customColor" value="${current.color || "#212126"}"></label>`;
-}
 const magnification = () => ({ subtle: 1.4, medium: 1.7, strong: 2.2 })[edit.extras.strength];
 function zoomEvents() {
   if (!edit.extras.zoomEnabled) return [];
@@ -85,6 +48,7 @@ function save() {
   return saved;
 }
 function change(apply) {
+  clearLookPreview(false);
   if (page() === "capture") {
     apply();
     preview();
@@ -280,6 +244,7 @@ function bindTransition() {
   });
 }
 function inspector() {
+  clearLookPreview(true);
   const target = $("inspector");
   const isCapture = page() === "capture";
   const active = isCapture ? layer : tab;
@@ -289,12 +254,16 @@ function inspector() {
   const controls = [];
   const bindings = [];
   function range({ key, id = key, label, min, max, step = 1, unit = "", scale = 1, object = scene }) {
-    controls.push({ key, id, object, scale });
-    return slider({ id, label, min, max, step, unit, value: object[key] * scale });
+    const scoped = object === scene && canvasKeys.includes(key);
+    controls.push({ key, id, object: scoped ? selectedSection()?.layout || scene : object, scale });
+    const value = (scoped ? current : object)[key] * scale;
+    return slider({ id, label, min, max: Math.max(max, value), step, unit, value });
   }
   function sw({ key, label, object = scene }) {
-    bindings.push({ key, object });
-    return toggle({ id: key, label, on: object[key] });
+    const scoped = object === scene && canvasKeys.includes(key);
+    const on = (scoped ? current : object)[key];
+    bindings.push({ key, object: scoped ? selectedSection()?.layout || scene : object, on });
+    return toggle({ id: key, label, on });
   }
   function sourceBlock(key) {
     if (!has(key)) return "";
@@ -344,8 +313,9 @@ function inspector() {
       <button id="resetCrop${key}" class="quiet">Reset crop &amp; opacity</button></details>
       ${key === "camera" ? toggle({ id: "circle", label: "Circle camera", on: current.cameraShape === "circle" }) : ""}`;
   }
-  const bg = `${backgroundPalette()}
-    ${range({ key: "canvasPadding", label: "Padding", max: 25, scale: 100, unit: "%" })}`;
+  const bg = `<div class="line"><h3>Background</h3><small>${esc(currentBackground().label)}</small></div>
+    ${range({ key: "canvasPadding", label: "Spacing", max: 12, scale: 100, step: 0.5, unit: "%" })}
+    ${backgroundPalette()}`;
   const color = () =>
     !has("camera")
       ? ""
@@ -358,7 +328,15 @@ function inspector() {
   if (active === "layout")
     markup = isCapture
       ? sections(grid)
-      : sections(grid, transitionSection(), bg, sourceBlock("screen"), sourceBlock("camera"), color());
+      : sections(
+          canvasLookRow(),
+          transitionSection(),
+          grid,
+          bg,
+          sourceBlock("screen"),
+          sourceBlock("camera"),
+          color(),
+        );
   if (active === "background") markup = sections(bg);
   if (active === "camera" || active === "screen")
     markup = sections((active === "camera" ? anglePicker() : "") + sourceBlock(active));
@@ -547,10 +525,10 @@ function inspector() {
   for (const { key, id, object, scale } of controls) {
     if ($(id)) $(id).onchange = (e) => change(() => (object[key] = Number(e.target.value) / scale));
   }
-  for (const { key, object } of bindings) {
+  for (const { key, object, on } of bindings) {
     if ($(key))
       $(key).onclick = () => {
-        change(() => (object[key] = !object[key]));
+        change(() => (object[key] = !(on ?? object[key])));
         inspector();
       };
   }
@@ -617,10 +595,7 @@ function inspector() {
         inspector();
       }),
   );
-  all("[data-bg]").forEach((button) => (button.onclick = () => chooseBackground(button.dataset.bg)));
-  if ($("customColor"))
-    $("customColor").onchange = ({ target }) =>
-      chooseBackground("color:" + target.value.slice(1).toUpperCase());
+  bindBackgrounds();
   all("[data-mute]").forEach(
     (button) =>
       (button.onclick = () => {

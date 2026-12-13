@@ -151,6 +151,17 @@ enum DesktopScene {
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
             style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle)
+            if let backdrop, backdrop.hasPrefix("image:") {
+                if let asset = DesktopImages.library.find(backdrop, directory: request["directory"] as? String) {
+                    style["backgroundImage"] = asset.path
+                    style["backgroundBlur"] = asset.blur
+                } else if request["exporting"] as? Bool == true {
+                    throw DesktopError.invalid("A background image is missing. Choose another image in Layout before exporting.")
+                } else {
+                    style["backgroundStyle"] = 0
+                    style["backgroundMissing"] = true
+                }
+            }
             style["screenEnabled"] = false
             style["cameraEnabled"] = false
             style["secondCameraEnabled"] = false

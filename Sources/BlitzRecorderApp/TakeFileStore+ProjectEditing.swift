@@ -45,6 +45,7 @@ extension TakeFileStore {
         baseSettings: RecordingSettings,
         outputFormat: OutputVideoFormat
     ) -> RecordingSettings {
+        project.restoreBackgrounds()
         var settings = baseSettings
         settings.voiceCleanup = project.edits.voiceCleanup
         settings.layout = CaptureLayout(rawValue: project.settings.layout) ?? settings.layout

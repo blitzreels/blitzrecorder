@@ -825,3 +825,21 @@ body[data-page=library] #center.multiple #dock { order: 4; margin: 18px 0 0; ali
 button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .trashList { max-height: 45vh; overflow-y: auto }
 .trashList .line { padding: 10px 0; border-bottom: 1px solid var(--line) }
+
+.lookRow { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 5px }
+.lookRow .look { display: flex; flex-direction: column; padding: 0; gap: 5px; background: none; border: 0; font-size: 11px; color: var(--sub) }
+.lookRow .look span { display:block; position: relative; width: calc(100% - 6px); aspect-ratio: 1.48; border-radius: 6px; background-size: cover; background-position: center; margin: 3px; outline: 1px solid var(--line); outline-offset: 2px }
+.lookRow .look i { position: absolute; background: var(--selected) center / cover no-repeat }
+.lookRow .look:hover span { outline-color: var(--sub) }
+.lookRow .look[aria-pressed=true] span { outline: 2px solid var(--accent) }
+.lookRow .look[aria-pressed=true] { color: var(--text) }
+#inspector .swatches.featured { grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px }
+.swatches.featured button { width: 100%; aspect-ratio: auto; height: 30px; border-radius: 6px }
+#allBackgrounds svg { stroke-width: 4 }
+#moreBackgrounds summary { font-size: 11.5px; color: var(--sub) }
+#moreBackgrounds .swatches { grid-template-columns: repeat(4,1fr); gap: 8px }
+.backgroundList { gap: 10px }
+.backgroundList h4 { margin: 6px 0 0; font-size: 12px; color: var(--text) }
+.backgroundList .row { position: relative }
+#chooseColor i { width: 16px; height:16px; border: 1px solid var(--line); border-radius: 50% }
+.backgroundList #customColor { position: absolute; right: 12px; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none }

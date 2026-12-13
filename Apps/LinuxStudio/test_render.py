@@ -345,6 +345,40 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn(song, render_args(**params, monitor=0))
         self.assertNotIn(song, render_args(**params, still=True))
 
+    def test_project_photo_and_blur_follow_each_aspect_ratio(self):
+        image = self.root / "Backgrounds/2E4ABBE5-77E1-4A4D-89D4-0D0B4FF94479.jpg"
+        image.parent.mkdir()
+        filters = "color=black:s=256x256:d=1:r=1,drawbox=x=128:y=0:w=128:h=256:c=white:t=fill"
+        subprocess.run(FFMPEG + ["-f", "lavfi", "-i", filters, "-frames:v", "1", str(image)], check=True)
+        for width, height in ((128, 72), (72, 128), (128, 128)):
+            canvas = dict(
+                self.style,
+                canvasWidth=width,
+                canvasHeight=height,
+                screenY=0.4,
+                screenH=0.2,
+                backgroundImage=str(image),
+            )
+            style = dict(
+                canvas,
+                segments=[dict(time=0, style=canvas), dict(time=0.5, style=dict(canvas, backgroundBlur=0.035))],
+            )
+            args = render_args(
+                take={"screenPath": str(self.video), "directory": str(self.root)},
+                style=style,
+                timeline=self.timeline,
+            )
+            path = self.root / "photo.mp4"
+            subprocess.run([*args, "-y", str(path)], check=True)
+            data = subprocess.check_output(FFMPEG + ["-i", str(path), "-pix_fmt", "gray", "-f", "rawvideo", "-"])
+            self.assertEqual(len(data), width * height * 24)
+            first = (height // 6) * width + width // 2
+            blurred = first + 18 * width * height
+            self.assertLess(data[first - 2], 30)
+            self.assertGreater(data[first + 1], 220)
+            self.assertTrue(40 < data[blurred - 2] < 135)
+            self.assertTrue(120 < data[blurred + 1] < 220)
+
     def test_background_changes_on_exact_frames(self):
         canvas = dict(self.style, screenX=0.25, screenW=0.5)
         self.style["segments"] = [
