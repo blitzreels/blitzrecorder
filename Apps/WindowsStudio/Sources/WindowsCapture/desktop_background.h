@@ -10,6 +10,13 @@
 
 namespace desktop_background {
 constexpr int custom = 1024;
+inline bool moves(int code) {
+    return (code >= 106 && code <= 111) || (code >= 120 && code <= 140);
+}
+inline int frame(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0) return 0;
+    return static_cast<int>(std::floor(std::fmod(seconds, 8.) * 12. + .00001)) % 96;
+}
 struct Image {
     std::wstring path;
     double blur;

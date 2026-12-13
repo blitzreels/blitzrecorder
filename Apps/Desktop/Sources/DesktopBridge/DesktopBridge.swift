@@ -44,7 +44,13 @@ public enum DesktopBridge {
             case "recentDesktopImages":
                 payload = ["items": DesktopImages.library.recent()]
             case "desktopBackgrounds":
-                payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
+                let choices = DesktopBackground.catalog
+                let motion = choices.compactMap { choice -> String? in
+                    guard let key = choice["id"], let code = DesktopBackground.code(key),
+                          DesktopBackground.animated(code) else { return nil }
+                    return key
+                }
+                payload = ["presets": choices, "motion": motion, "aliases": DesktopBackground.aliases]
             case "importWhisperJson", "desktopCaptionCues":
                 let project = try DesktopProject(request: request)
                 if command == "importWhisperJson" {
@@ -222,13 +228,14 @@ struct DesktopProject {
     }
 
     func save(_ request: Fields) throws -> Fields {
-        let scene: PortableSceneSnapshot = try DesktopBridge.decode(request["scene"])
+        var scene: PortableSceneSnapshot = try DesktopBridge.decode(request["scene"])
         let cuts: [TimelineCut] = try DesktopBridge.decode(request["cuts"])
         guard let extras = request["extras"] as? Fields else {
             throw DesktopError.invalid("Incomplete edit settings.")
         }
         var root = state
         if request["userEdit"] as? Bool == true { root["desktopEditedAt"] = ISO8601DateFormatter().string(from: Date()) }
+        scene.backgroundAnimated = extras["backgroundAnimated"] as? Bool ?? false
         root["scene"] = try DesktopBridge.object(scene.portableLayout)
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)

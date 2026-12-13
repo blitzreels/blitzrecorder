@@ -117,6 +117,7 @@ struct WebViewStudioState {
     bool recording = false;
     bool previewActive = false;
     ULONGLONG previewDeadline = 0;
+    ULONGLONG previewSince = 0;
     bool playbackOpen = false;
     bool playing = false;
     bool playbackEnded = false;
@@ -773,6 +774,7 @@ void pumpLiveOrPlaybackFrame() {
             gWv.frameBuf.resize(1920u * 1080u * 4u);
         }
         unsigned int w = 0, h = 0;
+        gWv.style.background_frame = desktop_background::frame((GetTickCount64() - gWv.previewSince) / 1000.0);
         int rc = br_preview_copy_composed(
             &gWv.style,
             gWv.frameBuf.data(),
@@ -1443,7 +1445,8 @@ void handleWebMessage(const std::string& msg) {
             options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
             if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
                 gWv.previewActive = true;
-                gWv.previewDeadline = GetTickCount64() + 10000;
+                gWv.previewSince = GetTickCount64();
+                gWv.previewDeadline = gWv.previewSince + 10000;
                 updateFrameTimer();
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"previewing\":true}}");
             } else {

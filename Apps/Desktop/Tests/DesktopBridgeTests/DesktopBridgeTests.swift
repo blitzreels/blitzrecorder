@@ -272,6 +272,32 @@ final class DesktopBridgeTests: XCTestCase {
         #endif
     }
 
+    func testGentleMotionStaysWithTheSelectedSceneThroughMacTransfer() throws {
+        let scene = try preset("Screen Fullscreen")
+        let segments: [Fields] = [
+            ["time": 0.6, "layout": ["backdrop": "electric", "backgroundAnimated": false] as Fields],
+            ["time": 1.2, "layout": ["backdrop": "tide", "backgroundAnimated": true] as Fields]
+        ]
+        let extras: Fields = ["backdrop": "electric", "backgroundAnimated": true, "segments": segments]
+        let request: Fields = ["command": "resolveDesktopScene", "scene": scene, "extras": extras]
+        let render = try call(request)
+        XCTAssertEqual(render["backgroundStyle"] as? Int, 140)
+        let styles = try XCTUnwrap(render["segments"] as? [Fields]).compactMap { $0["style"] as? Fields }
+        XCTAssertEqual(styles.compactMap { $0["backgroundStyle"] as? Int }, [140, 40, 41])
+        let update = MacProject.Update(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: [])
+        let transfer = try MacProject.transfer(update)
+        let native = try XCTUnwrap(transfer["sceneEvents"] as? [Fields])
+        XCTAssertEqual(native.compactMap { ($0["scene"] as? Fields)?["canvasBackgroundAnimated"] as? Bool }, [true, false, false])
+        XCTAssertEqual((transfer["settings"] as? Fields)?["canvasBackgroundAnimated"] as? Bool, true)
+        let reopened = try XCTUnwrap(try MacProject(transfer)?.imported()["extras"] as? Fields)
+        XCTAssertEqual(reopened["backgroundAnimated"] as? Bool, true)
+        let options = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["motion"] as? [String])
+        XCTAssertEqual(options.count, 27)
+        XCTAssertTrue(options.contains("electric"))
+        XCTAssertFalse(options.contains("tide"))
+        XCTAssertFalse(options.contains("macos-sonoma"))
+    }
+
     func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
         let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
         XCTAssertEqual(catalog.count, 40)

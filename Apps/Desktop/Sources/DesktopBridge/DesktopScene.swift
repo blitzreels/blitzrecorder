@@ -150,7 +150,8 @@ enum DesktopScene {
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
-            style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle)
+            let motion = selection["backgroundAnimated"] as? Bool ?? extras["backgroundAnimated"] as? Bool ?? false
+            style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle, motion: motion)
             if let backdrop, backdrop.hasPrefix("image:") {
                 if let asset = DesktopImages.library.find(backdrop, directory: request["directory"] as? String) {
                     style["backgroundImage"] = asset.path

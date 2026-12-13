@@ -233,6 +233,7 @@ async function newRecording({ reload = false } = {}) {
       };
     for (const id of ["microphoneVolume", "systemAudioVolume"]) edit.extras[id] = prefs[id] ?? 1;
     edit.extras.backdrop = prefs.backdrop || "black";
+    edit.extras.backgroundAnimated = !!prefs.backgroundAnimated;
     edit.scene.renderSettings = { ...defaults, ...scene.renderSettings, exportFps: capture.fps };
     applyCaptureQuality();
     position = 0;
@@ -529,6 +530,7 @@ function preview() {
   prefs.cameraAngles = angles();
   prefs.layout = layoutName();
   prefs.backdrop = edit.extras.backdrop;
+  prefs.backgroundAnimated = !!edit.extras.backgroundAnimated;
   storePrefs();
   fitStage();
   $("unpicked").hidden = true;

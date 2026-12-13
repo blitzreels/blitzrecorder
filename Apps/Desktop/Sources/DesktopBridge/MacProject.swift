@@ -143,7 +143,9 @@ struct MacProject {
             guard let event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }),
                   let scene = event["scene"] as? Fields else { continue }
             let changes = fields(scene).filter { key, value in
-                if ["pauseMessage", "cameraAngle", "secondCameraAngle", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
+                if ["pauseMessage", "backdrop", "backgroundAnimated", "backgroundStyle", "canvasPadding",
+                    "screenCornerRadius", "screenShadowEnabled", "cameraCornerRadius", "cameraShadowEnabled",
+                    "cameraAngle", "secondCameraAngle", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
                     return true
                 }
                 return !Self.same(value, as: first[key])
@@ -156,6 +158,7 @@ struct MacProject {
         for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { extras[key] = first.removeValue(forKey: key) }
         extras["segments"] = segments
         extras["backdrop"] = first.removeValue(forKey: "backdrop")
+        extras["backgroundAnimated"] = first.removeValue(forKey: "backgroundAnimated")
         first["canvasWidth"] = dimensions.width
         first["canvasHeight"] = dimensions.height
         let export = editor["exportRecipe"] as? Fields ?? [:]

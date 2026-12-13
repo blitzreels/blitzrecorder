@@ -13,6 +13,8 @@ const canvasKeys = [
   "cameraCornerRadius",
   "cameraShadowEnabled",
 ];
+const backgroundMoves = () =>
+  selectedSection()?.layout.backgroundAnimated ?? edit.extras.backgroundAnimated ?? false;
 const fullBackdrop = () => currentScene().backdrop ?? edit.extras.backdrop ?? currentScene().backgroundStyle;
 const backgroundPreset = (id) =>
   init.backgrounds.presets.find((item) => item.id === (init.backgrounds.aliases[id] ?? id));
@@ -47,6 +49,7 @@ function canvasDraft({ target, id, look }) {
   const portable = Object.entries(init.backgrounds.aliases).find(([, label]) => label === id)?.[0];
   const base = part || target.extras;
   base.backdrop = id;
+  if (!init.backgrounds.motion.includes(id)) base.backgroundAnimated = false;
   canvas.backgroundStyle = portable || (id === "black" ? "black" : "midnight");
   if (look) {
     canvas.canvasPadding = look.padding;
@@ -152,6 +155,7 @@ function backgroundPalette() {
   const expanded = $("moreBackgrounds")?.open || custom;
   return `<div class="swatches featured">${featured.map((item) => swatch({ item, current })).join("")}
     <button id="allBackgrounds" aria-label="More backgrounds" title="More backgrounds" aria-expanded="${!!expanded}">${icon("more")}</button></div>
+    ${init.backgrounds.motion.includes(current.id) ? toggle({ id: "backgroundMotion", label: "Gentle motion", on: backgroundMoves() }) : ""}
     ${!currentScene().canvasPadding && !activePause() ? "<small>Choose a background to add 4% spacing.</small>" : ""}
     ${current.missing ? "<p class='danger'>Restore the Backgrounds folder or choose a new image before export.</p>" : ""}
     <details id="moreBackgrounds" ${expanded ? "open" : ""}><summary>More backgrounds</summary>
@@ -223,6 +227,15 @@ async function importBackground(file) {
 function bindBackgrounds() {
   bindLooks();
   if (!$("moreBackgrounds")) return;
+  if ($("backgroundMotion"))
+    click({
+      id: "backgroundMotion",
+      run: () => {
+        const active = backgroundMoves();
+        change(() => ((selectedSection()?.layout || edit.extras).backgroundAnimated = !active));
+        inspector();
+      },
+    });
   for (const button of all("[data-bg]")) button.onclick = () => chooseBackground(button.dataset.bg);
   click({
     id: "allBackgrounds",

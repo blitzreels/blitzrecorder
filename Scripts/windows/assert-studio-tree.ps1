@@ -105,6 +105,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/gradients/5-0.jpg",
         "../Desktop/ui/gradients/40-2.jpg",
         "../Desktop/ui/gradients/44-2.jpg",
+        "../Desktop/ui/gradients/140-2.jpg",
         "../Desktop/Sources/DesktopBridge/DesktopBridge.swift",
         "cmake/winui_probe.cpp"
     )

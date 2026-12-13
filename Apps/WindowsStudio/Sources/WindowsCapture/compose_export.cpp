@@ -136,6 +136,15 @@ float2 coverUv(float2 uv, float boxW, float boxH, float srcW, float srcH) {
 }
 
 float3 evalBackground(float2 uv, float bgStyle, bool previous) {
+    if (bgStyle >= 106.0 && bgStyle <= 140.0) {
+        float2 grid = float2(12., 8.);
+        float2 cell = float2(fmod(backgroundBlend.z, 12.), floor(backgroundBlend.z / 12.));
+        float2 cellSize = backgroundBlend.w == 0 ? float2(96., 96.) :
+                          backgroundBlend.w < 0 ? float2(72., 128.) : float2(128., 72.);
+        float2 inset = 0.5 / cellSize;
+        float2 tileUV = clamp(uv, inset, 1.0 - inset);
+        uv = (cell + tileUV) / grid;
+    }
     if (bgStyle >= 5.0) return previous ? previousTex.SampleLevel(samp, uv, 0).rgb : backdropTex.SampleLevel(samp, uv, 0).rgb;
     if (bgStyle < 0.0) {
         float rgb = -1.0 - bgStyle;
@@ -913,7 +922,7 @@ struct GpuComposer {
     HRESULT loadBackground(int code, int& loadedCode, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& loadedView) {
         if (code < 5 || loadedCode == code) return S_OK;
         const bool imported = code >= desktop_background::custom;
-        if (!imported && code > 44) return E_INVALIDARG;
+        if (!imported && code > 44 && !desktop_background::moves(code)) return E_INVALIDARG;
         const auto asset = desktop_background::library.image(code);
         if (imported && asset.path.empty()) return E_INVALIDARG;
         using Microsoft::WRL::ComPtr;
@@ -1080,6 +1089,8 @@ struct GpuComposer {
 
         cbData.backgroundBlend[0] = static_cast<float>(style.previous_background);
         cbData.backgroundBlend[1] = 0;
+        cbData.backgroundBlend[2] = static_cast<float>(style.background_frame);
+        cbData.backgroundBlend[3] = width == height ? 0.0f : width < height ? -1.0f : 1.0f;
         if (style.background_blend > 0 && style.previous_background != style.background_style) {
             cbData.backgroundBlend[1] = static_cast<float>(style.background_blend);
             const auto prior = loadBackground(style.previous_background, previousCode, previousSRV);
@@ -2093,6 +2104,7 @@ int composeTakeFilesStyledCaptioned(
             return 1;
         }
         activeStyle = desktopStyleAt(*style, recipe, target / 10000000.0);
+        activeStyle.background_frame = desktop_background::frame(outTime / 10000000.0);
         if (recipe.progress && recipe.editedDuration > 0) {
             const int percent = (std::min)(99, static_cast<int>(outTime / (100000.0 * recipe.editedDuration)));
             if (percent > lastProgress) {

@@ -53,7 +53,7 @@ function split() {
     layout.pauseMessage = activePause() || "";
     layout.backdrop = fullBackdrop();
     layout.backgroundStyle = current.backgroundStyle;
-    layout.backgroundAnimated = current.backgroundAnimated ?? edit.extras.backgroundAnimated ?? false;
+    layout.backgroundAnimated = backgroundMoves();
     for (const key of canvasKeys) layout[key] = current[key];
     edit.extras.segments.push({ time: position, layout });
     edit.extras.segments.sort((a, b) => a.time - b.time);

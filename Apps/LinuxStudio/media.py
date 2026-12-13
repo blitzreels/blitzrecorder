@@ -453,7 +453,19 @@ def background_key(style):
     return style.get("backgroundStyle", 0)
 
 
-def background(*, inputs, args, index, w, h, fps, duration):
+def animation_clock(*, start, removed):
+    elapsed = start
+    offsets = []
+    for cut in removed:
+        a, b = float(cut["start"]), float(cut["end"])
+        if b <= start:
+            elapsed -= b - a
+        else:
+            offsets.append(f"-clip(t-({a - start:.9f}),0,{b - a:.9f})")
+    return f"(t+{elapsed:.9f}{''.join(offsets)})"
+
+
+def background(*, inputs, args, index, w, h, fps, duration, clock):
     if isinstance(index, tuple):
         path, blur = index
         if (
@@ -476,7 +488,7 @@ def background(*, inputs, args, index, w, h, fps, duration):
             f"scale={w}:{h},format=yuv420p,setsar=1,{effect}loop=loop=-1:size=1:start=0,"
             f"setpts=N/({fps}*TB),trim=duration={duration}"
         )
-    if not isinstance(index, int) or not -16777216 <= index <= 44:
+    if not isinstance(index, int) or not (-16777216 <= index <= 44 or 106 <= index <= 111 or 120 <= index <= 140):
         raise ValueError("Unsupported canvas background")
     if index <= 0:
         rgb = max(0, -1 - index)
@@ -490,16 +502,24 @@ def background(*, inputs, args, index, w, h, fps, duration):
     slot = len(inputs)
     inputs[f"backdrop{slot}"] = slot
     args += ["-framerate", str(fps), "-i", path]
+    if index >= 106:
+        tile_w, tile_h = [(128, 72), (72, 128), (96, 96)][aspect]
+        frame = f"mod(floor(12*{clock}+0.00001),96)"
+        return (
+            f"[{slot}:v]loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB),trim=duration={duration},"
+            f"crop={tile_w}:{tile_h}:'mod({frame},12)*{tile_w}':'floor({frame}/12)*{tile_h}',"
+            f"scale={w}:{h}:flags=bicubic,format=yuv420p,setsar=1"
+        )
     return (
         f"[{slot}:v]scale={w}:{h},format=yuv420p,setsar=1,loop=loop=-1:size=1:start=0,"
         f"setpts=N/({fps}*TB),trim=duration={duration}"
     )
 
 
-def compose_backgrounds(*, graph, inputs, args, intervals, w, h, fps, duration):
+def compose_backgrounds(*, graph, inputs, args, intervals, w, h, fps, duration, clock):
     base = "base"
     for i, (code, ranges) in enumerate(intervals.items()):
-        image = background(inputs=inputs, args=args, index=code, w=w, h=h, fps=fps, duration=duration)
+        image = background(inputs=inputs, args=args, index=code, w=w, h=h, fps=fps, duration=duration, clock=clock)
         if i == 0:
             graph.append(f"{image}[{base}]")
             continue
@@ -754,8 +774,22 @@ def render_args(
                 )
     if not layers and not any(section["style"].get("pauseMessage") for section in scenes):
         raise ValueError("Enable a recorded video source before exporting or playing.")
+    background_time = (
+        animation_clock(start=start, removed=timeline["removedRanges"])
+        if any(isinstance(code, int) and code >= 106 for code in intervals)
+        or any("motion" in part["style"] for part in scenes)
+        else "t"
+    )
     base = compose_backgrounds(
-        graph=graph, inputs=inputs, args=args, intervals=intervals, w=w, h=h, fps=fps, duration=duration
+        graph=graph,
+        inputs=inputs,
+        args=args,
+        intervals=intervals,
+        w=w,
+        h=h,
+        fps=fps,
+        duration=duration,
+        clock=background_time,
     )
     for index, part in enumerate(scenes):
         if not (effect := part["style"].get("motion")):
@@ -763,7 +797,9 @@ def render_args(
         prior = background_key(effect["from"])
         if prior == background_key(part["style"]):
             continue
-        image = background(inputs=inputs, args=args, index=prior, w=w, h=h, fps=fps, duration=duration)
+        image = background(
+            inputs=inputs, args=args, index=prior, w=w, h=h, fps=fps, duration=duration, clock=background_time
+        )
         begin = max(0, part["time"] - start)
         end = scenes[index + 1]["time"] - start if index + 1 < len(scenes) else duration
         p = transitions.phase(effect=effect, clock="T")

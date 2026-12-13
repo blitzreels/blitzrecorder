@@ -17,6 +17,7 @@ const profileFields = [
   "hideToolbar",
   "scene",
   "backdrop",
+  "backgroundAnimated",
   "microphoneVolume",
   "systemAudioVolume",
   "lastDevices",

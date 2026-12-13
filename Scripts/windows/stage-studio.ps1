@@ -128,7 +128,7 @@ Get-ChildItem -Path "$uiDir\*" -Include "*.html", "*.js", "*.css", "*.woff2", "I
 $gradients = Join-Path $stagedUi "gradients"
 New-Item -ItemType Directory -Force -Path $gradients | Out-Null
 Copy-Item (Join-Path $uiDir "gradients\*.jpg") -Destination $gradients -Force
-if ((Get-ChildItem "$gradients\*.jpg").Count -ne 120) { throw "Missing canvas backgrounds" }
+if ((Get-ChildItem "$gradients\*.jpg").Count -ne 201) { throw "Missing canvas backgrounds" }
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\BlitzReelsWordmarkWhite.png") (Join-Path $StageDir "BlitzReelsWordmarkWhite.png") -Force
 Copy-Item (Join-Path $PackageRoot "..\..\Resources\AppIcon.png") (Join-Path $StageDir "AppIcon.png") -Force
 

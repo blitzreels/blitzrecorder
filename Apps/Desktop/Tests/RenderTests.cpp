@@ -149,6 +149,9 @@ void checkMicrophoneMixer() {
 
 void checkBackgroundImages() {
     using namespace desktop_background;
+    assert(moves(106) && moves(140) && !moves(112) && !moves(custom));
+    assert(frame(0) == 0 && frame(.25) == 3 && frame(7.999) == 95 && frame(8) == 0);
+    assert(frame(12345.25) == 15);
     const int token = library.insert({L"test.jpg", 0.012});
     assert(library.insert({L"test.jpg", 0.012}) == token);
     assert(library.image(token).path == L"test.jpg");

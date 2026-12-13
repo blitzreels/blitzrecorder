@@ -1,6 +1,7 @@
 #if defined(_WIN32)
 
 #include "mf_player.h"
+#include "desktop_background.h"
 
 #include "capture_common.h"
 #include "mf_rgb32.h"
@@ -731,7 +732,10 @@ int playerTick(
         unsigned outW = w;
         unsigned outH = h;
         const double seconds = gPlayer.screen.lastTime / 10000000.0;
-        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
+        auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
+        if (desktop_background::moves(activeStyle.background_style) || desktop_background::moves(activeStyle.previous_background)) {
+            activeStyle.background_frame = desktop_background::frame(editedFrame(gPlayer.screen.lastTime, gPlayer.ranges) / 48000.);
+        }
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
             gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);
@@ -843,7 +847,10 @@ int playerRecomposeFrame(
         unsigned outW = w;
         unsigned outH = h;
         const double seconds = gPlayer.screen.lastTime / 10000000.0;
-        const auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
+        auto activeStyle = desktopStyleAt(gPlayer.style, gPlayer.recipe, seconds);
+        if (desktop_background::moves(activeStyle.background_style) || desktop_background::moves(activeStyle.previous_background)) {
+            activeStyle.background_frame = desktop_background::frame(editedFrame(gPlayer.screen.lastTime, gPlayer.ranges) / 48000.);
+        }
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
             gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);

@@ -345,6 +345,34 @@ class RenderTest(unittest.TestCase):
         self.assertNotIn(song, render_args(**params, monitor=0))
         self.assertNotIn(song, render_args(**params, still=True))
 
+    def test_gentle_motion_follows_the_edited_clock_and_wraps_after_eight_seconds(self):
+        def frames(start=0):
+            args = render_args(
+                take={"screenPath": str(self.video), "directory": str(self.root)},
+                style=self.style,
+                timeline=self.timeline,
+                start=start,
+            )
+            raw = subprocess.check_output(
+                [*args[: args.index("-c:v")], "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+            )
+            return [raw[i : i + 128 * 72 * 3] for i in range(0, len(raw), 128 * 72 * 3)]
+
+        self.style.update(backgroundStyle=140, screenEnabled=False, pauseMessage="Pause")
+        self.timeline.update(takeDuration=8.5, editedDuration=8.5)
+        reference = frames()
+        self.assertEqual(len(reference), 204)
+        self.assertEqual(reference[0], reference[1])
+        self.assertNotEqual(reference[0], reference[2])
+        self.assertNotEqual(reference[0], reference[96])
+        self.assertEqual(reference[0], reference[192])
+        self.timeline.update(removedRanges=[dict(start=0.25, end=0.75)], editedDuration=8.0)
+        edited = frames()
+        self.assertEqual(len(edited), 192)
+        self.assertEqual(edited, reference[:192])
+        self.assertEqual(frames(1.0), reference[12:192])
+        self.assertEqual(frames(8.0), reference[180:192])
+
     def test_project_photo_and_blur_follow_each_aspect_ratio(self):
         image = self.root / "Backgrounds/2E4ABBE5-77E1-4A4D-89D4-0D0B4FF94479.jpg"
         image.parent.mkdir()

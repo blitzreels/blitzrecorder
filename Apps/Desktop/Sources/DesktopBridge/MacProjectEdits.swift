@@ -66,6 +66,12 @@ extension MacProject {
             } else if let color = values["backgroundStyle"] as? String, (backgrounds[previous] ?? "midnight") != color {
                 scene["canvasBackgroundStyle"] = ["obsidian": "graphite", "darkSlate": "slate", "emeraldMesh": "aurora"][color] ?? color
             }
+            let motion = changes["backgroundAnimated"] as? Bool ?? edit.extras["backgroundAnimated"] as? Bool ?? false
+            if let key = scene["canvasBackgroundStyle"] as? String, let code = DesktopBackground.code(key) {
+                scene["canvasBackgroundAnimated"] = motion && DesktopBackground.animated(code)
+            } else if backdrop?.hasPrefix("image:") == true {
+                scene["canvasBackgroundAnimated"] = false
+            }
             for key in copiedKeys where values[key] != nil { scene[key] = values[key] }
             event["scene"] = scene
             return event

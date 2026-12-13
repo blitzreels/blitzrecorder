@@ -36,7 +36,7 @@ extension MacProject {
         }
         if var defaults = transfer["settings"] as? Fields, let scenes = transfer["sceneEvents"] as? [Fields],
            let first = scenes.first?["scene"] as? Fields {
-            for key in ["canvasPadding", "canvasBackgroundStyle", "screenContentMode", "cameraContentMode",
+            for key in ["canvasPadding", "canvasBackgroundStyle", "canvasBackgroundAnimated", "screenContentMode", "cameraContentMode",
                         "screenCornerRadius", "cameraCornerRadius", "screenShadowEnabled", "cameraShadowEnabled"] {
                 defaults[key] = first[key]
             }

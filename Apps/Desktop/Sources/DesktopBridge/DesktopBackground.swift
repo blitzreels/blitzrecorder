@@ -17,8 +17,13 @@ enum DesktopBackground {
         return catalog.firstIndex { $0["id"] == id }.map { $0 + 5 }
     }
 
-    static func resolve(_ selection: String?, fallback: PortableBackgroundStyle) -> Int {
+    static func animated(_ code: Int) -> Bool {
+        (6...11).contains(code) || (20...40).contains(code)
+    }
+
+    static func resolve(_ selection: String?, fallback: PortableBackgroundStyle, motion: Bool) -> Int {
         let value = selection.flatMap(code) ?? code(fallback.rawValue) ?? 5
+        if motion && animated(value) { return value + 100 }
         return value == 5 ? 0 : value
     }
 }
