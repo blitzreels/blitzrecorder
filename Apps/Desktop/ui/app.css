@@ -1002,3 +1002,17 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .modelStatus { min-height: 28px }
 .modelStatus progress { accent-color: var(--accent) }
 @container (min-width: 680px) and (max-width:895px) { .speechOptions { grid-template-columns:repeat(2, minmax(0,1fr)) } }
+#speakerLibrary { gap: 16px }
+.voiceHeader { flex-wrap:wrap; gap:10px }
+.savedSpeaker { gap:12px }
+.savedSpeaker .column { min-width:0 }
+.savedSpeaker .sampleButton { border-radius:50%; width:34px; height:34px; min-width:34px; padding:0 }
+.sampleButton[aria-pressed=true] { color:var(--accent); background:var(--fill) }
+.savedSpeaker .row { flex-shrink:0; gap:6px }
+.savedSpeaker .sampleQuote { font-size:12px; line-height:1.45; color:var(--sub); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.emptySpeakers { text-align:center; align-items:center; padding:36px 22px; gap:8px }
+.emptySpeakers > svg { width:26px; height:26px; color:var(--sub); margin-bottom:5px }
+.emptySpeakers small { max-width:370px; line-height:1.5 }
+#rememberVoiceRow { gap:14px; align-items:center }
+#rememberVoiceRow .switch { flex-shrink:0 }
+@media (max-width:980px) { .savedSpeaker { flex-wrap:wrap } .savedSpeaker > .grow { flex-basis:70% } .savedSpeaker .row { margin-left:auto } }

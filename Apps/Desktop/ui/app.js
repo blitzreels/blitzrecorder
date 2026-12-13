@@ -221,6 +221,7 @@ function nav() {
   updatePaneWidth();
 }
 function setPage(next) {
+  stopSpeakerSample();
   resetSelection();
   document.body.dataset.page = next;
   selectPlacement(null);

@@ -201,6 +201,7 @@ int br_player_recompose_frame(
 int br_take_audio_peaks(const char* audio_path, float* out_peaks, int bucket_count);
 int br_take_audio_rms_db(const char* audio_path, float* out_db, int max_frames, int* out_count);
 int br_export_wav_16k(const char* audio_path, const char* wav_path);
+int br_voice_sample(const char* audio_path, const char* wav_path, double start, double duration);
 int br_player_tick(
     unsigned char* bgra,
     unsigned int max_bytes,

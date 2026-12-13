@@ -67,7 +67,7 @@ int playerRecomposeFrame(
 );
 int computeAudioPeaks(const char* audioPath, float* outPeaks, int bucketCount);
 int computeAudioRmsDb(const char* audioPath, float* outDb, int maxFrames, int* outCount);
-int exportAudioWav16k(const char* audioPath, const char* wavPath);
+int exportAudioWav16k(const char* audioPath, const char* wavPath, double start, double duration);
 int playerClose();
 int playerSetPaused(int paused);
 

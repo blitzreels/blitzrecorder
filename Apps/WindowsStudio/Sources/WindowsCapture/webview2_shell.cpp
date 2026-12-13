@@ -1240,7 +1240,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "Popout" && name != "Cutout" && name != "Transcription" &&
+        name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -2074,7 +2074,8 @@ void handleWebMessage(const std::string& msg) {
             const HWND targetHwnd = gWv.hwnd;
             const desktop_speech::Options options{whisperExe, modelPath, detector.wstring(), br::utf8ToWide(language),
                                                   std::wstring(prompt.c_str(), prompt.size()), durSec};
-            std::thread([dir, tracks, options, reqId, targetHwnd]() {
+            const bool twoSpeakers = extractJsonStringField(msg, "speakerCount") == "two";
+            std::thread([dir, tracks, options, reqId, targetHwnd, twoSpeakers]() {
                 auto finishWith = [&](const std::string& json) {
                     {
                         std::lock_guard<std::mutex> lock(gWv.transcribeMu);
@@ -2097,9 +2098,11 @@ void handleWebMessage(const std::string& msg) {
                     }
                     if (!results.empty()) results += ",";
                     results += "{\"audioSource\":\"" + track.source + "\",\"audioPath\":\"" + jsonEscape(session.wavPath)
-                        + "\",\"whisperJsonPath\":\"" + jsonEscape(session.outJson) + "\"}";
+                        + "\",\"whisperJsonPath\":\"" + jsonEscape(session.outJson)
+                        + "\",\"voicePath\":\"" + jsonEscape(session.voicePath) + "\"}";
                 }
                 std::string bridgeReq = "{\"command\":\"importWhisperJson\",\"directory\":\"" + jsonEscape(dir)
+                    + "\",\"speakerCount\":\"" + (twoSpeakers ? "two" : "automatic")
                     + "\",\"whisperSources\":[" + results + "],\"duration\":" + std::to_string(options.duration) + "}";
                 finishWith(bridgeReply(bridgeReq, reqId));
             }).detach();
@@ -2200,13 +2203,23 @@ void handleWebMessage(const std::string& msg) {
         return;
     }
 
-    if (extractJsonStringField(msg, "command") == "libraryTrash") {
+    const auto operation = extractJsonStringField(msg, "command");
+    if (operation == "importWhisperJson") return reject(reqId, "Use local transcription.");
+    if (operation == "voiceLibrary" || operation == "editTranscriptSpeaker") {
+        const HWND hwnd = gWv.hwnd;
+        std::thread([hwnd, msg, reqId] {
+            auto reply = std::make_unique<std::string>(bridgeReply(msg, reqId));
+            if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+        }).detach();
+        return;
+    }
+    if (operation == "libraryTrash") {
         if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
         auto command = JsonObject::Parse(winrt::to_hstring(msg));
         command.SetNamedValue(L"root", winrt::Windows::Data::Json::JsonValue::CreateStringValue(winrt::to_hstring(gWv.outputRoot)));
         return postJsonToUi(bridgeReply(winrt::to_string(command.Stringify()), reqId));
     }
-    if (extractJsonStringField(msg, "command") == "hosting") {
+    if (operation == "hosting") {
         if (gWv.hosting) return reject(reqId, "A sharing request is already in progress.");
         gWv.hosting = true;
         const HWND hwnd = gWv.hwnd;

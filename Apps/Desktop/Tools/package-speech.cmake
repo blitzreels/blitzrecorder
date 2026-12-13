@@ -41,6 +41,22 @@ if(NOT cli_code MATCHES "tok.t0 = whisper_full_get_token_t0")
   endif()
   file(WRITE "${cli_source}" "${cli_code}")
 endif()
+if(NOT cli_code MATCHES "blitz_activity")
+  set(js_call [=[output_func(output_json, ".json", params.output_jsn, pcmf32s);]=])
+  set(js_activity [=[output_func(output_json, ".json", params.output_jsn, pcmf32s);
+            if (params.output_jsn_full && params.vad && !fout_factory.is_stdout) {
+                std::ofstream blitz_activity(fout_factory.fname_out + ".vad");
+                for (int i = 0; i < whisper_full_n_vad_segments(ctx); ++i) {
+                    blitz_activity << whisper_full_get_vad_segment_t0(ctx, i) << ' '
+                                   << whisper_full_get_vad_segment_t1(ctx, i) << '\n';
+                }
+            }]=])
+  string(REPLACE "${js_call}" "${js_activity}" cli_code "${cli_code}")
+  if(NOT cli_code MATCHES "blitz_activity")
+    message(FATAL_ERROR "The speech CLI cannot export speaker activity.")
+  endif()
+  file(WRITE "${cli_source}" "${cli_code}")
+endif()
 set(generator "")
 set(program whisper-cli)
 if(CMAKE_HOST_WIN32)

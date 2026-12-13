@@ -6,6 +6,7 @@ import Foundation
 struct DesktopSpeech {
     let tracks: [Fields]
     let duration: Double
+    let twoSpeakers: Bool
 
     init(_ request: Fields) throws {
         if let tracks = request["whisperSources"] as? [Fields] {
@@ -18,11 +19,13 @@ struct DesktopSpeech {
             throw DesktopError.invalid("Incomplete speech recognition data.")
         }
         self.duration = duration
+        self.twoSpeakers = request["speakerCount"] as? String == "two"
     }
 
     static func prompt(_ request: Fields) -> String {
         let custom = request["vocabulary"] as? String ?? ""
-        let names = request["speakerNames"] as? [String] ?? []
+        let saved = (try? VoiceLibrary.local.profiles()) ?? []
+        let names = (request["speakerNames"] as? [String] ?? []) + saved.map(\.name)
         let terms = TranscriptionVocabulary.terms(.init(custom: custom, names: names))
         return terms.map { term in
             term.components(separatedBy: .controlCharacters).joined(separator: " ")
@@ -41,7 +44,7 @@ struct DesktopSpeech {
 
     func transcript(_ name: String) throws -> RecordingTranscript {
         var words = [TranscriptWord]()
-        var intervals = [DiarizedInterval]()
+        var analysis = [DesktopSpeakers]()
         var sources = Set<TranscriptWord.Source>()
         for track in tracks {
             guard let file = track["whisperJsonPath"] as? String,
@@ -58,21 +61,26 @@ struct DesktopSpeech {
                 !["[BLANK_AUDIO]", "[MUSIC]", "[SILENCE]", "(MUSIC)"].contains($0.text.uppercased())
             }
             if spoken.isEmpty { continue }
-            for var word in spoken {
+            let voices = try DesktopSpeakers(source: source, duration: duration, path: track["voicePath"] as? String)
+            let aligned = voices.aligning(spoken)
+            for var word in aligned {
                 word.source = source
                 words.append(word)
             }
-            let label = source == .microphone ? "mic" : "sys-1"
-            intervals.append(.init(speakerID: label, startTime: 0, endTime: duration, embedding: []))
+            analysis.append(voices)
         }
+        let limit = twoSpeakers ? (analysis.count == 2 ? 1 : 2) : 16
+        let intervals = analysis.flatMap { $0.intervals(maximum: limit) }
         let confidence = words.reduce(Float.zero) { $0 + $1.confidence } / Float(max(1, words.count))
         let take = RecordingTranscriptAssembler.assemble(.init(
             mediaPath: name, generatedAt: Date(), duration: duration, confidence: confidence,
-            text: "", suggestedTitle: nil, words: words, diarizedIntervals: intervals
+            text: "", suggestedTitle: nil, words: words, diarizedIntervals: intervals,
+            preservesDetectedSpeakers: true
         ))
         var speakers = take.speakers
         let grouped = Dictionary(grouping: take.words ?? [], by: \.speakerID)
         for index in speakers.indices {
+            speakers[index].voice?.model = DesktopSpeakers.model
             let origins = Set((grouped[speakers[index].id] ?? []).compactMap(\.source))
             if origins == [.microphone] { speakers[index].context = "Microphone" }
             if origins == [.systemAudio] { speakers[index].context = "System audio" }
@@ -88,6 +96,16 @@ struct DesktopSpeech {
 
 extension DesktopProject {
     private var transcriptURL: URL { directory.appendingPathComponent(TakeFolderLayout.transcriptName) }
+
+    func readTranscript() throws -> RecordingTranscript {
+        let info = try transcriptURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else {
+            throw DesktopError.invalid("Reopen the original transcript.")
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(RecordingTranscript.self, from: Data(contentsOf: transcriptURL))
+    }
 
     private func storeTranscript(_ transcript: RecordingTranscript) throws -> Fields {
         let cues = CaptionGenerator.cues(transcript)
@@ -118,18 +136,27 @@ extension DesktopProject {
         }
         guard let name else { throw DesktopError.invalid("The recording is unavailable.") }
         let transcript = try DesktopSpeech(request).transcript(name)
-        return try withSpeechLock { try storeTranscript(transcript) }
+        return try withSpeechLock {
+            let previous = try? readTranscript()
+            let retained = previous.map { SpeakerIdentity.preservingNames(.init(transcript: transcript, previous: $0)) }
+                ?? transcript
+            let profiles = (try? VoiceLibrary.local.profiles()) ?? []
+            return try storeTranscript(SpeakerIdentity.suggestingNames(.init(transcript: retained, profiles: profiles)))
+        }
     }
 
-    func editSpeaker(_ request: Fields) throws -> Fields {
+    struct Rename {
+        let fields: Fields
+        let library: VoiceLibrary
+        let read: VoiceLibrary.Reader
+    }
+
+    func editSpeaker(_ command: Rename) throws -> Fields {
         try withSpeechLock {
-            let decoder = JSONDecoder()
-            decoder.dateDecodingStrategy = .iso8601
-            let current = try decoder.decode(RecordingTranscript.self, from: Data(contentsOf: transcriptURL))
-            guard let transcriptID = request["transcriptID"] as? String, UUID(uuidString: transcriptID) == current.id,
-                  let source = request["speakerID"] as? String, current.speakers.contains(where: { $0.id == source }) else {
-                throw DesktopError.invalid("Reopen the latest transcript before changing speakers.")
-            }
+            let request = command.fields
+            let verified = try checkedSpeaker(request)
+            let current = verified.transcript
+            let source = verified.speaker.id
             if let target = request["mergeInto"] as? String {
                 guard target != source, current.speakers.contains(where: { $0.id == target }) else {
                     throw DesktopError.invalid("Choose a different speaker to merge into.")
@@ -140,7 +167,21 @@ extension DesktopProject {
                   name.count <= 80, name.rangeOfCharacter(from: .controlCharacters) == nil else {
                 throw DesktopError.invalid("Use a speaker name of at most 80 characters.")
             }
-            return try storeTranscript(current.renamingSpeaker(.init(speakerID: source, name: name)))
+            var renamed = current.renamingSpeaker(.init(speakerID: source, name: name))
+            guard let index = renamed.speakers.firstIndex(where: { $0.id == source }) else {
+                throw DesktopError.invalid("Reopen the transcript before changing speakers.")
+            }
+            if request["remember"] as? Bool == true {
+                guard let voice = verified.speaker.voice else {
+                    throw DesktopError.invalid("Generate a transcript to separate voices first.")
+                }
+                renamed.speakers[index].savedVoiceID = try command.library.remember(.init(
+                    name: name, voice: voice, sample: excerpt(verified), read: command.read
+                ))
+            } else if verified.speaker.name != name {
+                renamed.speakers[index].savedVoiceID = nil
+            }
+            return try storeTranscript(renamed)
         }
     }
 }

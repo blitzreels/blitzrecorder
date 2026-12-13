@@ -73,7 +73,13 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   Automatic reads the microphone and system audio separately. Select either to limit it to that source.
   [Silero VAD](https://huggingface.co/ggml-org/whisper-vad) skips non-speech sections.
   Add comma-separated vocabulary hints for names and technical terms. The opening words suggest a title.
-  Click a speaker name to rename or merge voices in this recording. Selecting a time jumps to the speaker.
+  Pick Automatic or 2 speakers for an interview. [WeSpeaker](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM)
+  separates turns on each track locally. Short or overlapping speech can be assigned to the wrong person.
+  Speaker features stay in the local transcript. Click a speaker name to rename or merge voices.
+  Selecting a time jumps to the speaker. Regenerating a transcript keeps matching names.
+  Choose Remember this voice to save a profile with up to 12 seconds of audio on this computer.
+  Settings → Speakers lets you review voices from transcribed recordings, listen, rename and forget profiles.
+  Suggestions need confirmation. Forgetting removes the saved profile and sample, keeping old transcripts intact.
   Generating a transcript keeps manual captions. Regenerate captions separately when you want to replace them.
 - In Text, type a draft and choose Title, Caption or Lower third to preview it on the video.
   Add at playhead places it on the timeline. Change its timing, size, position, style or fade in Edit text.

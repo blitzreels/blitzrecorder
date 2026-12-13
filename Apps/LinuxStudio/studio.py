@@ -174,12 +174,20 @@ class Studio:
                 if prompt:
                     args.extend(["--prompt", prompt])
                 run(args, timeout=max(600, source["duration"] * 4))
-                results.append(dict(audioSource=key, whisperJsonPath=wav + ".json", audioPath=wav))
+                voices = wav + ".json.voices"
+                run(
+                    [HERE / "Portrait/speaker", wav, wav + ".json.vad", voices, HERE / "Portrait/wespeaker.onnx"],
+                    timeout=max(600, source["duration"] * 4),
+                )
+                results.append(
+                    dict(audioSource=key, whisperJsonPath=wav + ".json", audioPath=wav, voicePath=voices)
+                )
             return worker.submit(
                 self.engine,
                 command="importWhisperJson",
                 directory=source["directory"],
                 whisperSources=results,
+                speakerCount=request.get("speakerCount", "automatic"),
                 duration=source["duration"],
             ).result()
 
@@ -973,6 +981,7 @@ def main():
                 "Scenes",
                 "Returned",
                 "Transcription",
+                "Speakers",
                 "Popout",
                 "Cutout",
             ):

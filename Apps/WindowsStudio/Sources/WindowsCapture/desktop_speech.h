@@ -61,6 +61,7 @@ public:
 
     std::string wavPath;
     std::string outJson;
+    std::string voicePath;
 
     std::string transcribe(const Job& job) {
         std::error_code error;
@@ -73,6 +74,11 @@ public:
         const auto prefix = (folder / (std::wstring(L"BlitzRecorder-") + id)).wstring();
         const auto wav = prefix + L".wav";
         const auto json = prefix + L".json";
+        const auto activity = json + L".vad";
+        const auto voices = json + L".voices";
+        files.push_back(activity);
+        files.push_back(voices);
+        voicePath = br::wideToUtf8(voices.c_str());
         files.push_back(wav);
         files.push_back(json);
         wavPath = br::wideToUtf8(wav.c_str());
@@ -86,14 +92,40 @@ public:
             + L" -of " + desktop_speech::quoted(prefix);
         arguments += L" --vad -vt 0.35 -vp 180 -vm " + desktop_speech::quoted(settings.detector);
         if (!settings.prompt.empty()) arguments += L" --prompt " + desktop_speech::quoted(settings.prompt);
+        if (!run({settings.program, arguments, settings.duration}) || !br::fileExistsUtf8(outJson.c_str())) {
+            return "The speech model could not transcribe this audio. Try a smaller model or a different audio source.";
+        }
+        std::vector<wchar_t> path(32768);
+        const auto length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (!length || length >= path.size()) return "Unable to locate the local voice model.";
+        const auto directory = std::filesystem::path(std::wstring(path.data(), length)).parent_path() / L"Portrait";
+        const auto tool = (directory / L"speaker.exe").wstring();
+        const auto model = (directory / L"wespeaker.onnx").wstring();
+        const auto command = desktop_speech::quoted(tool) + L" " + desktop_speech::quoted(wav)
+            + L" " + desktop_speech::quoted(activity) + L" " + desktop_speech::quoted(voices)
+            + L" " + desktop_speech::quoted(model);
+        if (!run({tool, command, settings.duration}) || !br::fileExistsUtf8(voicePath.c_str())) {
+            return "The local voice model could not separate the speakers.";
+        }
+        return {};
+    }
+
+private:
+    struct Launch {
+        std::wstring program;
+        std::wstring arguments;
+        double duration;
+    };
+
+    static bool run(Launch job) {
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION process{};
-        if (!CreateProcessW(settings.program.c_str(), arguments.data(), nullptr, nullptr, FALSE,
+        if (!CreateProcessW(job.program.c_str(), job.arguments.data(), nullptr, nullptr, FALSE,
                             CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process)) {
-            return "Failed to launch the local speech model.";
+            return false;
         }
-        const auto timeout = static_cast<DWORD>(std::clamp(settings.duration * 4000, 600000.0, 86400000.0));
+        const auto timeout = static_cast<DWORD>(std::clamp(job.duration * 4000, 600000.0, 86400000.0));
         DWORD exitCode = 1;
         if (WaitForSingleObject(process.hProcess, timeout) == WAIT_OBJECT_0) {
             GetExitCodeProcess(process.hProcess, &exitCode);
@@ -103,10 +135,7 @@ public:
         }
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
-        if (exitCode != 0 || !br::fileExistsUtf8(outJson.c_str())) {
-            return "The speech model could not transcribe this audio. Try a smaller model or a different audio source.";
-        }
-        return {};
+        return exitCode == 0;
     }
 };
 }

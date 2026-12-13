@@ -9,6 +9,7 @@ function speechSourceSettings() {
   return {
     language: prefs.speechLanguage || "auto",
     audioSource: prefs.speechSource || "auto",
+    speakerCount: prefs.speakerCount || "automatic",
     vocabulary: prefs.speechVocabulary || "",
     model: prefs.speechModel || "base",
     speakerNames: (transcript?.speakers || [])
@@ -110,6 +111,7 @@ async function recognizeSpeech(job) {
       automatic,
       duration: job.duration,
       language: job.language,
+      speakerCount: job.speakerCount,
       audioSource: job.audioSource,
       prompt: plan.prompt,
       modelPath: plan.modelPath || "",
@@ -121,6 +123,7 @@ async function recognizeSpeech(job) {
       return;
     }
     transcript = result.transcript;
+    clearVoiceReview();
     mistakes = result.mistakes;
     if (!automatic && !edit.captions.cues.length && token === opening) {
       change(() => (edit.captions.cues = result.cues));
@@ -139,7 +142,8 @@ function speakerHeading({ word, index, words, speakers }) {
   const previous = words[index - 1];
   if (previous && previous.speakerID === word.speakerID && word.startTime - previous.endTime < 4) return "";
   const speaker = speakers.get(word.speakerID);
-  const label = esc(speakerDisplay(speaker));
+  const proposed = speaker?.identitySuggestion?.name;
+  const label = esc(proposed ? `${speakerDisplay(speaker)} · ${proposed}?` : speakerDisplay(speaker));
   if (!speaker) return "";
   return `<div class="speakerTurn"><button type="button" class="quiet" title="Edit speaker" data-speaker="${esc(speaker.id)}">
     <i></i><strong class="ellipsis">${label}</strong>${icon("tune")}</button>
@@ -155,6 +159,8 @@ function editSpeaker(speaker) {
       <label class="column">Name<input autocomplete="off" maxlength="80" id="speakerName"
       value="${esc(speaker.name)}" placeholder="${esc(speaker.id)}"></label>
       <small>${esc(speaker.context || speaker.id)} · Changes apply to this recording.</small>
+      ${speaker.identitySuggestion ? `<button type="button" id="acceptSpeaker" title="${esc(speaker.identitySuggestion.evidence)}">Use “${esc(speaker.identitySuggestion.name)}”</button>` : ""}
+      ${speaker.voice?.duration >= 3 && speaker.voice.embedding?.length === 256 ? rememberSpeakerPrompt() : ""}
       ${
         others.length
           ? `<label class="column">Merge into${picker({
@@ -170,12 +176,20 @@ function editSpeaker(speaker) {
       }
     </div><div class="actions"><button type="button" data-close>Cancel</button>
     <button class="accent" type="submit" id="saveSpeaker">Save</button></div></form>`);
+  if ($("acceptSpeaker"))
+    $("acceptSpeaker").onclick = () => {
+      $("speakerName").value = speaker.identitySuggestion.name;
+      $("speakerName").focus();
+    };
+  if ($("rememberVoice")) bindRememberVoice();
   if ($("mergeInto"))
     $("mergeInto").onchange = () => {
       const merging = !!$("mergeInto").value;
       $("saveSpeaker").textContent = merging ? "Merge speakers" : "Save";
       $("mergeWarning").hidden = !merging;
       $("speakerName").disabled = merging;
+      if ($("rememberVoiceRow")) $("rememberVoiceRow").hidden = merging;
+      if ($("acceptSpeaker")) $("acceptSpeaker").hidden = merging;
     };
   $("speakerEdit").onsubmit = async (event) => {
     event.preventDefault();
@@ -190,11 +204,17 @@ function editSpeaker(speaker) {
         directory,
         transcriptID,
         speakerID: speaker.id,
-        ...(mergeInto ? { mergeInto } : { name: $("speakerName").value.trim() }),
+        ...(mergeInto
+          ? { mergeInto }
+          : {
+              name: $("speakerName").value.trim(),
+              remember: $("rememberVoice")?.getAttribute("aria-checked") === "true",
+            }),
       });
       if (previous !== opening) return;
       transcript = updated.transcript;
       mistakes = updated.mistakes;
+      clearVoiceReview();
       $("sheet").close();
       refreshTranscript();
     } catch (error) {

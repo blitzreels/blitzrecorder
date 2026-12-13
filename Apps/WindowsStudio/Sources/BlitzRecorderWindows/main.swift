@@ -46,7 +46,7 @@ enum BlitzRecorderWindows {
             guard result == 0 else { return Data() }
             return Data(base64Encoded: String(cString: buffer)) ?? Data()
         }, editor: media)) { return }
-        let cli = Set(["-h", "--help", "--headless", "--bridge", "--export-fixture", "--export", "--play"])
+        let cli = Set(["-h", "--help", "--headless", "--export-fixture", "--export", "--play"])
         if CommandLine.arguments.contains(where: { cli.contains($0) }) {
             br_attach_parent_console()
         }
@@ -486,6 +486,15 @@ func prepareTake(
     }
 }
 
+func readSpeakerSample(_ sample: DesktopVoiceSample) throws -> Data {
+    let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+    defer { try? FileManager.default.removeItem(at: output) }
+    let source = BlitzRecorderWindows.nativePath(URL(fileURLWithPath: sample.path))
+    let result = br_voice_sample(source, BlitzRecorderWindows.nativePath(output), sample.start, sample.duration)
+    guard result == 0 else { throw CocoaError(.fileReadUnknown) }
+    return try Data(contentsOf: output)
+}
+
 func studioBridgeHandler(
     _ requestJSON: UnsafePointer<CChar>?,
     _ receive: br_json_reply_fn?,
@@ -493,7 +502,7 @@ func studioBridgeHandler(
     _ ctx: UnsafeMutableRawPointer?
 ) -> Int32 {
     guard let requestJSON, let receive else { return 1 }
-    let reply = DesktopBridge.handleJSON(String(cString: requestJSON))
+    let reply = DesktopBridge.handleJSON(.init(input: String(cString: requestJSON), readSample: readSpeakerSample))
     reply.withCString { receive($0, receiver) }
     return 0
 }

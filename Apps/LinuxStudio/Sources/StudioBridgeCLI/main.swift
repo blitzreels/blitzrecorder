@@ -22,6 +22,12 @@ func agentMedia(_ job: (executable: String, arguments: [String])) throws -> Data
     return process.terminationStatus == 0 ? bytes : Data()
 }
 
+func readSpeakerSample(_ sample: DesktopVoiceSample) throws -> Data {
+    try agentMedia(("ffmpeg", ["-nostdin", "-ss", String(sample.start), "-protocol_whitelist", "file",
+                               "-i", sample.path, "-t", String(sample.duration), "-vn", "-ar", "16000",
+                               "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "-"]))
+}
+
 func agentInput(_ path: String) -> [String] {
     ["-protocol_whitelist", "file", "-f", "mov", "-i", path]
 }
@@ -85,6 +91,6 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--finalize" {
     try TakeJSON.write(project, to: directory.appendingPathComponent(TakeFolderLayout.projectName))
 } else {
     while let line = readLine() {
-        FileHandle.standardOutput.write(Data((DesktopBridge.handleJSON(line) + "\n").utf8))
+        FileHandle.standardOutput.write(Data((DesktopBridge.handleJSON(.init(input: line, readSample: readSpeakerSample)) + "\n").utf8))
     }
 }

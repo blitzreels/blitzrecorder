@@ -175,6 +175,11 @@ async function smoke(recovered) {
   check(prefs.speechSource === "systemAudio" && prefs.speechLanguage === "en");
   $("speechSource").value = "auto";
   $("speechSource").dispatchEvent(new Event("change"));
+  document.querySelector('[data-pref-speaker-count="two"]').click();
+  check(prefs.speakerCount === "two");
+  document.querySelector('[data-pref-speaker-count="automatic"]').click();
+  check(prefs.speakerCount === "automatic");
+  await until(() => all("[data-speech-model]").length === 4);
   await snapshot("Transcription");
   document.querySelector('[data-pane="Appearance"]').click();
   $("silver").click();
@@ -297,6 +302,7 @@ async function smoke(recovered) {
       transcript.words.every((word) => word.source === "systemAudio") && transcript.words[0].startTime > 0.45,
     );
     check(transcript.speakers.length === 1 && transcript.speakers[0].context === "System audio");
+    check(transcript.speakers[0].voice?.model === "wespeaker-resnet34-lm-v1");
     document.querySelector("[data-speaker]").click();
     $("speakerName").value = "Guest";
     $("speakerEdit").requestSubmit();
@@ -1553,6 +1559,7 @@ async function smoke(recovered) {
 async function portraitSmoke({ snapshot, check, until }) {
   const slash = windowsHost ? "\\" : "/";
   const item = { directory: [init.outputRoot, "checks", "portrait"].join(slash) };
+  await speakersSmoke({ root: item.directory, snapshot, check, until });
   const longCall = await engine({ command: "openTake", directory: item.directory + slash + "long" });
   check(
     longCall.transcript.words.length === 18000 && longCall.transcript.words.at(-1).text === "example-17999",
@@ -1624,4 +1631,55 @@ async function portraitSmoke({ snapshot, check, until }) {
   const movie = await exportVideo();
   check(folderName(movie.outputPath) === "export.mp4");
   $("sheet").close();
+}
+
+async function speakersSmoke({ root, snapshot, check, until }) {
+  const slash = windowsHost ? "\\" : "/";
+  const directory = root + slash + "voices";
+  const request = { command: "openTake", directory };
+  const raw = await engine(request);
+  const speakers = raw.transcript.speakers;
+  check(speakers.length === 2 && speakers.every((speaker) => speaker.voice?.duration >= 3));
+  const turns = raw.transcript.segments;
+  check(
+    turns.length === 3 &&
+      turns[0].speakerID === turns[2].speakerID &&
+      turns[1].speakerID !== turns[0].speakerID,
+  );
+  await settings();
+  document.querySelector('[data-pane="Speakers"]').click();
+  await until(() => $("detectVoices"));
+  await loadSpeakers(root);
+  $("detectVoices").click();
+  await until(() => all("[data-voice-row]").length === 2);
+  const voice = voiceReview.found[0];
+  const clip = await engine({
+    command: "voiceLibrary",
+    action: "previewRecording",
+    ...voiceRecording(voice),
+  });
+  check(clip.audio.length > 96000);
+  const context = new OfflineAudioContext(1, 16000, 16000);
+  const sample = voiceBuffer({ audio: context, base64: clip.audio });
+  check(sample.duration > 3 && sample.getChannelData(0).some((value) => Math.abs(value) > 0.01));
+  await snapshot("Speakers");
+  document.querySelector("[data-name-voice]").click();
+  $("profileName").value = "Jamie";
+  $("updateSpeaker").requestSubmit();
+  await until(() => !$("sheet").open && !!document.querySelector("[data-forget-voice]"));
+  const profiles = await engine({ command: "voiceLibrary", action: "list" });
+  const profile = profiles.speakers.find((item) => item.name === "Jamie");
+  check(profile?.duration > 3 && profile.samples === 1);
+  const copy = await engine({ command: "voiceLibrary", action: "preview", id: profile.id });
+  check(clip.audio === copy.audio);
+  const updated = await engine(request);
+  check(updated.transcript.speakers[0].name === "Jamie");
+  document.querySelector("[data-name-voice]").click();
+  $("profileName").value = "Jamie R.";
+  $("updateSpeaker").requestSubmit();
+  await until(() => !$("sheet").open && $("speakerLibrary").textContent.includes("Jamie R."));
+  document.querySelector("[data-forget-voice]").click();
+  $("updateSpeaker").requestSubmit();
+  await until(() => !$("sheet").open && !document.querySelector("[data-forget-voice]"));
+  check((await engine({ command: "voiceLibrary", action: "list" })).speakers.length === 0);
 }

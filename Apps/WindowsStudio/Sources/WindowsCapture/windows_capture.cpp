@@ -171,7 +171,12 @@ int br_take_audio_rms_db(const char* audio_path, float* out_db, int max_frames, 
 }
 
 int br_export_wav_16k(const char* audio_path, const char* wav_path) {
-    return exportAudioWav16k(audio_path, wav_path);
+    return exportAudioWav16k(audio_path, wav_path, 0, 0);
+}
+
+int br_voice_sample(const char* audio_path, const char* wav_path, double start, double duration) {
+    if (!(start >= 0 && start <= 100000000 && duration > 0 && duration <= 12.001)) return 1;
+    return exportAudioWav16k(audio_path, wav_path, start, duration);
 }
 
 int br_player_tick(
@@ -316,6 +321,8 @@ int br_take_audio_rms_db(const char*, float*, int, int* out_count) {
     if (out_count) *out_count = 0;
     return 1;
 }
+
+int br_voice_sample(const char*, const char*, double, double) { return 1; }
 
 int br_export_wav_16k(const char*, const char*) {
     return 1;

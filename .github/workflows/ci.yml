@@ -71,6 +71,7 @@ jobs:
           ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" prepare "$RUNNER_TEMP/Windows Take/portrait"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/speaker-check.py" ./Portrait "$RUNNER_TEMP/Windows Take/portrait/voices" ffmpeg ./StudioBridgeCLI
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" verify "$BR_TRANSFER_PATH/Portrait"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4 studio-voice.mov studio-apple.m4v

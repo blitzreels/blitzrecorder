@@ -1088,7 +1088,7 @@ int computeAudioRmsDb(const char* audioPath, float* outDb, int maxFrames, int* o
     return written > 0 ? 0 : 1;
 }
 
-int exportAudioWav16k(const char* audioPath, const char* wavPath) {
+int exportAudioWav16k(const char* audioPath, const char* wavPath, double start, double duration) {
     if (!audioPath || !audioPath[0] || !wavPath || !wavPath[0]) {
         br::setLastError("WAV export paths are empty");
         return 1;
@@ -1099,6 +1099,10 @@ int exportAudioWav16k(const char* audioPath, const char* wavPath) {
         br::setLastError("MFStartup failed for WAV export", hr);
         return 1;
     }
+    struct MediaSession {
+        bool owns;
+        ~MediaSession() { if (owns) MFShutdown(); }
+    } session{SUCCEEDED(hr)};
     IMFSourceReader* raw = nullptr;
     hr = static_cast<HRESULT>(br::openMfSourceReader(
         br::utf8ToWide(audioPath).c_str(),
@@ -1130,34 +1134,9 @@ int exportAudioWav16k(const char* audioPath, const char* wavPath) {
     reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM), FALSE);
     reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
 
-    std::vector<std::uint8_t> pcmBytes;
-    for (;;) {
-        Microsoft::WRL::ComPtr<IMFSample> sample;
-        DWORD flags = 0;
-        hr = reader->ReadSample(
-            static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
-            0,
-            nullptr,
-            &flags,
-            nullptr,
-            &sample
-        );
-        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || !sample) {
-            break;
-        }
-        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
-        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) continue;
-        BYTE* data = nullptr;
-        DWORD current = 0;
-        if (FAILED(buffer->Lock(&data, nullptr, &current)) || !data || current == 0) continue;
-        pcmBytes.insert(pcmBytes.end(), data, data + current);
-        buffer->Unlock();
-    }
-    if (pcmBytes.empty()) {
-        br::setLastError("audio track contained no PCM samples");
-        return 1;
-    }
-
+    const auto offset = static_cast<LONGLONG>(std::llround(start * 10000000));
+    if (offset > 0 && FAILED(seekTo(reader.Get(), offset))) return 1;
+    const auto limit = duration > 0 ? static_cast<std::uint32_t>(std::llround(duration * 16000)) * 2 : 0;
     const std::wstring outWide = br::utf8ToWide(wavPath);
     HANDLE file = CreateFileW(
         outWide.c_str(),
@@ -1173,9 +1152,47 @@ int exportAudioWav16k(const char* audioPath, const char* wavPath) {
         return 1;
     }
 
-    const std::uint32_t dataSize = static_cast<std::uint32_t>(pcmBytes.size());
-    const std::uint32_t riffSize = 36u + dataSize;
+    struct CloseFile {
+        HANDLE handle;
+        ~CloseFile() { CloseHandle(handle); }
+    } output{file};
     std::uint8_t header[44] = {};
+    DWORD written = 0;
+    if (!WriteFile(file, header, sizeof(header), &written, nullptr) || written != sizeof(header)) return 1;
+    std::uint32_t dataSize = 0;
+    while (!limit || dataSize < limit) {
+        Microsoft::WRL::ComPtr<IMFSample> sample;
+        DWORD flags = 0;
+        LONGLONG timestamp = 0;
+        hr = reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM),
+                                0, nullptr, &flags, &timestamp, &sample);
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) return 1;
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        Microsoft::WRL::ComPtr<IMFMediaBuffer> buffer;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return 1;
+        BYTE* data = nullptr;
+        DWORD current = 0;
+        if (FAILED(buffer->Lock(&data, nullptr, &current))) return 1;
+        DWORD skip = 0;
+        if (limit && timestamp < offset) {
+            skip = static_cast<DWORD>((std::min)(static_cast<double>(current / 2),
+                std::round((static_cast<double>(offset) - timestamp) * 0.0016))) * 2;
+        }
+        const DWORD count = limit ? (std::min<DWORD>)(current - skip, limit - dataSize) : current;
+        const bool ok = count == 0 || (data && count <= UINT32_MAX - 36 - dataSize
+            && WriteFile(file, data + skip, count, &written, nullptr) && written == count);
+        buffer->Unlock();
+        if (!ok) return 1;
+        dataSize += count;
+    }
+    if (!dataSize) {
+        br::setLastError("audio track contained no PCM samples");
+        return 1;
+    }
+    LARGE_INTEGER zero{};
+    if (!SetFilePointerEx(file, zero, nullptr, FILE_BEGIN)) return 1;
+    const std::uint32_t riffSize = 36u + dataSize;
     std::memcpy(header + 0, "RIFF", 4);
     std::memcpy(header + 4, &riffSize, 4);
     std::memcpy(header + 8, "WAVEfmt ", 8);
@@ -1196,11 +1213,7 @@ int exportAudioWav16k(const char* audioPath, const char* wavPath) {
     std::memcpy(header + 36, "data", 4);
     std::memcpy(header + 40, &dataSize, 4);
 
-    DWORD written = 0;
-    const BOOL ok1 = WriteFile(file, header, sizeof(header), &written, nullptr);
-    const BOOL ok2 = ok1 ? WriteFile(file, pcmBytes.data(), dataSize, &written, nullptr) : FALSE;
-    CloseHandle(file);
-    return (ok1 && ok2) ? 0 : 1;
+    return WriteFile(file, header, sizeof(header), &written, nullptr) && written == sizeof(header) ? 0 : 1;
 }
 
 int playerClose() {

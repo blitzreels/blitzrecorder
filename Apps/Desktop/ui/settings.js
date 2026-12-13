@@ -90,6 +90,7 @@ const panes = [
   ["Recording", "camera", "Profiles, countdown and controls"],
   ["Files & Quality", "file", "Save location, aspect ratio and frame rate"],
   ["Transcription", "text", "Local speech recognition and subtitles"],
+  ["Speakers", "mic", "Familiar voices, recognized across your recordings."],
   ["Accounts", "link", "Share videos and sign in"],
   ["Integrations", "terminal", "Connect AI clients and BlitzReels"],
 ];
@@ -447,10 +448,24 @@ function showPane(tab) {
           values: speechLanguages,
         }),
       }),
+      settingRow({
+        title: "Speaker count",
+        detail: "Choose two for a one-on-one call or interview.",
+        body: segment({
+          key: "pref-speaker-count",
+          value: prefs.speakerCount || "automatic",
+          values: [
+            { id: "automatic", label: "Automatic" },
+            { id: "two", label: "2 speakers" },
+          ],
+        }),
+      }),
       `<div class="column preferenceRow"><label for="speechVocabulary"><b>Names and vocabulary</b></label>
        <small>Whisper uses these spellings as hints. Separate terms with commas.</small>
        <textarea id="speechVocabulary" rows="3" maxlength="3200" placeholder="BlitzRecorder, Montréal">${esc(prefs.speechVocabulary)}</textarea></div>`,
     );
+  } else if (tab === "Speakers") {
+    markup = `<div class="column" id="speakerLibrary" aria-live="polite"></div>`;
   } else if (tab === "Accounts") {
     markup = group(
       settingRow({
@@ -484,6 +499,8 @@ function showPane(tab) {
   const top = content.scrollTop;
   content.innerHTML = `<h1>${esc(tab)}</h1><p>${esc(panes.find(([label]) => label === tab)[2])}</p>${markup}`;
   content.scrollTop = top;
+  stopSpeakerSample();
+  if (tab === "Speakers") loadSpeakers(init.outputRoot).catch(failure);
   if (tab === "Transcription") {
     showSpeechModels();
     refreshSpeechModels({ action: "list", model: "" }).catch(failure);
@@ -504,6 +521,15 @@ function showPane(tab) {
       };
     });
   }
+  for (const button of all("[data-pref-speaker-count]"))
+    button.onclick = () => {
+      prefs.speakerCount = button.dataset.prefSpeakerCount;
+      storePrefs();
+      for (const choice of all("[data-pref-speaker-count]")) {
+        choice.classList.toggle("active", choice === button);
+        choice.setAttribute("aria-pressed", String(choice === button));
+      }
+    };
   for (const id of ["speechLanguage", "speechSource", "recordingControls"]) {
     if ($(id))
       $(id).onchange = () => {
@@ -649,10 +675,10 @@ async function settings() {
     <label class="find row">${icon("search")}<input type="search" placeholder="Search settings" aria-label="Search settings" id="prefSearch"></label>
     ${panes
       .map(
-        (
-          [title, glyph],
-          index,
-        ) => `${{ 0: "<h4>General</h4>", 3: "<h4>Capture &amp; files</h4>", 6: "<h4>Connections</h4>" }[index] || ""}
+        ([
+          title,
+          glyph,
+        ]) => `${{ Appearance: "<h4>General</h4>", Recording: "<h4>Capture &amp; files</h4>", Accounts: "<h4>Connections</h4>" }[title] || ""}
        <button class="navrow" data-pane="${esc(title)}">${icon(glyph)}${esc(title)}</button>`,
       )
       .join("")}

@@ -15,7 +15,24 @@ enum DesktopError: LocalizedError {
 }
 
 public enum DesktopBridge {
+    public struct Request {
+        let input: String
+        let readSample: (DesktopVoiceSample) throws -> Data
+
+        public init(input: String, readSample: @escaping (DesktopVoiceSample) throws -> Data) {
+            self.input = input
+            self.readSample = readSample
+        }
+    }
+
     public static func handleJSON(_ input: String) -> String {
+        handleJSON(Request(input: input, readSample: { _ in
+            throw DesktopError.invalid("Open the desktop app to listen to a speaker.")
+        }))
+    }
+
+    public static func handleJSON(_ job: Request) -> String {
+        let input = job.input
         do {
             let raw = Data(input.utf8)
             guard let request = try JSONSerialization.jsonObject(with: raw) as? Fields,
@@ -58,8 +75,12 @@ public enum DesktopBridge {
                 payload = try SpeechModels.shared.plan(request)
             case "speechModels":
                 payload = try SpeechModels.shared.handle(request)
+            case "voiceLibrary":
+                payload = try VoiceLibrary.local.handle(.init(fields: request, read: job.readSample))
             case "editTranscriptSpeaker":
-                payload = try DesktopProject(request: request).editSpeaker(request)
+                payload = try DesktopProject(request: request).editSpeaker(.init(
+                    fields: request, library: .local, read: job.readSample
+                ))
             case "importWhisperJson", "desktopCaptionCues":
                 let project = try DesktopProject(request: request)
                 if command == "importWhisperJson" {

@@ -52,6 +52,10 @@ file(DOWNLOAD
 if(NOT EXISTS "${work}/${sdk}/include/onnxruntime_cxx_api.h")
   file(ARCHIVE_EXTRACT INPUT "${work}/${archive}" DESTINATION "${work}")
 endif()
+file(DOWNLOAD
+  "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx"
+  "${work}/wespeaker.onnx" EXPECTED_HASH SHA256=7bb2f06e9df17cdf1ef14ee8a15ab08ed28e8d0ef5054ee135741560df2ec068
+  TLS_VERIFY ON TIMEOUT 180)
 set(runtime "${work}/${sdk}")
 set(build "${work}/compiled-${platform}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${generator}
@@ -61,6 +65,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --config Release -
   COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" --install "${build}" --config Release --prefix "${target}"
   COMMAND_ERROR_IS_FATAL ANY)
+file(COPY_FILE "${work}/wespeaker.onnx" "${target}/wespeaker.onnx")
 file(COPY_FILE "${work}/selfie.onnx" "${target}/selfie.onnx")
 file(COPY_FILE "${runtime}/LICENSE" "${target}/ONNX-Runtime-LICENSE.txt")
 file(COPY_FILE "${runtime}/ThirdPartyNotices.txt" "${target}/ThirdPartyNotices.txt")

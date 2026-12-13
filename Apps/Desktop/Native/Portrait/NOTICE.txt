@@ -4,3 +4,9 @@ The bundled selfie.onnx is the unmodified model.onnx under the Apache License, V
 The model is processed on this computer by ONNX Runtime from Microsoft.
 https://github.com/microsoft/onnxruntime/releases/tag/v1.24.3
 See Apache-2.0.txt, ONNX-Runtime-LICENSE.txt and ThirdPartyNotices.txt.
+
+WeSpeaker VoxCeleb ResNet34-LM, by the WeSpeaker project
+https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM
+File voxceleb_resnet34_LM.onnx distributed unchanged as wespeaker.onnx
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
