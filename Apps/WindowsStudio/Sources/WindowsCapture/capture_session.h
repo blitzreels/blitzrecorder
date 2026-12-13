@@ -19,6 +19,7 @@ struct CaptureOptions {
     int fps = 30;
     std::string cameraId;
     std::string microphoneId;
+    std::vector<std::string> extraMicrophoneIds;
     std::string outputId;
     StudioExportRecipe previewRecipe;
     CaptureRegion region;
@@ -56,12 +57,14 @@ public:
     double takeMicPeak() { return micPeak_.exchange(0) / 32768.0; }
     bool hasScreen() const { return options_.screen; }
     int copyPreview(unsigned char* bgra, unsigned int maxBytes, unsigned int* width, unsigned int* height);
-    bool videoLooping() const { return videoLooping_.load(); }
+    bool videoLooping() const { return videoLooping_.load() && !inputInterrupted_; }
 
 private:
     void videoMain(std::wstring directory, int monitorIndex, void* hwnd);
     void cameraMain(std::wstring path);
     void audioMain(std::wstring path, bool loopback);
+    void recordMicrophones(std::wstring directory);
+    void updateMicPeak(const std::vector<std::int16_t>& pcm);
     void publishPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height);
     void publishCameraPreview(const std::vector<std::uint8_t>& bgra, unsigned int width, unsigned int height);
     bool waitForVideoReady();
@@ -72,6 +75,7 @@ private:
     std::int64_t pausedHns_ = 0;
     std::int64_t sampleTime();
     std::atomic<int> micPeak_{0};
+    std::atomic<bool> inputInterrupted_{false};
     std::atomic<bool> running_{false};
     std::atomic<bool> videoLooping_{false};
     std::thread videoThread_;

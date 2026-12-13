@@ -193,11 +193,35 @@ def source_args(request, *, pipe=None, separate_cursor=False, camera_mode=None):
         inputs["camera.mp4"] = ["-f", "v4l2", *options, "-i", camera]
     if not inputs:
         raise ValueError("Choose a screen or camera to record.")
+
+    def read_audio(name):
+        return [
+            "parec",
+            "--raw",
+            "--latency-msec=30",
+            "--process-time-msec=10",
+            "--rate=48000",
+            "--channels=2",
+            "--format=s16le",
+            "--client-name=BlitzRecorder",
+            "--device",
+            name if name != "default" else "@DEFAULT_SOURCE@",
+        ]
+
+    extra_mics = request.get("extraMicrophoneIds") or []
+    if not isinstance(extra_mics, list) or not all(isinstance(item, str) and item for item in extra_mics):
+        raise ValueError("Choose a microphone for each track.")
+    if extra_mics and (not request.get("mic") or len(set([request["mic"], *extra_mics])) != len(extra_mics) + 1):
+        raise ValueError("Choose a different microphone for each track.")
     for key, filename in (("mic", "audio.m4a"), ("systemAudio", "system-audio.m4a")):
         if name := request.get(key):
             if name is True:
                 name = "default" if key == "mic" else query(["pactl", "get-default-sink"]) + ".monitor"
-            inputs[filename] = ["-f", "pulse", "-i", name]
+            if key == "mic" and extra_mics:
+                for index, device in enumerate([name, *extra_mics], 1):
+                    inputs[f"microphone-{index}.m4a"] = read_audio(device)
+                continue
+            inputs[filename] = read_audio(name)
     return inputs
 
 

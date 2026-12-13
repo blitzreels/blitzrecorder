@@ -156,6 +156,14 @@ def create_manifest(directory):
         )
         if (directory / name).is_file()
     ]
+    for prefix, start in (("microphone", 1), ("camera", 2)):
+        while True:
+            role = f"{prefix}-{start}"
+            file = directory / (role + (".m4a" if prefix == "microphone" else ".mp4"))
+            if not file.is_file():
+                break
+            sources.append(dict(role=role, path=file.name))
+            start += 1
     update(
         directory / "take.json",
         id=str(uuid.uuid4()),

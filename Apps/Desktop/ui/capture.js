@@ -146,6 +146,7 @@ function formatOptions() {
 function capturePayload() {
   return {
     ...capture,
+    extraMicrophoneIds: secondaryInputs("mic"),
     scene: edit.scene,
     extras: edit.extras,
     display: init.devices.screen.find((device) => device.id === capture.screen),
@@ -225,6 +226,9 @@ function pickInput(id) {
   };
   if (items.length === 1 && items[0].id === "portal") return choose(items[0]);
   const title = id === "screen" ? "Choose screen or window" : "Choose a camera";
+  pickSource({ title, items, symbol: id, current: capture[id], choose });
+}
+function pickSource({ title, items, symbol, current, choose }) {
   modal(`<div class="stack sourceChoice"><h2>${title}</h2>
     ${items.length > 6 ? '<input id="sourceFilter" type="search" placeholder="Search sources" aria-label="Search sources">' : ""}
     <div class="column" id="sourceItems"></div></div><div class="actions"><button data-close>Cancel</button></div>`);
@@ -234,10 +238,10 @@ function pickInput(id) {
       matches
         .map((item, index) => {
           const isWindow = item.isWindow || item.id.startsWith("window:");
-          const symbol = id === "camera" ? "camera" : isWindow ? "window" : item.isArea ? "crop" : "screen";
+          const glyph = isWindow ? "window" : item.isArea ? "crop" : symbol;
           const size = item.width && item.height ? item.width + " × " + item.height : "";
-          return `<button data-source="${index}" class="${capture[id] === item.id ? "selected" : ""}" title="${esc(item.label)}">
-        ${icon(symbol)}<span class="ellipsis grow">${esc(item.label)}</span><small>${size}</small></button>`;
+          return `<button data-source="${index}" class="${current === item.id ? "selected" : ""}" title="${esc(item.label)}">
+        ${icon(glyph)}<span class="ellipsis grow">${esc(item.label)}</span><small>${size}</small></button>`;
         })
         .join("") || "<p>No sources found.</p>";
     all("[data-source]").forEach(
@@ -271,8 +275,8 @@ function inputs() {
           ...init.devices[id],
         ];
         const volume = audio && enabled ? edit.extras[audio] : null;
-        return `<div class="field device"><div class="line"><label for="${id}">${label}<i class="indicator ${enabled ? "active" : ""}"></i></label>
-          <div class="row"><button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
+        return `<div class="field device"><div class="line"><label for="${id}">${secondaryTitle({ key: id, label })}<i class="indicator ${enabled ? "active" : ""}"></i></label>
+          <div class="row">${extraInputButton(id)}<button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
           title="${audio ? title : visible ? "Hide in this scene without turning off capture" : "Show in this scene"}" aria-label="${title} ${label.toLowerCase()}">${title}</button>
           ${audio || !enabled ? "" : tool({ id: "configure" + id, glyph: "tune", label: label + " settings" })}</div></div>
           <div class="devicePicker"><span>${icon(audio && id !== "mic" ? "audio" : id)}</span>
@@ -289,14 +293,18 @@ function inputs() {
               : `<label class="row level"><input id="${audio}" type="range" min="0" max="200" value="${Math.round(volume * 100)}" aria-label="${label} volume"
             style="--pct:${volume * 50}%"><output>${Math.round(volume * 100)}%</output></label>`
           }
-          </div>`;
+          </div>${extraInputRows(id)}`;
       })
       .join("") +
     `<div class="grow"></div><button id="rescan" class="quiet">${icon("refresh")}Refresh devices</button>
     <div class="liveControl">${previewSwitch()}<small>${enabledPreview() ? "On" : "Off"} · Ctrl L</small></div>`;
+  bindExtraInputs();
   async function setInput({ key, value }) {
     if (capture[key]) previous[key] = capture[key];
     if (key === "screen" && capture[key] !== value) delete capture.region;
+    if (value && secondaryInputs(key).includes(value)) {
+      prefs.extraDevices[key] = secondaryInputs(key).map((id) => (id === value ? capture[key] : id));
+    }
     capture[key] = value;
     if (value) previous[key] = value;
     prefs.devices = Object.fromEntries(Object.keys(labels).map((name) => [name, capture[name]]));

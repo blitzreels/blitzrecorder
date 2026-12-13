@@ -7,6 +7,8 @@
 #include "dxgi_duplicator.h"
 #include "mf_camera.h"
 #include "../../../Desktop/Native/camera_modes.h"
+#include "../../../Desktop/Native/microphone_mixer.h"
+#include <memory>
 #include "mf_sink.h"
 #include "monitor_list.h"
 #include "wasapi_capture.h"
@@ -106,7 +108,9 @@ int CaptureSession::start(
             true
         );
     }
-    if (mic) {
+    if (mic && !options_.extraMicrophoneIds.empty()) {
+        micThread_ = std::thread(&CaptureSession::recordMicrophones, this, directory);
+    } else if (mic) {
         micThread_ = std::thread(
             &CaptureSession::audioMain,
             this,
@@ -198,6 +202,8 @@ int CaptureSession::start(
             br::openSettingsUri(L"ms-settings:privacy-microphone");
         } else if (denied) {
             br::openSettingsUri(L"ms-settings:privacy-microphone");
+        } else if (!options_.extraMicrophoneIds.empty()) {
+            br::setLastError("Could not start all selected microphones. Check the devices and try again.");
         }
         stop();
         return 1;
@@ -250,6 +256,10 @@ int CaptureSession::stop() {
         micThread_.join();
     }
     camera_.close();
+    if (inputInterrupted_) {
+        br::setLastError("A recording input stopped. The captured files are in your recordings folder.");
+        return 1;
+    }
     return 0;
 }
 
@@ -728,6 +738,108 @@ void CaptureSession::cameraMain(std::wstring path) {
     }
 }
 
+void CaptureSession::updateMicPeak(const std::vector<std::int16_t>& pcm) {
+    int peak = 0;
+    for (auto sample : pcm) {
+        const int value = static_cast<int>(sample);
+        peak = (std::max)(peak, value < 0 ? -value : value);
+    }
+    int previous = micPeak_.load();
+    while (previous < peak && !micPeak_.compare_exchange_weak(previous, peak)) {}
+}
+
+void CaptureSession::recordMicrophones(std::wstring directory) {
+    br::ComInit com;
+    HRESULT hr = com.init(COINIT_MULTITHREADED);
+    struct Track {
+        WasapiCapture source;
+        AudioSink sink;
+        ~Track() { source.stop(); source.close(); }
+    };
+    std::vector<std::unique_ptr<Track>> tracks;
+    AudioSink mix;
+    auto ids = options_.extraMicrophoneIds;
+    ids.insert(ids.begin(), options_.microphoneId);
+    bool started = false;
+    auto signal = [&](HRESULT result) {
+        std::lock_guard<std::mutex> lock(readyMu_);
+        if (!micReady_) {
+            micReady_ = true;
+            micHr_ = result;
+            readyCv_.notify_all();
+        } else if (FAILED(result)) {
+            inputInterrupted_ = true;
+        }
+    };
+    for (const auto& id : ids) {
+        if (FAILED(hr)) break;
+        auto track = std::make_unique<Track>();
+        hr = track->source.open(WasapiCapture::Kind::Microphone, id);
+        tracks.push_back(std::move(track));
+    }
+    if (SUCCEEDED(hr) && !waitForVideoReady()) hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    if (SUCCEEDED(hr)) hr = mix.open(br::joinPath(directory, L"audio.m4a"), 48000, 2);
+    for (size_t i = 0; SUCCEEDED(hr) && i < tracks.size(); ++i) {
+        auto filename = L"microphone-" + std::to_wstring(i + 1) + L".m4a";
+        hr = tracks[i]->sink.open(br::joinPath(directory, filename.c_str()), 48000, 2);
+    }
+    for (auto& track : tracks) {
+        if (FAILED(hr)) break;
+        hr = track->source.start();
+    }
+    if (FAILED(hr)) {
+        signal(hr);
+        return;
+    }
+    DWORD index = 0;
+    HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &index);
+    MicrophoneMixer mixer(tracks.size());
+    MicrophoneMixer::Stereo packet, combined;
+    std::vector<MicrophoneMixer::Stereo> isolated;
+    const auto offset = (std::max)(std::int64_t{0}, sampleTime());
+    std::int64_t recordedFrames = 0;
+    auto write = [&](bool flush) -> HRESULT {
+        auto frames = static_cast<UINT32>(mixer.read(isolated, combined, flush));
+        if (!frames) return S_FALSE;
+        auto now = offset + recordedFrames * 10'000'000 / 48000;
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            auto result = tracks[i]->sink.writePCM16(isolated[i].data(), frames, now);
+            if (FAILED(result)) return result;
+        }
+        updateMicPeak(combined);
+        recordedFrames += frames;
+        return mix.writePCM16(combined.data(), frames, now);
+    };
+    while (running_.load()) {
+        const bool active = sampleTime() >= 0;
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            UINT32 frames = 0;
+            hr = tracks[i]->source.read(packet, frames);
+            if (FAILED(hr)) break;
+            if (active && frames) mixer.append(i, packet);
+        }
+        if (FAILED(hr)) break;
+        if (mixer.stalled()) {
+            hr = HRESULT_FROM_WIN32(ERROR_NO_DATA);
+            break;
+        }
+        hr = write(false);
+        if (FAILED(hr)) break;
+        if (!started && hr == S_OK) {
+            started = true;
+            signal(S_OK);
+        }
+        Sleep(5);
+    }
+    if (started && SUCCEEDED(hr)) hr = write(true);
+    for (auto& track : tracks) {
+        if (FAILED(track->sink.finalize())) hr = E_FAIL;
+    }
+    if (FAILED(mix.finalize())) hr = E_FAIL;
+    if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
+    if (FAILED(hr) || !started) signal(FAILED(hr) ? hr : HRESULT_FROM_WIN32(ERROR_NO_DATA));
+}
+
 void CaptureSession::audioMain(std::wstring path, bool loopback) {
     br::ComInit com;
     const long comHr = com.init(COINIT_MULTITHREADED);
@@ -817,16 +929,13 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
             }
             const std::int64_t now = sampleTime();
             if (now < 0) continue;
-            if (!loopback) {
-                int peak = 0;
-                for (auto sample : pcm) {
-                    const int value = static_cast<int>(sample);
-                    peak = (std::max)(peak, value < 0 ? -value : value);
-                }
-                int previous = micPeak_.load();
-                while (previous < peak && !micPeak_.compare_exchange_weak(previous, peak)) {}
+            if (!loopback) updateMicPeak(pcm);
+            hr = sink.writePCM16(pcm.data(), frames, now);
+            if (FAILED(hr)) {
+                if (gotPcm) inputInterrupted_ = true;
+                signal(hr);
+                break;
             }
-            sink.writePCM16(pcm.data(), frames, now);
             if (!gotPcm) {
                 gotPcm = true;
                 signal(S_OK);

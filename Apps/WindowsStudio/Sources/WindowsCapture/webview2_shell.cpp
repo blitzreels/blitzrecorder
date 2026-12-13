@@ -1153,6 +1153,15 @@ CaptureOptions captureOptions(const std::string& msg) {
     }
     options.cameraId = extractJsonStringField(msg, "cameraId");
     options.microphoneId = extractJsonStringField(msg, "microphoneId");
+    const auto request = JsonObject::Parse(winrt::to_hstring(msg));
+    if (request.HasKey(L"extraMicrophoneIds")) {
+        for (auto value : request.GetNamedArray(L"extraMicrophoneIds")) {
+            auto id = winrt::to_string(value.GetString());
+            const auto& ids = options.extraMicrophoneIds;
+            if (!id.empty() && id != options.microphoneId && std::find(ids.begin(), ids.end(), id) == ids.end())
+                options.extraMicrophoneIds.push_back(id);
+        }
+    }
     options.outputId = extractJsonStringField(msg, "outputId");
     return options;
 }

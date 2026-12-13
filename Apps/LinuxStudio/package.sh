@@ -11,7 +11,7 @@ cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrende
 c++ -std=c++17 -O2 -Wall -Wextra -Werror camera-mode.cpp -o "$stage/camera-mode"
 install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"
-install -m 644 media.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"
+install -m 644 media.py audio_capture.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"
 install -m 644 ../Desktop/ui/*.html ../Desktop/ui/*.css ../Desktop/ui/*.js ../Desktop/ui/*.woff2 ../Desktop/ui/Inter-OFL.txt "$stage/ui/"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-speech.cmake
 tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux

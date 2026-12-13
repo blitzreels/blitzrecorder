@@ -474,6 +474,7 @@ function showPane(tab) {
         const snapshot = {};
         for (const key of [
           "devices",
+          "extraDevices",
           "preview",
           "minimize",
           "recordingControls",
@@ -509,6 +510,7 @@ function showPane(tab) {
         const item = profile[Number(el.dataset.load)];
         for (const key of [
           "devices",
+          "extraDevices",
           "preview",
           "minimize",
           "recordingControls",

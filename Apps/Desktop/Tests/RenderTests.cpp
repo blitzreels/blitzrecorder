@@ -2,6 +2,7 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
 #include "../Native/camera_modes.h"
+#include "../Native/microphone_mixer.h"
 #include <cassert>
 #include <chrono>
 
@@ -111,8 +112,30 @@ void checkCameraModeSelection() {
     assert(native.bitrate(30) == 6'220'800 && above.bitrate(60) == 60'000'000);
 }
 
+void checkMicrophoneMixer() {
+    MicrophoneMixer mixer(2);
+    std::vector<MicrophoneMixer::Stereo> isolated;
+    MicrophoneMixer::Stereo mix;
+    mixer.append(0, {-32768, 32767, 200, -100, 8000, 9000});
+    assert(mixer.read(isolated, mix, false) == 0);
+    mixer.append(1, {-32768, 32767, -200, 300});
+    assert(mixer.read(isolated, mix, false) == 2);
+    assert(mix == MicrophoneMixer::Stereo({-32768, 32767, 0, 100}));
+    assert(isolated[0][2] == 200 && isolated[1][2] == -200);
+    mixer.append(1, {2000, -9000, 4000, 2000});
+    assert(mixer.read(isolated, mix, false) == 1 && mix[0] == 5000 && mix[1] == 0);
+    assert(mixer.read(isolated, mix, true) == 1 && mix[0] == 2000 && mix[1] == 1000);
+    assert(!mixer.stalled());
+    mixer.append(0, MicrophoneMixer::Stereo(48000, 2000));
+    assert(mixer.read(isolated, mix, false) == 12000 && mix.back() == 1000);
+    MicrophoneMixer unavailable(3);
+    unavailable.append(1, MicrophoneMixer::Stereo(200000, 20));
+    assert(unavailable.stalled() && unavailable.read(isolated, mix, false) == 0);
+}
+
 int main() {
     checkCameraModeSelection();
+    checkMicrophoneMixer();
     checkRecordingArea();
     std::vector<TitleImage> titles{{1., 3., .5, -1, 0, 2, 1, {10, 10, 10, 255, 40, 100, 200, 255}}};
     std::uint8_t titleFrame[8] = {};

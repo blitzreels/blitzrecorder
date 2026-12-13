@@ -304,6 +304,12 @@ static bool writeProjectSidecar(const char* takeDir, bool microphone, bool syste
     if (systemAudio) {
         sources += ",\n    {\n      \"path\" : \"system-audio.m4a\",\n      \"role\" : \"systemAudio\"\n    }";
     }
+    for (unsigned index = 1; microphone; ++index) {
+        const auto role = "microphone-" + std::to_string(index);
+        const auto name = role + ".m4a";
+        if (!fileExistsUtf8(joinUtf8Path(takeDir, name.c_str()).c_str())) break;
+        sources += ",\n    {\n      \"path\" : \"" + name + "\",\n      \"role\" : \"" + role + "\"\n    }";
+    }
     std::string cuts = "[\n\n  ]";
     std::string scene =
         "{\n    \"canvasHeight\" : 1080,\n    \"canvasWidth\" : 1920,\n    \"screen\" : {\n      \"height\" : 1,\n      \"width\" : 1,\n      \"x\" : 0,\n      \"y\" : 0\n    }\n  }";
@@ -382,6 +388,10 @@ void removeTakeDirectory(const char* takeDir) {
     };
     for (const wchar_t* name : names) {
         DeleteFileW(joinPath(root, name).c_str());
+    }
+    for (unsigned index = 1; ; ++index) {
+        const auto file = L"microphone-" + std::to_wstring(index) + L".m4a";
+        if (!DeleteFileW(joinPath(root, file.c_str()).c_str())) break;
     }
     RemoveDirectoryW(root.c_str());
 }

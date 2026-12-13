@@ -32,11 +32,19 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--finalize" {
     }
     guard exists(TakeFolderLayout.screenName), !exists(TakeFolderLayout.projectName),
           !exists(TakeFolderLayout.takeManifestName) else { exit(1) }
-    let project = PortableProject.screenAndAudio(
+    var project = PortableProject.screenAndAudio(
         hasMicrophone: exists(TakeFolderLayout.microphoneName),
         hasSystemAudio: exists(TakeFolderLayout.systemAudioName),
         hasCamera: exists(TakeFolderLayout.cameraName)
     )
+    for (prefix, first, suffix) in [("microphone", 1, "m4a"), ("camera", 2, "mp4")] {
+        var index = first
+        while exists("\(prefix)-\(index).\(suffix)") {
+            let role = "\(prefix)-\(index)"
+            project.sources.append(.init(role: role, path: "\(role).\(suffix)"))
+            index += 1
+        }
+    }
     try TakeJSON.write(TakeManifest(), to: directory.appendingPathComponent(TakeFolderLayout.takeManifestName))
     try TakeJSON.write(project, to: directory.appendingPathComponent(TakeFolderLayout.projectName))
 } else {

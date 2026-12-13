@@ -13,6 +13,7 @@ from fractions import Fraction
 from functools import cache
 from pathlib import Path
 
+from audio_capture import AudioCapture
 from sources import CursorTrack, camera_format, composite_source, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
@@ -42,9 +43,16 @@ class Capture:
         self.request = request
         self.completed = 0
         self.send = send
-        self.part = CapturePart(root=root, request=request, portal=portal, on_time=self.report)
+        self.part = CapturePart(
+            root=root, request=request, portal=portal, audio=None, on_time=self.report, on_stop=self.interrupted
+        )
+        self.audio = self.part.audio
         self.directory = self.part.directory
         self.parts = [self.directory]
+        self.names = [path.name for path in self.part.files]
+
+    def interrupted(self):
+        self.send(dict(event="captureStopped"))
 
     def report(self, *, seconds, peak):
         self.send(dict(event="recordingTime", seconds=self.completed + seconds, micPeak=peak))
@@ -53,24 +61,59 @@ class Capture:
         return self.completed + (self.part.elapsed if self.part else 0)
 
     def pause(self):
-        self.part.finish()
-        self.completed += float(probe(self.part.files[0])["format"]["duration"])
-        self.part = None
+        part, self.part = self.part, None
+        part.finish()
+        self.completed += float(probe(part.files[0])["format"]["duration"])
 
     def resume(self):
-        self.part = CapturePart(root=self.directory, request=self.request, portal=self.portal, on_time=self.report)
+        self.part = CapturePart(
+            root=self.directory,
+            request=self.request,
+            portal=self.portal,
+            audio=self.audio,
+            on_time=self.report,
+            on_stop=self.interrupted,
+        )
         self.parts.append(self.part.directory)
 
     def finish(self):
-        if self.part:
-            self.pause()
+        try:
+            if self.part:
+                self.pause()
+        finally:
+            if self.audio:
+                self.audio.close()
+        if self.audio and self.audio.error:
+            raise RuntimeError(self.audio.error)
+        if self.audio:
+            with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+                for file in self.audio.files:
+                    output = Path(tmp) / file.name
+                    run(
+                        FFMPEG
+                        + [
+                            "-itsoffset",
+                            str(-1024 / 48000),
+                            "-i",
+                            file,
+                            "-c:a",
+                            "copy",
+                            "-t",
+                            str(self.completed),
+                            "-bsf:a",
+                            f"setts=duration='min(DURATION,{round(self.completed * 48000)}-PTS)'",
+                            "-movie_timescale",
+                            "48000",
+                            "-use_editlist",
+                            "1",
+                            output,
+                        ]
+                    )
+                    probe(output)
+                    output.replace(file)
         if len(self.parts) == 1:
             return
-        names = [
-            name
-            for name in ("screen.mp4", "camera.mp4", "audio.m4a", "system-audio.m4a")
-            if (self.directory / name).exists()
-        ]
+        names = self.names
         offset = 0
         samples = []
         for segment, part in enumerate(self.parts):
@@ -105,7 +148,7 @@ def supports_input_queue_size():
 
 
 class CapturePart:
-    def __init__(self, *, root, request, portal, on_time):
+    def __init__(self, *, root, request, portal, audio, on_time, on_stop):
         crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
         target = request.get("screen", "desktop")
         self.cursor = CursorTrack(target, region=request.get("region")) if target and not portal else None
@@ -133,52 +176,66 @@ class CapturePart:
         if self.source:
             fd = self.source.stdout.fileno()
             inputs["screen.mp4"][-1] = f"pipe:{fd}"
-        self.started = time.monotonic()
         self.request = request
-        self.files = [self.directory / name for name in inputs]
-        args = FFMPEG[:-1] + ["-stdin", "-progress", "pipe:1", "-stats_period", "0.2"]
-        for name, source in inputs.items():
+        videos = {name: source for name, source in inputs.items() if name.endswith(".mp4")}
+        sounds = {name: source for name, source in inputs.items() if name.endswith(".m4a")}
+        self.files = [self.directory / name for name in videos]
+        args = FFMPEG[:-1] + ["-stdin", "-progress", "pipe:1", "-stats_period", "0.12"]
+        for source in videos.values():
             if supports_input_queue_size():
-                args += ["-thread_queue_size", "4" if name.endswith(".mp4") else "128"]
+                args += ["-thread_queue_size", "4"]
             args += source
         for index, file in enumerate(self.files):
             args += ["-map", f"{index}:0"]
-            if file.suffix == ".mp4":
-                args += [
-                    "-vf",
-                    (crop if file.name == "screen.mp4" else "") + "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-                    "-fps_mode",
-                    "cfr",
-                    "-r",
-                    str(request.get("fps", 30)),
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "veryfast",
-                    "-tune",
-                    "zerolatency",
-                    "-pix_fmt",
-                    "yuv420p",
-                ]
-                if file.name == "camera.mp4":
-                    args += ["-b:v", str(camera["bitrate"])] if camera else ["-crf", "16"]
-            else:
-                if file.name == "audio.m4a":
-                    args += [
-                        "-af",
-                        "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,"
-                        "ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=-:direct=1",
-                    ]
-                args += ["-c:a", "aac", "-ar", "48000", "-b:a", "192k"]
+            args += [
+                "-vf",
+                (crop if file.name == "screen.mp4" else "") + "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-fps_mode",
+                "cfr",
+                "-r",
+                str(request.get("fps", 30)),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-tune",
+                "zerolatency",
+                "-pix_fmt",
+                "yuv420p",
+            ]
+            if file.name == "camera.mp4":
+                args += ["-b:v", str(camera["bitrate"])] if camera else ["-crf", "16"]
             args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
         self.errors = tempfile.TemporaryFile()
-        self.process = subprocess.Popen(
-            args,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.errors,
-            pass_fds=(fd,) if self.source else (),
-        )
+        self.audio = audio
+        self.stopping = False
+        try:
+            if self.audio:
+                self.audio.resume(sounds)
+            elif sounds:
+                self.audio = AudioCapture(sources=sounds, directory=self.directory)
+            self.started = time.monotonic()
+            if self.audio:
+                self.audio.start(self.started)
+            self.process = subprocess.Popen(
+                args,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self.errors,
+                pass_fds=(fd,) if self.source else (),
+            )
+        except Exception:
+            if self.audio:
+                if audio:
+                    self.audio.pause()
+                else:
+                    self.audio.close()
+            if self.source:
+                self.source.kill()
+                self.source.wait()
+                self.source.stdout.close()
+            self.errors.close()
+            raise
         if self.source:
             self.source.stdout.close()
         if self.cursor:
@@ -188,29 +245,40 @@ class CapturePart:
         self.elapsed = 0
 
         def progress():
-            peak = 0.0
-            for line in self.process.stdout:
-                if line.startswith(b"lavfi.astats.Overall.Peak_level="):
-                    try:
-                        peak = max(peak, 10 ** (min(0.0, float(line.partition(b"=")[2])) / 20))
-                    except ValueError:
+            try:
+                for line in self.process.stdout:
+                    if not line.startswith(b"frame="):
                         continue
-                if line.startswith(b"out_time_us=") and line.strip().split(b"=")[1].isdigit():
-                    self.elapsed = int(line.split(b"=")[1]) / 1e6
-                    on_time(seconds=self.elapsed, peak=peak)
-                    peak = 0.0
-                if line.startswith(b"frame=") and int(line.split(b"=")[1]) > 0:
+                    frames = int(line.partition(b"=")[2])
+                    if frames <= 0:
+                        continue
                     self.has_video = True
+                    self.elapsed = frames / request.get("fps", 30)
                     ready.set()
-            ready.set()
+                    peak = self.audio.advance(self.elapsed) if self.audio else 0
+                    on_time(seconds=self.elapsed, peak=peak)
+                    if self.audio and self.audio.interrupted and not self.stopping:
+                        on_stop()
+                        break
+            finally:
+                if self.has_video and not self.stopping and not (self.audio and self.audio.interrupted):
+                    on_stop()
+                ready.set()
 
         self.reader = threading.Thread(target=progress, daemon=True)
         self.reader.start()
         if not ready.wait(12) or not self.has_video or self.process.poll() is not None:
-            self.finish()
+            try:
+                self.finish()
+            finally:
+                if self.audio and not audio:
+                    self.audio.close()
             raise RuntimeError("No screen frames received. Check the selected inputs.")
 
     def finish(self):
+        self.stopping = True
+        if self.audio:
+            self.audio.pause()
         if self.cursor:
             self.cursor.finish(self.directory)
         if self.source and self.source.poll() is None:
@@ -238,6 +306,9 @@ class CapturePart:
         self.errors.close()
         if self.process.returncode:
             raise RuntimeError(error[-500:] or "Capture failed")
+        if self.audio:
+            duration = float(probe(self.files[0])["format"]["duration"])
+            self.audio.advance(duration, final=True)
         for file in self.files:
             probe(file)
 

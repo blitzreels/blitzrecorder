@@ -14,6 +14,10 @@ from media import FFMPEG, Capture, probe, run
 from studio import Studio
 
 
+def tone(source):
+    return FFMPEG + ["-re", "-f", "lavfi", "-i", source, "-af", "pan=stereo|c0=c0|c1=c0", "-f", "s16le", "-"]
+
+
 class StudioTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="Studio Test ")
@@ -94,10 +98,136 @@ class StudioTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             camera_format(dict(camera="/dev/video0/../file"), preview=False)
 
+    def test_two_microphones_record_isolated_sources_and_a_mix_after_pause(self):
+        import array
+        import math
+
+        from sources import source_args
+
+        selected = dict(screen="", camera="/dev/video12", mic="desk", extraMicrophoneIds=["guest"])
+        options = source_args(selected)
+        self.assertEqual(options["microphone-1.m4a"][-1], "desk")
+        self.assertEqual(options["microphone-2.m4a"][-1], "guest")
+        with self.assertRaises(ValueError):
+            source_args(dict(selected, extraMicrophoneIds=["desk"]))
+        sources = {
+            "camera.mp4": ["-re", "-f", "lavfi", "-i", "color=size=128x72:rate=15"],
+            "microphone-1.m4a": tone("sine=frequency=440:sample_rate=48000"),
+            "microphone-2.m4a": tone("sine=frequency=880:sample_rate=48000"),
+        }
+        with patch("media.source_args", return_value=sources), patch("media.camera_format", return_value=None):
+            self.studio.handle(dict(nativeCommand="startRecording", fps=15, **selected))
+            self.wait_for_media(0.7)
+            self.studio.handle(dict(nativeCommand="pauseRecording"))
+            self.studio.handle(dict(nativeCommand="pauseRecording"))
+            self.wait_for_media(self.studio.capture.completed + 0.7)
+            directory = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        manifest = json.loads((directory / "project.blitzrecorder.json").read_text())
+        self.assertEqual(
+            {source["role"] for source in manifest["sources"]},
+            {"camera", "microphone", "microphone-1", "microphone-2"},
+        )
+        for stem, wanted in (("microphone-1", {440}), ("microphone-2", {880}), ("audio", {440, 880})):
+            samples = array.array(
+                "h",
+                run(FFMPEG + ["-i", directory / f"{stem}.m4a", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]),
+            )
+            self.assertGreater(len(samples), 1.25 * 48000)
+            self.assertAlmostEqual(
+                float(probe(directory / f"{stem}.m4a")["format"]["duration"]),
+                float(probe(directory / "camera.mp4")["format"]["duration"]),
+                delta=0.005,
+            )
+            for segment in [samples[4800:24000], samples[-24000:-4800]]:
+                for frequency in [440, 880]:
+                    pitch = 2 * math.pi * frequency / 48000
+                    amplitude = math.hypot(
+                        *(
+                            sum(value * fn(i * pitch) for i, value in enumerate(segment))
+                            for fn in (math.sin, math.cos)
+                        )
+                    ) / len(segment)
+                    self.assertEqual(amplitude > 500, frequency in wanted, (stem, frequency, amplitude))
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_pulse_microphones_and_system_audio(self):
+        import shutil
+
+        from sources import devices
+
+        if not shutil.which("pulseaudio"):
+            self.skipTest("An isolated PulseAudio server is required")
+        with tempfile.TemporaryDirectory(prefix="br-pulse-") as root:
+            with patch.dict(os.environ, {"PULSE_SERVER": f"unix:{root}/audio", "XDG_RUNTIME_DIR": root}):
+                pulse = subprocess.Popen(
+                    [
+                        "pulseaudio",
+                        "-n",
+                        "--daemonize=no",
+                        "--use-pid-file=no",
+                        "--exit-idle-time=-1",
+                        "-L",
+                        f"module-native-protocol-unix socket={root}/audio auth-anonymous=yes",
+                        "-L",
+                        "module-sine-source source_name=first rate=48000 frequency=440",
+                        "-L",
+                        "module-sine-source source_name=second rate=48000 frequency=880",
+                        "-L",
+                        "module-null-sink sink_name=computer rate=48000",
+                        "-L",
+                        "module-sine sink=computer frequency=220",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                )
+                try:
+                    deadline = time.monotonic() + 8
+                    while (
+                        pulse.poll() is None
+                        and not Path(root, "audio").is_socket()
+                        and time.monotonic() < deadline
+                    ):
+                        time.sleep(0.1)
+                    if pulse.poll() is not None:
+                        self.fail(pulse.stderr.read().decode()[-400:])
+                    available = devices()
+                    self.assertEqual({entry["id"] for entry in available["mic"]}, {"first", "second"})
+                    self.assertEqual(available["systemAudio"][0]["id"], "computer.monitor")
+                    self.studio.handle(
+                        dict(
+                            nativeCommand="startRecording",
+                            screen="desktop",
+                            camera=False,
+                            mic="first",
+                            extraMicrophoneIds=["second"],
+                            systemAudio="computer.monitor",
+                            fps=24,
+                        )
+                    )
+                    self.wait_for_media(1.6)
+                    directory = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+                    manifest = json.loads((directory / "project.blitzrecorder.json").read_text())
+                    self.assertEqual(
+                        {item["role"] for item in manifest["sources"]},
+                        {"screen", "microphone", "microphone-1", "microphone-2", "systemAudio"},
+                    )
+                    duration = float(probe(directory / "screen.mp4")["format"]["duration"])
+                    self.assertGreater(duration, 1.5)
+                    for file in ("audio", "microphone-1", "microphone-2", "system-audio"):
+                        audio = directory / f"{file}.m4a"
+                        self.assertAlmostEqual(float(probe(audio)["format"]["duration"]), duration, delta=0.005)
+                        data = run(FFMPEG + ["-i", audio, "-ac", "1", "-ar", "48000", "-f", "s16le", "-"])
+                        self.assertGreater(max(memoryview(data).cast("h")), 500)
+                finally:
+                    if pulse.poll() is None:
+                        pulse.terminate()
+                    pulse.wait(timeout=5)
+                    pulse.stderr.close()
+
     def test_microphone_meter_follows_recorded_samples(self):
         sources = {
             "screen.mp4": ["-re", "-f", "lavfi", "-i", "color=size=128x72:rate=15"],
-            "audio.m4a": ["-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1,apad"],
+            "audio.m4a": tone("sine=frequency=440:sample_rate=48000:duration=1,apad"),
         }
         samples = []
         with patch("media.source_args", return_value=sources):

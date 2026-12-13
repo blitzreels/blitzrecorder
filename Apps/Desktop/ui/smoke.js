@@ -549,6 +549,22 @@ async function smoke() {
       layoutName() === "Shorts 9:16",
   );
   await snapshot("Capture");
+  const microphones = init.devices.mic;
+  init.devices.mic = ["Desk", "Guest", "Headset"].map((label) => ({ id: label, label }));
+  capture.mic = "Desk";
+  inputs();
+  $("addInputmic").click();
+  check($("sourceItems").children.length === 2);
+  $("sourceItems").firstElementChild.click();
+  check(capturePayload().extraMicrophoneIds.join(",") === "Guest");
+  $("extramic0").value = "Headset";
+  $("extramic0").dispatchEvent(new Event("change"));
+  check(capturePayload().extraMicrophoneIds.join(",") === "Headset");
+  $("removeextramic0").click();
+  check(!capturePayload().extraMicrophoneIds.length);
+  capture.mic = "";
+  init.devices.mic = microphones;
+  inputs();
   if (init.privateDisplay) {
     $("choosescreen").click();
     await until(() => $("sourceItems")?.childElementCount);

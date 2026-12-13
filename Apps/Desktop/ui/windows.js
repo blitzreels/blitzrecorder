@@ -88,6 +88,7 @@ async function windowsCommand({ cmd, args }) {
         cameraId: args.camera,
         mic: !!args.mic,
         microphoneId: args.mic,
+        extraMicrophoneIds: args.extraMicrophoneIds,
         systemAudio: !!args.systemAudio,
         outputId: args.systemAudio,
         fps: args.fps,
