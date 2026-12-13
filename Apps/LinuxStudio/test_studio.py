@@ -73,7 +73,7 @@ class StudioTest(unittest.TestCase):
             mode = camera_format(request, preview=False)
         self.assertEqual(query.call_args.args[0][1:], ["/dev/video12", "30", "0"])
         self.assertEqual(mode["bitrate"], 24883200)
-        options = source_args(request, camera_mode=mode)["camera.mp4"]
+        options = source_args(request, camera_modes={"camera.mp4": mode})["camera.mp4"]
         self.assertEqual(
             options,
             [
@@ -93,10 +93,42 @@ class StudioTest(unittest.TestCase):
             mode = camera_format(request, preview=True)
             self.assertIsNone(mode)
             self.assertEqual(
-                source_args(request, camera_mode=mode)["camera.mp4"], ["-f", "v4l2", "-i", "/dev/video12"]
+                source_args(request, camera_modes={"camera.mp4": mode})["camera.mp4"],
+                ["-f", "v4l2", "-i", "/dev/video12"],
             )
         with self.assertRaises(ValueError):
             camera_format(dict(camera="/dev/video0/../file"), preview=False)
+
+    def test_two_cameras_survive_pause_and_save_their_own_frames(self):
+        from sources import source_args
+
+        selected = dict(screen="", camera="/dev/video12", extraCameraIds=["/dev/video4"])
+        options = source_args(selected, camera_modes={"camera-2.mp4": dict(options=["-video_size", "320x180"])})
+        self.assertEqual(options["camera-2.mp4"][-3:], ["320x180", "-i", "/dev/video4"])
+        for bad in (["/dev/video12"], ["/dev/video2", "/dev/video2"], ["/tmp/file"]):
+            with self.assertRaises(ValueError):
+                source_args(dict(selected, extraCameraIds=bad))
+        sources = {
+            "camera.mp4": ["-re", "-f", "lavfi", "-i", "color=red:size=128x72:rate=15"],
+            "camera-2.mp4": ["-re", "-f", "lavfi", "-i", "color=blue:size=96x96:rate=15"],
+        }
+        with patch("media.source_args", return_value=sources), patch("media.camera_format", return_value=None):
+            self.studio.handle(dict(nativeCommand="startRecording", fps=15, **selected))
+            self.wait_for_media(0.5)
+            self.studio.handle(dict(nativeCommand="pauseRecording"))
+            self.studio.handle(dict(nativeCommand="pauseRecording"))
+            self.wait_for_media(self.studio.capture.completed + 0.5)
+            directory = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        manifest = json.loads((directory / "project.blitzrecorder.json").read_text())
+        self.assertEqual({source["role"] for source in manifest["sources"]}, {"camera", "camera-2"})
+        for key, channel in [("camera", 0), ("camera-2", 2)]:
+            data = run(
+                FFMPEG
+                + ["-i", directory / f"{key}.mp4", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+            )
+            self.assertGreaterEqual(len(data), 3 * 14)
+            self.assertGreater(min(data[channel::3]), 225)
+            self.assertLess(max(data[(2 - channel) :: 3]), 20)
 
     def test_two_microphones_record_isolated_sources_and_a_mix_after_pause(self):
         import array

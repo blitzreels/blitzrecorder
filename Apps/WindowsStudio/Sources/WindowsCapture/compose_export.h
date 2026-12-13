@@ -76,7 +76,8 @@ int composeStyledBGRA(
     unsigned char* dest,
     unsigned destBytes,
     unsigned* outW,
-    unsigned* outH
+    unsigned* outH,
+    CameraFrameView second = {}
 );
 
 #endif

@@ -48,6 +48,11 @@ struct MacProject {
         var result: Fields = ["layerOrder": layerNames(scene).map { $0.lowercased() },
                               "cameraShape": (layout["cameraMask"] as? String) == "circle" ? "circle" : "rectangle"]
         result["pauseMessage"] = scene["pauseMessage"] as? String ?? ""
+        result["cameraAngle"] = CameraFeed.number(scene["cameraFeed"]) ?? 1
+        result["secondCameraAngle"] = CameraFeed.number(scene["secondCameraFeed"]) ?? 2
+        result["secondCameraFrame"] = layout["secondCameraFrame"]
+        result["secondCameraEnabled"] = layout["secondCameraFrame"] != nil && enabled.contains("Camera") && !hidden.contains("Camera")
+        result["secondCameraOpacity"] = opacity["Camera"] ?? 1
         for name in sourceNames {
             let key = name.lowercased()
             result[key + "Enabled"] = enabled.contains(name) && !hidden.contains(name)
@@ -135,14 +140,14 @@ struct MacProject {
             guard let event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }),
                   let scene = event["scene"] as? Fields else { continue }
             let changes = fields(scene).filter { key, value in
-                if ["pauseMessage", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
+                if ["pauseMessage", "cameraAngle", "secondCameraAngle", "secondCameraEnabled", "secondCameraFrame", "screenEnabled", "cameraEnabled", "screenFrame", "cameraFrame", "cameraShape", "layerOrder"].contains(key) {
                     return true
                 }
                 return !Self.same(value, as: first[key])
             }
             segments.append(["time": time, "layout": changes])
         }
-        extras["pauseMessage"] = first.removeValue(forKey: "pauseMessage")
+        for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { extras[key] = first.removeValue(forKey: key) }
         extras["segments"] = segments
         extras["backdrop"] = first.removeValue(forKey: "backdrop")
         first["canvasWidth"] = dimensions.width
@@ -212,5 +217,19 @@ struct MacProject {
         }
         if amount > 0 { append(until: peakEnd + 0.35) }
         return result
+    }
+}
+
+enum CameraFeed {
+    static func role(_ number: Int) -> String {
+        number == 1 ? "camera" : "camera-\(number)"
+    }
+
+    static func number(_ value: Any?) -> Int? {
+        guard let role = value as? String else { return nil }
+        if role == "camera" { return 1 }
+        guard role.hasPrefix("camera-"), let index = Int(role.dropFirst(7)),
+              (2...99999).contains(index), self.role(index) == role else { return nil }
+        return index
     }
 }

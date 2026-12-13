@@ -60,6 +60,11 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(saved.settings.layout, CaptureLayout.horizontal.rawValue)
             XCTAssertEqual(saved.sceneEvents.map(\.time), [0, 1.75, 2.45])
             XCTAssertEqual(saved.sceneEvents[1].scene.pauseMessage, "Be right back")
+            XCTAssertTrue(saved.sources.contains { $0.role == "camera-2" && $0.exists })
+            let pair = try XCTUnwrap(saved.sceneEvents.last?.scene)
+            XCTAssertEqual(pair.cameraFeed, "camera-2")
+            XCTAssertEqual(pair.secondCameraFeed, "camera")
+            XCTAssertGreaterThan(try XCTUnwrap(pair.sceneLayout.secondCameraFrame).rect.minX, 0.5)
             XCTAssertEqual(saved.sceneEvents.first?.scene.canvasBackgroundStyle, "electric")
             XCTAssertEqual(saved.edits.cuts.map(\.start), [0.5])
             XCTAssertEqual(saved.edits.cuts.map(\.end), [1.5])
@@ -102,6 +107,27 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(size, CGSize(width: 1920, height: 1080))
             let audio = try await asset.loadTracks(withMediaType: .audio)
             XCTAssertFalse(audio.isEmpty)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 24)
+            let (image, _) = try await generator.image(at: CMTime(seconds: 1.8, preferredTimescale: 600))
+            let left = try sample(image.cropping(to: CGRect(x: 435, y: 510, width: 60, height: 60)))
+            let right = try sample(image.cropping(to: CGRect(x: 1400, y: 510, width: 60, height: 60)))
+            XCTAssertGreaterThan(left[2], 175)
+            XCTAssertLessThan(max(left[0], left[1]), 70)
+            XCTAssertGreaterThan(zip(left, right).reduce(0) { $0 + abs($1.0 - $1.1) }, 100)
+        }
+    }
+
+    private func sample(_ image: CGImage?) throws -> [Int] {
+        let crop = try XCTUnwrap(image)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        return try pixel.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return bytes.prefix(3).map(Int.init)
         }
     }
 }

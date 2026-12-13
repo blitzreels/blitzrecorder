@@ -12,6 +12,7 @@ const scenes = [
   { id: "right", label: "Camera right", preset: "Camera Right" },
   { id: "split", label: "Split", preset: "Equal Split" },
   { id: "stack", label: "Split", preset: "Screen 50%" },
+  { id: "pair", label: "Two cameras", preset: "Webcam Fullscreen" },
   { id: "camera", label: "Camera only", preset: "Webcam Fullscreen" },
   { id: "pause", label: "Be right back", preset: "Screen Fullscreen" },
 ];
@@ -26,12 +27,17 @@ const layoutName = () =>
 const layoutKeys = [
   "screenFrame",
   "cameraFrame",
+  "secondCameraEnabled",
+  "secondCameraFrame",
   "cameraShape",
   "screenEnabled",
   "cameraEnabled",
   "layerOrder",
 ];
-const extractLayout = (scene) => Object.fromEntries(layoutKeys.map((key) => [key, copy(scene[key])]));
+const extractLayout = (scene) =>
+  Object.fromEntries(
+    layoutKeys.map((key) => [key, copy(scene[key] ?? (key === "secondCameraEnabled" ? false : null))]),
+  );
 function currentScene() {
   const part = edit.extras.segments.filter((section) => section.time <= position).at(-1);
   return part ? { ...edit.scene, ...part.layout } : edit.scene;
@@ -40,6 +46,7 @@ function sceneId() {
   if (activePause()) return "pause";
   const s = currentScene();
   if (!s.cameraEnabled) return "screen";
+  if (s.secondCameraEnabled) return "pair";
   if (!s.screenEnabled) return "camera";
   if (s.screenFrame.height < 0.8) return "stack";
   if (s.screenFrame.width > 0.9) return "pip";
@@ -51,7 +58,7 @@ function has(key) {
 const combined = (layout) => (layout === layouts[0].id ? "stack" : "side");
 function sceneDock() {
   const current = sceneId();
-  const duo = ["camera", "screen", "pause"].includes(current)
+  const duo = ["camera", "screen", "pause", "pair"].includes(current)
     ? prefs.combined?.[layoutName()] || combined(layoutName())
     : current;
   const pairs = [
@@ -59,11 +66,13 @@ function sceneDock() {
     ["screen", "Screen"],
     ["camera", "Camera"],
     ["pause", "Be right back"],
+    ...(cameraChoices().length > 1 ? [["pair", "Two cameras"]] : []),
   ];
   const aspect = edit.scene.canvasWidth / edit.scene.canvasHeight;
   return pairs
     .map(([id, label]) => {
-      const required = id === "pause" ? [] : id === duo ? ["screen", "camera"] : [id];
+      const required =
+        id === "pause" ? [] : id === duo ? ["screen", "camera"] : id === "pair" ? ["camera"] : [id];
       const missing = required.filter((key) => !has(key));
       const warning = missing.length ? "Choose " + missing.join(" and ") : "";
       const unavailable = !!missing.length && (recording || !init.devices[missing[0]].length);
@@ -82,6 +91,7 @@ function sceneChoices(dock) {
       if (item.id === "pause") return has("screen") || has("camera");
       if (item.id === "screen") return has("screen");
       if (item.id === "camera") return has("camera");
+      if (item.id === "pair") return cameraChoices().length > 1;
       if (!has("screen") || !has("camera")) return false;
       if (item.id === "pip") return true;
       if (layoutName() === layouts[0].id) return item.id === "stack";
@@ -98,24 +108,38 @@ async function preset({ id, layout = layoutName() }) {
   if (layout === layouts[0].id && ["right", "side", "split"].includes(id)) id = "stack";
   if (layout !== layouts[0].id && id === "stack") id = "side";
   const item = scenes.find((scene) => scene.id === id);
-  return engine({ command: "applyPreset", preset: item.preset, layout });
+  const result = await engine({ command: "applyPreset", preset: item.preset, layout });
+  if (id === "pair") {
+    const tall = layout === layouts[0].id;
+    const frame = { x: 0, y: 0, width: tall ? 1 : 0.494, height: tall ? 0.494 : 1 };
+    Object.assign(result, {
+      cameraEnabled: true,
+      screenEnabled: false,
+      secondCameraEnabled: true,
+      cameraShape: "rectangle",
+      layerOrder: ["screen", "camera"],
+      cameraFrame: frame,
+      secondCameraFrame: { ...frame, x: tall ? 0 : 0.506, y: tall ? 0.506 : 0 },
+    });
+  }
+  return result;
 }
 async function chooseScene({ id, layout = layoutName() }) {
   const token = opening;
   if (page() === "capture" && layout === layoutName() && id !== "pause") {
-    const missing = (["camera", "screen"].includes(id) ? [id] : ["screen", "camera"]).find(
-      (key) => !capture[key],
-    );
+    const missing = (
+      id === "pair" ? ["camera"] : ["camera", "screen"].includes(id) ? [id] : ["screen", "camera"]
+    ).find((key) => !capture[key]);
     if (missing) return pickInput(missing);
   }
-  if (page() === "capture" && layout !== layoutName() && !["camera", "screen", "pause"].includes(id))
+  if (page() === "capture" && layout !== layoutName() && !["camera", "screen", "pause", "pair"].includes(id))
     id = prefs.combined?.[layout] || combined(layout);
   const next = await preset({
     id: id === "pause" && !has("screen") && has("camera") ? "camera" : id,
     layout,
   });
   if (token !== opening || recording || busy) return;
-  if (page() === "capture" && !["camera", "screen", "pause"].includes(id)) {
+  if (page() === "capture" && !["camera", "screen", "pause", "pair"].includes(id)) {
     (prefs.combined ||= {})[layout] = id;
   }
   change(() => {
@@ -127,6 +151,7 @@ async function chooseScene({ id, layout = layoutName() }) {
       edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.scene;
     const control = target === edit.scene ? edit.extras : target;
     control.pauseMessage = id === "pause" ? activePause() || prefs.pauseMessage || pauseTitle : "";
+    Object.assign(control, angles());
     Object.assign(target, extractLayout(next));
   });
   if (page() === "capture") captureChrome();
@@ -147,6 +172,7 @@ function capturePayload() {
   return {
     ...capture,
     extraMicrophoneIds: secondaryInputs("mic"),
+    extraCameraIds: secondaryInputs("camera"),
     scene: edit.scene,
     extras: edit.extras,
     display: init.devices.screen.find((device) => device.id === capture.screen),
@@ -180,6 +206,7 @@ async function newRecording() {
       });
     edit = { scene, extras: copy(baseExtras), cuts: [] };
     edit.extras.cursor.visible = prefs.includeCursor !== false;
+    Object.assign(edit.extras, prefs.cameraAngles || {});
     if (prefs.hideToolbar)
       edit.extras.browserPrivacy = {
         options: { enabled: true, bookmarks: false, extraHeight: 0 },
@@ -191,6 +218,7 @@ async function newRecording() {
     position = 0;
     layer = "layout";
     setPage("capture");
+    normalizeAngles();
     await syncScene(!!prefs.scene);
     captureChrome();
     preview();
@@ -207,6 +235,7 @@ async function syncScene(preserve = false) {
       );
     return;
   }
+  if (cameraChoices().length > 1 && edit.scene.secondCameraEnabled) return;
   if (preserve && capture.screen && capture.camera) return;
   const id = capture.screen
     ? capture.camera
@@ -306,6 +335,7 @@ function inputs() {
       prefs.extraDevices[key] = secondaryInputs(key).map((id) => (id === value ? capture[key] : id));
     }
     capture[key] = value;
+    if (key === "camera") normalizeAngles();
     if (value) previous[key] = value;
     prefs.devices = Object.fromEntries(Object.keys(labels).map((name) => [name, capture[name]]));
     await syncScene();
@@ -487,6 +517,7 @@ function emptyCanvas() {
 function preview() {
   clearTimeout(previewTimer);
   prefs.scene = copy(edit.scene);
+  prefs.cameraAngles = angles();
   prefs.layout = layoutName();
   prefs.backdrop = edit.extras.backdrop;
   storePrefs();
@@ -564,6 +595,21 @@ async function record() {
     $("placement").hidden = true;
     $("dock").innerHTML = recordingDock();
     bindRecordingControls();
+    let liveSelection = angles();
+    let liveLayout = { ...extractLayout(currentScene()), pauseMessage: activePause() || "" };
+    if ($("switchAngle"))
+      click({
+        id: "switchAngle",
+        run: async () => {
+          const feeds = cameraChoices();
+          const index = feeds.findIndex((feed) => feed.id === liveSelection.cameraAngle);
+          const value = feeds[(index + 1) % feeds.length].id;
+          const next = switchAngle({ selection: liveSelection, key: "cameraAngle", value });
+          await native({ cmd: "switchScene", layout: { ...liveLayout, ...next } });
+          liveSelection = next;
+          if ($("switchAngle")) $("switchAngle").textContent = String(value);
+        },
+      });
     all("#scenes [data-scene]").forEach(
       (button) =>
         (button.onclick = async () => {
@@ -571,9 +617,11 @@ async function record() {
           const next = await preset({ id: id === "pause" && !has("screen") ? "camera" : id });
           const layout = {
             ...extractLayout(next),
+            ...liveSelection,
             pauseMessage: id === "pause" ? prefs.pauseMessage || pauseTitle : "",
           };
           await native({ cmd: "switchScene", layout });
+          liveLayout = layout;
           all("#scenes [data-scene]").forEach((item) => {
             item.classList.toggle("active", button === item);
             item.setAttribute("aria-pressed", String(item === button));

@@ -727,3 +727,9 @@ body[data-hud] .recordingPanel { width:100%; height:100%; border-radius:0; borde
 body[data-hud] #moveControls { cursor:grab }
 body[data-hud] #moveControls:hover { background:#ffffff0b }
 body[data-hud] #moveControls:active { cursor:grabbing }
+
+.picture.pair i { right:52%; background:#4ba2a3 }
+.picture.pair b { inset:9% 9% 9% 52% }
+.angle .picker { flex:1; min-width:0; max-width:76% }
+.angle .picker select { text-overflow:ellipsis }
+.angle label { color:var(--sub) }

@@ -16,6 +16,7 @@ from media import FFMPEG, Capture, export, frames, levels, prepare_filters, prob
 from portal import ScreenCast
 from sources import (
     RecordingShortcuts,
+    camera_devices,
     camera_format,
     composite_source,
     devices,
@@ -230,6 +231,7 @@ class Studio:
 
     def reload(self, path):
         self.take = self.engine(command="openTake", directory=str(path))["take"]
+        library.add_camera_angles(self.take)
         video = self.take.get("screenPath") or self.take.get("cameraPath")
         if not video:
             raise ValueError("Recording has no video")
@@ -404,24 +406,39 @@ class Studio:
                 self.portal = ScreenCast()
             if not wayland:
                 self.close_portal()
-            camera = camera_format(request, preview=True)
-            sources = source_args(
-                dict(
-                    screen=request.get("screen", "desktop"),
-                    camera=request.get("camera"),
-                    fps=24,
-                    region=request.get("region"),
-                ),
-                pipe=0 if wayland else None,
-                camera_mode=camera,
+            angles_by_file = camera_devices(request)
+            angles = [request.get("extras", {}).get("cameraAngle", 1)]
+            if request.get("scene", {}).get("secondCameraEnabled"):
+                angles.append(request.get("extras", {}).get("secondCameraAngle", 2))
+            names = (
+                ["camera.mp4" if angle == 1 else f"camera-{angle}.mp4" for angle in angles]
+                if angles_by_file
+                else []
             )
+            if not all(name in angles_by_file for name in names):
+                raise ValueError("Select an available camera angle.")
+            selected = dict(
+                screen=request.get("screen", "desktop"), camera="", fps=24, region=request.get("region")
+            )
+            if names:
+                selected["camera"] = angles_by_file[names[0]]
+                selected["extraCameraIds"] = [angles_by_file[name] for name in names[1:]]
+            physical = list(camera_devices(selected))
+            cameras = {
+                file: camera_format(dict(request, camera=angles_by_file[name]), preview=True)
+                for file, name in zip(physical, names)
+            }
+            sources = source_args(selected, pipe=0 if wayland else None, camera_modes=cameras)
+            inputs = {name: sources.pop(file) for file, name in zip(physical, names)}
+            sources.update(inputs)
             display = request.get("display") or {}
             if wayland and self.portal.size:
                 display = dict(width=self.portal.size[0], height=self.portal.size[1])
             display = selected_area(display, region=request.get("region"))
             self.inputs = {"screen": display}
-            if camera:
-                self.inputs["camera"] = dict(width=camera["width"], height=camera["height"])
+            for file, name in zip(physical, names):
+                if camera := cameras[file]:
+                    self.inputs[Path(name).stem] = dict(width=camera["width"], height=camera["height"])
             source = None
             if (
                 not wayland
@@ -589,9 +606,9 @@ def main():
         fixture.mkdir()
         for name in ("screen.mp4", "camera.mp4", "audio.m4a", "project.blitzrecorder.json", "take.json"):
             shutil.copyfile(options.smoke / name, fixture / name)
-        system = options.smoke / "system-audio.m4a"
-        if system.exists():
-            shutil.copyfile(system, fixture / system.name)
+        for name in ("system-audio.m4a", "camera-2.mp4"):
+            if (options.smoke / name).is_file():
+                shutil.copyfile(options.smoke / name, fixture / name)
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
     window = Gtk.Window(title="BlitzRecorder")
@@ -741,6 +758,7 @@ def main():
                 "Settings",
                 "Shared",
                 "Cleanup",
+                "Angles",
                 "Layout",
                 "Audio",
                 "Recording",

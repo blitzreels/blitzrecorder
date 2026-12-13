@@ -12,7 +12,7 @@ extension MacProject {
     private func updatedEvents(_ edit: Update) -> [Fields] {
         let segments = edit.extras["segments"] as? [Fields] ?? []
         var first = edit.scene
-        first["pauseMessage"] = edit.extras["pauseMessage"]
+        for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { first[key] = edit.extras[key] }
         let parts: [Fields] = [["time": 0.0, "layout": first]] + segments
         return parts.compactMap { part in
             guard let time = part["time"] as? Double, let changes = part["layout"] as? Fields,
@@ -41,6 +41,12 @@ extension MacProject {
                 layout["layerOrder"] = order.map(\.capitalized).filter(sourceNames.contains) + other
             }
             layout["cameraMask"] = values["cameraShape"]
+            let primary = values["cameraAngle"] as? Int ?? edit.extras["cameraAngle"] as? Int ?? 1
+            let secondary = values["secondCameraAngle"] as? Int ?? edit.extras["secondCameraAngle"] as? Int ?? 2
+            let pair = values["secondCameraEnabled"] as? Bool == true
+            scene["cameraFeed"] = primary == 1 ? nil : CameraFeed.role(primary)
+            scene["secondCameraFeed"] = pair ? CameraFeed.role(secondary) : nil
+            layout["secondCameraFrame"] = pair ? values["secondCameraFrame"] : nil
             if let message = changes["pauseMessage"] as? String, !message.isEmpty {
                 scene["pauseMessage"] = message
                 enabled.removeAll { sourceNames.contains($0) }

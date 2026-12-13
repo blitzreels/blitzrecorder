@@ -69,10 +69,17 @@ async function windowsCommand({ cmd, args }) {
     }
     case "startPreview":
     case "startRecording": {
-      const camera = init.devices.camera.find((device) => device.id === args.camera);
+      const devices = args.camera ? [args.camera, ...(args.extraCameraIds || [])] : [];
+      const feeds = Object.fromEntries(
+        devices.map((id, index) => [
+          index ? "camera-" + (index + 1) : "camera",
+          init.devices.camera.find((device) => device.id === id),
+        ]),
+      );
+      const previewing = cmd === "startPreview";
       const region = args.region;
       const display = region ? { ...args.display, width: region.width, height: region.height } : args.display;
-      const style = await winStyle({ scene, extras, inputs: { screen: display, camera } });
+      const style = await winStyle({ scene, extras, inputs: { screen: display, ...feeds } });
       const reply = await win({
         cmd,
         ...style,
@@ -85,7 +92,12 @@ async function windowsCommand({ cmd, args }) {
         regionSourceWidth: region?.sourceWidth,
         regionSourceHeight: region?.sourceHeight,
         camera: !!args.camera,
-        cameraId: args.camera,
+        cameraId: previewing ? devices[style.cameraAngle - 1] : args.camera,
+        extraCameraIds: previewing
+          ? style.secondCameraEnabled
+            ? [devices[style.secondCameraAngle - 1]]
+            : []
+          : args.extraCameraIds,
         mic: !!args.mic,
         microphoneId: args.mic,
         extraMicrophoneIds: args.extraMicrophoneIds,

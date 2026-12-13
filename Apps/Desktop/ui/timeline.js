@@ -49,6 +49,7 @@ function split() {
   change(() => {
     const current = currentScene();
     const layout = extractLayout(current);
+    Object.assign(layout, angles());
     layout.pauseMessage = activePause() || "";
     if (current.backdrop) layout.backdrop = current.backdrop;
     edit.extras.segments.push({ time: position, layout });
@@ -245,6 +246,7 @@ function timeline() {
         change(() =>
           scenes.forEach((item) => {
             item[key + "Enabled"] = next;
+            if (key === "camera" && item.secondCameraFrame) item.secondCameraEnabled = next;
             item.layerOrder = ["screen", "camera"];
           }),
         );
@@ -369,7 +371,12 @@ document.addEventListener("keydown", (event) => {
       $("live").click();
       return;
     }
-    if (!mod && ["1", "2", "3", "4"].includes(key)) {
+    if (!mod && key === "a" && recording && $("switchAngle")) {
+      event.preventDefault();
+      $("switchAngle").click();
+      return;
+    }
+    if (!mod && ["1", "2", "3", "4", "5"].includes(key)) {
       event.preventDefault();
       all("#scenes button")[Number(key) - 1]?.click();
       return;

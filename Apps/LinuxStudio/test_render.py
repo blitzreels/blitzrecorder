@@ -67,9 +67,9 @@ class RenderTest(unittest.TestCase):
         self.assertGreater(pixels[-1], 200)
         self.assertLess(pixels[-3], 30)
 
-    def pixels(self):
+    def pixels(self, take=None):
         args = render_args(
-            take={"screenPath": str(self.video), "directory": str(self.root)},
+            take=take or {"screenPath": str(self.video), "directory": str(self.root)},
             style=self.style,
             timeline=self.timeline,
         )
@@ -83,6 +83,58 @@ class RenderTest(unittest.TestCase):
             return list(data[index : index + 3])
 
         return at
+
+    def test_angle_cut_swaps_tracks_without_losing_the_second_camera(self):
+        from library import add_camera_angles, describe
+
+        take = dict(cameraPath=str(self.video), directory=str(self.root))
+        second = self.root / "camera-2.mp4"
+        subprocess.run(
+            FFMPEG + ["-f", "lavfi", "-i", "color=blue:s=96x96:d=1:r=24", "-c:v", "libx264", second], check=True
+        )
+        (self.root / "camera-0.mp4").touch()
+        (self.root / "camera-3.mov").symlink_to(second)
+        add_camera_angles(take)
+        info = describe(take)
+        self.assertEqual(set(info), {"camera", "camera-2"})
+        self.assertEqual(info["camera-2"]["width"], 96)
+        camera = dict(
+            cameraEnabled=True,
+            cameraX=0,
+            cameraY=0,
+            cameraW=1,
+            cameraH=1,
+            layerOrder=["camera"],
+            cameraAngle=1,
+            screenEnabled=False,
+        )
+        pair = dict(
+            camera,
+            cameraW=0.5,
+            secondCameraEnabled=True,
+            secondCameraX=0.5,
+            secondCameraY=0,
+            secondCameraW=0.5,
+            secondCameraH=1,
+            secondCameraAngle=2,
+            layerOrder=["camera", "secondCamera"],
+        )
+        self.style["segments"] = [
+            dict(time=0, style=camera),
+            dict(time=0.25, style=dict(camera, cameraAngle=2)),
+            dict(time=0.5, style=pair),
+            dict(time=0.75, style=dict(pair, cameraAngle=2, secondCameraAngle=1)),
+        ]
+        at = self.pixels(take)
+        self.assertGreater(at(frame=2, x=100)[0], 220)
+        self.assertGreater(at(frame=9, x=100)[2], 220)
+        for frame, red, blue in [(15, 54, 94), (21, 114, 42)]:
+            self.assertGreater(at(frame=frame, x=red)[0], 220)
+            self.assertGreater(at(frame=frame, x=blue)[2], 220)
+            self.assertLess(at(frame=frame, x=blue)[0], 30)
+        del take["camera-2Path"]
+        with self.assertRaisesRegex(ValueError, "Camera 2 is missing"):
+            self.pixels(take)
 
     def test_keyframe_zoom_holds_and_applies_the_destination_easing(self):
         self.style["zoomKeyframes"] = [

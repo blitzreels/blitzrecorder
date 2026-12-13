@@ -312,6 +312,12 @@ inline void applyPrivacyMasks(unsigned char* pixels, unsigned width, unsigned he
     }
 }
 
+struct CameraFrameView {
+    const unsigned char* pixels = nullptr;
+    unsigned width = 0;
+    unsigned height = 0;
+};
+
 struct ProtectedFrame {
     std::vector<unsigned char> scratch;
 

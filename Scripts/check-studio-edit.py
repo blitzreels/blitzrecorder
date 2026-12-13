@@ -126,4 +126,9 @@ if len(sys.argv) > 3:
         raise SystemExit(f"Pause card exposed the source instead of its background ({red}, {green}, {blue})")
     if pink(7) < 10 or pink(24) > 5 or white(24) < 35 or white(43)>12:
         raise SystemExit(f"Text or pause card timing incorrect: {pink(7)}, {pink(24)}, {white(24)}, {white(43)}")
-    print("Verified title before the cut, the pause card and a return to camera")
+    for frame in (37, 43, 46):
+        left = color(frame=frame, x=40, y=45)
+        right = color(frame=frame, x=120, y=45)
+        if left[2] < 180 or max(left[:2]) > 60 or difference(first=left,second=right) < 120:
+            raise SystemExit(f"Camera angle mismatch on frame {frame}: {tuple(left)} / {tuple(right)}")
+    print("Verified title before the cut, the pause card and the swapped cameras after it")

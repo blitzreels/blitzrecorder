@@ -84,11 +84,10 @@ enum DesktopScene {
         let scene: PortableSceneSnapshot = try DesktopBridge.decode(raw)
         let extras = request["extras"] as? Fields ?? [:]
         let inputs = request["inputs"] as? [String: Fields] ?? [:]
-        var aspects: [PortableLayerKind: Double] = [:]
-        for (name, video) in inputs {
-            if let kind = PortableLayerKind(rawValue: name),
-               let width = video["width"] as? Double, let height = video["height"] as? Double,
-               width > 0, height > 0 { aspects[kind] = width / height }
+        let aspectsByRole = inputs.compactMapValues { video -> Double? in
+            guard let width = video["width"] as? Double, let height = video["height"] as? Double,
+                  width > 0, height > 0 else { return nil }
+            return width / height
         }
         let height = request["exporting"] as? Bool == true ? scene.renderSettings?.exportHeight ?? 0 : 0
         guard (2...8192).contains(scene.canvasWidth), (2...8192).contains(scene.canvasHeight),
@@ -117,13 +116,27 @@ enum DesktopScene {
         common["zoomEvents"] = enabled ? events : []
         common["zoomKeyframes"] = enabled ? keys : []
 
-        func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?, message: String?) -> Fields {
+        func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?, selection: Fields) throws -> Fields {
+            let message = selection["pauseMessage"] as? String
+            let primary = selection["cameraAngle"] as? Int ?? extras["cameraAngle"] as? Int ?? 1
+            let secondary = selection["secondCameraAngle"] as? Int ?? extras["secondCameraAngle"] as? Int ?? 2
+            guard (1...99999).contains(primary), (1...99999).contains(secondary),
+                  !snapshot.secondCameraEnabled || primary != secondary else {
+                throw DesktopError.invalid("Choose a different camera for each angle.")
+            }
+            var aspects: [PortableLayerKind: Double] = [:]
+            aspects[.screen] = aspectsByRole["screen"]
+            aspects[.camera] = aspectsByRole[CameraFeed.role(primary)]
+            aspects[.secondCamera] = aspectsByRole[CameraFeed.role(secondary)]
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)
             var style = common
             style["layerOrder"] = resolved.layers.map { $0.kind.rawValue }
             style["backgroundStyle"] = DesktopBackground.resolve(backdrop, fallback: snapshot.backgroundStyle)
             style["screenEnabled"] = false
             style["cameraEnabled"] = false
+            style["secondCameraEnabled"] = false
+            style["cameraAngle"] = primary
+            style["secondCameraAngle"] = secondary
             if let message, !message.isEmpty {
                 style["pauseMessage"] = message
                 style["layerOrder"] = [String]()
@@ -148,7 +161,7 @@ enum DesktopScene {
             return style
         }
 
-        var style = layout(scene, backdrop: backdrop, message: extras["pauseMessage"] as? String)
+        var style = try layout(scene, backdrop: backdrop, selection: extras)
         if let sections = extras["segments"] as? [Fields], !sections.isEmpty {
             var segments: [Fields] = [["time": 0.0, "style": style]]
             var previous: Double = 0
@@ -160,7 +173,7 @@ enum DesktopScene {
                 let next: PortableSceneSnapshot = try DesktopBridge.decode(raw.merging(changes) { _, value in value })
                 if time == previous { segments.removeLast() }
                 let selection = changes["backdrop"] as? String ?? (changes["backgroundStyle"] == nil ? backdrop : nil)
-                segments.append(["time": time, "style": layout(next, backdrop: selection, message: changes["pauseMessage"] as? String)])
+                segments.append(["time": time, "style": try layout(next, backdrop: selection, selection: changes)])
                 previous = time
             }
             style["segments"] = segments

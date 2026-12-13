@@ -4,6 +4,7 @@
 
 #include "capture_common.h"
 #include "mf_rgb32.h"
+#include "mf_player.h"
 #include "mf_sink.h"
 #include "music_track.h"
 
@@ -57,6 +58,10 @@ struct alignas(16) SceneCBData {
     float layerParams[4];
     float screenUV[4];
     float cameraUV[4];
+    float secondRect[4];
+    float secondUV[4];
+    float secondParams[4];
+    float secondLayer[4];
     float pointerParams[4];
     float clickParams[4];
     float camGrade[4];      // exposure EV, contrast, saturation, warmth
@@ -76,6 +81,10 @@ cbuffer SceneCB : register(b0) {
     float4 layerParams;
     float4 screenUV;
     float4 cameraUV;
+    float4 secondRect;
+    float4 secondUV;
+    float4 secondParams;
+    float4 secondLayer;
     float4 pointerParams;
     float4 clickParams;
     float4 camGrade;
@@ -84,6 +93,7 @@ cbuffer SceneCB : register(b0) {
 Texture2D screenTex : register(t0);
 Texture2D cameraTex : register(t1);
 Texture2D backdropTex : register(t2);
+Texture2D secondTex : register(t3);
 SamplerState samp : register(s0);
 
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
@@ -229,15 +239,19 @@ float3 paintScreen(float2 p, float3 color, float borderOn) {
     return color;
 }
 
-float3 paintCamera(float2 p, float3 color, float borderOn) {
-    if (cameraParams.w > 0.5 && cameraRect.z > 1.0 && cameraRect.w > 1.0) {
-        float2 halfC = cameraRect.zw * 0.5;
-        float2 centerC = cameraRect.xy + halfC;
-        bool isCircle = styleFlags.y > 0.5;
-        float radiusC = max(0.0, cameraParams.z);
+float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
+    float4 uvRect = secondary ? secondUV : cameraUV;
+    float4 frameRect = secondary ? secondRect : cameraRect;
+    float4 params = secondary ? secondParams : cameraParams;
+    float4 layer = secondary ? secondLayer : layerParams;
+    if (params.w > 0.5 && frameRect.z > 1.0 && frameRect.w > 1.0) {
+        float2 halfC = frameRect.zw * 0.5;
+        float2 centerC = frameRect.xy + halfC;
+        bool isCircle = !secondary && styleFlags.y > 0.5;
+        float radiusC = max(0.0, params.z);
         float circleR = min(halfC.x, halfC.y);
 
-        if (layerParams.y > 0.5) {
+        if (layer.y > 0.5) {
             float dSh = isCircle
                 ? sdCircle(p - float2(0.0, 10.0), centerC, circleR)
                 : sdRoundedBox(p - float2(0.0, 10.0), centerC, halfC, radiusC);
@@ -250,14 +264,14 @@ float3 paintCamera(float2 p, float3 color, float borderOn) {
             : sdRoundedBox(p, centerC, halfC, radiusC);
         float maskC = 1.0 - smoothstep(-0.75, 0.75, dC);
         if (maskC > 0.001) {
-            float2 boxOrigin = isCircle ? (centerC - float2(circleR, circleR)) : cameraRect.xy;
-            float2 boxSize = isCircle ? float2(circleR * 2.0, circleR * 2.0) : cameraRect.zw;
+            float2 boxOrigin = isCircle ? (centerC - float2(circleR, circleR)) : frameRect.xy;
+            float2 boxSize = isCircle ? float2(circleR * 2.0, circleR * 2.0) : frameRect.zw;
             float2 localUv = (p - boxOrigin) / boxSize;
-            float2 sampledUv = cameraUV.z > 0.0 ? cameraUV.xy + localUv * cameraUV.zw :
-                coverUv(localUv, boxSize.x, boxSize.y, cameraParams.x, cameraParams.y);
-            float3 texColor = cameraTex.Sample(samp, sampledUv).rgb;
+            float2 sampledUv = uvRect.z > 0.0 ? uvRect.xy + localUv * uvRect.zw :
+                coverUv(localUv, boxSize.x, boxSize.y, params.x, params.y);
+            float3 texColor = secondary ? secondTex.Sample(samp, sampledUv).rgb : cameraTex.Sample(samp, sampledUv).rgb;
             // Camera Color Grade (exposure EV, warmth, contrast, saturation)
-            if (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001) {
+            if (!secondary && (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001)) {
                 texColor *= exp2(camGrade.x);
                 texColor.r *= (1.0 + camGrade.w * 0.14);
                 texColor.b *= (1.0 - camGrade.w * 0.14);
@@ -270,7 +284,7 @@ float3 paintCamera(float2 p, float3 color, float borderOn) {
                 float rim = smoothstep(-1.8, -0.5, dC) * (1.0 - smoothstep(-0.5, 0.6, dC));
                 texColor = lerp(texColor, float3(1.0, 1.0, 1.0), 0.16 * rim);
             }
-            color = lerp(color, texColor, maskC * layerParams.w);
+            color = lerp(color, texColor, maskC * layer.w);
         }
     }
 
@@ -283,11 +297,13 @@ float4 ps_main(VSOut input) : SV_TARGET {
     float borderOn = styleFlags.w;
 
     if (zoomParams.w > 0.5) {
-        color = paintCamera(p, color, borderOn);
+        color = paintCamera(p, color, borderOn, false);
+        color = paintCamera(p, color, borderOn, true);
         color = paintScreen(p, color, borderOn);
     } else {
         color = paintScreen(p, color, borderOn);
-        color = paintCamera(p, color, borderOn);
+        color = paintCamera(p, color, borderOn, false);
+        color = paintCamera(p, color, borderOn, true);
     }
     return float4(color, 1.0);
 }
@@ -568,6 +584,9 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> screenTex;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> cameraTex;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> secondTex;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> secondSRV;
+    UINT secondW = 0, secondH = 0;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> outputTex;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> staging;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
@@ -614,6 +633,8 @@ struct GpuComposer {
         sampler.Reset();
         screenTex.Reset();
         cameraTex.Reset();
+        secondTex.Reset();
+        secondSRV.Reset();
         outputTex.Reset();
         staging.Reset();
         rtv.Reset();
@@ -941,7 +962,8 @@ struct GpuComposer {
         const std::wstring* captionText = nullptr,
         int captionStyle = 0,
         int captionSize = 1,
-        int captionPosition = 0
+        int captionPosition = 0,
+        CameraFrameView second = {}
     ) {
         if (!device || !context) {
             return E_FAIL;
@@ -962,6 +984,21 @@ struct GpuComposer {
             camW * 4,
             0
         );
+
+        if (style.second_camera_enabled) {
+            if (!second.pixels || second.width < 2 || second.height < 2) return E_INVALIDARG;
+            if (!secondSRV || secondW != second.width || secondH != second.height) {
+                secondTex.Reset();
+                secondSRV.Reset();
+                secondW = second.width;
+                secondH = second.height;
+                HRESULT result = createTexture(device.Get(), secondW, secondH, static_cast<D3D11_BIND_FLAG>(0), &secondTex);
+                if (FAILED(result)) return result;
+                result = device->CreateShaderResourceView(secondTex.Get(), nullptr, &secondSRV);
+                if (FAILED(result)) return result;
+            }
+            context->UpdateSubresource(secondTex.Get(), 0, nullptr, second.pixels, secondW * 4, 0);
+        }
 
         SceneCBData cbData{};
         const float fw = static_cast<float>(width);
@@ -990,6 +1027,16 @@ struct GpuComposer {
         cbData.cameraParams[1] = static_cast<float>(camH);
         cbData.cameraParams[2] = static_cast<float>((std::max)(0.0, style.camera_corner_radius));
         cbData.cameraParams[3] = (camera && style.camera_enabled != 0) ? 1.0f : 0.0f;
+        cbData.secondParams[0] = static_cast<float>(secondW);
+        cbData.secondParams[1] = static_cast<float>(secondH);
+        cbData.secondParams[2] = static_cast<float>(style.second_camera_radius);
+        cbData.secondParams[3] = style.second_camera_enabled ? 1.0f : 0.0f;
+        cbData.secondLayer[1] = static_cast<float>(style.second_camera_shadow);
+        cbData.secondLayer[3] = static_cast<float>(style.second_camera_opacity);
+        for (int i = 0; i < 4; ++i) {
+            cbData.secondRect[i] = static_cast<float>(style.second_camera_rect[i]) * (i % 2 == 0 ? fw : fh);
+            cbData.secondUV[i] = static_cast<float>(style.second_camera_uv[i]);
+        }
 
         const HRESULT backgroundResult = loadBackground(style.background_style);
         if (FAILED(backgroundResult)) return backgroundResult;
@@ -1047,12 +1094,12 @@ struct GpuComposer {
         context->PSSetShader(ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        ID3D11ShaderResourceView* srvs[3] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get()};
-        context->PSSetShaderResources(0, 3, srvs);
+        ID3D11ShaderResourceView* srvs[4] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get()};
+        context->PSSetShaderResources(0, 4, srvs);
         context->Draw(4, 0);
 
-        ID3D11ShaderResourceView* nulls[3] = {nullptr, nullptr, nullptr};
-        context->PSSetShaderResources(0, 3, nulls);
+        ID3D11ShaderResourceView* nulls[4] = {};
+        context->PSSetShaderResources(0, 4, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
 
         if (captionText && !captionText->empty()) {
@@ -1942,6 +1989,8 @@ int composeTakeFilesStyledCaptioned(
     std::vector<std::uint8_t> composed;
     std::int64_t frame = 0;
     ProtectedFrame protectedScreen, protectedCamera;
+    CameraAngles angles;
+    angles.locate(cameraPath);
     int lastProgress = -1;
     size_t rangeIndex = 0;
     std::int64_t keptBefore = 0;
@@ -1998,8 +2047,25 @@ int composeTakeFilesStyledCaptioned(
         const auto* cue = activeCaptionAt(captionCues, outTime);
         const double seconds = target / 10000000.0;
         const auto* screen = protectedScreen.render(screenBGRA, screenW, screenH, recipe, seconds, MaskTarget::screen);
-        const auto* camera = protectedCamera.render(cameraBGRA, camW, camH, recipe, seconds, MaskTarget::camera);
-        hr = gpu.composeStyled(screen, camera, activeStyle, true, composed, cue, capStyle, capSize, capPos);
+        const CameraFrameView main{protectedCamera.render(cameraBGRA, camW, camH, recipe, seconds, MaskTarget::camera), camW, camH};
+        const auto primary = activeStyle.camera_enabled ?
+            angles.image(activeStyle.camera_angle, main, recipe, seconds) : main;
+        const auto second = activeStyle.second_camera_enabled ?
+            angles.image(activeStyle.second_camera_angle, main, recipe, seconds) : CameraFrameView{};
+        if ((activeStyle.camera_enabled && activeStyle.camera_angle > 1 && !primary.pixels)
+            || (activeStyle.second_camera_enabled && !second.pixels)) {
+            br::setLastError("Could not read the selected camera angle. Restore the recording or choose another angle.");
+            return 1;
+        }
+        if (primary.pixels && !gpu.matches(outW, outH, hasScreen ? screenW : 2u,
+                                           hasScreen ? screenH : 2u, primary.width, primary.height)) {
+            hr = gpu.init(outW, outH, hasScreen ? screenW : 2u, hasScreen ? screenH : 2u, primary.width, primary.height);
+            if (FAILED(hr)) {
+                br::setLastError("Could not load the next camera angle", hr);
+                return 1;
+            }
+        }
+        hr = gpu.composeStyled(screen, primary.pixels, activeStyle, true, composed, cue, capStyle, capSize, capPos, second);
         if (FAILED(hr)) {
             br::setLastError("Video composition failed", hr);
             return 1;
@@ -2035,7 +2101,8 @@ int composeStyledBGRA(
     unsigned char* dest,
     unsigned destBytes,
     unsigned* outW,
-    unsigned* outH
+    unsigned* outH,
+    CameraFrameView second
 ) {
     if (!style || !dest || (!screen && !camera)) {
         return 1;
@@ -2080,7 +2147,7 @@ int composeStyledBGRA(
         }
     }
     std::vector<std::uint8_t> composed;
-    if (SUCCEEDED(gSharedComposer.composeStyled(screen, camera, *style, true, composed))
+    if (SUCCEEDED(gSharedComposer.composeStyled(screen, camera, *style, true, composed, nullptr, 0, 1, 0, second))
         && composed.size() >= needed) {
         std::memcpy(dest, composed.data(), needed);
         return 0;

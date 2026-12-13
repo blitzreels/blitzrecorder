@@ -88,7 +88,11 @@ int CaptureSession::start(
         cameraPreviewH_ = 0;
     }
     videoReady_ = false;
+    camerasPending_ = camera ? options_.extraCameraIds.size() + 1 : 0;
     cameraReady_ = !camera;
+    inputInterrupted_ = false;
+    for (std::size_t i = 0; i < camerasPending_; ++i)
+        cameras_.push_back(std::make_unique<CameraReader>());
     loopbackReady_ = !systemAudio;
     micReady_ = !mic;
     videoHr_ = static_cast<long>(0x80004005L);
@@ -97,9 +101,8 @@ int CaptureSession::start(
     micHr_ = 0;
 
     if (options_.screen) videoThread_ = std::thread(&CaptureSession::videoMain, this, directory, monitorIndex, hwnd);
-    if (camera) {
-        cameraThread_ = std::thread(&CaptureSession::cameraMain, this, br::joinPath(directory, L"camera.mp4"));
-    }
+    for (std::size_t i = 0; i < cameras_.size(); ++i)
+        cameraThreads_.emplace_back(&CaptureSession::cameraMain, this, directory, i);
     if (systemAudio) {
         loopbackThread_ = std::thread(
             &CaptureSession::audioMain,
@@ -242,20 +245,19 @@ double CaptureSession::seconds() {
 
 int CaptureSession::stop() {
     running_ = false;
-    camera_.abort();
+    for (auto& device : cameras_) device->abort();
     if (videoThread_.joinable()) {
         videoThread_.join();
     }
-    if (cameraThread_.joinable()) {
-        cameraThread_.join();
-    }
+    for (auto& thread : cameraThreads_) if (thread.joinable()) thread.join();
+    cameraThreads_.clear();
     if (loopbackThread_.joinable()) {
         loopbackThread_.join();
     }
     if (micThread_.joinable()) {
         micThread_.join();
     }
-    camera_.close();
+    cameras_.clear();
     if (inputInterrupted_) {
         br::setLastError("A recording input stopped. The captured files are in your recordings folder.");
         return 1;
@@ -665,33 +667,40 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
     }
 }
 
-void CaptureSession::cameraMain(std::wstring path) {
+void CaptureSession::cameraMain(std::wstring directory, std::size_t index) {
+    auto& camera = *cameras_[index];
+    const auto& id = index == 0 ? options_.cameraId : options_.extraCameraIds[index - 1];
+    const std::wstring name = index == 0 ? L"camera.mp4" : L"camera-" + std::to_wstring(index + 1) + L".mp4";
+    const auto path = br::joinPath(directory, name.c_str());
     br::ComInit com;
     const long comHr = com.init(COINIT_MULTITHREADED);
     HRESULT hr = static_cast<HRESULT>(comHr);
     VideoSink sink;
     bool sinkOpen = false;
+    bool announced = false;
     auto signal = [&](HRESULT value) {
-        std::lock_guard<std::mutex> lock(readyMu_);
-        if (cameraReady_) {
+        if (announced) {
+            if (FAILED(value) && running_.load()) inputInterrupted_ = true;
             return;
         }
-        cameraReady_ = true;
-        cameraHr_ = value;
-        if (!options_.screen) {
+        announced = true;
+        std::lock_guard<std::mutex> lock(readyMu_);
+        if (FAILED(value)) cameraHr_ = value;
+        cameraReady_ = --camerasPending_ == 0 || FAILED(cameraHr_);
+        if (!options_.screen && index == 0) {
             videoReady_ = true;
             videoHr_ = value;
         }
         readyCv_.notify_all();
     };
     if (SUCCEEDED(hr)) {
-        hr = camera_.open(options_.cameraId, options_.fps, false);
+        hr = camera.open(id, options_.fps, false);
     }
     if (FAILED(hr)) {
         signal(hr);
         return;
     }
-    if (options_.screen && !waitForVideoReady()) {
+    if ((options_.screen || index != 0) && !waitForVideoReady()) {
         signal(HRESULT_FROM_WIN32(ERROR_CANCELLED));
         return;
     }
@@ -702,9 +711,9 @@ void CaptureSession::cameraMain(std::wstring path) {
     while (running_.load()) {
         UINT width = 0;
         UINT height = 0;
-        hr = camera_.readBGRA(bgra, width, height);
+        hr = camera.readBGRA(bgra, width, height);
         if (hr == S_FALSE || FAILED(hr) || bgra.empty() || width < 2 || height < 2) {
-            if (hr == static_cast<HRESULT>(0x80070005L)) {
+            if (FAILED(hr)) {
                 signal(hr);
                 break;
             }
@@ -728,11 +737,11 @@ void CaptureSession::cameraMain(std::wstring path) {
             signal(hr);
             break;
         }
-        if (!options_.screen) videoLooping_ = true;
+        if (!options_.screen && index == 0) videoLooping_ = true;
         signal(S_OK);
-        publishCameraPreview(bgra, width, height);
+        if (index == 0) publishCameraPreview(bgra, width, height);
     }
-    if (!options_.screen) videoLooping_ = false;
+    if (!options_.screen && index == 0) videoLooping_ = false;
     if (sinkOpen) {
         sink.finalize();
     }

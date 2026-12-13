@@ -54,6 +54,14 @@ typedef struct br_scene_style {
     double click_y;
     double click_age;
     int click_effect;
+    int camera_angle;
+    int second_camera_angle;
+    int second_camera_enabled;
+    int second_camera_shadow;
+    double second_camera_rect[4];
+    double second_camera_uv[4];
+    double second_camera_radius;
+    double second_camera_opacity;
 } br_scene_style;
 
 typedef struct br_caption_burn_options {

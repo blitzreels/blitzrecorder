@@ -161,7 +161,22 @@ def camera_format(request, *, preview):
     return dict(width=width, height=height, options=options, bitrate=bitrate)
 
 
-def source_args(request, *, pipe=None, separate_cursor=False, camera_mode=None):
+def camera_devices(request):
+    main = request.get("camera")
+    extra = request.get("extraCameraIds") or []
+    if not isinstance(extra, list) or (extra and not main):
+        raise ValueError("Choose a primary camera before adding an angle.")
+    if not main:
+        return {}
+    devices = ["/dev/video0" if main is True else main, *extra]
+    if not all(isinstance(item, str) and re.fullmatch(r"/dev/video\d+", item) for item in devices):
+        raise ValueError("Select an available camera.")
+    if len(set(devices)) != len(devices):
+        raise ValueError("Choose a different camera for each angle.")
+    return {"camera.mp4" if i == 1 else f"camera-{i}.mp4": item for i, item in enumerate(devices, 1)}
+
+
+def source_args(request, *, pipe=None, separate_cursor=False, camera_modes=None):
     fps = request.get("fps", 30)
     if fps not in (24, 30, 60):
         raise ValueError("Unsupported recording frame rate")
@@ -185,12 +200,10 @@ def source_args(request, *, pipe=None, separate_cursor=False, camera_mode=None):
             options += ["-video_size", f"{source['width']}x{source['height']}"]
             display += f"+{source['x']},{source['y']}"
         inputs["screen.mp4"] = [*options, "-i", display]
-    if camera := request.get("camera"):
-        camera = "/dev/video0" if camera is True else camera
-        if not re.fullmatch(r"/dev/video\d+", camera):
-            raise ValueError("Select an available camera.")
-        options = camera_mode["options"] if camera_mode else []
-        inputs["camera.mp4"] = ["-f", "v4l2", *options, "-i", camera]
+    for name, device in camera_devices(request).items():
+        mode = (camera_modes or {}).get(name)
+        options = mode["options"] if mode else []
+        inputs[name] = ["-f", "v4l2", *options, "-i", device]
     if not inputs:
         raise ValueError("Choose a screen or camera to record.")
 

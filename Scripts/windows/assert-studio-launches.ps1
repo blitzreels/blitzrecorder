@@ -54,6 +54,8 @@ try {
     Remove-Item $export
     if ($env:GITHUB_ACTIONS -eq "true") {
         Copy-Item "$env:RUNNER_TEMP\system-audio.m4a" $fixture
+        & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\prepare-camera-fixture.py") $fixture "$env:RUNNER_TEMP\second-camera.mp4"
+        if ($LASTEXITCODE) { throw "Could not prepare Camera 2" }
         $script = (Resolve-Path (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\WindowSource.ps1")).Path
         $ready = Join-Path $root "capture-window.ready"
         $errors = Join-Path $root "capture-window.log"
@@ -90,7 +92,7 @@ try {
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio")
+        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles")
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force

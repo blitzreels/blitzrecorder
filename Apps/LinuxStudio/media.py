@@ -14,7 +14,7 @@ from functools import cache
 from pathlib import Path
 
 from audio_capture import AudioCapture
-from sources import CursorTrack, camera_format, composite_source, portal_crop, source_args
+from sources import CursorTrack, camera_devices, camera_format, composite_source, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 GRADIENTS = Path(__file__).parent / "ui/gradients"
@@ -152,10 +152,13 @@ class CapturePart:
         crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
         target = request.get("screen", "desktop")
         self.cursor = CursorTrack(target, region=request.get("region")) if target and not portal else None
-        camera = camera_format(request, preview=False)
+        cameras = {
+            name: camera_format(dict(request, camera=device), preview=False)
+            for name, device in camera_devices(request).items()
+        }
         inputs = source_args(
             request,
-            camera_mode=camera,
+            camera_modes=cameras,
             pipe=0 if portal else None,
             separate_cursor=bool(self.cursor and self.cursor.available),
         )
@@ -203,7 +206,8 @@ class CapturePart:
                 "-pix_fmt",
                 "yuv420p",
             ]
-            if file.name == "camera.mp4":
+            if file.name.startswith("camera"):
+                camera = cameras.get(file.name)
                 args += ["-b:v", str(camera["bitrate"])] if camera else ["-crf", "16"]
             args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
         self.errors = tempfile.TemporaryFile()
@@ -617,10 +621,24 @@ def render_args(
         raise ValueError("Unsupported export frame rate")
     args = FFMPEG + ["-filter_complex_threads", "2"]
     inputs = {}
-    for key in ("screen", "camera", "microphone", "systemAudio"):
+    scenes = style.get("segments") or [dict(time=0, style=style)]
+
+    def feed(key, layout):
+        if key == "screen":
+            return key
+        angle = layout.get(key + "Angle", 1 if key == "camera" else 2)
+        return "camera" if angle == 1 else f"camera-{angle}"
+
+    video_keys = {"screen": None}
+    for section in scenes:
+        layout = section["style"]
+        for key in ("camera", "secondCamera"):
+            if layout.get(key + "Enabled", key == "camera"):
+                video_keys[feed(key, layout)] = None
+    for key in (*video_keys, "microphone", "systemAudio"):
         if live:
             source = live.get(key + ".mp4")
-            if source and style.get(key + "Enabled", True):
+            if source and (key != "screen" or style.get("screenEnabled", True)):
                 inputs[key] = len(inputs)
                 args += source
             continue
@@ -634,7 +652,6 @@ def render_args(
     duration = max(1 / fps, timeline["takeDuration"] - start)
     graph = []
     intervals = {}
-    scenes = style.get("segments") or [dict(time=0, style=style)]
     layers = []
     for i, segment in enumerate(scenes):
         begin = max(0, segment["time"] - start)
@@ -643,22 +660,32 @@ def render_args(
             continue
         intervals.setdefault(segment["style"].get("backgroundStyle", 0), []).append((begin, end))
         for key in segment["style"].get("layerOrder", ["screen", "camera"]):
-            if key in inputs and segment["style"].get(key + "Enabled", True):
-                layers.append((key, segment["style"], begin, end if len(scenes) > 1 else None))
+            layout = segment["style"]
+            if key not in ("screen", "camera", "secondCamera") or not layout.get(key + "Enabled", True):
+                continue
+            role = feed(key, layout)
+            if role in inputs:
+                layers.append((key, layout, begin, end if len(scenes) > 1 else None))
+            elif role.startswith("camera-"):
+                raise ValueError(
+                    f"Camera {role.split('-')[1]} is missing. Restore the track or choose another angle."
+                )
     if not layers and not any(section["style"].get("pauseMessage") for section in scenes):
         raise ValueError("Enable a recorded video source before exporting or playing.")
     base = compose_backgrounds(
         graph=graph, inputs=inputs, args=args, intervals=intervals, w=w, h=h, fps=fps, duration=duration
     )
-    for key in ("screen", "camera"):
-        slots = [f"[input{i}]" for i, layer in enumerate(layers) if layer[0] == key]
+    for key in video_keys:
+        slots = [f"[input{i}]" for i, layer in enumerate(layers) if feed(layer[0], layer[1]) == key]
         if not slots:
             continue
         stream = f"[{inputs[key]}:v]"
         if live and key == "screen" and style.get("regionFilter"):
             graph.append(f"{stream}{style['regionFilter']}setsar=1[area]")
             stream = "[area]"
-        chain = privacy_layers(graph=graph, source=key, stream=stream, style=style, start=start)
+        chain = privacy_layers(
+            graph=graph, source="screen" if key == "screen" else "camera", stream=stream, style=style, start=start
+        )
         if key == "screen" and (overlay := style.get("cursorOverlay")):
             chain += f"setpts=PTS+{start}/TB,ass={overlay},setpts=PTS-{start}/TB,"
         if len(slots) > 1:

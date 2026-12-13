@@ -5,6 +5,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -18,6 +19,7 @@ struct CaptureOptions {
     bool separateCursor = false;
     int fps = 30;
     std::string cameraId;
+    std::vector<std::string> extraCameraIds;
     std::string microphoneId;
     std::vector<std::string> extraMicrophoneIds;
     std::string outputId;
@@ -61,7 +63,7 @@ public:
 
 private:
     void videoMain(std::wstring directory, int monitorIndex, void* hwnd);
-    void cameraMain(std::wstring path);
+    void cameraMain(std::wstring directory, std::size_t index);
     void audioMain(std::wstring path, bool loopback);
     void recordMicrophones(std::wstring directory);
     void updateMicPeak(const std::vector<std::int16_t>& pcm);
@@ -79,7 +81,8 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<bool> videoLooping_{false};
     std::thread videoThread_;
-    std::thread cameraThread_;
+    std::vector<std::thread> cameraThreads_;
+    std::size_t camerasPending_ = 0;
     std::thread loopbackThread_;
     std::thread micThread_;
 
@@ -112,7 +115,7 @@ private:
     int cropW_ = 0;
     int cropH_ = 0;
 
-    CameraReader camera_;
+    std::vector<std::unique_ptr<CameraReader>> cameras_;
 };
 
 #endif

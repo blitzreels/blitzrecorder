@@ -64,6 +64,8 @@ jobs:
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/agent-smoke.py" ./StudioBridgeCLI "$RUNNER_TEMP/Windows Take"
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio test_render
           ffmpeg -v error -i "$GITHUB_WORKSPACE/Apps/Desktop/.build/speech/jfk.wav" -ss 4.4 -t 3 -ar 48000 -b:a 128k "$RUNNER_TEMP/Windows Take/system-audio.m4a"
+          ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4
       - uses: actions/upload-artifact@v7
@@ -291,13 +293,15 @@ jobs:
             -StageDir build\windows-stage `
             -ZipPath build\windows-portable\BlitzRecorder-Windows-ci.zip
 
-      - name: Prepare second audio track for transcription
+      - name: Prepare second angle and audio for the editor tests
         shell: pwsh
         run: |
           $tools = Join-Path $env:RUNNER_TEMP speech-tools
           python -m pip install --no-deps --only-binary=:all: --target "$tools" "imageio-ffmpeg==0.6.0"
           $ffmpeg = (Get-ChildItem "$tools\imageio_ffmpeg\binaries\ffmpeg-win-*.exe" | Select-Object -First 1).FullName
           & $ffmpeg -v error -y -i Apps\Desktop\.build\speech\jfk.wav -ss 4.4 -t 3 -ar 48000 -b:a 128k "$env:RUNNER_TEMP\system-audio.m4a"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $ffmpeg -v error -y -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$env:RUNNER_TEMP\second-camera.mp4"
 
       - name: Assert staged exe launches
         shell: pwsh

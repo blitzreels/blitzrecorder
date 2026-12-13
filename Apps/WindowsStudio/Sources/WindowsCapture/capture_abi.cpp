@@ -65,44 +65,47 @@ public:
             wgc.close();
             dxgi.close();
         });
-        if (includeCamera) {
-            cameraThread_ = std::thread([this, id = options.cameraId, fps = options.fps]() {
+        auto watch = [this, fps = options.fps](CameraPreview& track, const std::string& id) {
+            track.worker = std::thread([this, &track, id, fps]() {
                 br::ComInit com;
                 com.init(COINIT_MULTITHREADED);
-                if (FAILED(camera_.open(id, fps, true))) {
-                    return;
-                }
+                if (FAILED(track.reader.open(id, fps, true))) return;
                 std::vector<std::uint8_t> frame;
                 while (running_.load()) {
                     UINT w = 0, h = 0;
-                    HRESULT hr = camera_.readBGRA(frame, w, h);
-                    if (SUCCEEDED(hr) && w >= 2 && h >= 2 && frame.size() >= static_cast<size_t>(w) * h * 4) {
+                    HRESULT hr = track.reader.readBGRA(frame, w, h);
+                    if (FAILED(hr)) break;
+                    if (w >= 2 && h >= 2 && frame.size() >= static_cast<size_t>(w) * h * 4) {
                         std::lock_guard<std::mutex> lock(frameMu_);
-                        camBuf_ = frame;
-                        camW_ = w;
-                        camH_ = h;
+                        track.frame.swap(frame);
+                        track.width = w;
+                        track.height = h;
                     } else {
                         std::this_thread::sleep_for(std::chrono::milliseconds(25));
                     }
                 }
-                camera_.close();
+                track.reader.close();
             });
+        };
+        if (includeCamera) {
+            watch(camera_, options.cameraId);
+            if (!options.extraCameraIds.empty()) watch(second_, options.extraCameraIds.front());
         }
         return 0;
     }
 
     void stop() {
         running_.store(false);
-        camera_.abort();
+        camera_.reader.abort();
+        second_.reader.abort();
         if (screenThread_.joinable()) screenThread_.join();
-        if (cameraThread_.joinable()) cameraThread_.join();
-        std::lock_guard<std::mutex> lock(frameMu_);
+        for (auto* camera : {&camera_, &second_}) {
+            if (camera->worker.joinable()) camera->worker.join();
+            camera->frame.clear();
+            camera->width = camera->height = 0;
+        }
         screenBuf_.clear();
-        camBuf_.clear();
-        screenW_ = 0;
-        screenH_ = 0;
-        camW_ = 0;
-        camH_ = 0;
+        screenW_ = screenH_ = 0;
     }
 
     int copyComposed(
@@ -114,20 +117,27 @@ public:
     ) {
         if (!style || !bgra) return 1;
         std::vector<std::uint8_t> scr;
-        std::vector<std::uint8_t> cam;
-        UINT sw = 0, sh = 0, cw = 0, ch = 0;
+        std::vector<std::uint8_t> cam, other;
+        UINT sw = 0, sh = 0, cw = 0, ch = 0, ow = 0, oh = 0;
         {
             std::lock_guard<std::mutex> lock(frameMu_);
-            if ((wantCamera_ || screenBuf_.empty()) && camBuf_.empty()) return 1;
+            if ((wantCamera_ || screenBuf_.empty()) && camera_.frame.empty()) return 1;
+            if (style->second_camera_enabled && second_.frame.empty()) return 1;
             scr = screenBuf_;
             sw = screenW_;
             sh = screenH_;
-            if (wantCamera_ && !camBuf_.empty()) {
-                cam = camBuf_;
-                cw = camW_;
-                ch = camH_;
+            if (wantCamera_) {
+                cam = camera_.frame;
+                cw = camera_.width;
+                ch = camera_.height;
+            }
+            if (style->second_camera_enabled) {
+                other = second_.frame;
+                ow = second_.width;
+                oh = second_.height;
             }
         }
+        if (!other.empty()) applyPrivacyMasks(other.data(), ow, oh, recipe_, 0, MaskTarget::camera);
         if (!scr.empty()) applyPrivacyMasks(scr.data(), sw, sh, recipe_, 0, MaskTarget::screen);
         if (!cam.empty()) applyPrivacyMasks(cam.data(), cw, ch, recipe_, 0, MaskTarget::camera);
         unsigned outW = 0, outH = 0;
@@ -142,7 +152,8 @@ public:
             bgra,
             maxBytes,
             &outW,
-            &outH
+            &outH,
+            {other.empty() ? nullptr : other.data(), ow, oh}
         );
         if (rc == 0) applyPrivacyMasks(bgra, outW, outH, recipe_, 0);
         if (width) *width = outW;
@@ -155,15 +166,17 @@ private:
     StudioExportRecipe recipe_;
     bool wantCamera_ = false;
     std::thread screenThread_;
-    std::thread cameraThread_;
-    CameraReader camera_;
+    struct CameraPreview {
+        CameraReader reader;
+        std::thread worker;
+        std::vector<std::uint8_t> frame;
+        UINT width = 0, height = 0;
+    };
+    CameraPreview camera_, second_;
     std::mutex frameMu_;
     std::vector<std::uint8_t> screenBuf_;
     UINT screenW_ = 0;
     UINT screenH_ = 0;
-    std::vector<std::uint8_t> camBuf_;
-    UINT camW_ = 0;
-    UINT camH_ = 0;
 };
 
 std::mutex gSessionMu;

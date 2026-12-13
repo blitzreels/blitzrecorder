@@ -3,7 +3,22 @@
 #if defined(_WIN32)
 
 #include "windows_capture.h"
+#include "desktop_render.h"
+#include <map>
+#include <memory>
+#include <string>
 #include <vector>
+
+class CameraAngles {
+    struct Decoder;
+    std::map<int, std::shared_ptr<Decoder>> angles_;
+    std::string folder_;
+public:
+    void locate(const char* primary);
+    CameraFrameView image(int number, CameraFrameView main, const StudioExportRecipe& recipe, double seconds);
+};
+
+std::map<int, std::string> recordedAngles(const std::string& directory);
 
 struct VideoInfo {
     unsigned width = 0;

@@ -53,6 +53,7 @@ struct AudioStream {
 struct Player {
     VideoStream screen;
     VideoStream camera;
+    CameraAngles angles;
     AudioStream mic;
     AudioStream systemAudio;
     MusicTrack music;
@@ -401,6 +402,72 @@ void applySeeks(Player& player, int64_t hns) {
 
 }  // namespace
 
+std::map<int, std::string> recordedAngles(const std::string& directory) {
+    std::map<int, std::string> paths;
+    if (directory.empty()) return paths;
+    auto root = br::utf8ToWide(directory.c_str());
+    WIN32_FIND_DATAW entry{};
+    const auto search = FindFirstFileW(br::joinPath(root, L"camera-*.*").c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE) return paths;
+    do {
+        if (entry.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        const std::wstring name(entry.cFileName);
+        if (name.size() < 12 || name.size() > 16) continue;
+        const int angle = _wtoi(name.c_str() + 7);
+        if (angle < 2 || angle > 99999) continue;
+        const auto stem = L"camera-" + std::to_wstring(angle);
+        const bool mp4 = name == stem + L".mp4";
+        if (!mp4 && (name != stem + L".mov" || paths.count(angle))) continue;
+        paths[angle] = br::joinUtf8Path(directory, br::wideToUtf8(name.c_str()).c_str());
+    } while (FindNextFileW(search, &entry));
+    FindClose(search);
+    return paths;
+}
+
+struct CameraAngles::Decoder {
+    VideoStream source;
+    ProtectedFrame safe;
+    bool ended = false;
+};
+
+void CameraAngles::locate(const char* primary) {
+    const std::string path = primary ? primary : "";
+    const auto slash = path.find_last_of("/\\");
+    folder_ = slash == std::string::npos ? "" : path.substr(0, slash);
+    angles_.clear();
+}
+
+CameraFrameView CameraAngles::image(int number, CameraFrameView main, const StudioExportRecipe& recipe, double seconds) {
+    if (number <= 1) return main;
+    auto& decoder = angles_[number];
+    if (!decoder) {
+        const auto files = recordedAngles(folder_);
+        auto file = files.find(number);
+        auto next = std::make_shared<Decoder>();
+        if (file == files.end() || FAILED(openVideo(file->second.c_str(), next->source)) || !next->source.reader) {
+            br::setLastError("Could not read Camera " + std::to_string(number) + ". Restore the recording or choose another angle.");
+            return {};
+        }
+        decoder = std::move(next);
+    }
+    auto& stream = decoder->source;
+    const auto hns = static_cast<LONGLONG>(seconds * 10'000'000 + 0.5);
+    if (stream.lastTime > hns + 5000 || stream.validUntil + 5'000'000 < hns) {
+        if (FAILED(seekTo(stream.reader.Get(), hns))) return {};
+        stream.lastTime = -1;
+        stream.seekTarget = hns;
+        decoder->ended = false;
+    }
+    while (!decoder->ended && (stream.lastTime < 0 || stream.validUntil <= hns + 5000)) {
+        LONGLONG timestamp = 0;
+        if (FAILED(readVideo(stream, timestamp, decoder->ended))) return {};
+        if (decoder->ended) break;
+    }
+    if (stream.lastTime < 0) return {};
+    return {decoder->safe.render(stream.lastFrame, stream.width, stream.height, recipe, seconds, MaskTarget::camera),
+            stream.width, stream.height};
+}
+
 bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount, double frameTime) {
     if (!path || !path[0]) return false;
     br::ComInit com;
@@ -491,6 +558,7 @@ int playerOpenTake(
     br::ensureCom();
     std::lock_guard<std::mutex> lock(gPlayerMu);
     br::setLastError("");
+    gPlayer.angles.locate(cameraPath);
     gPlayer.cameraPrimary = (!screenPath || !screenPath[0]) && cameraPath && cameraPath[0];
     hr = openVideo(gPlayer.cameraPrimary ? cameraPath : screenPath, gPlayer.screen);
     if (FAILED(hr)) {
@@ -667,21 +735,16 @@ int playerTick(
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
             gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);
-        const auto* camPtr = gPlayer.protectedCamera.render(
-            camera.lastFrame, camera.width, camera.height, gPlayer.recipe, seconds, MaskTarget::camera);
-        const int rc = composeStyledBGRA(
-            scrPtr,
-            gPlayer.screen.width,
-            gPlayer.screen.height,
-            camPtr,
-            camera.width,
-            camera.height,
-            &activeStyle,
-            bgra,
-            maxBytes,
-            &outW,
-            &outH
-        );
+        const CameraFrameView main{gPlayer.protectedCamera.render(camera.lastFrame, camera.width, camera.height,
+            gPlayer.recipe, seconds, MaskTarget::camera), camera.width, camera.height};
+        const auto primary = activeStyle.camera_enabled ?
+            gPlayer.angles.image(activeStyle.camera_angle, main, gPlayer.recipe, seconds) : main;
+        const auto second = activeStyle.second_camera_enabled ?
+            gPlayer.angles.image(activeStyle.second_camera_angle, main, gPlayer.recipe, seconds) : CameraFrameView{};
+        if ((activeStyle.camera_enabled && activeStyle.camera_angle > 1 && !primary.pixels)
+            || (activeStyle.second_camera_enabled && !second.pixels)) return 1;
+        const int rc = composeStyledBGRA(scrPtr, gPlayer.screen.width, gPlayer.screen.height,
+            primary.pixels, primary.width, primary.height, &activeStyle, bgra, maxBytes, &outW, &outH, second);
         if (rc) return rc;
         applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe, seconds);
     } else if (gPlayer.hasCamera && !gPlayer.camera.lastFrame.empty()) {
@@ -775,21 +838,16 @@ int playerRecomposeFrame(
         const auto& camera = gPlayer.cameraPrimary ? gPlayer.screen : gPlayer.camera;
         const auto* scrPtr = gPlayer.cameraPrimary ? nullptr : gPlayer.protectedScreen.render(
             gPlayer.screen.lastFrame, gPlayer.screen.width, gPlayer.screen.height, gPlayer.recipe, seconds, MaskTarget::screen);
-        const auto* camPtr = gPlayer.protectedCamera.render(
-            camera.lastFrame, camera.width, camera.height, gPlayer.recipe, seconds, MaskTarget::camera);
-        const int rc = composeStyledBGRA(
-            scrPtr,
-            gPlayer.screen.width,
-            gPlayer.screen.height,
-            camPtr,
-            camera.width,
-            camera.height,
-            &activeStyle,
-            bgra,
-            maxBytes,
-            &outW,
-            &outH
-        );
+        const CameraFrameView main{gPlayer.protectedCamera.render(camera.lastFrame, camera.width, camera.height,
+            gPlayer.recipe, seconds, MaskTarget::camera), camera.width, camera.height};
+        const auto primary = activeStyle.camera_enabled ?
+            gPlayer.angles.image(activeStyle.camera_angle, main, gPlayer.recipe, seconds) : main;
+        const auto second = activeStyle.second_camera_enabled ?
+            gPlayer.angles.image(activeStyle.second_camera_angle, main, gPlayer.recipe, seconds) : CameraFrameView{};
+        if ((activeStyle.camera_enabled && activeStyle.camera_angle > 1 && !primary.pixels)
+            || (activeStyle.second_camera_enabled && !second.pixels)) return 1;
+        const int rc = composeStyledBGRA(scrPtr, gPlayer.screen.width, gPlayer.screen.height,
+            primary.pixels, primary.width, primary.height, &activeStyle, bgra, maxBytes, &outW, &outH, second);
         if (!rc) applyPrivacyMasks(bgra, outW, outH, gPlayer.recipe, seconds);
         return rc;
     }

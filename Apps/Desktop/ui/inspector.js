@@ -303,14 +303,15 @@ function inspector() {
     ${["Exposure", "Contrast", "Saturation", "Warmth"]
       .map((label) => range({ key: "cam" + label, label, min: -1, max: 1, step: 0.05, object: config() }))
       .join("")}`;
-  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
+  const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${anglePicker()}${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
   let markup;
   if (active === "layout")
     markup = isCapture
       ? sections(grid)
       : sections(grid, bg, sourceBlock("screen"), sourceBlock("camera"), color());
   if (active === "background") markup = sections(bg);
-  if (active === "camera" || active === "screen") markup = sections(sourceBlock(active));
+  if (active === "camera" || active === "screen")
+    markup = sections((active === "camera" ? anglePicker() : "") + sourceBlock(active));
   if (active === "color") markup = sections(color());
   if (active === "motion") {
     const cursor = extras.cursor;
@@ -457,6 +458,7 @@ function inspector() {
   target.innerHTML =
     (isCapture ? layerList() : "") + (active === "cleanup" ? "" : `<h2>${names[active]}</h2>`) + markup;
   bindChoices();
+  bindAngles();
   if ($("audioRegions")) renderAudioRegions();
   if ($("words")) showTranscript($("words"));
   if ($("addTitle")) bindTitles();

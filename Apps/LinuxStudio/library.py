@@ -127,9 +127,19 @@ def thumbnail(path, *, filmstrip=False):
     return dict(image="data:image/jpeg;base64," + base64.b64encode(data).decode(), filmstrip=filmstrip)
 
 
+def add_camera_angles(take):
+    folder = Path(take["directory"])
+    for file in folder.glob("camera-*.*"):
+        if file.suffix.lower() not in (".mp4", ".mov") or file.is_symlink() or not file.is_file():
+            continue
+        angle = file.stem.removeprefix("camera-")
+        if angle.isdecimal() and len(angle) <= 5 and int(angle) >= 2 and str(int(angle)) == angle:
+            take.setdefault(file.stem + "Path", str(file))
+
+
 def describe(take):
     result = {}
-    for key in ("screen", "camera"):
+    for key in ("screen", "camera", *(k[:-4] for k in take if k.startswith("camera-") and k.endswith("Path"))):
         if not (path := take.get(key + "Path")):
             continue
         data = probe(Path(path))

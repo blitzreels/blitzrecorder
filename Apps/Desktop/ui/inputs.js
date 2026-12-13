@@ -1,4 +1,4 @@
-const multipleInputs = { mic: "Microphone" };
+const multipleInputs = { mic: "Microphone", camera: "Camera" };
 
 function secondaryInputs(key) {
   if (!capture[key] || !multipleInputs[key]) return [];
@@ -44,7 +44,11 @@ function extraInputRows(key) {
 function setExtraInputs({ key, ids }) {
   (prefs.extraDevices ||= {})[key] = ids;
   storePrefs();
-  inputs();
+  if (key === "camera") {
+    normalizeAngles();
+    captureChrome();
+    preview();
+  } else inputs();
 }
 
 function bindExtraInputs() {
@@ -72,5 +76,83 @@ function bindExtraInputs() {
         run: () => setExtraInputs({ key, ids: ids.filter((entry) => entry !== value) }),
       });
     });
+  }
+}
+
+function cameraChoices() {
+  if (page() === "capture") {
+    return capture.camera
+      ? [capture.camera, ...secondaryInputs("camera")].map((id, index) => ({
+          id: index + 1,
+          label:
+            "Camera " +
+            (index + 1) +
+            " · " +
+            (init.devices.camera.find((camera) => camera.id === id)?.label || id),
+        }))
+      : [];
+  }
+  return Object.keys(playback?.inputs || {})
+    .filter((key) => /^camera(-[0-9]+)?$/.test(key))
+    .map((key) => (key === "camera" ? 1 : Number(key.slice(7))))
+    .sort((a, b) => a - b)
+    .map((id) => ({ id, label: "Camera " + id }));
+}
+function angleControls() {
+  return edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.extras;
+}
+function angles() {
+  const values = angleControls();
+  const cameraAngle = values.cameraAngle ?? edit.extras.cameraAngle ?? 1;
+  const second = values.secondCameraAngle ?? edit.extras.secondCameraAngle ?? 2;
+  const secondCameraAngle =
+    second !== cameraAngle && cameraChoices().some((option) => option.id === second)
+      ? second
+      : (cameraChoices().find((option) => option.id !== cameraAngle)?.id ?? 2);
+  return { cameraAngle, secondCameraAngle };
+}
+function normalizeAngles() {
+  const values = cameraChoices();
+  if (!values.some((item) => item.id === edit.extras.cameraAngle)) edit.extras.cameraAngle = 1;
+  edit.extras.secondCameraAngle = angles().secondCameraAngle;
+  if (values.length < 2 && edit.scene.secondCameraEnabled) {
+    Object.assign(edit.scene, {
+      secondCameraEnabled: false,
+      secondCameraFrame: null,
+      cameraFrame: { x: 0, y: 0, width: 1, height: 1 },
+    });
+  }
+}
+function anglePicker() {
+  const values = cameraChoices();
+  if (values.length < 2 || activePause() || !currentScene().cameraEnabled) return "";
+  const selection = angles();
+  const duo = currentScene().secondCameraEnabled;
+  return (duo ? ["cameraAngle", "secondCameraAngle"] : ["cameraAngle"])
+    .map((id, index) => {
+      const label = duo
+        ? (layoutName() === layouts[0].id ? ["Top", "Bottom"] : ["Left", "Right"])[index]
+        : "Camera";
+      return `<div class="line angle"><label for="${id}">${label}</label>${picker({ id, values, label: label + " angle", value: selection[id] })}</div>`;
+    })
+    .join("");
+}
+function switchAngle({ selection, key, value }) {
+  const partner = key === "cameraAngle" ? "secondCameraAngle" : "cameraAngle";
+  return {
+    ...selection,
+    [partner]: selection[partner] === value ? selection[key] : selection[partner],
+    [key]: value,
+  };
+}
+function bindAngles() {
+  for (const key of ["cameraAngle", "secondCameraAngle"]) {
+    if (!$(key)) continue;
+    $(key).onchange = (event) => {
+      const selected = switchAngle({ selection: angles(), key, value: Number(event.target.value) });
+      change(() => Object.assign(angleControls(), selected));
+      if (page() === "capture") captureChrome();
+      else editor();
+    };
   }
 }

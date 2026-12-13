@@ -195,6 +195,42 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(unsupported["hasCanvasMasks"] as? Bool, true)
     }
 
+    func testSwappedCameraAnglesKeepTheirOwnAspectAndNativeFeeds() throws {
+        var scene = try preset("Webcam Fullscreen")
+        scene["cameraContentMode"] = "fit"
+        scene["canvasPadding"] = 0.0
+        let first = ["x": 0.0, "y": 0.0, "width": 0.5, "height": 1.0]
+        let second = ["x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0]
+        let pair: Fields = ["cameraEnabled": true, "secondCameraEnabled": true, "screenEnabled": false,
+                            "cameraAngle": 2, "secondCameraAngle": 1, "cameraFrame": first, "secondCameraFrame": second]
+        let parts: [Fields] = [["time": 1.0, "layout": pair]]
+        let extras: Fields = ["segments": parts, "cameraAngle": 1]
+        let inputs = ["camera": ["width": 1920, "height": 1080], "camera-2": ["width": 720, "height": 1280]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene, "inputs": inputs, "extras": extras])
+        let layers = try XCTUnwrap(render["segments"] as? [Fields])
+        let resolved = try XCTUnwrap(layers.last?["style"] as? Fields)
+        XCTAssertEqual(resolved["cameraAngle"] as? Int, 2)
+        XCTAssertEqual(resolved["layerOrder"] as? [String], ["camera", "secondCamera"])
+        XCTAssertEqual(try XCTUnwrap(resolved["cameraH"] as? Double), 1.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(resolved["secondCameraH"] as? Double), 0.5, accuracy: 0.001)
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+        let mac = try XCTUnwrap(MacProject(transfer))
+        let last = try XCTUnwrap(mac.events.last?["scene"] as? Fields)
+        XCTAssertEqual(last["cameraFeed"] as? String, "camera-2")
+        XCTAssertEqual(last["secondCameraFeed"] as? String, "camera")
+        let reopened = try XCTUnwrap(mac.imported()["extras"] as? Fields)
+        let segments = try XCTUnwrap(reopened["segments"] as? [Fields])
+        let layout = try XCTUnwrap(segments.first?["layout"] as? Fields)
+        XCTAssertEqual(layout["cameraAngle"] as? Int, 2)
+        XCTAssertEqual(layout["secondCameraAngle"] as? Int, 1)
+        XCTAssertEqual(layout["secondCameraEnabled"] as? Bool, true)
+        XCTAssertEqual(layout["secondCameraFrame"] as? [String: Double], second)
+        scene["secondCameraEnabled"] = true
+        scene["secondCameraFrame"] = second
+        XCTAssertThrowsError(try call(["command": "resolveDesktopScene", "scene": scene,
+                                      "extras": ["cameraAngle": 2, "secondCameraAngle": 2]]))
+    }
+
     func testPauseSceneHasNoVisibleSourcesAndRestoresTheNextArrangement() throws {
         let scene = try preset("Camera Inset")
         let segments: [Fields] = [["time": 1.0, "layout": ["pauseMessage": "Stand by"]],

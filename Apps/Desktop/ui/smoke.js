@@ -515,6 +515,39 @@ async function smoke() {
   check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].text === "Test title");
   await seek(2);
   await until(() => $("titles").childElementCount === 1 && sceneId() === "pause");
+  if (playback.inputs["camera-2"]) {
+    await seek(2.62);
+    document.querySelector('[data-tab="layout"]').click();
+    await until(() => document.querySelector('[data-scene="pair"]'));
+    document.querySelector('[data-scene="pair"]').click();
+    await until(() => $("secondCameraAngle"));
+    await saved;
+    check($("cameraAngle").value === "1" && $("secondCameraAngle").value === "2");
+    const isBlue = (x) => {
+      const [r, g, b] = ctx.getImageData(x, 45, 1, 1).data;
+      return b > 180 && r < 60 && g < 60;
+    };
+    async function checkFeeds({ blue, first }) {
+      await until(() => {
+        if (!$("frame").complete || !$("frame").naturalWidth) return false;
+        ctx.drawImage($("frame"), 0, 0, 160, 90);
+        return isBlue(blue) && !isBlue(first);
+      });
+    }
+    await checkFeeds({ blue: 120, first: 40 });
+    $("cameraAngle").value = "2";
+    $("cameraAngle").dispatchEvent(new Event("change"));
+    await saved;
+    await until(() => $("secondCameraAngle").value === "1");
+    await checkFeeds({ blue: 40, first: 120 });
+    await snapshot("Angles");
+    await openEditor(take);
+    await seek(2.62);
+    check(sceneId() === "pair" && angles().cameraAngle === 2 && angles().secondCameraAngle === 1);
+    await checkFeeds({ blue: 40, first: 120 });
+    await seek(2);
+    await until(() => sceneId() === "pause");
+  }
   const musicExport = await exportVideo();
   if (!musicExport?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();
@@ -549,6 +582,22 @@ async function smoke() {
       layoutName() === "Shorts 9:16",
   );
   await snapshot("Capture");
+  const cameras = init.devices.camera;
+  init.devices.camera = ["Front", "Side"].map((label) => ({ id: label, label }));
+  capture.camera = "Front";
+  inputs();
+  $("addInputcamera").click();
+  $("sourceItems").firstElementChild.click();
+  check(capturePayload().extraCameraIds.join(",") === "Side");
+  await chooseScene({ id: "pair" });
+  check(sceneId() === "pair" && edit.scene.secondCameraFrame.y > 0.5);
+  $("removeextracamera0").click();
+  check(!edit.scene.secondCameraEnabled && !capturePayload().extraCameraIds.length);
+  init.devices.camera = cameras;
+  capture.camera = "";
+  await syncScene();
+  captureChrome();
+  preview();
   const microphones = init.devices.mic;
   init.devices.mic = ["Desk", "Guest", "Headset"].map((label) => ({ id: label, label }));
   capture.mic = "Desk";

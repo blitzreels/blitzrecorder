@@ -364,6 +364,17 @@ br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults)
     };
     uv(L"screenUV", s.screen_uv);
     uv(L"cameraUV", s.camera_uv);
+    s.camera_angle = static_cast<int>(item.GetNamedNumber(L"cameraAngle", 1));
+    s.second_camera_angle = static_cast<int>(item.GetNamedNumber(L"secondCameraAngle", 2));
+    s.second_camera_enabled = item.GetNamedBoolean(L"secondCameraEnabled", false);
+    s.second_camera_shadow = item.GetNamedBoolean(L"secondCameraShadowEnabled", false);
+    s.second_camera_radius = item.GetNamedNumber(L"secondCameraCornerRadius", 0);
+    s.second_camera_opacity = item.GetNamedNumber(L"secondCameraOpacity", 1);
+    s.second_camera_rect[0] = item.GetNamedNumber(L"secondCameraX", 0);
+    s.second_camera_rect[1] = item.GetNamedNumber(L"secondCameraY", 0);
+    s.second_camera_rect[2] = item.GetNamedNumber(L"secondCameraW", 0);
+    s.second_camera_rect[3] = item.GetNamedNumber(L"secondCameraH", 0);
+    uv(L"secondCameraUV", s.second_camera_uv);
     return s;
 }
 
@@ -1058,7 +1069,9 @@ std::string videoPath(const std::string& dir, const std::string& name) {
 
 void inspectTake(const std::string& id, const std::string& dir) {
     std::string inputs;
-    for (const std::string track : {"screen", "camera"}) {
+    std::vector<std::string> tracks = {"screen", "camera"};
+    for (const auto& pair : recordedAngles(dir)) tracks.push_back("camera-" + std::to_string(pair.first));
+    for (const auto& track : tracks) {
         auto path = videoPath(dir, track);
         if (path.empty()) continue;
         VideoInfo info;
@@ -1103,7 +1116,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Layout" && name != "Audio" && name != "Angles" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1154,6 +1167,14 @@ CaptureOptions captureOptions(const std::string& msg) {
     options.cameraId = extractJsonStringField(msg, "cameraId");
     options.microphoneId = extractJsonStringField(msg, "microphoneId");
     const auto request = JsonObject::Parse(winrt::to_hstring(msg));
+    if (request.HasKey(L"extraCameraIds")) {
+        for (auto value : request.GetNamedArray(L"extraCameraIds")) {
+            auto id = winrt::to_string(value.GetString());
+            const auto& ids = options.extraCameraIds;
+            if (!id.empty() && id != options.cameraId && std::find(ids.begin(), ids.end(), id) == ids.end())
+                options.extraCameraIds.push_back(id);
+        }
+    }
     if (request.HasKey(L"extraMicrophoneIds")) {
         for (auto value : request.GetNamedArray(L"extraMicrophoneIds")) {
             auto id = winrt::to_string(value.GetString());

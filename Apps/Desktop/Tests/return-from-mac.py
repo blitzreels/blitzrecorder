@@ -43,6 +43,10 @@ def check_return(*, executable, source, recording):
         assert abs(zoom["position"]["x"] - 0.65) < 0.0001 and zoom["easing"] == "linear"
         assert [row["time"] for row in settings["segments"]] == [1.75, 2.45]
         assert settings["segments"][0]["layout"]["pauseMessage"] == "Be right back"
+        pair = settings["segments"][1]["layout"]
+        assert pair["cameraAngle"] == 2 and pair["secondCameraAngle"] == 1
+        assert pair["secondCameraEnabled"] and pair["secondCameraFrame"]["x"] > 0.5
+        assert (take / "camera-2.mp4").is_file()
         assert original == project.read_bytes()
         print(f"{source.name} project saved by the Mac app reopened with tracks and edits intact")
 

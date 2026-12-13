@@ -26,15 +26,19 @@ function recordingDock() {
   const microphone = capture.mic
     ? `<span id="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Microphone level" aria-valuenow="0" title="Microphone level"><i></i></span>`
     : "";
+  const angle =
+    cameraChoices().length > 1
+      ? `<button id="switchAngle" class="icon" title="Switch camera angle" aria-label="Switch camera angle">${angles().cameraAngle}</button>`
+      : "";
   const silent = capture.systemAudio
     ? ""
     : `<span class="skippedAudio" title="System audio is off" aria-label="System audio is off">${icon("muted")}</span>`;
   return `<div class="recordingPanel">
     <div class="liveRow row">
       <div id="moveControls" class="row grow"><span class="grip"></span><span class="liveDot"></span>
-        <strong id="elapsed">${timecode(recordedSeconds)}</strong>${microphone}${silent}
+        <strong id="elapsed">${timecode(recordedSeconds)}</strong>${microphone}${angle ? "" : silent}
       </div>
-      ${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
+      ${angle}${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
       ${init.floatingControls ? tool({ id: "toggleControls", glyph: "focus", label: "Expand recording controls" }) : ""}
       ${tool({ id: "hideControls", glyph: "hideControls", label: "Hide recording controls" })}
       <button class="record stop" id="stop"><i></i>Stop</button>
