@@ -15,6 +15,7 @@
 class VideoSink {
 public:
     ~VideoSink() { finalize(); }
+    void enableRecovery() { fragmented_ = true; }
 
     HRESULT open(const std::wstring& path, UINT width, UINT height, UINT fps, bool muxAudio = false, UINT videoBitrate = 0);
     HRESULT writeBGRA(const std::uint8_t* bgra, UINT stride, std::int64_t timeHns, std::int64_t durationHns);
@@ -30,6 +31,7 @@ private:
     HRESULT writeSample(const std::uint8_t* data, DWORD size, std::int64_t timeHns, std::int64_t durationHns);
     void noteEncoder(BOOL hardware);
 
+    bool fragmented_ = false;
     Microsoft::WRL::ComPtr<IMFSinkWriter> writer_;
     std::wstring pathCache_;
     DWORD stream_ = 0;
@@ -50,6 +52,7 @@ private:
 class AudioSink {
 public:
     ~AudioSink() { finalize(); }
+    void enableRecovery() { fragmented_ = true; }
 
     HRESULT open(const std::wstring& path, UINT sampleRate, UINT channels);
     HRESULT writePCM16(const std::int16_t* interleaved, UINT32 frames, std::int64_t timeHns);
@@ -58,6 +61,7 @@ public:
     UINT64 frameCount() const { return frames_; }
 
 private:
+    bool fragmented_ = false;
     Microsoft::WRL::ComPtr<IMFSinkWriter> writer_;
     DWORD stream_ = 0;
     UINT sampleRate_ = 48000;

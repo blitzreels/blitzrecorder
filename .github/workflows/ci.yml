@@ -62,6 +62,7 @@ jobs:
           tar -xzf "$GITHUB_WORKSPACE/Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz"
           cd BlitzRecorder-Linux
           cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/"test_{studio,render}.py .
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/check-interruption.py" "$RUNNER_TEMP/Windows Take/interrupted"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/agent-smoke.py" ./StudioBridgeCLI "$RUNNER_TEMP/Windows Take"
           xvfb-run -a -s "-screen 0 640x480x24" env BR_XVFB_TEST=1 /usr/bin/python3 -m unittest -v test_studio test_render
           ffmpeg -v error -i "$GITHUB_WORKSPACE/Apps/Desktop/.build/speech/jfk.wav" -ss 4.4 -t 3 -ar 48000 -b:a 128k "$RUNNER_TEMP/Windows Take/system-audio.m4a"
@@ -434,6 +435,10 @@ jobs:
       - name: Export And Play Fixture
         shell: pwsh
         run: .\Scripts\windows\export-fixture.ps1 -PackageRoot Apps\WindowsStudio
+
+      - name: Interrupt the Windows capture sinks
+        shell: pwsh
+        run: .\Apps\Desktop\Tests\interrupt-windows.ps1 -OutputPath (Join-Path $PWD 'build\windows-fixture\interrupted')
 
       - name: Upload fixture
         uses: actions/upload-artifact@v7

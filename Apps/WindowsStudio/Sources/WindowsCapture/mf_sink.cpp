@@ -311,6 +311,7 @@ HRESULT VideoSink::configure(BOOL hardware, bool nv12, UINT32 profile) {
         output->SetUINT32(MF_MT_MPEG2_PROFILE, profile);
     }
     output->SetUINT32(MF_MT_AVG_BITRATE, bitrate_);
+    if (fragmented_) output->SetUINT32(MF_MT_MAX_KEYFRAME_SPACING, fps_);
     output->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     setFrameSize(output.Get(), width_, height_);
     setFrameRate(output.Get(), fps_);
@@ -415,6 +416,7 @@ HRESULT VideoSink::open(const std::wstring& path, UINT width, UINT height, UINT 
                     attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware);
                     attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
                     attributes->SetUINT32(MF_LOW_LATENCY, TRUE);
+                    if (fragmented_) attributes->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
                     if (hardware && bind.manager) {
                         attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, bind.manager.Get());
                     }
@@ -566,9 +568,15 @@ HRESULT AudioSink::open(const std::wstring& path, UINT sampleRate, UINT channels
     frames_ = 0;
     finalized_ = false;
 
+    Microsoft::WRL::ComPtr<IMFAttributes> attrs;
+    if (fragmented_) {
+        const HRESULT created = MFCreateAttributes(&attrs, 1);
+        if (FAILED(created)) return created;
+        attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
+    }
     IMFSinkWriter* raw = nullptr;
     HRESULT hr = static_cast<HRESULT>(
-        br::openMfSinkWriter(path.c_str(), nullptr, reinterpret_cast<void**>(&raw))
+        br::openMfSinkWriter(path.c_str(), attrs.Get(), reinterpret_cast<void**>(&raw))
     );
     if (FAILED(hr) || !raw) {
         br::setLastError("audio sink writer failed", hr);
