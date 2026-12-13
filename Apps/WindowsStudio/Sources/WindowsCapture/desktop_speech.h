@@ -104,7 +104,7 @@ public:
         const auto command = desktop_speech::quoted(tool) + L" " + desktop_speech::quoted(wav)
             + L" " + desktop_speech::quoted(activity) + L" " + desktop_speech::quoted(voices)
             + L" " + desktop_speech::quoted(model);
-        if (!run({tool, command, settings.duration}) || !br::fileExistsUtf8(voicePath.c_str())) {
+        if (!run({tool, command, settings.duration}) || br::fileSizeUtf8(voicePath.c_str()) < 2) {
             return "The local voice model could not separate the speakers.";
         }
         return {};
