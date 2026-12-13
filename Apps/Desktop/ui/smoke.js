@@ -9,7 +9,13 @@ async function smoke(recovered) {
     while (!predicate()) {
       if (performance.now() > deadline)
         throw Error(
-          "Timed out: " + predicate + " " + $("placeholder").textContent + " " + $("toast").textContent,
+          "Timed out: " +
+            predicate +
+            " " +
+            $("placeholder").textContent +
+            " " +
+            $("toast").textContent +
+            ` [${document.body.dataset.hud || page()} ${innerWidth}x${innerHeight} mode=${liveMode} resizing=${changingControls}]`,
         );
       await new Promise((resolve) => setTimeout(resolve, 70));
     }
@@ -1545,7 +1551,8 @@ async function smoke(recovered) {
     $("showLiveNotes").click();
     await until(() => $("livePanel").hidden && innerHeight === 128);
     $("toggleControls").click();
-    await until(() => document.body.dataset.hud === "discreet" && innerHeight === 50);
+    await until(() => document.body.dataset.hud === "discreet" && innerWidth === 352 && innerHeight === 50);
+    check(!$("scenes").clientHeight && $("stop").getBoundingClientRect().right <= innerWidth);
     $("pause").click();
     await until(() => !paused && !$("pause").disabled);
     await until(

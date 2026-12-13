@@ -97,16 +97,36 @@ function showControlsInPage(mode) {
   }
 }
 
+let controlsSizeCheck;
+function checkControlsSize(bounds) {
+  clearTimeout(controlsSizeCheck);
+  if (!windowsHost || !bounds?.width || !bounds?.height) return;
+  controlsSizeCheck = setTimeout(() => {
+    if (!document.body.dataset.hud || !recording) return;
+    const scale = window.devicePixelRatio || 1;
+    if (
+      Math.abs(innerWidth * scale - bounds.width) <= scale &&
+      Math.abs(innerHeight * scale - bounds.height) <= scale
+    )
+      return;
+    native({
+      cmd: "refreshRecordingControls",
+      viewport: innerWidth + "x" + innerHeight + " at " + scale,
+    }).catch(failure);
+  }, 350);
+}
+
 async function changeControls({ mode, remember = true }) {
   if (!recording || changingControls) return;
   changingControls = true;
   try {
-    await native({
+    const bounds = await native({
       cmd: "recordingControls",
       mode: nativeRecordingMode(mode),
     });
     if (!recording) return;
     showControlsInPage(mode);
+    checkControlsSize(bounds);
     await refreshRecordingPreview();
     if (remember) {
       prefs.recordingControls = mode;

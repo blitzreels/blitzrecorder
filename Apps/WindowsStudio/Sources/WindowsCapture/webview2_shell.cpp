@@ -205,6 +205,7 @@ bool floatRecordingWindow(const std::string& mode) {
         return false;
     }
     resizeWebView();
+    if (gWv.controller) gWv.controller->NotifyParentWindowPositionChanged();
     return true;
 }
 
@@ -2004,6 +2005,22 @@ void handleWebMessage(const std::string& msg) {
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":true,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
             return;
         }
+        if (nativeCmd == "refreshRecordingControls") {
+            if (gWv.recording && gWv.compact && gWv.controller) {
+                RECT box{};
+                GetClientRect(gWv.hwnd, &box);
+                traceStudioCheck("Refreshing controls after viewport " + extractJsonStringField(msg, "viewport"));
+                gWv.controller->put_IsVisible(FALSE);
+                RECT adjusted = box;
+                ++adjusted.bottom;
+                gWv.controller->put_Bounds(adjusted);
+                gWv.controller->NotifyParentWindowPositionChanged();
+                resizeWebView();
+                gWv.controller->put_IsVisible(TRUE);
+                RedrawWindow(gWv.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN);
+            }
+            return answer(reqId);
+        }
         if (nativeCmd == "recordingControls" || nativeCmd == "dragRecordingControls") {
             if (!gWv.recording) return reject(reqId, "No recording in progress.");
             if (nativeCmd == "dragRecordingControls") {
@@ -2020,6 +2037,12 @@ void handleWebMessage(const std::string& msg) {
                             mode != "smallPrompt" && mode != "largePrompt" && mode != "windows") || !gWv.floatingControls ||
                            !floatRecordingWindow(mode)) {
                     return reject(reqId, "Floating controls are unavailable for this display.");
+                }
+                if (gWv.compact) {
+                    RECT box{};
+                    GetClientRect(gWv.hwnd, &box);
+                    return answer(reqId, "{\"width\":" + std::to_string(box.right) +
+                        ",\"height\":" + std::to_string(box.bottom) + "}");
                 }
             }
             return answer(reqId, "{}");
