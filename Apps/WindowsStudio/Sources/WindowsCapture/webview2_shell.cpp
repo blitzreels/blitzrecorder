@@ -60,6 +60,7 @@ constexpr UINT kWmExportDone = WM_APP + 42;
 constexpr UINT kWmTranscribeDone = WM_APP + 43;
 constexpr UINT kWmImportDone = WM_APP + 44;
 constexpr UINT kWmHostingDone = WM_APP + 45;
+constexpr UINT kWmMediaDone = WM_APP + 46;
 constexpr size_t kMaxFrameBytes = 7680ull * 4320ull * 4ull;
 
 using CreateCoreWebView2EnvironmentWithOptionsFn = HRESULT(STDAPICALLTYPE*)(
@@ -1010,7 +1011,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
-        name != "Export" && name != "Settings" && name != "Shared") {
+        name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1539,62 +1540,59 @@ void handleWebMessage(const std::string& msg) {
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":false,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
             return;
         }
-        if (nativeCmd == "detectSilence") {
-            std::string dir = extractJsonStringField(msg, "directory");
-            if (dir.empty()) dir = !gWv.activeTakeDir.empty() ? gWv.activeTakeDir : gWv.lastTake;
-            if (dir.empty()) {
-                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"No take selected\"}");
-                return;
-            }
-            std::string audioSrc = br::joinUtf8Path(dir, "audio.m4a");
-            if (!br::fileExistsUtf8(audioSrc.c_str())) {
-                audioSrc = br::joinUtf8Path(dir, "system-audio.m4a");
-            }
-            if (!br::fileExistsUtf8(audioSrc.c_str())) {
-                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Take has no audio track for silence detection\"}");
-                return;
-            }
-            constexpr int kMaxRmsFrames = 72000;  // up to 1 hour at 50ms windows
-            std::vector<float> rmsDb(kMaxRmsFrames, -90.0f);
-            int frameCount = 0;
-            if (br_take_audio_rms_db(audioSrc.c_str(), rmsDb.data(), kMaxRmsFrames, &frameCount) != 0 || frameCount <= 0) {
-                postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Could not decode audio loudness\"}");
-                return;
-            }
-            const double thresh = extractJsonDoubleField(msg, "thresholdDb", -42.0);
-            const double minDur = extractJsonDoubleField(msg, "minimumDuration", 0.5);
-            std::string req;
-            req.reserve(static_cast<size_t>(frameCount) * 7 + 256);
-            req = "{\"command\":\"detectSilenceCuts\",\"directory\":\"" + jsonEscape(dir);
-            char head[256];
-            std::snprintf(
-                head,
-                sizeof(head),
-                "\",\"frameDuration\":0.05,\"thresholdDb\":%.2f,\"minimumDuration\":%.2f,\"rmsDb\":[",
-                thresh,
-                minDur
-            );
-            req += head;
-            char numBuf[24];
-            for (int i = 0; i < frameCount; ++i) {
-                if (i > 0) req += ",";
-                std::snprintf(numBuf, sizeof(numBuf), "%.1f", rmsDb[static_cast<size_t>(i)]);
-                req += numBuf;
-            }
-            req += "]}";
-            std::vector<char> replyBuf(2 * 1024 * 1024, '\0');
-            br_studio_invoke_bridge(req.c_str(), replyBuf.data(), static_cast<int>(replyBuf.size()));
-
-            std::vector<br_kept_range> ranges;
-            br::readKeptRangesHNS(dir.c_str(), ranges);
-            br_player_set_ranges(ranges.empty() ? nullptr : ranges.data(), static_cast<int>(ranges.size()));
-
-            std::string swiftReply(replyBuf.data());
-            if (!reqId.empty() && !swiftReply.empty() && swiftReply.front() == '{') {
-                swiftReply.insert(1, "\"requestId\":\"" + jsonEscape(reqId) + "\",");
-            }
-            postJsonToUi(swiftReply);
+        if (nativeCmd == "audioLevels") {
+            if (!gWv.playbackOpen || gWv.activeTakeDir != extractJsonStringField(msg, "directory"))
+                return reject(reqId, "Open the recording before analyzing it.");
+            const auto audioSrc = !gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath;
+            if (audioSrc.empty()) return reject(reqId, "This recording has no audio.");
+            const auto hwnd = gWv.hwnd;
+            std::thread([hwnd, audioSrc, reqId] {
+                auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(reqId) + "\"");
+                constexpr int maxFrames = 24 * 3600 * 20;
+                std::vector<float> rmsDb(maxFrames + 1);
+                int count = 0;
+                if (br_take_audio_rms_db(audioSrc.c_str(), rmsDb.data(), maxFrames + 1, &count) != 0 || count < 1) {
+                    *reply += ",\"ok\":false,\"error\":\"Could not read the recording’s audio levels.\"}";
+                } else if (count > maxFrames) {
+                    *reply += ",\"ok\":false,\"error\":\"Choose a recording shorter than 24 hours.\"}";
+                } else {
+                    reply->reserve(static_cast<size_t>(count) * 7 + 128);
+                    *reply += ",\"ok\":true,\"payload\":{\"rmsDb\":[";
+                    char num[24];
+                    for (int i = 0; i < count; ++i) {
+                        if (i) *reply += ',';
+                        std::snprintf(num, sizeof(num), "%.1f", rmsDb[i]);
+                        *reply += num;
+                    }
+                    *reply += "]}}";
+                }
+                if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+            }).detach();
             return;
+        }
+        if (nativeCmd == "previewCuts") {
+            if (!gWv.playbackOpen || gWv.activeTakeDir != extractJsonStringField(msg, "directory"))
+                return reject(reqId, "Open the recording before previewing it.");
+            std::vector<br_kept_range> ranges;
+            try {
+                const auto root = JsonObject::Parse(winrt::to_hstring(msg));
+                for (auto value : root.GetNamedArray(L"keptRanges")) {
+                    const auto range = value.GetObject();
+                    const auto start = range.GetNamedNumber(L"takeStart");
+                    const auto end = range.GetNamedNumber(L"takeEnd");
+                    if (!(start >= 0 && end > start && end <= 86400))
+                        return reject(reqId, "Invalid preview range.");
+                    const auto a = std::llround(start * 1e7), b = std::llround(end * 1e7);
+                    if (a >= b || (!ranges.empty() && a < ranges.back().take_end_hns))
+                        return reject(reqId, "Invalid preview range.");
+                    ranges.push_back({a, b});
+                }
+            } catch (...) {
+                return reject(reqId, "Could not read the preview ranges.");
+            }
+            if (ranges.empty() || br_player_set_ranges(ranges.data(), static_cast<int>(ranges.size())) != 0)
+                return reject(reqId, "Could not preview these edits.");
+            return answer(reqId, "{}");
         }
         if (nativeCmd == "transcribeTake") {
             if (gWv.transcribing.exchange(true)) {
@@ -1848,6 +1846,11 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             return 0;
+        case kWmMediaDone: {
+            std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
+            postJsonToUi(*reply);
+            return 0;
+        }
         case kWmHostingDone: {
             std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
             gWv.hosting = false;

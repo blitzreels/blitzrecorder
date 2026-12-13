@@ -63,6 +63,7 @@ function payload() {
   return { ...project(), ...edit, zoomEvents: zoomEvents() };
 }
 function save() {
+  if (audition) endAudition().catch(failure);
   const data = copy(payload());
   const token = opening;
   saved = saved
@@ -136,7 +137,10 @@ function editor() {
   all("[data-tab]").forEach(
     (button) =>
       (button.onclick = () => {
+        const leaving = tab === "cleanup" && button.dataset.tab !== "cleanup";
+        if (leaving) endAudition().catch(failure);
         tab = button.dataset.tab;
+        if (leaving) timeline();
         $("inspector").scrollTop = 0;
         all("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));
         inspector();
@@ -426,31 +430,7 @@ function inspector() {
       }),
     );
   }
-  if (active === "cleanup")
-    markup = sections(
-      `<h3>Silence</h3>${slider({ id: "threshold", label: "Threshold", min: -70, max: -15, value: -40, unit: " dB" })}
-      ${slider({ id: "minimum", label: "Minimum pause", min: 0.2, max: 3, step: 0.1, value: 0.6, unit: " s" })}
-      <button id="silence" ${playback.peaks.length ? "" : "disabled"}>Cut silence</button>`,
-      `<h3>Mistakes</h3>${
-        mistakes.length
-          ? `<button id="mistakes">Cut ${mistakes.length} mistakes</button>`
-          : "<p>" +
-            (transcript
-              ? "No repeated lines or filler words found."
-              : "Generate a transcript to find mistakes.") +
-            "</p>"
-      }`,
-      `<h3>Removed ranges</h3>${
-        edit.cuts.length
-          ? edit.cuts
-              .map(
-                (cut, i) => `<div class="line"><span>${precise(cut.start)} – ${precise(cut.end)}</span>
-      <button data-restore="${i}">Restore</button></div>`,
-              )
-              .join("")
-          : "<p>No cuts.</p>"
-      }`,
-    );
+  if (active === "cleanup") markup = cleanupPanel();
   if (active === "text") {
     markup = sections(
       titleControls(),
@@ -678,32 +658,7 @@ function inspector() {
     );
   }
   if ($("addCaption")) bindCaptions();
-  if ($("silence"))
-    click({
-      id: "silence",
-      run: async () => {
-        await saved;
-        const result = await native({
-          cmd: "detectSilence",
-          ...project(),
-          thresholdDb: Number($("threshold").value),
-          minimumDuration: Number($("minimum").value),
-        });
-        change(() => (edit.cuts = result.cuts));
-        inspector();
-        notify(result.silenceCount + " pauses found");
-      },
-    });
-  if ($("mistakes"))
-    click({
-      id: "mistakes",
-      run: async () => {
-        await saved;
-        const result = await engine({ command: "applyMistakeCuts", ...project() });
-        change(() => (edit.cuts = result.cuts));
-        inspector();
-      },
-    });
+  if (active === "cleanup") bindCleanup();
 }
 const speechLanguages = Object.entries({
   auto: "Automatic",

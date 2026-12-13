@@ -289,6 +289,9 @@ progress { width: 100%; accent-color: var(--accent) }
 .tick { position: absolute; top: 5px; color: var(--sub); font: 10px monospace }
 #markers { position: absolute; left: 146px; right: 12px; top: 0; bottom: 0; cursor: crosshair; touch-action: none }
 #markers > i { position: absolute; top: 0; bottom: 0; pointer-events: none }
+#markers .suggestion { top: 24px; background: repeating-linear-gradient(130deg,#d9af3d1a 0 5px,#d9af3d45 5px 7px); border-inline: 1px solid #e8b842 }
+#fineTune .stack, #pauseList .line { margin-top: 12px }
+#inspector progress { accent-color: var(--accent); width: 100% }
 #markers .cut { top: 24px; background: repeating-linear-gradient(130deg,#141414da 0 5px,#3e2727de 5px 7px); border-inline: 1px solid #ff665b }
 #range { background: #26fcaf33; border-inline: 2px solid var(--accent) }
 #playhead { width: 2px; background: var(--accent); z-index: 2 }

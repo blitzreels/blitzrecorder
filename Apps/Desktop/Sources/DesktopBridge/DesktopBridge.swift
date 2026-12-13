@@ -33,6 +33,8 @@ public enum DesktopBridge {
                 payload = try DesktopHosting.shared.handle(request)
             case "desktopLibrary":
                 payload = try DesktopLibrary.list(request)
+            case "previewSilence":
+                payload = try DesktopProject(request: request).previewSilence(request)
             case "desktopBackgrounds":
                 payload = ["presets": DesktopBackground.catalog, "aliases": DesktopBackground.aliases]
             case "importWhisperJson", "desktopCaptionCues":

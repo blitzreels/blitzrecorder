@@ -80,6 +80,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/export.js",
         "../Desktop/ui/text.js",
         "../Desktop/ui/captions.js",
+        "../Desktop/ui/cleanup.js",
         "../Desktop/ui/app.css",
         "../Desktop/ui/gradients/5-0.jpg",
         "../Desktop/ui/gradients/40-2.jpg",

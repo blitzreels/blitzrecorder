@@ -144,6 +144,10 @@ async function togglePlay() {
   if (!playback || page() === "capture" || busy) return;
   if (!playing && position >= duration - 0.05) await seek(0);
   playing = (await native({ cmd: "playPause", ...project(), ...monitorOptions() })).playing;
+  if (!playing && audition) {
+    await endAudition();
+    refreshCleanup();
+  }
   updatePosition();
 }
 async function seek(seconds) {
@@ -217,7 +221,7 @@ function timeline() {
     ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
     ${map.removedRanges.map((c) => `<i class="cut" style="left:${fraction(c.start)};width:${fraction(c.end - c.start)}"></i>`).join("")}
-    <i id="range" hidden></i><i id="playhead"></i></div></div></div>
+    ${cleanupMarkers(fraction)}<i id="range" hidden></i><i id="playhead"></i></div></div></div>
     <footer class="line"><span id="rangeStatus"></span><span>Edited ${precise(map.editedDuration)} · ${edit.extras.segments.length + 1} ${edit.extras.segments.length ? "clips" : "clip"}</span></footer>`;
   $("scroll").scrollLeft = scroll;
   $("scroll").scrollTop = top;
@@ -313,7 +317,13 @@ function timeline() {
       storePrefs();
     };
   };
+  $("markers").oncontextmenu = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (keepPauseAt(duration * clamp({ value: (event.clientX - rect.left) / rect.width })))
+      event.preventDefault();
+  };
   $("markers").onpointerdown = (event) => {
+    if (event.button !== 0) return;
     const target = $("markers");
     const bounds = target.getBoundingClientRect();
     const at = (e) => duration * clamp({ value: (e.clientX - bounds.left) / bounds.width });

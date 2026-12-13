@@ -47,6 +47,10 @@ function chooseExportPreset(preset) {
   return customizeExport({ preset });
 }
 async function exportSheet() {
+  if (audition) {
+    await endAudition();
+    refreshCleanup();
+  }
   if (playing) await togglePlay();
   const recipe = config();
   const options = exportPreferences();

@@ -37,6 +37,42 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(empty["matches"] as? [String], [])
     }
 
+    func testSilencePreviewProtectsSpeechAndDoesNotSaveCuts() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("camera.mp4"))
+        let file = root.appendingPathComponent("project.blitzrecorder.json")
+        let original = Data(#"{"untouched":true}"#.utf8)
+        try original.write(to: file)
+        let settings: Fields = ["automaticThreshold": true, "threshold": -42, "minimumDuration": 0.3,
+                                "paddingBefore": 0.15, "paddingAfter": 0.15, "linkedPadding": true,
+                                "intensity": 2, "minimumAudio": 0.2, "customized": false]
+        var request: Fields = ["command": "previewSilence", "directory": root.path, "duration": 6,
+                              "settings": settings, "rmsDb": Array(repeating: -25.0, count: 120)]
+        XCTAssertTrue(try XCTUnwrap(try call(request)["pauses"] as? [Fields]).isEmpty)
+        let sound = Array(repeating: -15.0, count: 20)
+        let silence = Array(repeating: -80.0, count: 80)
+        request["rmsDb"] = sound + silence + sound
+        let pauses = try XCTUnwrap(try call(request)["pauses"] as? [Fields])
+        XCTAssertEqual(pauses.count, 1)
+        XCTAssertEqual(pauses.first?["kind"] as? String, "silence")
+        XCTAssertEqual(pauses.first?["source"] as? String, "auto")
+        XCTAssertEqual(try XCTUnwrap(pauses.first?["start"] as? Double), 1.15, accuracy: 0.001)
+        let input = root.appendingPathComponent("whisper.json")
+        try Data(#"{"transcription":[{"text":" Quiet words","offsets":{"from":2000,"to":3900}}]}"#.utf8).write(to: input)
+        _ = try call(["command": "importWhisperJson", "directory": root.path, "duration": 6,
+                      "whisperJsonPath": input.path])
+        let protected = try XCTUnwrap(try call(request)["pauses"] as? [Fields])
+        XCTAssertFalse(protected.isEmpty)
+        for pause in protected {
+            let start = try XCTUnwrap(pause["start"] as? Double)
+            let end = try XCTUnwrap(pause["end"] as? Double)
+            XCTAssertTrue(end <= 2.001 || start >= 3.899, "Speech inside \(start)–\(end)")
+        }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
     func testSpeechImportPreservesManualCaptionsAndPriorTranscriptOnSilence() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

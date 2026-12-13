@@ -127,7 +127,10 @@ window.receiveStudioMessage = (data) => {
     }
   } else if (data.event === "playbackState") {
     playing = data.playing;
-    if (data.ended) position = 0;
+    if (data.ended) {
+      position = 0;
+      if (audition) endAudition().then(refreshCleanup).catch(failure);
+    }
     updatePosition();
   } else if (data.event === "progress" && $("progress")) {
     $("progress").value = data.value;
@@ -219,6 +222,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  resetCleanup();
   ++opening;
   clearTimeout(previewTimer);
   await saved.catch(() => {});

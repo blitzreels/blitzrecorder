@@ -36,6 +36,12 @@ async function windowsCommand({ cmd, args }) {
       const media = await win({ cmd, directory, ...style });
       return { ...media, ...info };
     }
+    case "previewCuts": {
+      const timing = await engine({ command: "computeTimeMap", duration: playback.durationSec, cuts });
+      if (timing.editedDuration < 0.1) throw Error("Keep at least 0.1 seconds of your recording.");
+      await win({ cmd, directory, keptRanges: timing.keptRanges });
+      return timing;
+    }
     case "saveEdit": {
       const source = playback;
       if (!source || take?.directory !== directory) throw Error("Open the recording before editing.");

@@ -536,20 +536,20 @@ class Studio:
         elif cmd == "reloadKeptRanges":
             self.reload(request["directory"])
             self.show()
-        elif cmd == "detectSilence":
+        elif cmd == "audioLevels":
             if not self.db:
                 raise ValueError("Recording has no audio")
-            result = self.engine(
-                command="detectSilenceCuts",
-                directory=request["directory"],
-                rmsDb=self.db,
-                frameDuration=0.05,
-                thresholdDb=request["thresholdDb"],
-                minimumDuration=request["minimumDuration"],
+            return dict(rmsDb=self.db)
+        elif cmd == "previewCuts":
+            timing = self.engine(
+                command="computeTimeMap", duration=self.timeline["takeDuration"], cuts=request["cuts"]
             )
-            self.reload(request["directory"])
-            self.show()
-            return result
+            if timing["editedDuration"] < 0.1:
+                raise ValueError("Keep at least 0.1 seconds of your recording.")
+            self.timeline = timing
+            if self.playing:
+                self.show()
+            return timing
         elif cmd == "exportTake":
             self.reload(request["directory"])
             style = self.compose(request, exporting=True)
@@ -674,7 +674,16 @@ def main():
             return
         if options.smoke and cmd == "snapshot":
             name = request["name"]
-            if name not in ("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared"):
+            if name not in (
+                "Recordings",
+                "Editor",
+                "Motion",
+                "Export",
+                "Capture",
+                "Settings",
+                "Shared",
+                "Cleanup",
+            ):
                 return
 
             def snapshot_ready(webview, result):
