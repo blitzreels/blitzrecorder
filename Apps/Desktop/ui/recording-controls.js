@@ -13,6 +13,13 @@ function recordingModes() {
 }
 
 function preferredControls() {
+  if (
+    page() === "capture" &&
+    capture?.screen === "portal" &&
+    !capture.portalWindow &&
+    !prefs.includesRecorderUI
+  )
+    return "hidden";
   const stored =
     prefs.recordingControls ?? (prefs.minimize === false ? "window" : prefs.minimize ? "hidden" : "");
   return recordingModes().some(({ id }) => id === stored)

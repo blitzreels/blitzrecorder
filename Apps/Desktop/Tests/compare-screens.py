@@ -5,7 +5,12 @@ from pathlib import Path
 
 
 def read_screen(path):
-    width, height = {"Recording": (352, 50), "Scenes": (386, 128)}.get(path.stem, (1380, 860))
+    width, height = {
+        "Recording": (352, 50),
+        "Scenes": (386, 128),
+        "Windows": (386, 330),
+        "LiveNotes": (386, 472),
+    }.get(path.stem, (1380, 860))
     with path.open("rb") as png:
         header = png.read(24)
         if not header.startswith(b"\x89PNG\r\n\x1a\n") or struct.unpack(">II", header[16:]) != (width, height):

@@ -24,7 +24,11 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
   To record a tutorial about BlitzRecorder, choose Show BlitzRecorder in the App menu.
   Ctrl Shift R stops recording and Ctrl Alt H toggles the floating controls when those shortcuts are available.
 - On Wayland, choose a screen or window in the desktop portal. A working PipeWire and ScreenCast portal are required.
-  Support depends on the compositor. If the chooser fails, try an X11 session.
+  A shared window can show a live preview. For a whole display, the app steps out of the picture and shows a snapshot.
+  Choose Refresh for a new snapshot. The recording uses the live stream.
+  By default the window hides while recording the display. Open BlitzRecorder again to pause, resume or stop.
+  On desktops with a GlobalShortcuts portal, enable recording shortcuts and approve the bindings when prompted.
+  Use the portal to change sources. Follow active window requires X11.
 - Pause leaves the paused interval out of the recording. Stop joins the video parts and opens the editor.
 - Multiple cameras produce separate video tracks. Two or more microphones save a mix and each original track.
   Camera settings show the available V4L2 controls for the selected device.
@@ -39,7 +43,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 ffmpeg pulseaudio-
 - Press S to split at the playhead. Pick a layout to change that segment. Track visibility applies across the recording.
 - Use Ctrl Z and Ctrl Shift Z for undo and redo. Changes save locally.
 - Both packages include whisper.cpp and the multilingual base model. Set WHISPER_MODEL to override the bundled model.
-- Export creates H.264 in MOV, MP4 or M4V with optional AAC audio. Earlier exports remain in the recording folder.
+- Export H.264 or HEVC in MOV, MP4 or M4V, or choose ProRes 422 in MOV. The recording keeps earlier exports.
 - Keep a copy of existing Mac projects. Some effects and app-specific settings do not transfer between platforms.
   Privacy masks cover the exported video. Original recordings still contain the masked content.
 

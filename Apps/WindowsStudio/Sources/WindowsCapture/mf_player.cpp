@@ -496,11 +496,19 @@ bool readVideoInfo(const char* path, VideoInfo& info, int thumbnailCount, double
     if (frameTime >= 0) {
         if (info.duration > 0 && frameTime >= info.duration) return false;
         const auto target = static_cast<LONGLONG>(frameTime * 1e7);
-        if (target > 0 && FAILED(seekTo(stream.reader.Get(), target))) return false;
-        stream.seekTarget = target;
-        LONGLONG stamp = 0;
-        bool ended = false;
-        if (FAILED(readVideo(stream, stamp, ended)) || stream.lastFrame.empty()) return false;
+        auto decode = [&](LONGLONG start) {
+            if (start > 0 && FAILED(seekTo(stream.reader.Get(), start))) return false;
+            stream.seekTarget = target;
+            LONGLONG stamp = 0;
+            bool ended = false;
+            return SUCCEEDED(readVideo(stream, stamp, ended)) && !ended && !stream.lastFrame.empty();
+        };
+        constexpr LONGLONG preroll = 3 * 10'000'000LL;
+        if (!decode(target < preroll ? 0 : target)) {
+            if (target < preroll || FAILED(openVideo(path, stream)) || !stream.reader ||
+                stream.width != info.width || stream.height != info.height ||
+                !decode(target - preroll)) return false;
+        }
         info.pixels = std::move(stream.lastFrame);
         return true;
     }

@@ -66,7 +66,8 @@ jobs:
           cd "$RUNNER_TEMP"
           tar -xzf "$GITHUB_WORKSPACE/Apps/LinuxStudio/.build/BlitzRecorder-Linux.tar.gz"
           cd BlitzRecorder-Linux
-          cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/"test_{studio,render}.py .
+          cp "$GITHUB_WORKSPACE/Apps/LinuxStudio/"test_{studio,render,portal}.py .
+          BR_PORTAL_TEST=1 dbus-run-session -- /usr/bin/python3 -m unittest -v test_portal
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/voice-isolation.py" ./voice "$GITHUB_WORKSPACE/Apps/Desktop/.build/speech/jfk.wav" ffmpeg
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/check-interruption.py" "$RUNNER_TEMP/Windows Take/interrupted"
           xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/recover-linux.py" "$RUNNER_TEMP/Windows Take/interrupted"

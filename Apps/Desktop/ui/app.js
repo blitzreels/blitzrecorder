@@ -116,7 +116,16 @@ const historyBack = [],
 let saved = Promise.resolve();
 const thumbnails = new Map();
 
+function applyDesktopKeys(keys) {
+  init.desktopKeys = keys;
+  init.canStopGlobally = !!keys.stop;
+  if (prefs.portalShortcuts) {
+    prefs.desktopKeys = keys;
+    storePrefs();
+  }
+}
 window.receiveStudioMessage = (data) => {
+  if (data.event === "portalShortcuts") return applyDesktopKeys(data.shortcuts);
   if (data.event === "voiceProgress") return voiceProgress(data);
   if (data.event === "recordingTime") {
     recordedSeconds = data.seconds;
@@ -130,6 +139,10 @@ window.receiveStudioMessage = (data) => {
     return;
   }
   if (data.event === "monitorFailed") return monitorFailed();
+  if (data.event === "pauseShortcut") {
+    if (!paused) $("pause")?.click();
+    return;
+  }
   if (data.event === "toggleControls") {
     toggleHiddenControls().catch(failure);
     return;
@@ -530,6 +543,7 @@ async function showRecovery(items) {
 async function boot() {
   all("[data-icon]").forEach((button) => button.insertAdjacentHTML("afterbegin", icon(button.dataset.icon)));
   init = await native({ cmd: "getInit" });
+  if (init.shortcutPortal && prefs.portalShortcuts) applyDesktopKeys(prefs.desktopKeys || {});
   init.backgrounds = await engine({ command: "desktopBackgrounds" });
   recentImages = (await engine({ command: "recentDesktopImages" })).items;
   applyAppearance();

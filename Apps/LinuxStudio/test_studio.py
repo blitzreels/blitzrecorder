@@ -662,6 +662,91 @@ class StudioTest(unittest.TestCase):
         self.assertEqual((video["width"], video["height"]), (180, 320))
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires GStreamer")
+    def test_portal_snapshot_is_private_and_never_used_for_recording(self):
+        from portal import ScreenCast
+
+        class SharedScreen(ScreenCast):
+            def __init__(self):
+                self.size = (320, 240)
+                self.window = False
+                self.subscriptions = []
+                self.session = None
+                self.opened = 0
+
+            def stream(self, fps):
+                self.opened += 1
+                return subprocess.Popen(
+                    [
+                        "gst-launch-1.0",
+                        "-e",
+                        "-q",
+                        "videotestsrc",
+                        "is-live=true",
+                        "pattern=blue" if self.opened == 1 else "pattern=green",
+                        "!",
+                        f"video/x-raw,format=I420,framerate={fps}/1",
+                        "!",
+                        "y4menc",
+                        "!",
+                        "fdsink",
+                        "fd=1",
+                    ],
+                    stdout=subprocess.PIPE,
+                )
+
+        portal = SharedScreen()
+        studio = self.studio
+        studio.portal = portal
+        events = []
+
+        def hide():
+            events.append("hide")
+            return lambda: events.append("show")
+
+        studio.hide_for_snapshot = hide
+        studio.hide_for_recording = hide
+        scene = studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="YouTube 16:9")
+        scene.update(canvasWidth=320, canvasHeight=180)
+        request = dict(scene=scene, screen="portal", camera="", mic=False, systemAudio=False, fps=24)
+        for _ in range(2):
+            self.frame.clear()
+            studio.handle(dict(nativeCommand="startPreview", **request))
+            self.assertTrue(self.frame.wait(8))
+            self.assertEqual(portal.opened, 1)
+            self.assertTrue(studio.screen_photo.exists())
+            self.assertEqual(events, ["hide", "show"])
+        with patch("studio.x11", return_value=False):
+            studio.handle(dict(nativeCommand="portalScreen", refresh=True))
+        self.assertFalse(studio.screen_photo.exists())
+        studio.handle(dict(nativeCommand="startRecording", **request))
+        self.wait_for_media(0.55)
+        self.assertEqual(events[-1], "hide")
+        studio.handle(dict(nativeCommand="pauseRecording"))
+        self.assertEqual(events[-1], "show")
+        studio.handle(dict(nativeCommand="pauseRecording"))
+        self.assertEqual(events[-1], "hide")
+        self.wait_for_media(studio.capture.completed + 0.45)
+        directory = Path(studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        self.assertEqual(events, ["hide", "show"] * 3)
+        self.assertFalse(studio.screen_photo.exists())
+        data = subprocess.check_output(
+            FFMPEG
+            + ["-i", directory / "screen.mp4", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]
+        )
+        self.assertGreater(len(data), 3 * 14)
+        self.assertTrue(all(green > 180 for green in data[1::3]))
+        self.assertTrue(all(blue < 60 for blue in data[2::3]))
+        portal.window = True
+        studio.portal = portal
+        previous = portal.opened
+        self.frame.clear()
+        studio.handle(dict(nativeCommand="startPreview", **request))
+        self.assertTrue(self.frame.wait(8))
+        self.assertEqual(portal.opened, previous + 1)
+        self.assertFalse(studio.screen_photo.exists())
+        self.assertEqual(events, ["hide", "show"] * 3)
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires GStreamer")
     def test_portal_media_pipe(self):
         class TestPipe:
             size = (320, 240)

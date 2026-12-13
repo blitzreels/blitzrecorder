@@ -1236,7 +1236,7 @@ void sourceFrame(const std::string& id, const std::string& msg) {
         (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
         return reject(id, "Video source unavailable.");
     }
-    std::thread([id, seconds, path, hwnd = gWv.hwnd] {
+    std::thread([id, seconds, path, smoke = gWv.smoke, hwnd = gWv.hwnd] {
         auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
         br::ComInit com;
         ComPtr<IWICImagingFactory> factory;
@@ -1244,6 +1244,8 @@ void sourceFrame(const std::string& id, const std::string& msg) {
         std::string image;
         if (FAILED(com.init(COINIT_APARTMENTTHREADED)) || !readVideoInfo(path.c_str(), info, 0, seconds) ||
             !encodeBgraToJpegDataUrl(info.pixels.data(), info.width, info.height, 2560, image, factory)) {
+            if (smoke) traceStudioCheck("Frame failure at " + std::to_string(seconds) +
+                " of " + std::to_string(info.duration) + " decoded bytes " + std::to_string(info.pixels.size()));
             *reply += ",\"ok\":false,\"error\":\"This frame could not be read.\"}";
         } else {
             *reply += ",\"ok\":true,\"payload\":{\"image\":\"" + image + "\"}}";

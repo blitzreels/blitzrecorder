@@ -355,7 +355,11 @@ function inputs() {
         const title = audio ? (enabled ? "Mute" : "Unmute") : visible ? "Hide" : "Show";
         const values = [
           { id: "", label: !available ? "Unavailable" : audio ? "Muted" : "Select…" },
-          ...init.devices[id],
+          ...init.devices[id].map((item) =>
+            item.id === "portal" && enabled
+              ? { ...item, label: capture.portalWindow ? "Selected window" : "Selected screen" }
+              : item,
+          ),
         ];
         const volume = audio && enabled ? edit.extras[audio] : null;
         return `<div class="field device"><div class="line"><label for="${id}">${secondaryTitle({ key: id, label })}<i class="indicator ${enabled ? "active" : ""}"></i></label>
@@ -377,6 +381,16 @@ function inputs() {
               : `<label class="row level"><input id="${audio}" type="range" min="0" max="200" value="${Math.round(volume * 100)}" aria-label="${label} volume"
             style="--pct:${volume * 50}%"><output>${Math.round(volume * 100)}%</output></label>`
           }
+          ${
+            id === "screen" && capture.screen === "portal"
+              ? `<div class="column portalControls">
+            <div class="line"><button class="quiet" id="changePortal">Change source…</button>
+              ${!capture.portalWindow && enabledPreview() ? tool({ id: "resamplePortal", glyph: "refresh", label: "Refresh screen snapshot" }) : ""}</div>
+            ${!capture.portalWindow && enabledPreview() ? "<small>Screen snapshot · recording is live</small>" : ""}
+            ${!capture.portalWindow && init.waylandControls && !prefs.includesRecorderUI ? "<small>Open BlitzRecorder again to pause or stop.</small>" : ""}
+          </div>`
+              : ""
+          }
           ${id === "screen" && recordingWindowSource() ? `<div class="followSwitch">${followSwitch("followActive")}</div>` : ""}
           ${id === "camera" && enabled ? cameraDisclosure(0) : ""}
           </div>${extraInputRows(id)}`;
@@ -388,7 +402,26 @@ function inputs() {
   click({ id: "pairCamera", run: () => openPhoneSettings(false) });
   bindExtraInputs();
   bindCameraSettings();
-  async function setInput({ key, value }) {
+  async function setInput({ key, value, refresh = false }) {
+    if (key === "screen" && value === "portal") {
+      clearTimeout(previewTimer);
+      const ticket = opening;
+      lockCapture(true);
+      try {
+        const selection = await native({ cmd: "portalScreen", refresh });
+        if (ticket !== opening || page() !== "capture") return;
+        capture.portalWindow = selection.window;
+        if (!refresh) delete capture.region;
+      } catch (error) {
+        if (ticket === opening) {
+          $("screen").value = capture.screen;
+          preview();
+        }
+        throw error;
+      } finally {
+        if (!recording) lockCapture(false);
+      }
+    }
     if (capture[key]) previous[key] = capture[key];
     if (key === "screen" && capture[key] !== value) delete capture.region;
     if (value && secondaryInputs(key).includes(value)) {
@@ -447,6 +480,10 @@ function inputs() {
       field.onchange = storePrefs;
     }
   }
+  if ($("changePortal"))
+    click({ id: "changePortal", run: () => setInput({ key: "screen", value: "portal" }) });
+  if ($("resamplePortal"))
+    click({ id: "resamplePortal", run: () => setInput({ key: "screen", value: "portal", refresh: true }) });
   if ($("setRegion")) click({ id: "setRegion", run: chooseRecordingArea });
   if ($("resetRegion"))
     click({
@@ -503,7 +540,7 @@ function captureChrome() {
     ? "Choose a screen or camera first"
     : !init.canStopGlobally
       ? "Record"
-      : "Record · Ctrl Shift R to stop from any window";
+      : `Record · ${init.desktopKeys?.stop || "Ctrl Shift R"} to stop from any window`;
   for (const key of ["fps", "resolution"])
     $(key).onchange = () => {
       prefs[key] = Number($(key).value);
@@ -575,7 +612,7 @@ function preview() {
   fitStage();
   $("unpicked").hidden = true;
   if (!capture.screen && !capture.camera) {
-    native({ cmd: "stopPreview" });
+    native({ cmd: "stopPreview", keepSource: capture.screen === "portal" });
     $("frame").hidden = $("placement").hidden = true;
     $("titles").replaceChildren();
     $("placeholder").replaceChildren();
@@ -583,7 +620,7 @@ function preview() {
     return;
   }
   if (!enabledPreview()) {
-    native({ cmd: "stopPreview" });
+    native({ cmd: "stopPreview", keepSource: capture.screen === "portal" });
     placeholder({
       glyph: "privacy",
       title: "Live preview is off",
@@ -617,6 +654,16 @@ async function record() {
   cancelCountdown = false;
   clearTimeout(previewTimer);
   try {
+    if (init.shortcutPortal && prefs.portalShortcuts) {
+      $("dock").textContent = "Connecting desktop shortcuts…";
+      try {
+        const binding = await native({ cmd: "portalShortcuts", enable: true, arm: true });
+        applyDesktopKeys(binding.shortcuts);
+      } catch (error) {
+        applyDesktopKeys({});
+        notify(error.message);
+      }
+    }
     for (let second = prefs.delay ?? 3; second > 0; second--) {
       $("dock").innerHTML =
         `<div class="row"><h2>Recording in ${second}</h2><button id="cancel">Cancel</button></div>`;
@@ -702,6 +749,8 @@ async function record() {
     preview();
     throw error;
   } finally {
+    if (!recording && init.shortcutPortal && prefs.portalShortcuts)
+      await native({ cmd: "portalShortcuts", enable: false }).catch(failure);
     busy = false;
     lockCapture(recording);
   }

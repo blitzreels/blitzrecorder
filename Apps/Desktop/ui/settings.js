@@ -224,11 +224,13 @@ function showPane(tab) {
       ) +
       heading("Before recording") +
       group(
-        init.floatingControls
+        init.floatingControls || init.devices.screen.some((item) => item.id === "portal")
           ? preferenceToggle({
               id: "includesRecorderUI",
               title: "Record BlitzRecorder UI",
-              detail: "Include the app and recording controls in display recordings.",
+              detail: init.floatingControls
+                ? "Include the app and recording controls in display recordings."
+                : "Show controls on shared screens. With this off, reopen BlitzRecorder to pause or stop.",
               checked: prefs.includesRecorderUI === true,
             })
           : "",
@@ -277,10 +279,21 @@ function showPane(tab) {
             values: recordingModes(),
           }),
         }),
+        init.shortcutPortal
+          ? settingRow({
+              title: "Desktop shortcuts",
+              detail: prefs.portalShortcuts
+                ? init.desktopKeys?.controls
+                  ? `${init.desktopKeys.controls} shows or hides the controls.`
+                  : "Active only while recording."
+                : "Ask your desktop to enable stop and show controls while recording.",
+              body: `<button id="bindPortalShortcuts">${prefs.portalShortcuts ? "Disable" : "Enable…"}</button>`,
+            })
+          : "",
         settingRow({
           title: "Shortcuts",
           detail: init.canStopGlobally
-            ? "Ctrl Shift R stops recording from any window."
+            ? `${init.desktopKeys?.stop || "Ctrl Shift R"} stops recording from any window.`
             : "Return to BlitzRecorder to pause or stop.",
           body: link({ id: "hotkeys", glyph: "keys", title: "Shortcuts" }),
         }),
@@ -657,6 +670,26 @@ function showPane(tab) {
   bind({ id: "manageSharing", run: showShared });
   bind({ id: "configureAI", run: agentSetup });
   bind({ id: "launchReels", run: () => showReels({ manage: true }) });
+  bind({
+    id: "bindPortalShortcuts",
+    run: async () => {
+      const button = $("bindPortalShortcuts");
+      button.disabled = true;
+      try {
+        const enable = !prefs.portalShortcuts;
+        const result = await native({ cmd: "portalShortcuts", enable, arm: false });
+        const keys = result.shortcuts || {};
+        prefs.portalShortcuts = enable && !!(keys.stop || keys.controls);
+        applyDesktopKeys(keys);
+        if (!prefs.portalShortcuts) delete prefs.desktopKeys;
+        storePrefs();
+        refresh();
+        if (enable && !prefs.portalShortcuts) notify("No desktop shortcuts were enabled.");
+      } finally {
+        button.disabled = false;
+      }
+    },
+  });
   bind({ id: "hotkeys", run: shortcuts });
   bind({
     id: "silver",

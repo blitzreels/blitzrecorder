@@ -13,7 +13,7 @@ from pathlib import Path
 import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
-from portal import ScreenCast
+from portal import PortalShortcuts, ScreenCast, WaylandControls
 from recording_journal import RecordingJournal
 from recovery import recover_recordings
 from sources import (
@@ -74,7 +74,11 @@ class Studio:
         self.window_id = None
         self.portal = None
         self.shortcut = None
+        self.hide_for_snapshot = None
+        self.hide_for_recording = None
+        self.show_after_recording = None
         self.scratch = tempfile.TemporaryDirectory(prefix="blitzrecorder-", dir="/tmp")
+        self.screen_photo = Path(self.scratch.name) / "selected-screen.jpg"
         self.last_live_audio = None
         self.cursor_points = []
         self.cursor_settings = None
@@ -396,15 +400,59 @@ class Studio:
             style["cursorOverlay"] = path
         return style
 
+    def snapshot_input(self):
+        if not self.screen_photo.is_file():
+            restore = self.hide_for_snapshot() if self.hide_for_snapshot else None
+            try:
+                self.portal.snapshot(self.screen_photo)
+            except Exception:
+                self.screen_photo.unlink(missing_ok=True)
+                raise
+            finally:
+                if restore:
+                    restore()
+        return [
+            "-re",
+            "-f",
+            "image2",
+            "-framerate",
+            "12",
+            "-loop",
+            "1",
+            "-pattern_type",
+            "none",
+            "-i",
+            str(self.screen_photo),
+        ]
+
+    def hide_display_controls(self, request):
+        if (
+            self.portal
+            and not self.portal.window
+            and not request.get("includesRecorderUI")
+            and self.hide_for_recording
+        ):
+            self.show_after_recording = self.hide_for_recording()
+
+    def restore_display_controls(self):
+        recovery, self.show_after_recording = self.show_after_recording, None
+        if recovery:
+            recovery()
+
     def close_portal(self):
+        self.restore_display_controls()
+        self.screen_photo.unlink(missing_ok=True)
         if self.portal:
             self.portal.close()
             self.portal = None
 
-    def finish(self):
+    def release_shortcuts(self):
         if self.shortcut:
             self.shortcut.close()
             self.shortcut = None
+
+    def finish(self):
+        self.release_shortcuts()
         self.stop_stream()
         capture, self.capture = self.capture, None
         if not capture:
@@ -438,6 +486,7 @@ class Studio:
         self.engine(command="renameRecording", directory=str(directory), title="Recovered recording")
 
     def close(self):
+        self.release_shortcuts()
         self.stop_stream()
         try:
             if self.capture:
@@ -489,7 +538,12 @@ class Studio:
                 agentExecutable=str(BRIDGE.resolve()),
                 devices={} if self.agent_render else devices(),
                 floatingControls=bool(self.window_id),
-                canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
+                canStopGlobally=bool(x11() and self.window_id),
+                waylandControls=bool(self.hide_for_recording),
+                shortcutPortal=not self.smoke
+                and not self.agent_render
+                and not x11()
+                and PortalShortcuts.available(),
                 smoke=self.smoke,
                 phoneTestPort=int(os.environ.get("BR_PHONE_TEST_PORT", "0")) if self.smoke else 0,
                 portraitTest=self.smoke and (self.root / "checks/portrait/camera.mp4").is_file(),
@@ -591,6 +645,28 @@ class Studio:
             self.style = self.compose(request)
             if self.take:
                 self.show()
+        elif cmd == "portalShortcuts":
+            if self.capture or self.agent_render or x11() or self.smoke:
+                raise ValueError("Desktop shortcut configuration is unavailable.")
+            self.release_shortcuts()
+            if not request.get("enable"):
+                return {}
+            binding = PortalShortcuts(send=lambda data: self.send(data) if self.capture else None)
+            if request.get("arm"):
+                self.shortcut = binding
+            else:
+                binding.close()
+            return dict(shortcuts=binding.keys)
+        elif cmd == "portalScreen":
+            if self.capture or self.agent_render or x11():
+                raise ValueError("Choose a screen before recording.")
+            self.stop_stream()
+            if not request.get("refresh") or not self.portal:
+                choice = ScreenCast()
+                self.close_portal()
+                self.portal = choice
+            self.screen_photo.unlink(missing_ok=True)
+            return dict(window=self.portal.window, size=self.portal.size)
         elif cmd == "portalSize":
             if self.capture:
                 raise RuntimeError("Already recording")
@@ -662,6 +738,8 @@ class Studio:
             self.style = self.compose(request)
             if wayland and request.get("region"):
                 self.style["regionFilter"] = portal_crop(region=request["region"], size=self.portal.size)
+            if wayland and self.style["screenEnabled"] and not self.portal.window:
+                sources["screen.mp4"] = self.snapshot_input()
             args = render_args(
                 take={},
                 style=self.style,
@@ -669,7 +747,7 @@ class Studio:
                 preview=True,
                 live=sources,
             )
-            if wayland and self.style["screenEnabled"]:
+            if wayland and self.style["screenEnabled"] and self.portal.window:
                 source = self.portal.stream(15)
             self.stream_frames(
                 args=args, playback=False, source=source if self.style.get("screenEnabled", True) else None
@@ -716,9 +794,17 @@ class Studio:
                 raise ValueError("No recording in progress.")
             if self.capture.part:
                 self.stop_stream()
-                self.capture.pause()
+                try:
+                    self.capture.pause()
+                finally:
+                    self.restore_display_controls()
             else:
-                self.capture.resume()
+                self.hide_display_controls(self.capture.request)
+                try:
+                    self.capture.resume()
+                except Exception:
+                    self.restore_display_controls()
+                    raise
             return dict(paused=self.capture.part is None)
         elif cmd == "switchScene":
             if not self.capture:
@@ -742,7 +828,9 @@ class Studio:
                 self.portal = ScreenCast()
             if request.get("screen") != "portal":
                 self.close_portal()
+            self.screen_photo.unlink(missing_ok=True)
             try:
+                self.hide_display_controls(request)
                 request["excludeWindow"] = (
                     self.window_id if x11() and not request.get("includesRecorderUI") else None
                 )
@@ -755,6 +843,7 @@ class Studio:
                 self.capture = capture
                 self.last_live_audio = None
             except Exception:
+                self.release_shortcuts()
                 self.close_portal()
                 raise
             if x11() and self.window_id:
@@ -932,6 +1021,14 @@ def main():
                 shutil.copytree(options.smoke / "portrait", options.output / "checks/portrait")
     GLib.set_application_name("BlitzRecorder")
     GLib.set_prgname("blitzrecorder")
+    wayland_controls = None
+    if not x11() and not is_agent_render(options.output):
+        try:
+            wayland_controls = WaylandControls(test=bool(options.smoke))
+            if wayland_controls.remote:
+                return
+        except GLib.Error:
+            pass
     window = Gtk.OffscreenWindow() if is_agent_render(options.output) else Gtk.Window(title="BlitzRecorder")
     icon = HERE / "AppIcon.png"
     window.set_icon_from_file(str(icon if icon.is_file() else HERE.parent.parent / "Resources/AppIcon.png"))
@@ -950,6 +1047,8 @@ def main():
     ready = False
 
     def deliver(data):
+        if data.get("event") == "toggleControls" and studio.show_after_recording:
+            data = dict(event="pauseShortcut")
         if view.get_uri() == UI.as_uri():
             view.evaluate_javascript(
                 f"window.receiveStudioMessage({json.dumps(data)})", -1, None, None, None, None, None
@@ -974,6 +1073,43 @@ def main():
                 window.maximize()
         window.present()
         return False
+
+    def hide_for_snapshot():
+        ready = threading.Event()
+
+        def hide():
+            window.hide()
+            GLib.timeout_add(160, ready.set)
+            return False
+
+        GLib.idle_add(hide)
+        if not ready.wait(2):
+            GLib.idle_add(restore_window)
+            raise RuntimeError("The recorder could not hide for a clean snapshot. Try again.")
+        return lambda: GLib.idle_add(restore_window)
+
+    studio.hide_for_snapshot = hide_for_snapshot
+
+    if wayland_controls:
+
+        def show_capture():
+            if studio.show_after_recording:
+                studio.send(dict(event="pauseShortcut"))
+            else:
+                restore_window()
+
+        def hide_for_recording():
+            show = hide_for_snapshot()
+            GLib.idle_add(wayland_controls.indicate)
+
+            def restore():
+                GLib.idle_add(wayland_controls.clear)
+                show()
+
+            return restore
+
+        studio.hide_for_recording = hide_for_recording
+        wayland_controls.connect(show=show_capture, stop=lambda: studio.send(dict(event="stopShortcut")))
 
     def recording_controls(mode):
         nonlocal restored
@@ -1198,7 +1334,13 @@ def main():
                 return
             request["source"] = source
         if cmd == "startRecording" and request.get("minimize") and not options.smoke:
-            window.iconify()
+            if not (
+                wayland_controls
+                and request.get("screen") == "portal"
+                and not request.get("portalWindow")
+                and not request.get("includesRecorderUI")
+            ):
+                window.iconify()
 
         executor = {
             "prepareVoice": voice_worker,

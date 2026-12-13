@@ -15,8 +15,24 @@ Its layout and behavior are the reference for these ports.
 
 On Windows and X11, Ctrl Shift R stops a recording and Ctrl Alt H hides or restores the recording controls.
 The app reports when a global shortcut is unavailable.
-On Wayland, bring BlitzRecorder back to the foreground to stop recording.
-The host desktop controls screen selection, capture permissions and which windows appear in the video.
+When capturing a window on Windows or X11, choose a new window from the controls or turn on Follow active window.
+On Wayland, choose the source in the desktop portal. Reopen BlitzRecorder to pause a hidden recording.
+See the [Linux guide](../LinuxStudio/README.md) for screen previews, shortcuts and portal requirements.
+
+### iPhone Camera
+
+Open the companion on your iPhone. Choose the phone over the local network or connect by USB and pair the devices.
+If discovery is unavailable, enter the phone's local address. USB requires Apple mobile device support or usbmuxd.
+Select the phone in Studio. Keep the companion open until the original recording finishes transferring.
+BlitzRecorder checks the file and keeps the preview available if the transfer is interrupted.
+
+### Call notes
+
+Open the transcript and notes in the recording controls. Ctrl Shift M marks a moment.
+Transcription runs locally. Reading text on the recorded screen requires separate permission in Settings.
+Notes and marked moments are stored with the recording. Review them before sharing the project folder.
+Install the optional local model in Transcription settings for draft notes and questions about the call.
+Check its answers against the transcript. You can also save a speaker's voice on this device for later recognition.
 
 ## Library
 
@@ -24,6 +40,7 @@ On launch, BlitzRecorder checks for interrupted recordings and saves playable co
 Choose Open in editor to review a copy. The final seconds and any tracks with no complete frames can be missing.
 Recovery keeps the original files in place. If there is no space for a copy, free disk space and reopen the app.
 
+- Use Review folders to add other libraries. Removing a folder from the list leaves its projects in place.
 - Search by title or spoken words. Select a match in Transcript to play from that word.
 - Open Files to see each original track. Open Exports to locate or share a rendered file.
 - Ctrl click selects multiple projects. Shift click selects a range. Ctrl A selects the filtered list.
@@ -122,13 +139,18 @@ Regenerate the calibration, previews and test colors on Mac with `bash Apps/Desk
 ## Differences and checks
 
 Device permissions, screen pickers and window frames follow the host system.
-The Mac iPhone camera connection and some platform-specific effects do not run in these builds.
 Voice only uses [RNNoise](https://github.com/xiph/rnnoise/releases/tag/v0.2) on Linux and Windows.
 It processes each channel locally. It can sound different from Apple voice isolation and can leave other voices audible.
 An extended Mac effect can require the Mac editor to reproduce the original output.
 New recordings default to MOV. Select MOV, MP4 or M4V in Files & Quality or choose a format at export.
-Each video uses H.264. Normal, High and Studio audio target 192, 256 and 320 kbps AAC.
+Choose H.264, HEVC or ProRes 422. ProRes requires MOV. You can export several aspect ratios in one operation.
+Normal, High and Studio audio target 192, 256 and 320 kbps AAC.
 Sharing the current edit creates an MP4 for the watch link without changing the saved export settings.
+
+Sign in to BlitzReels in your browser to send a finished video or an editable project to your workspace.
+Sending a project uploads original media, including parts you cut. Send a finished export to keep those parts private.
+For projects with privacy masks, use a fresh rendered export. The sign-in uses Windows Credential Manager or the
+Linux desktop keyring when available. Without a keyring the app keeps credentials in memory for this session.
 
 The desktop CI run builds the Windows executable, installer and Linux packages.
 It checks both Windows installations, exercises the Linux package under X11 and compares the two interfaces.
