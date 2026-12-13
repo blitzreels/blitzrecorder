@@ -509,7 +509,10 @@ class Studio:
             segments = extras.setdefault("segments", [])
             if segments and elapsed - segments[-1]["time"] < 0.05:
                 segments.pop()
-            segments.append(dict(time=elapsed, layout=request["layout"]))
+            section = dict(time=elapsed, layout=request["layout"])
+            if request.get("transition"):
+                section["transition"] = request["transition"]
+            segments.append(section)
             return dict(time=elapsed)
         elif cmd == "startRecording":
             if self.capture:

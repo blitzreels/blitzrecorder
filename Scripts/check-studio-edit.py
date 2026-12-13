@@ -163,3 +163,20 @@ if len(sys.argv) > 5:
             raise SystemExit(f"Wrong stream duration in {source}")
         subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", source, "-f", "null", "-"], check=True)
         print(f"Verified container, video and audio in {source} ({streams['audio']['bit_rate']} bps)")
+
+
+    movie = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", sys.argv[4], "-vf", "scale=160:90",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ])
+    if len(movie) != 48 * 160 * 90 * 3:
+        raise SystemExit("Unexpected number of frames in the MOV")
+
+    def channel(*, frame, x, component):
+        return movie[(frame * 90 * 160 + 45 * 160 + x) * 3 + component]
+
+    for x, component in [(40, 0), (120, 2)]:
+        start, middle, end = [channel(frame=frame, x=x, component=component) for frame in (34, 39, 45)]
+        if not (start > middle + 12 and middle > end + 12):
+            raise SystemExit(f"Camera did not fade into view at {x}: {start}, {middle}, {end}")
+    print("Verified both camera transitions after the pause card")

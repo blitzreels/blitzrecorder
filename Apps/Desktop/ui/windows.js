@@ -134,7 +134,7 @@ async function windowsCommand({ cmd, args }) {
       const { time } = await win({ cmd: "recordingPosition" });
       const segments = liveTake.extras.segments;
       if (segments.length && time - segments.at(-1).time < 0.05) segments.pop();
-      segments.push({ time, layout: args.layout });
+      segments.push({ time, layout: args.layout, transition: args.transition });
       await engine(liveTake);
       return { time };
     }

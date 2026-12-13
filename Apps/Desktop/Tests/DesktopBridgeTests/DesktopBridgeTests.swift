@@ -282,6 +282,34 @@ final class DesktopBridgeTests: XCTestCase {
                                       "extras": ["cameraAngle": 2, "secondCameraAngle": 2]]))
     }
 
+    func testTransitionsMatchMacCurvesAndKeepLeavingSourcesStill() throws {
+        for (curve, middle) in [("linear", 0.5), ("quick", 0.6875), ("easeInOut", 0.5), ("glide", 0.5)] {
+            let effect = try XCTUnwrap(try DesktopTransition(["curve": curve, "duration": 0.2] as Fields))
+            XCTAssertEqual(effect.progress(0.1), middle, accuracy: 1e-8)
+            XCTAssertEqual(effect.progress(0), 0)
+            XCTAssertEqual(effect.progress(1), 1)
+        }
+        let scene = try preset("Camera Inset")
+        let change: Fields = ["duration": 0.35, "curve": "easeInOut"]
+        let sections: [Fields] = [["time": 1.0, "transition": change, "layout": ["pauseMessage": "Stand by"]],
+                                  ["time": 1.175, "transition": change, "layout": ["pauseMessage": ""]]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene, "extras": ["segments": sections]])
+        let states = try XCTUnwrap(render["segments"] as? [Fields])
+        let first = try DesktopTransition.style(at: 1.0, in: states[0])
+        let middle = try DesktopTransition.style(at: 1.175, in: states[1])
+        XCTAssertEqual(first["cameraW"] as? Double, middle["cameraW"] as? Double)
+        XCTAssertEqual(first["screenY"] as? Double, middle["screenY"] as? Double)
+        XCTAssertEqual(try XCTUnwrap(middle["cameraOpacity"] as? Double), 0.5, accuracy: 1e-8)
+        let interrupted = try DesktopTransition.style(at: 1.175, in: states[2])
+        XCTAssertEqual(middle["cameraOpacity"] as? Double, interrupted["cameraOpacity"] as? Double)
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: ["segments": sections], cuts: [], captions: nil, zoomEvents: []))
+        let imported = try XCTUnwrap(MacProject(transfer)).imported()["extras"] as? Fields
+        let restored = try XCTUnwrap(imported?["segments"] as? [Fields]).compactMap { $0["transition"] as? Fields }
+        XCTAssertEqual(restored.compactMap { $0["duration"] as? Double }, [0.35, 0.35])
+        XCTAssertEqual(restored.compactMap { $0["curve"] as? String }, ["easeInOut", "easeInOut"])
+        XCTAssertThrowsError(try DesktopTransition(["duration": -0.5, "curve": "quick"] as Fields))
+    }
+
     func testPauseSceneHasNoVisibleSourcesAndRestoresTheNextArrangement() throws {
         let scene = try preset("Camera Inset")
         let segments: [Fields] = [["time": 1.0, "layout": ["pauseMessage": "Stand by"]],

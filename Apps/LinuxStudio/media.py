@@ -13,6 +13,7 @@ from fractions import Fraction
 from functools import cache
 from pathlib import Path
 
+import transitions
 from audio_capture import AudioCapture
 from sources import CursorTrack, camera_devices, camera_format, composite_source, portal_crop, source_args
 
@@ -672,7 +673,10 @@ def render_args(
         raise ValueError("Unsupported export frame rate")
     args = FFMPEG + ["-filter_complex_threads", "2"]
     inputs = {}
+    duration = max(1 / fps, timeline["takeDuration"] - start)
     scenes = style.get("segments") or [dict(time=0, style=style)]
+    if any("transition" in part for part in scenes):
+        scenes = list(transitions.sections(scenes=scenes, start=start, duration=duration, fps=fps, still=still))
 
     def feed(key, layout):
         if key == "screen":
@@ -700,7 +704,6 @@ def render_args(
             continue
         inputs[key] = len(inputs)
         args += ["-ss", str(start), "-i", path]
-    duration = max(1 / fps, timeline["takeDuration"] - start)
     graph = []
     intervals = {}
     layers = []
@@ -726,6 +729,21 @@ def render_args(
     base = compose_backgrounds(
         graph=graph, inputs=inputs, args=args, intervals=intervals, w=w, h=h, fps=fps, duration=duration
     )
+    for index, part in enumerate(scenes):
+        if not (effect := part["style"].get("motion")):
+            continue
+        prior = effect["from"]["backgroundStyle"]
+        if prior == part["style"]["backgroundStyle"]:
+            continue
+        image = background(inputs=inputs, args=args, index=prior, w=w, h=h, fps=fps, duration=duration)
+        begin = max(0, part["time"] - start)
+        end = scenes[index + 1]["time"] - start if index + 1 < len(scenes) else duration
+        p = transitions.phase(effect=effect, clock="T")
+        graph.append(f"{image}[old{index}]")
+        graph.append(
+            f"[{base}][old{index}]blend=all_expr='B+(A-B)*{p}':enable='gte(t,{begin})*lt(t,{end})'[fade{index}]"
+        )
+        base = f"fade{index}"
     for key in video_keys:
         slots = [f"[input{i}]" for i, layer in enumerate(layers) if feed(layer[0], layer[1]) == key]
         if not slots:
@@ -870,20 +888,28 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     x, y, sw, sh = [round(style[key + axis] * size / 2) * 2 for axis, size in zip("XYWH", (w, h, w, h))]
     if not (2 <= sw <= w * 2 and 2 <= sh <= h * 2):
         raise ValueError("Invalid layer dimensions")
+    motion = None
+    if effect := style.get("motion"):
+        motion = transitions.layer_motion(effect=effect, key=key, width=w, height=h, fps=fps)
+    clock = start + (motion["offset"] if motion else 0)
     events = style.get("zoomEvents") if key == "screen" else None
     keys = style.get("zoomKeyframes") if key == "screen" else None
     zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not (events or keys) else 1
     tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
     filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
-    if uv := style.get(key + "UV"):
+    if motion and motion["uv"]:
+        filters = [motion["uv"], f"scale={tw}:{th}", "setsar=1"]
+    elif uv := style.get(key + "UV"):
         ux, uy, uw, uh = [float(uv[k]) for k in ("x", "y", "width", "height")]
         if not (0 <= ux < 1 and 0 <= uy < 1 and 0 < uw <= 1 and 0 < uh <= 1):
             raise ValueError("Invalid source crop")
         filters = [f"crop=iw*{uw}:ih*{uh}:iw*{ux}:ih*{uy}:exact=1", f"scale={tw}:{th}", "setsar=1"]
+    if motion:
+        filters.insert(0, motion["begin"])
     if keys:
-        filters.append(keyed_zoom(keys=keys, width=sw, height=sh, fps=fps, offset=start))
+        filters.append(keyed_zoom(keys=keys, width=sw, height=sh, fps=fps, offset=clock))
     elif events:
-        filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps, offset=start))
+        filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps, offset=clock))
     elif zoom > 1:
         cx, cy = [style.get("zoomCenter" + axis, 0.5) for axis in "XY"]
         filters.append(f"crop={sw}:{sh}:{round(cx * tw - sw / 2)}:{round(cy * th - sh / 2)}")
@@ -904,7 +930,11 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     shadow = style.get(key + "ShadowEnabled", style.get("shadowEnabled", False))
     left = camera_position(style=style, x=x, width=sw, canvas=w, offset=start) if key == "camera" else str(x)
     opacity = min(1.0, max(0.0, style.get(key + "Opacity", 1)))
-    if radius or circle or shadow or opacity < 1:
+    top = str(y)
+    if motion:
+        left = motion["x"] if left == str(x) else f"({left})-{x}+{motion['x']}"
+        top = motion["y"]
+    if radius or circle or shadow or opacity < 1 or (motion and effect["from"].get(key + "Opacity", 1) < 1):
         if circle:
             edge = "min(W,H)/2-hypot(X+.5-W/2,Y+.5-H/2)"
         else:
@@ -914,23 +944,32 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
                 else "1"
             )
         mask = f"color=black:s={sw}x{sh}:r=1:d=1,format=gray,geq=lum='{round(255 * opacity)}*clip({edge}+.5,0,1)'"
+        if motion:
+            length = motion["frames"] / fps
+            mask = f"color=black:s={sw}x{sh}:r={fps}:d={length:.8f},format=gray,geq=lum='255*{motion['alpha']}*clip({edge}+.5,0,1)'"
         if shadow:
             pad = max(4, round(28 * ratio / 2) * 2)
+            move_shadow = ""
+            if motion:
+                move_shadow = f",scale=w='2*round(({motion['w']}+{2 * pad})/2)':h='2*round(({motion['h']}+{2 * pad})/2)':eval=frame,setsar=1,{motion['end']}"
             graph += [
                 f"{mask},split[{name}mask][{name}shade]",
                 f"[{name}shade]pad=iw+{pad * 2}:ih+{pad * 2}:{pad}:{pad}:black,"
                 f"gblur=sigma={pad / 3},lut=y=val*0.52[{name}blur]",
-                f"color=black:s={sw + pad * 2}x{sh + pad * 2}:r=1:d=1[{name}black]",
-                f"[{name}black][{name}blur]alphamerge[{name}shadow]",
-                f"[{base}][{name}shadow]overlay='{left}-{pad}':{y - pad + round(pad * 0.4)}{gate}[{name}back]",
+                f"color=black:s={sw + pad * 2}x{sh + pad * 2}:r={fps if motion else 1}:d={motion['frames'] / fps if motion else 1}[{name}black]",
+                f"[{name}black][{name}blur]alphamerge{move_shadow}[{name}shadow]",
+                f"[{base}][{name}shadow]overlay='{left}-{pad}':'{top}-{pad}+{round(pad * 0.4)}'{gate}[{name}back]",
             ]
             base = name + "back"
         else:
             graph.append(f"{mask}[{name}mask]")
         graph.append(f"[{name}][{name}mask]alphamerge[{name}masked]")
         layer = name + "masked"
+    if motion:
+        graph.append(f"[{layer}]{motion['scale']},{motion['end']}[{name}moving]")
+        layer = name + "moving"
     eof = "endall" if live else "repeat"
-    graph.append(f"[{base}][{layer}]overlay='{left}':{y}:eof_action={eof}{gate}[{name}out]")
+    graph.append(f"[{base}][{layer}]overlay='{left}':'{top}':eof_action={eof}{gate}[{name}out]")
     base = name + "out"
     return graph, base
 

@@ -452,7 +452,8 @@ body[data-page=capture] #stage { border-radius:11px }
 .exportOptions .field { min-width: 0 }
 .exportOptions .seg button { padding-inline: 5px }
 dialog:has(.exportOptions) { width: min(558px, 94vw) }
-.exportOptions .seg button { flex: 1 }
+.exportOptions .seg button, .seg button[data-transition] { flex: 1 }
+.seg button[data-transition] { padding-inline: 5px }
 .exportSummary { padding-top: 13px; border-top: 1px solid var(--line) }
 .exportSummary p { font-size: 12px }
 #targetSize { width: 120px }

@@ -554,8 +554,15 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     if (root.HasKey(L"segments")) {
         for (auto value : root.GetNamedArray(L"segments")) {
             const auto part = value.GetObject();
-            recipe.scenes.push_back({part.GetNamedNumber(L"time"),
-                                     readStyle(part.GetNamedObject(L"style"), defaultStudioStyle())});
+            SceneMarker marker{part.GetNamedNumber(L"time"), readStyle(part.GetNamedObject(L"style"), defaultStudioStyle())};
+            if (part.HasKey(L"transition")) {
+                const auto effect = part.GetNamedObject(L"transition");
+                marker.transition.duration = effect.GetNamedNumber(L"duration");
+                marker.transition.curve = br::wideToUtf8(effect.GetNamedString(L"curve").c_str());
+                marker.transition.from = readStyle(effect.GetNamedObject(L"from"), marker.style);
+                marker.transition.to = readStyle(effect.GetNamedObject(L"to"), marker.style);
+            }
+            recipe.scenes.push_back(std::move(marker));
         }
     }
     return recipe;

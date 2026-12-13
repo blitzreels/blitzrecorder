@@ -22,6 +22,7 @@ The host desktop controls screen selection, capture permissions and which window
 
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
 - S splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
+- Select a clip after a split and choose Cut, Quick, Smooth or Glide in Layout. Replay starts just before that clip.
 - Use the framing handles to move or resize layers. Alt bypasses snapping. K adds a zoom point.
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.

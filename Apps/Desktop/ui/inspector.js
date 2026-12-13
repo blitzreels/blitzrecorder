@@ -230,6 +230,55 @@ async function addMusic() {
     button.innerHTML = text;
   }
 }
+const transitionOptions = [
+  { id: "linear", label: "Cut", duration: 0 },
+  { id: "quick", label: "Quick", duration: 0.2 },
+  { id: "easeInOut", label: "Smooth", duration: 0.35 },
+  { id: "glide", label: "Glide", duration: 0.55 },
+];
+function transitionSection() {
+  const part = selectedSection();
+  if (!part) return "";
+  const time = part.transition?.duration || 0;
+  const detail = time ? Math.round(time * 1000) + " ms" : "Instant";
+  return `<div class="line"><h3>Transition</h3><small class="grow">${detail}</small>
+    <button class="quiet" id="replayTransition">${icon("refresh")}Replay</button></div>
+    ${segment({ key: "transition", values: transitionOptions, value: time ? part.transition.curve : "linear" })}`;
+}
+function bindTransition() {
+  const part = selectedSection();
+  if (!part || !$("replayTransition")) return;
+  const start = part.time;
+  all("[data-transition]").forEach((button) => clickTransition(button));
+  function clickTransition(button) {
+    button.onclick = async () => {
+      try {
+        if (playing) await togglePlay();
+        if (selectedSection() !== part) return;
+        const choice = transitionOptions.find((item) => item.id === button.dataset.transition);
+        const end = edit.extras.segments.find((item) => item.time > start)?.time ?? duration;
+        change(() => {
+          part.transition = {
+            curve: choice.id,
+            duration: Math.min(choice.duration, Math.max(0, end - start)),
+          };
+        });
+        inspector();
+      } catch (error) {
+        failure(error);
+      }
+    };
+  }
+  click({
+    id: "replayTransition",
+    run: async () => {
+      if (playing) await togglePlay();
+      await saved;
+      await seek(Math.max(0, start - 0.25));
+      await togglePlay();
+    },
+  });
+}
 function inspector() {
   const target = $("inspector");
   const isCapture = page() === "capture";
@@ -309,7 +358,7 @@ function inspector() {
   if (active === "layout")
     markup = isCapture
       ? sections(grid)
-      : sections(grid, bg, sourceBlock("screen"), sourceBlock("camera"), color());
+      : sections(grid, transitionSection(), bg, sourceBlock("screen"), sourceBlock("camera"), color());
   if (active === "background") markup = sections(bg);
   if (active === "camera" || active === "screen")
     markup = sections((active === "camera" ? anglePicker() : "") + sourceBlock(active));
@@ -464,6 +513,7 @@ function inspector() {
   target.innerHTML =
     (isCapture ? layerList() : "") + (active === "cleanup" ? "" : `<h2>${names[active]}</h2>`) + markup;
   bindChoices();
+  bindTransition();
   bindAngles();
   if ($("audioRegions")) renderAudioRegions();
   if ($("cleanVoice")) {

@@ -225,6 +225,9 @@ struct DesktopProject {
         _ = try DesktopScene.audioRegions(extras)
         _ = try DesktopScene.privacyMasks(extras)
         _ = try DesktopScene.zoomKeyframes(extras)
+        for part in extras["segments"] as? [Fields] ?? [] {
+            _ = try DesktopTransition(part["transition"])
+        }
         var local = extras
         if var track = extras["music"] as? Fields {
             track.removeValue(forKey: "missing")

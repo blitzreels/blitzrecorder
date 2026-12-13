@@ -19,7 +19,9 @@ extension MacProject {
                   var event = events.last(where: { ($0["time"] as? Double ?? 0) <= time }) ?? events.first,
                   var scene = event["scene"] as? Fields else { return nil }
             let values = edit.scene.merging(changes) { _, value in value }
-            if event["time"] as? Double != time {
+            if let transition = part["transition"] as? Fields {
+                event["transition"] = transition
+            } else if event["time"] as? Double != time {
                 event["transition"] = ["curve": "linear", "duration": 0.0] as Fields
             }
             event["time"] = time

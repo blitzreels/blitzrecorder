@@ -48,9 +48,58 @@ struct StudioZoomEvent {
     double start, peakStart, peakEnd, end, x, y, scale;
 };
 
+struct SceneTransition {
+    double duration = 0;
+    std::string curve;
+    br_scene_style from{};
+    br_scene_style to{};
+
+    double progress(double elapsed) const {
+        const double t = duration > 0 ? std::clamp(elapsed / duration, 0., 1.) : 1;
+        if (curve == "quick") return t*t*(6 - 8*t + 3*t*t);
+        if (curve == "glide") return t*t*t*(10 + t*(6*t - 15));
+        if (curve == "easeInOut") return t*t*(3 - 2*t);
+        return t;
+    }
+
+    void apply(br_scene_style& style, double elapsed) const {
+        if (elapsed < 0 || elapsed >= duration) return;
+        const double t = progress(elapsed);
+        const auto& active = t < .5 ? from : to;
+        style.screen_enabled = from.screen_enabled;
+        style.camera_enabled = from.camera_enabled;
+        style.second_camera_enabled = from.second_camera_enabled;
+        style.camera_angle = active.camera_angle;
+        style.second_camera_angle = active.second_camera_angle;
+        style.camera_shape = from.camera_shape;
+        style.camera_behind = from.camera_behind;
+        style.screen_shadow = from.screen_shadow;
+        style.camera_shadow = from.camera_shadow;
+        style.second_camera_shadow = from.second_camera_shadow;
+        style.previous_background = from.background_style;
+        style.background_blend = 1 - t;
+        const auto mix = [t](double a, double b) { return a + (b - a) * t; };
+        for (auto property : {&br_scene_style::screen_x, &br_scene_style::screen_y, &br_scene_style::screen_w,
+                 &br_scene_style::screen_h, &br_scene_style::camera_x, &br_scene_style::camera_y,
+                 &br_scene_style::camera_w, &br_scene_style::camera_h, &br_scene_style::screen_opacity,
+                 &br_scene_style::camera_opacity, &br_scene_style::second_camera_opacity,
+                 &br_scene_style::screen_corner_radius, &br_scene_style::camera_corner_radius,
+                 &br_scene_style::second_camera_radius}) {
+            style.*property = mix(from.*property, to.*property);
+        }
+        for (int i = 0; i < 4; ++i) {
+            style.screen_uv[i] = mix(from.screen_uv[i], to.screen_uv[i]);
+            style.camera_uv[i] = mix(from.camera_uv[i], to.camera_uv[i]);
+            style.second_camera_uv[i] = mix(from.second_camera_uv[i], to.second_camera_uv[i]);
+            style.second_camera_rect[i] = mix(from.second_camera_rect[i], to.second_camera_rect[i]);
+        }
+    }
+};
+
 struct SceneMarker {
     double time;
     br_scene_style style;
+    SceneTransition transition{};
 };
 
 enum class MaskTarget { canvas, screen, camera };
@@ -251,7 +300,11 @@ inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExp
     auto style = base;
     auto next = std::upper_bound(recipe.scenes.begin(), recipe.scenes.end(), seconds,
         [](double t, const SceneMarker& marker) { return t < marker.time; });
-    if (next != recipe.scenes.begin()) style = std::prev(next)->style;
+    if (next != recipe.scenes.begin()) {
+        const auto& marker = *std::prev(next);
+        style = marker.style;
+        marker.transition.apply(style, seconds - marker.time);
+    }
     style.canvas_width = base.canvas_width;
     style.canvas_height = base.canvas_height;
     applyPointer(recipe, seconds, style);

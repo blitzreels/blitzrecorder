@@ -17,7 +17,12 @@ const pauseTitle = "Be right back";
 function pauseCards() {
   const starts = [
     { time: 0, message: edit.extras.pauseMessage },
-    ...edit.extras.segments.map((item) => ({ time: item.time, message: item.layout.pauseMessage })),
+    ...edit.extras.segments.map((item, index) => {
+      const elapsed =
+        (item.transition?.duration || 0) * (item.transition?.curve === "quick" ? 0.385727568 : 0.5);
+      const next = edit.extras.segments[index + 1]?.time ?? duration;
+      return { time: Math.min(next, item.time + elapsed), message: item.layout.pauseMessage };
+    }),
   ];
   const cards = [];
   for (const [index, entry] of starts.entries()) {

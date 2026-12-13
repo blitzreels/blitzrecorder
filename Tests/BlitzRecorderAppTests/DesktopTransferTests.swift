@@ -138,6 +138,8 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(saved.settings.layout, CaptureLayout.horizontal.rawValue)
             XCTAssertEqual(saved.sceneEvents.map(\.time), [0, 1.75, 2.45])
             XCTAssertEqual(saved.sceneEvents[1].scene.pauseMessage, "Be right back")
+            XCTAssertEqual(saved.sceneEvents.map(\.transition.duration), [0, 0.2, 0.35])
+            XCTAssertEqual(saved.sceneEvents.map(\.transition.curve), ["linear", "quick", "easeInOut"])
             XCTAssertTrue(saved.sources.contains { $0.role == "camera-2" && $0.exists })
             let pair = try XCTUnwrap(saved.sceneEvents.last?.scene)
             XCTAssertEqual(pair.cameraFeed, "camera-2")

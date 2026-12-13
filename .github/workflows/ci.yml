@@ -75,6 +75,7 @@ jobs:
           path: |
             ${{ runner.temp }}/BlitzRecorder-Linux/*.png
             !${{ runner.temp }}/BlitzRecorder-Linux/AppIcon.png
+            !${{ runner.temp }}/BlitzRecorder-Linux/BlitzReelsWordmarkWhite.png
           if-no-files-found: warn
       - uses: actions/upload-artifact@v7
         if: always()

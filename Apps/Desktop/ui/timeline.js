@@ -55,6 +55,7 @@ function split() {
     edit.extras.segments.push({ time: position, layout });
     edit.extras.segments.sort((a, b) => a.time - b.time);
   });
+  if (tab === "layout") inspector();
   notify("Split at " + precise(position) + ". Layout changes apply to this segment.");
 }
 function updatePosition() {

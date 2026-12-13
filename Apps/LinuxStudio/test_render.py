@@ -143,6 +143,70 @@ class RenderTest(unittest.TestCase):
 
         return at
 
+    def test_scene_transition_moves_frames_crops_and_backdrops(self):
+        before = dict(
+            self.style,
+            screenW=0.5,
+            screenH=0.5,
+            screenUV=dict(x=0, y=0, width=0.5, height=1),
+            screenCornerRadius=3,
+            screenShadowEnabled=True,
+            backgroundStyle=0,
+            layerOrder=["screen"],
+        )
+        after = dict(
+            before,
+            screenX=0.5,
+            screenY=0.5,
+            screenW=0.25,
+            screenH=0.25,
+            screenUV=dict(x=0.5, y=0, width=0.5, height=1),
+            backgroundStyle=-256,
+        )
+        effect = {"duration": 0.5, "curve": "easeInOut", "from": before, "to": after}
+        self.style["segments"] = [dict(time=0, style=before), dict(time=0.25, style=after, transition=effect)]
+        at = self.pixels()
+        self.assertGreater(min(at(frame=6, x=8, y=8)), 220)
+        self.assertLess(max(at(frame=6, x=115, y=60)), 20)
+        self.assertLess(at(frame=12, x=5, y=9)[0], 20)
+        self.assertAlmostEqual(at(frame=12, x=115, y=60)[2], 128, delta=22)
+        self.assertGreater(min(at(frame=12, x=40, y=30)), 215)
+        self.assertGreater(at(frame=12, x=70, y=30)[0], 215)
+        self.assertLess(at(frame=12, x=70, y=30)[1], 35)
+        self.assertGreater(at(frame=18, x=74, y=45)[0], 215)
+        self.assertGreater(at(frame=18, x=115, y=60)[2], 220)
+
+    def test_scene_transition_obeys_curve_fade_and_seek(self):
+        before = dict(
+            self.style,
+            screenOpacity=1,
+            screenCornerRadius=3,
+            screenShadowEnabled=True,
+            backgroundStyle=0,
+            layerOrder=["screen"],
+        )
+        after = dict(before, screenOpacity=0)
+        effect = {"duration": 0.5, "curve": "quick", "from": before, "to": after}
+        pause = dict(after, layerOrder=[], pauseMessage="Pause")
+        self.style["segments"] = [dict(time=0, style=before), dict(time=0.25, style=pause, transition=effect)]
+        at = self.pixels()
+        self.assertGreater(min(at(frame=6, x=20)), 230)
+        self.assertAlmostEqual(at(frame=12, x=20)[0], 80, delta=12)
+        self.assertLess(max(at(frame=18, x=20)), 20)
+        args = render_args(
+            take={"screenPath": str(self.video)},
+            style=self.style,
+            timeline=self.timeline,
+            preview=True,
+            still=True,
+            start=0.5,
+        )
+        jpeg = subprocess.check_output(args)
+        pixels = subprocess.check_output(
+            FFMPEG + ["-i", "-", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], input=jpeg
+        )
+        self.assertAlmostEqual(pixels[(36 * 128 + 20) * 3], 80, delta=16)
+
     def test_angle_cut_swaps_tracks_without_losing_the_second_camera(self):
         from library import add_camera_angles, describe
 

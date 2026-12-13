@@ -148,7 +148,10 @@ struct MacProject {
                 }
                 return !Self.same(value, as: first[key])
             }
-            segments.append(["time": time, "layout": changes])
+            var segment: Fields = ["time": time, "layout": changes]
+            if event["time"] as? Double == time, let effect = event["transition"] as? Fields,
+               try DesktopTransition(effect) != nil { segment["transition"] = effect }
+            segments.append(segment)
         }
         for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { extras[key] = first.removeValue(forKey: key) }
         extras["segments"] = segments

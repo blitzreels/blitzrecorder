@@ -538,6 +538,17 @@ async function smoke() {
   check(edit.extras.textOverlays.length === 1 && edit.extras.textOverlays[0].text === "Test title");
   await seek(2);
   await until(() => $("titles").childElementCount === 1 && sceneId() === "pause");
+  const isBlue = (x) => {
+    const [r, g, b] = ctx.getImageData(x, 45, 1, 1).data;
+    return b > 180 && r < 60 && g < 60;
+  };
+  async function checkFeeds({ blue, first }) {
+    await until(() => {
+      if (!$("frame").complete || !$("frame").naturalWidth) return false;
+      ctx.drawImage($("frame"), 0, 0, 160, 90);
+      return isBlue(blue) && !isBlue(first);
+    });
+  }
   if (playback.inputs["camera-2"]) {
     await seek(2.62);
     document.querySelector('[data-tab="layout"]').click();
@@ -546,17 +557,6 @@ async function smoke() {
     await until(() => $("secondCameraAngle"));
     await saved;
     check($("cameraAngle").value === "1" && $("secondCameraAngle").value === "2");
-    const isBlue = (x) => {
-      const [r, g, b] = ctx.getImageData(x, 45, 1, 1).data;
-      return b > 180 && r < 60 && g < 60;
-    };
-    async function checkFeeds({ blue, first }) {
-      await until(() => {
-        if (!$("frame").complete || !$("frame").naturalWidth) return false;
-        ctx.drawImage($("frame"), 0, 0, 160, 90);
-        return isBlue(blue) && !isBlue(first);
-      });
-    }
     await checkFeeds({ blue: 120, first: 40 });
     $("cameraAngle").value = "2";
     $("cameraAngle").dispatchEvent(new Event("change"));
@@ -600,6 +600,9 @@ async function smoke() {
   document.querySelector('[data-listen="after"]').click();
   await until(() => !voiceBefore);
   if (playing) await togglePlay();
+  await seek(2.65);
+  if (playback.inputs["camera-2"]) await checkFeeds({ blue: 40, first: 120 });
+  await until(() => $("toast").hidden);
   $("voiceStatus").scrollIntoView({ block: "center" });
   await snapshot("Voice");
   document.querySelector('[data-listen="before"]').click();
@@ -615,6 +618,30 @@ async function smoke() {
   $("muteMusic").click();
   await saved;
   check(!voiceOptions().ducksMusic && edit.extras.music.muted && voiceBefore);
+  document.querySelector('[data-tab="layout"]').click();
+  await seek(2);
+  const transition = async (choice) => {
+    await until(() => document.querySelector(`[data-transition="${choice}"]`));
+    document.querySelector(`[data-transition="${choice}"]`).click();
+    await saved;
+    check(selectedSection().transition.curve === choice);
+  };
+  await transition("glide");
+  check(selectedSection().transition.duration === 0.55);
+  await transition("quick");
+  await seek(2.68);
+  await transition("easeInOut");
+  await openEditor(take);
+  check(
+    edit.extras.segments[0].transition.duration === 0.2 &&
+      edit.extras.segments[1].transition.duration === 0.35,
+  );
+  await seek(2.92);
+  if (playback.inputs["camera-2"]) await checkFeeds({ blue: 40, first: 120 });
+  document.querySelector('[data-tab="audio"]').click();
+  await until(() => document.querySelector('[data-listen="before"]'));
+  document.querySelector('[data-listen="before"]').click();
+  await until(() => voiceBefore);
   const saveVariant = async ({ format, audioQuality }) => {
     await exportSheet();
     for (const [key, value] of [

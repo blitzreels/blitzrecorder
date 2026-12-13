@@ -192,7 +192,13 @@ enum DesktopScene {
                 let next: PortableSceneSnapshot = try DesktopBridge.decode(raw.merging(changes) { _, value in value })
                 if time == previous { segments.removeLast() }
                 let selection = changes["backdrop"] as? String ?? (changes["backgroundStyle"] == nil ? backdrop : nil)
-                segments.append(["time": time, "style": try layout(next, backdrop: selection, selection: changes)])
+                let target = try layout(next, backdrop: selection, selection: changes)
+                var item: Fields = ["time": time, "style": target]
+                if let previous = segments.last, let effect = try DesktopTransition(section["transition"]) {
+                    let source = try DesktopTransition.style(at: time, in: previous)
+                    item["transition"] = effect.plan(from: source, to: target)
+                }
+                segments.append(item)
                 previous = time
             }
             style["segments"] = segments

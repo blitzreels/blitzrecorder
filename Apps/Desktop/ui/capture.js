@@ -38,8 +38,9 @@ const extractLayout = (scene) =>
   Object.fromEntries(
     layoutKeys.map((key) => [key, copy(scene[key] ?? (key === "secondCameraEnabled" ? false : null))]),
   );
+const selectedSection = () => edit.extras.segments.filter((section) => section.time <= position).at(-1);
 function currentScene() {
-  const part = edit.extras.segments.filter((section) => section.time <= position).at(-1);
+  const part = selectedSection();
   return part ? { ...edit.scene, ...part.layout } : edit.scene;
 }
 function sceneId() {
@@ -628,7 +629,7 @@ async function record() {
             ...liveSelection,
             pauseMessage: id === "pause" ? prefs.pauseMessage || pauseTitle : "",
           };
-          await native({ cmd: "switchScene", layout });
+          await native({ cmd: "switchScene", layout, transition: { curve: "easeInOut", duration: 0.35 } });
           liveLayout = layout;
           all("#scenes [data-scene]").forEach((item) => {
             item.classList.toggle("active", button === item);

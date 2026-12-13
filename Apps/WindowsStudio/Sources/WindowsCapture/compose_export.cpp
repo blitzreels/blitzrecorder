@@ -63,6 +63,7 @@ struct alignas(16) SceneCBData {
     float secondUV[4];
     float secondParams[4];
     float secondLayer[4];
+    float backgroundBlend[4];
     float pointerParams[4];
     float clickParams[4];
     float camGrade[4];      // exposure EV, contrast, saturation, warmth
@@ -86,6 +87,7 @@ cbuffer SceneCB : register(b0) {
     float4 secondUV;
     float4 secondParams;
     float4 secondLayer;
+    float4 backgroundBlend;
     float4 pointerParams;
     float4 clickParams;
     float4 camGrade;
@@ -95,6 +97,7 @@ Texture2D screenTex : register(t0);
 Texture2D cameraTex : register(t1);
 Texture2D backdropTex : register(t2);
 Texture2D secondTex : register(t3);
+Texture2D previousTex : register(t4);
 SamplerState samp : register(s0);
 
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
@@ -131,8 +134,8 @@ float2 coverUv(float2 uv, float boxW, float boxH, float srcW, float srcH) {
     return saturate(outUv);
 }
 
-float3 evalBackground(float2 uv, float bgStyle) {
-    if (bgStyle >= 5.0) return backdropTex.SampleLevel(samp, uv, 0).rgb;
+float3 evalBackground(float2 uv, float bgStyle, bool previous) {
+    if (bgStyle >= 5.0) return previous ? previousTex.SampleLevel(samp, uv, 0).rgb : backdropTex.SampleLevel(samp, uv, 0).rgb;
     if (bgStyle < 0.0) {
         float rgb = -1.0 - bgStyle;
         return fmod(floor(rgb / float3(65536.0, 256.0, 1.0)), 256.0) / 255.0;
@@ -294,7 +297,8 @@ float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
 
 float4 ps_main(VSOut input) : SV_TARGET {
     float2 p = input.uv * canvasSize.xy;
-    float3 color = evalBackground(input.uv, styleFlags.x);
+    float3 color = evalBackground(input.uv, styleFlags.x, false);
+    if (backgroundBlend.y > 0) color = lerp(color, evalBackground(input.uv, backgroundBlend.x, true), backgroundBlend.y);
     float borderOn = styleFlags.w;
 
     if (zoomParams.w > 0.5) {
@@ -595,6 +599,8 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> cameraSRV;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backdropSRV;
     int backdropCode = 0;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousSRV;
+    int previousCode = 0;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
     Microsoft::WRL::ComPtr<ID2D1RenderTarget> d2dRT;
@@ -642,6 +648,8 @@ struct GpuComposer {
         screenSRV.Reset();
         cameraSRV.Reset();
         backdropSRV.Reset();
+        previousSRV.Reset();
+        previousCode = 0;
         backdropCode = 0;
         whiteBrush.Reset();
         blackBrush.Reset();
@@ -901,8 +909,8 @@ struct GpuComposer {
         d2dRT->EndDraw();
     }
 
-    HRESULT loadBackground(int code) {
-        if (code < 5 || backdropCode == code) return S_OK;
+    HRESULT loadBackground(int code, int& loadedCode, Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>& loadedView) {
+        if (code < 5 || loadedCode == code) return S_OK;
         if (code > 40) return E_INVALIDARG;
         using Microsoft::WRL::ComPtr;
         std::wstring module(32768, L'\0');
@@ -949,8 +957,8 @@ struct GpuComposer {
         ComPtr<ID3D11ShaderResourceView> view;
         hr = device->CreateShaderResourceView(texture.Get(), nullptr, &view);
         if (FAILED(hr)) return hr;
-        backdropSRV = view;
-        backdropCode = code;
+        loadedView = view;
+        loadedCode = code;
         return S_OK;
     }
 
@@ -1039,7 +1047,14 @@ struct GpuComposer {
             cbData.secondUV[i] = static_cast<float>(style.second_camera_uv[i]);
         }
 
-        const HRESULT backgroundResult = loadBackground(style.background_style);
+        cbData.backgroundBlend[0] = static_cast<float>(style.previous_background);
+        cbData.backgroundBlend[1] = 0;
+        if (style.background_blend > 0 && style.previous_background != style.background_style) {
+            cbData.backgroundBlend[1] = static_cast<float>(style.background_blend);
+            const auto prior = loadBackground(style.previous_background, previousCode, previousSRV);
+            if (FAILED(prior)) return prior;
+        }
+        const HRESULT backgroundResult = loadBackground(style.background_style, backdropCode, backdropSRV);
         if (FAILED(backgroundResult)) return backgroundResult;
         cbData.styleFlags[0] = static_cast<float>(style.background_style);
         cbData.styleFlags[1] = style.camera_shape != 0 ? 1.0f : 0.0f;
@@ -1095,12 +1110,12 @@ struct GpuComposer {
         context->PSSetShader(ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        ID3D11ShaderResourceView* srvs[4] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get()};
-        context->PSSetShaderResources(0, 4, srvs);
+        ID3D11ShaderResourceView* srvs[5] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get(), previousSRV.Get()};
+        context->PSSetShaderResources(0, 5, srvs);
         context->Draw(4, 0);
 
-        ID3D11ShaderResourceView* nulls[4] = {};
-        context->PSSetShaderResources(0, 4, nulls);
+        ID3D11ShaderResourceView* nulls[5] = {};
+        context->PSSetShaderResources(0, 5, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
 
         if (captionText && !captionText->empty()) {

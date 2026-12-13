@@ -32,6 +32,7 @@ def check_return(*, executable, source, recording):
         assert sorted(file["format"] for file in meta["exports"]) == ["m4v", "mov", "mp4", "mp4", "mp4"]
         assert meta["extras"]["exportRecipe"]["format"] == "m4v"
         assert meta["extras"]["exportRecipe"]["audioQuality"] == "studio"
+        assert [part["transition"]["curve"] for part in meta["extras"]["segments"]] == ["quick", "easeInOut"]
         voice = meta["extras"]["voiceCleanup"]
         assert voice["isEnabled"] and voice["enhancesVoice"] and voice["strength"] == 0.65
         assert meta["captions"]["cues"][0]["text"] == "BlitzRecorder"
