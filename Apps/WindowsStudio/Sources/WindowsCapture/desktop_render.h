@@ -69,6 +69,8 @@ struct SceneTransition {
         style.screen_enabled = from.screen_enabled;
         style.camera_enabled = from.camera_enabled;
         style.second_camera_enabled = from.second_camera_enabled;
+        style.camera_look = active.camera_look;
+        style.second_camera_look = active.second_camera_look;
         style.camera_angle = active.camera_angle;
         style.second_camera_angle = active.second_camera_angle;
         style.camera_shape = from.camera_shape;

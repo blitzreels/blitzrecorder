@@ -234,6 +234,7 @@ async function newRecording({ reload = false } = {}) {
     edit = { scene, extras: copy(baseExtras), cuts: [] };
     edit.extras.cursor.visible = prefs.includeCursor !== false;
     Object.assign(edit.extras, prefs.cameraAngles || {});
+    if (prefs.cameraGrades) edit.extras.cameraGrades = copy(prefs.cameraGrades);
     if (prefs.hideToolbar)
       edit.extras.browserPrivacy = {
         options: { enabled: true, bookmarks: false, extraHeight: 0 },
@@ -536,6 +537,7 @@ function preview() {
   clearTimeout(previewTimer);
   prefs.scene = copy(edit.scene);
   prefs.cameraAngles = angles();
+  if (edit.extras.cameraGrades) prefs.cameraGrades = copy(edit.extras.cameraGrades);
   prefs.layout = layoutName();
   prefs.backdrop = edit.extras.backdrop;
   prefs.backgroundAnimated = !!edit.extras.backgroundAnimated;

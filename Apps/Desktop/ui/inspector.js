@@ -49,6 +49,8 @@ function save() {
   return saved;
 }
 function change(apply) {
+  clearTimeout(colorPreviewTimer);
+  compareOriginal = false;
   clearLookPreview(false);
   if (page() === "capture") {
     apply();
@@ -65,6 +67,8 @@ function change(apply) {
   save();
 }
 function undo(redo = false) {
+  clearTimeout(colorPreviewTimer);
+  compareOriginal = false;
   geometryFrame = null;
   clearMaskGesture();
   const from = redo ? historyForward : historyBack;
@@ -108,6 +112,8 @@ function editor() {
       (button.onclick = () => {
         const leaving = tab === "cleanup" && button.dataset.tab !== "cleanup";
         if (leaving) endAudition().catch(failure);
+        restoreColor();
+        if (button.dataset.tab === "layout") layoutPane = "layout";
         tab = button.dataset.tab;
         if (placedChoice && tab !== (placedChoice.kind === "mask" ? "privacy" : "text")) {
           placedChoice = null;
@@ -255,7 +261,8 @@ function inspector() {
   clearLookPreview(true);
   const target = $("inspector");
   const isCapture = page() === "capture";
-  const active = isCapture ? layer : tab;
+  const layoutTabs = !isCapture && tab === "layout" && has("camera");
+  const active = isCapture ? layer : layoutTabs ? layoutPane : tab;
   const scene = edit.scene,
     current = currentScene(),
     extras = edit.extras;
@@ -344,13 +351,6 @@ function inspector() {
   const bg = `<div class="line"><h3>Background</h3><small>${esc(currentBackground().label)}</small></div>
     ${range({ key: "canvasPadding", label: "Spacing", max: 12, scale: 100, step: 0.5, unit: "%" })}
     ${backgroundPalette()}`;
-  const color = () =>
-    !has("camera")
-      ? ""
-      : `<div class="line"><h3>Camera color</h3><button class="quiet" id="resetColor">Reset</button></div>
-    ${["Exposure", "Contrast", "Saturation", "Warmth"]
-      .map((label) => range({ key: "cam" + label, label, min: -1, max: 1, step: 0.05, object: config() }))
-      .join("")}`;
   const grid = `<h3>${isCapture ? "Arrangement" : "Scene layout"}</h3><div class="layouts">${sceneChoices(false)}</div>${anglePicker()}${activePause() ? `<label class="column">Message<input id="pauseMessage" maxlength="160" value="${esc(activePause())}"></label><small>Audio and original video tracks keep recording.</small>` : ""}`;
   let markup;
   if (active === "layout")
@@ -364,12 +364,11 @@ function inspector() {
           sourceBlock("screen"),
           sourceBlock("camera"),
           sourceBlock("secondCamera"),
-          color(),
         );
   if (active === "background") markup = sections(bg);
   if (active === "camera" || active === "screen")
     markup = sections((active === "camera" ? anglePicker() : "") + sourceBlock(active));
-  if (active === "color") markup = sections(color());
+  if (active === "color") markup = colorSection();
   if (active === "motion") {
     const cursor = extras.cursor;
     const count = zoomCount();
@@ -466,7 +465,30 @@ function inspector() {
     );
   }
   target.innerHTML =
-    (isCapture ? layerList() : "") + (active === "cleanup" ? "" : `<h2>${names[active]}</h2>`) + markup;
+    (isCapture ? layerList() : "") +
+    (layoutTabs
+      ? segment({
+          key: "layout-pane",
+          values: [
+            { id: "layout", label: "Layout" },
+            { id: "color", label: "Color" },
+          ],
+          value: active,
+        })
+      : active === "cleanup"
+        ? ""
+        : `<h2>${names[active]}</h2>`) +
+    markup;
+  all("[data-layout-pane]").forEach(
+    (button) =>
+      (button.onclick = () => {
+        restoreColor();
+        layoutPane = button.dataset.layoutPane;
+        target.scrollTop = 0;
+        inspector();
+      }),
+  );
+  if (active === "color") bindColor();
   bindChoices();
   bindTransition();
   bindAngles();
@@ -562,15 +584,6 @@ function inspector() {
       change(() => (dest.cameraShape = dest.cameraShape === "circle" ? "rectangle" : "circle"));
       inspector();
     };
-  if ($("resetColor"))
-    $("resetColor").onclick = () => {
-      change(() =>
-        Object.keys(config())
-          .filter((key) => key.startsWith("cam"))
-          .forEach((key) => (config()[key] = 0)),
-      );
-      inspector();
-    };
   for (const key of ["screen", "camera"])
     all("[data-mode-" + key + "]").forEach(
       (button) =>
@@ -582,6 +595,7 @@ function inspector() {
   all("[data-layer]").forEach(
     (button) =>
       (button.onclick = () => {
+        restoreColor();
         layer = button.dataset.layer;
         inspector();
       }),

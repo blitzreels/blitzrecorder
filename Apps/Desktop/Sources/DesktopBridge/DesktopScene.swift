@@ -129,6 +129,10 @@ enum DesktopScene {
         common["canvasHeight"] = heightPx
         let backdrop = extras["backdrop"] as? String
         common["smartCamera"] = extras["smartCamera"] as? Bool ?? false
+        let looks = try DesktopColor.shared.paths(extras)
+        if extras["cameraGrades"] != nil {
+            for field in ["camExposure", "camContrast", "camWarmth", "camSaturation"] { common[field] = 0.0 }
+        }
         let keys = try zoomKeyframes(extras)
         let enabled = extras["zoomEnabled"] as? Bool ?? true
         let events = keys.isEmpty ? request["zoomEvents"] as? [Fields] ?? [] : MacProject.windows(for: keys)
@@ -173,6 +177,8 @@ enum DesktopScene {
             style["secondCameraEnabled"] = false
             style["cameraAngle"] = primary
             style["secondCameraAngle"] = secondary
+            style["cameraLook"] = looks[CameraFeed.role(primary)]
+            style["secondCameraLook"] = looks[CameraFeed.role(secondary)]
             if let message, !message.isEmpty {
                 style["pauseMessage"] = message
                 style["layerOrder"] = [String]()

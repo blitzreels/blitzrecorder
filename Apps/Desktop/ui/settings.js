@@ -552,6 +552,7 @@ function showPane(tab) {
       (el.onclick = () => {
         prefs.layout = el.dataset.defaultlayout;
         delete prefs.scene;
+        delete prefs.cameraGrades;
         refresh();
       }),
   );

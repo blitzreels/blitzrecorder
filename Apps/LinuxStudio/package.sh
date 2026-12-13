@@ -7,6 +7,8 @@ trap 'rm -rf "$work"' EXIT
 stage="$work/BlitzRecorder-Linux"
 mkdir -p "$stage/ui/gradients"
 install -m 644 ../Desktop/ui/gradients/*.jpg "$stage/ui/gradients/"
+mkdir -p "$stage/ui/looks"
+install -m 644 ../Desktop/ui/looks/*.jpg "$stage/ui/looks/"
 cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrender -lXext -lX11
 c++ -std=c++17 -O2 -Wall -Wextra -Werror test-camera-controls.cpp -o "$work/check-controls"
 "$work/check-controls"
@@ -20,6 +22,7 @@ install -m 644 media.py recording_journal.py recovery.py transitions.py audio_ca
 install -m 644 ../Desktop/ui/*.html ../Desktop/ui/*.css ../Desktop/ui/*.js ../Desktop/ui/*.woff2 ../Desktop/ui/Inter-OFL.txt "$stage/ui/"
 node ../Desktop/Tools/ocr/package.mjs "$PWD/$stage"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-speech.cmake
+cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-color.cmake
 tar -C "$work" -czf .build/BlitzRecorder-Linux.tar.gz BlitzRecorder-Linux
 mkdir -p .build/BlitzRecorder-Linux
 cp -R "$stage/." .build/BlitzRecorder-Linux/

@@ -164,7 +164,9 @@ extension MacProject {
             browser["samples"] = browser["samples"] ?? [Fields]()
             next["chromePrivacy"] = browser
         }
-        if let values = edit.scene["renderSettings"] as? Fields {
+        if extras["cameraGrades"] != nil {
+            next["cameraGrades"] = try DesktopBridge.object(DesktopGrade.settings(extras))
+        } else if let values = edit.scene["renderSettings"] as? Fields {
             var grades = next["cameraGrades"] as? [String: Fields] ?? [:]
             let key = grades["Camera"] != nil ? "Camera" : "camera"
             var grade = grades[key] ?? [:]

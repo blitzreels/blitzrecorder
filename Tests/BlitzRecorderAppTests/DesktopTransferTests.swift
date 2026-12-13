@@ -244,6 +244,12 @@ final class DesktopTransferTests: XCTestCase {
         XCTAssertTrue(saved.timelineEdits.voiceCleanup.enhancesVoice)
         XCTAssertEqual(saved.timelineEdits.voiceCleanup.strength, 0.65)
         XCTAssertTrue(saved.exports.allSatisfy { $0.width == 640 && $0.height == 360 })
+        let grade = try XCTUnwrap(saved.edits.cameraGrades["camera"])
+        let lut = try XCTUnwrap(grade.lut)
+        XCTAssertEqual(lut.lookID, "mono")
+        XCTAssertEqual(lut.dimension, 33)
+        XCTAssertEqual(CameraColorLUTStore.rgba(lut)?.count, 33 * 33 * 33 * 16)
+        XCTAssertNil(saved.edits.cameraGrades["camera-2"])
         let data = try TakeJSON.encode(saved)
         let roundTrip = try TakeFileStore.projectDecoder().decode(RecordingProject.self, from: data)
         XCTAssertEqual(saved.edits, roundTrip.edits)
@@ -281,6 +287,8 @@ final class DesktopTransferTests: XCTestCase {
         let right = try sample(image.cropping(to: CGRect(x: 1400, y: 510, width: 60, height: 60)))
         XCTAssertGreaterThan(left[2], 175)
         XCTAssertLessThan(max(left[0], left[1]), 70)
+        XCTAssertLessThan((right.max() ?? 255) - (right.min() ?? 0), 16)
+        XCTAssertGreaterThan(right.min() ?? 0, 20)
         XCTAssertGreaterThan(zip(left, right).reduce(0) { $0 + abs($1.0 - $1.1) }, 100)
         try await checkVerticalExport(.init(folder: folder, store: store, project: portrait, base: base))
     }
@@ -314,6 +322,8 @@ final class DesktopTransferTests: XCTestCase {
         let bottom = try sample(image.cropping(to: CGRect(x: 510, y: 1535, width: 60, height: 60)))
         XCTAssertGreaterThan(center[2], 175)
         XCTAssertLessThan(max(center[0], center[1]), 70)
+        XCTAssertLessThan((bottom.max() ?? 255) - (bottom.min() ?? 0), 16)
+        XCTAssertGreaterThan(bottom.min() ?? 0, 20)
         XCTAssertGreaterThan(zip(center, bottom).reduce(0) { $0 + abs($1.0 - $1.1) }, 100)
     }
 

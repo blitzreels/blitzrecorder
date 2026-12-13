@@ -40,20 +40,27 @@ extension Merger {
                     visibleCameraURL: take.cameraURL,
                     preservesPositiveOffset: hasScreen
                 )
-                sources.append(try await VideoSource(
-                    kind: .camera,
-                    asset: cameraAsset.asset,
-                    track: cameraAsset.track,
-                    duration: cameraAsset.duration,
-                    timelineOffset: take.cameraAngles.record(role: CameraFeeds.mainRole)?.timelineOffset
-                        ?? processedTiming?.timelineOffset ?? cameraTimelineOffset(
-                        for: take.cameraURL,
-                        preservesPositiveOffset: hasScreen,
-                        screenDuration: screenAsset?.duration,
-                        cameraDuration: cameraAsset.duration
-                    ),
-                    sourceStartOffset: processedTiming?.sourceStartOffset ?? .zero
-                ))
+                let scenes = [RecordingScene(settings: settings)] + request.sceneEvents.map(\.scene)
+                let needsMainInSecondSlot = (request.loadsAllCameraAngles && !take.cameraAngleFiles.isEmpty)
+                    || scenes.contains { $0.sceneLayout.secondCameraFrame != nil && $0.cameraFeeds.secondCamera == CameraFeeds.mainRole }
+                let layers: [SceneLayerKind] = needsMainInSecondSlot ? [.camera, .secondCamera] : [.camera]
+                for kind in layers {
+                    sources.append(try await VideoSource(
+                        kind: kind,
+                        feed: CameraFeeds.mainRole,
+                        asset: cameraAsset.asset,
+                        track: cameraAsset.track,
+                        duration: cameraAsset.duration,
+                        timelineOffset: take.cameraAngles.record(role: CameraFeeds.mainRole)?.timelineOffset
+                            ?? processedTiming?.timelineOffset ?? cameraTimelineOffset(
+                            for: take.cameraURL,
+                            preservesPositiveOffset: hasScreen,
+                            screenDuration: screenAsset?.duration,
+                            cameraDuration: cameraAsset.duration
+                        ),
+                        sourceStartOffset: processedTiming?.sourceStartOffset ?? .zero
+                    ))
+                }
                 sources += try await cameraAngleSources(request)
             case .secondCamera:
                 continue

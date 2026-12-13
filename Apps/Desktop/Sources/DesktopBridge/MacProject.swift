@@ -199,8 +199,9 @@ struct MacProject {
                                "audioQuality": export["audioQuality"] as? String ?? settings["audioQuality"] as? String ?? "standard"]
         if let bytes = export["targetFileSize"] as? Double { options["targetMB"] = bytes / 1_000_000 }
         extras["exportRecipe"] = options
-        if let grades = timeline["cameraGrades"] as? [String: Fields],
-           let grade = grades["Camera"] ?? grades["camera"] ?? (grades.count == 1 ? grades.values.first : nil) {
+        if let grades = timeline["cameraGrades"] as? [String: Fields] {
+            extras["cameraGrades"] = grades
+            let grade = grades["camera"] ?? grades["Camera"] ?? [:]
             for property in ["exposure", "contrast", "saturation", "warmth"] {
                 rendering["cam" + property.capitalized] = grade[property]
             }

@@ -860,7 +860,7 @@ def main():
             except Exception as exc:
                 studio.send(dict(requestId=request["requestId"], ok=False, error=str(exc)))
             return
-        if cmd in ("copyText", "openBlitzReels"):
+        if cmd in ("copyText", "openBlitzReels", "openDJILuts", "openLuttie"):
             try:
                 if not options.smoke:
                     if cmd == "copyText":
@@ -868,7 +868,12 @@ def main():
                         clipboard.set_text(request["text"], -1)
                         clipboard.store()
                     else:
-                        Gio.AppInfo.launch_default_for_uri("https://blitzreels.com", None)
+                        links = {
+                            "openBlitzReels": "https://blitzreels.com",
+                            "openLuttie": "https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com",
+                            "openDJILuts": "https://www.dji.com/lut",
+                        }
+                        Gio.AppInfo.launch_default_for_uri(links[cmd], None)
                 studio.send(dict(requestId=request["requestId"], ok=True, payload={}))
             except Exception as exc:
                 studio.send(dict(requestId=request["requestId"], ok=False, error=str(exc)))
@@ -893,6 +898,7 @@ def main():
                 "Transcript",
                 "Formats",
                 "Crop",
+                "Color",
                 "Text",
                 "Privacy",
                 "Background",

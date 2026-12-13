@@ -39,6 +39,8 @@ def check_return(*, executable, source, recording):
         assert not meta["captions"]["isEnabled"]
         settings = meta["extras"]
         assert settings["backdrop"] == "electric"
+        assert settings["cameraGrades"]["camera"]["lut"]["lookID"] == "mono"
+        assert "camera-2" not in settings["cameraGrades"]
         assert settings["textOverlays"][0]["text"] == "Test title"
         formats = settings["outputFormats"]
         assert formats["original"] == "YouTube 16:9"

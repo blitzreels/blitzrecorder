@@ -11,8 +11,16 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "CColorCodec",
+            linkerSettings: [
+                .linkedLibrary("compression", .when(platforms: [.macOS])),
+                .linkedLibrary("dl", .when(platforms: [.linux]))
+            ]
+        ),
+        .target(
             name: "DesktopBridge",
             dependencies: [
+                "CColorCodec",
                 .product(name: "BlitzRecorderDomain", package: "BlitzRecorderDomain"),
                 .product(name: "BlitzRecorderEngine", package: "BlitzRecorderEngine")
             ]

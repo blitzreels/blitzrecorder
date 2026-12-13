@@ -80,6 +80,13 @@ A whole-canvas privacy mask blocks opening the portable project on Mac. A source
 Privacy effects apply to rendered video. The original source tracks still contain the covered material.
 Share the rendered file when you need the edits to protect the underlying recording.
 
+Open Layout → Color to choose a camera, then set its profile, apply a look or import a 3D .cube file.
+Adjust exposure, contrast, saturation, warmth and tint independently on each angle.
+Before previews the unprocessed recording. Export always uses the saved grade.
+The project carries its look with it when moved to Mac, Windows or Linux.
+The Windows GPU and Linux FFmpeg renderers use a 33-point color table calibrated against the Mac editor.
+Regenerate the calibration, previews and test colors on Mac with `bash Apps/Desktop/Tools/generate-color-looks.sh`.
+
 ## Differences and checks
 
 Device permissions, screen pickers and window frames follow the host system.

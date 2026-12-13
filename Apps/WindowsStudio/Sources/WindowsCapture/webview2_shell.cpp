@@ -2,6 +2,7 @@
 
 #include "webview2_shell.h"
 #include "desktop_background.h"
+#include "desktop_color.h"
 #include "recording_recovery.h"
 
 #include "capture_common.h"
@@ -376,6 +377,8 @@ br_scene_style readStyle(const JsonObject& item, const br_scene_style& defaults)
     };
     uv(L"screenUV", s.screen_uv);
     uv(L"cameraUV", s.camera_uv);
+    s.camera_look = desktop_color::registerLook(std::wstring(item.GetNamedString(L"cameraLook", L"").c_str()));
+    s.second_camera_look = desktop_color::registerLook(std::wstring(item.GetNamedString(L"secondCameraLook", L"").c_str()));
     s.camera_angle = static_cast<int>(item.GetNamedNumber(L"cameraAngle", 1));
     s.second_camera_angle = static_cast<int>(item.GetNamedNumber(L"secondCameraAngle", 2));
     s.second_camera_enabled = item.GetNamedBoolean(L"secondCameraEnabled", false);
@@ -1224,7 +1227,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" &&
+        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -1447,10 +1450,12 @@ void handleWebMessage(const std::string& msg) {
             if (gWv.smoke || copyText(gWv.hwnd, text.c_str())) return answer(reqId);
             return reject(reqId, "Couldn’t copy to the clipboard.");
         }
-        if (nativeCmd == "openBlitzReels") {
+        if (nativeCmd == "openBlitzReels" || nativeCmd == "openLuttie" || nativeCmd == "openDJILuts") {
+            const auto url = nativeCmd == "openLuttie" ? L"https://luttie.app/luts/webcam-luts?ref=blitzrecorder.com" :
+                nativeCmd == "openDJILuts" ? L"https://www.dji.com/lut" : L"https://blitzreels.com";
             if (gWv.smoke || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open",
-                L"https://blitzreels.com", nullptr, nullptr, SW_SHOWNORMAL)) > 32) return answer(reqId);
-            return reject(reqId, "Couldn’t open BlitzReels in your browser.");
+                url, nullptr, nullptr, SW_SHOWNORMAL)) > 32) return answer(reqId);
+            return reject(reqId, "Couldn’t open the link in your browser.");
         }
         if (nativeCmd == "chooseFolder") {
             if (gWv.recording) return reject(reqId, "Stop recording before changing folders.");

@@ -244,6 +244,11 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  clearTimeout(colorPreviewTimer);
+  layoutPane = "layout";
+  compareOriginal = false;
+  gradeRole = "camera";
+  colorPane = "looks";
   cancelTextDrag?.();
   textCanvas.hidden = true;
   speechObserver?.disconnect();

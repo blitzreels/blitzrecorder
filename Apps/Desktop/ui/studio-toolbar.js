@@ -4,6 +4,7 @@ const profileFields = [
   "devices",
   "extraDevices",
   "cameraAngles",
+  "cameraGrades",
   "resolution",
   "videoMbps",
   "audioQuality",

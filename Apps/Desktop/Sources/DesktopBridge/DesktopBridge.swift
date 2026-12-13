@@ -43,6 +43,8 @@ public enum DesktopBridge {
                 payload = try DesktopImages.library.store(request)
             case "recentDesktopImages":
                 payload = ["items": DesktopImages.library.recent()]
+            case "importCameraLUT":
+                payload = try DesktopGrade.importCube(request)
             case "desktopBackgrounds":
                 let choices = DesktopBackground.catalog
                 let motion = choices.compactMap { choice -> String? in

@@ -958,7 +958,58 @@ async function smoke(recovered) {
     $("sheet").close();
   };
   await saveVariant({ format: "mov", audioQuality: "high" });
+  if (playback.inputs["camera-2"]) {
+    await seek(2.92);
+    document.querySelector('[data-tab="layout"]').click();
+    document.querySelector('[data-layout-pane="color"]').click();
+    const gradeCamera = (n) => {
+      $("gradeCamera").value = n === 1 ? "camera" : "camera-" + n;
+      $("gradeCamera").dispatchEvent(new Event("change"));
+    };
+    const matchPixel = async ({ x, matches }) => {
+      await until(() => {
+        if (!$("frame").complete || !$("frame").naturalWidth) return false;
+        ctx.drawImage($("frame"), 0, 0, 160, 90);
+        return matches(Array.from(ctx.getImageData(x, 45, 1, 1).data).slice(0, 3));
+      });
+    };
+    gradeCamera(2);
+    document.querySelector('[data-color-tool="profile"]').click();
+    $("gradeProfile").value = "appleLog";
+    $("gradeProfile").dispatchEvent(new Event("change"));
+    await saved;
+    const custom = new DataTransfer();
+    const cube = "LUT_3D_SIZE 2\n" + "0.9 0.1 0.63\n".repeat(8);
+    custom.items.add(new File([cube], "Test pink.cube", { type: "text/plain" }));
+    $("cubeFile").files = custom.files;
+    $("cubeFile").dispatchEvent(new Event("change"));
+    await until(
+      () => currentGrade().lut?.name === "Test pink" || $("toast").getAttribute("role") === "alert",
+    );
+    await saved;
+    check(currentGrade().sourceLook === "appleLog" && currentGrade().lut?.name === "Test pink");
+    await matchPixel({ x: 40, matches: ([r, g, b]) => r > 180 && g < 70 && b > 115 });
+    $("resetColor").click();
+    await saved;
+    await checkFeeds({ blue: 40, first: 120 });
+    gradeCamera(1);
+    document.querySelector('[data-look-id="mono"]').click();
+    await saved;
+    check(currentGrade().lut.lookID === "mono" && !edit.extras.cameraGrades["camera-2"]);
+    const monochrome = ([r, g, b]) => r > 25 && Math.max(r, g, b) - Math.min(r, g, b) < 15;
+    await matchPixel({ x: 120, matches: monochrome });
+    await until(
+      () =>
+        all("[data-look-id] img").length === 16 && all("[data-look-id] img").every((img) => img.naturalWidth),
+    );
+    document.querySelector('[data-look-id="mono"]').scrollIntoView({ block: "center" });
+    await snapshot("Color");
+    document.querySelector('[data-compare="before"]').click();
+    await matchPixel({ x: 120, matches: ([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) > 36 });
+    check(currentGrade().lut.lookID === "mono");
+  }
   await saveVariant({ format: "m4v", audioQuality: "studio" });
+  document.querySelector('[data-tab="audio"]').click();
   document.querySelector('[data-mute="microphone"]').click();
   await saved;
   $("muteMusic").click();
@@ -1041,7 +1092,7 @@ async function smoke(recovered) {
     check(
       edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair" && angles().cameraAngle === 2,
     );
-    await until(()=>$("frame").naturalHeight<$("frame").naturalWidth);
+    await until(() => $("frame").naturalHeight < $("frame").naturalWidth);
     await checkFeeds({ blue: 40, first: 120 });
   }
   await showLibrary();

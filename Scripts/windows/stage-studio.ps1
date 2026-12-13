@@ -125,6 +125,10 @@ $uiDir = Join-Path $PackageRoot "..\Desktop\ui"
 $stagedUi = Join-Path $StageDir "ui"
 New-Item -ItemType Directory -Force -Path $stagedUi | Out-Null
 Get-ChildItem -Path "$uiDir\*" -Include "*.html", "*.js", "*.css", "*.woff2", "Inter-OFL.txt" -File | Copy-Item -Destination $stagedUi -Force
+$looks = Join-Path $stagedUi "looks"
+New-Item -ItemType Directory -Force -Path $looks | Out-Null
+Copy-Item (Join-Path $uiDir "looks\*.jpg") -Destination $looks -Force
+if ((Get-ChildItem "$looks\*.jpg").Count -ne 16) { throw "Missing camera previews" }
 $gradients = Join-Path $stagedUi "gradients"
 New-Item -ItemType Directory -Force -Path $gradients | Out-Null
 Copy-Item (Join-Path $uiDir "gradients\*.jpg") -Destination $gradients -Force
@@ -306,6 +310,8 @@ Change the recordings location in Settings. The default is Videos\BlitzRecorder.
 
 & node (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\ocr\package.mjs") (Resolve-Path $StageDir).Path
 if ($LASTEXITCODE) { throw "Could not package on-device privacy detection." }
+& cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-color.cmake")
+if ($LASTEXITCODE -ne 0) { throw "Could not package camera color tools." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
 $muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"

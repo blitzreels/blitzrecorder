@@ -180,3 +180,22 @@ if len(sys.argv) > 5:
         if not (start > middle + 12 and middle > end + 12):
             raise SystemExit(f"Camera did not fade into view at {x}: {start}, {middle}, {end}")
     print("Verified both camera transitions after the pause card")
+
+
+    graded = subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", sys.argv[5], "-vf", "scale=160:90",
+        "-pix_fmt", "rgb24", "-f", "rawvideo", "-"
+    ])
+    if len(graded) != len(movie):
+        raise SystemExit("Color grading changed the number of frames")
+    for frame in (45, 46, 47):
+        left = (frame * 90 * 160 + 45 * 160 + 40) * 3
+        right = left + 80 * 3
+        original = movie[right:right+3]
+        first = graded[right:right+3]
+        second = graded[left:left+3]
+        if max(original) - min(original) < 30 or max(first) - min(first) > 15 or min(first) < 20:
+            raise SystemExit(f"Wrong camera look on frame {frame}: {tuple(original)} to {tuple(first)}")
+        if second[2] < 180 or max(second[:2]) > 60:
+            raise SystemExit(f"Look leaked to Camera 2 at frame {frame}: {tuple(second)}")
+    print("Verified one camera in monochrome and one in color after swapping angles")

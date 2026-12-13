@@ -994,7 +994,22 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     elif zoom > 1:
         cx, cy = [style.get("zoomCenter" + axis, 0.5) for axis in "XY"]
         filters.append(f"crop={sw}:{sh}:{round(cx * tw - sw / 2)}:{round(cy * th - sh / 2)}")
-    if key == "camera":
+    if key in ("camera", "secondCamera") and style.get(key + "Look"):
+        table = Path(style[key + "Look"])
+        if (
+            not table.is_absolute()
+            or table.suffix != ".cube"
+            or not table.parent.name.startswith("BlitzRecorder-Color-")
+            or not table.is_file()
+            or table.is_symlink()
+            or table.parent.is_symlink()
+            or table.resolve().parent.parent != Path(tempfile.gettempdir()).resolve()
+            or str(uuid.UUID(table.stem)).lower() != table.stem.lower()
+        ):
+            raise ValueError("This camera look could not be loaded.")
+        location = str(table).replace("\\", "\\\\").replace(":", "\\:").replace("'", r"\\\'")
+        filters.append(f"lut3d=file='{location}':interp=trilinear")
+    elif key == "camera":
         warmth = style.get("camWarmth", 0) * 0.14
         gain = 2 ** style.get("camExposure", 0)
         if warmth or gain != 1:

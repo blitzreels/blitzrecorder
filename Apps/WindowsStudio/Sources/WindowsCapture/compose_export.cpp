@@ -9,6 +9,7 @@
 #include "music_track.h"
 #include "desktop_muxer.h"
 #include "desktop_background.h"
+#include "desktop_color.h"
 
 #include <algorithm>
 #include <cmath>
@@ -67,6 +68,7 @@ struct alignas(16) SceneCBData {
     float backgroundBlend[4];
     float pointerParams[4];
     float clickParams[4];
+    float lookFlags[4];
     float camGrade[4];      // exposure EV, contrast, saturation, warmth
 };
 
@@ -91,6 +93,7 @@ cbuffer SceneCB : register(b0) {
     float4 backgroundBlend;
     float4 pointerParams;
     float4 clickParams;
+    float4 lookFlags;
     float4 camGrade;
 };
 
@@ -99,6 +102,8 @@ Texture2D cameraTex : register(t1);
 Texture2D backdropTex : register(t2);
 Texture2D secondTex : register(t3);
 Texture2D previousTex : register(t4);
+Texture3D firstLook : register(t5);
+Texture3D secondLook : register(t6);
 SamplerState samp : register(s0);
 
 struct VSIn { float3 pos : POSITION; float2 uv : TEXCOORD; };
@@ -284,8 +289,10 @@ float3 paintCamera(float2 p, float3 color, float borderOn, bool secondary) {
             float2 sampledUv = uvRect.z > 0.0 ? uvRect.xy + localUv * uvRect.zw :
                 coverUv(localUv, boxSize.x, boxSize.y, params.x, params.y);
             float3 texColor = secondary ? secondTex.Sample(samp, sampledUv).rgb : cameraTex.Sample(samp, sampledUv).rgb;
-            // Camera Color Grade (exposure EV, warmth, contrast, saturation)
-            if (!secondary && (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001)) {
+            if ((secondary ? lookFlags.y : lookFlags.x) > 0.5) {
+                float3 lookupUV = (saturate(texColor) * 32.0 + 0.5) / 33.0;
+                texColor = secondary ? secondLook.SampleLevel(samp, lookupUV, 0).rgb : firstLook.SampleLevel(samp, lookupUV, 0).rgb;
+            } else if (!secondary && (abs(camGrade.x) > 0.001 || abs(camGrade.y) > 0.001 || abs(camGrade.z) > 0.001 || abs(camGrade.w) > 0.001)) {
                 texColor *= exp2(camGrade.x);
                 texColor.r *= (1.0 + camGrade.w * 0.14);
                 texColor.b *= (1.0 - camGrade.w * 0.14);
@@ -610,6 +617,7 @@ struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> backdropSRV;
     int backdropCode = 0;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> previousSRV;
+    desktop_color::CameraTable primaryLook, secondaryLook;
     int previousCode = 0;
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory;
     Microsoft::WRL::ComPtr<IDWriteFactory> dwriteFactory;
@@ -659,6 +667,8 @@ struct GpuComposer {
         cameraSRV.Reset();
         backdropSRV.Reset();
         previousSRV.Reset();
+        primaryLook = {};
+        secondaryLook = {};
         previousCode = 0;
         backdropCode = 0;
         whiteBrush.Reset();
@@ -1124,6 +1134,12 @@ struct GpuComposer {
         cbData.clickParams[1] = static_cast<float>(style.click_y);
         cbData.clickParams[2] = static_cast<float>(style.click_age);
         cbData.clickParams[3] = static_cast<float>(style.click_effect);
+        const auto firstGrade = primaryLook.load({device.Get(), style.camera_look});
+        if (FAILED(firstGrade)) return firstGrade;
+        const auto otherGrade = secondaryLook.load({device.Get(), style.second_camera_look});
+        if (FAILED(otherGrade)) return otherGrade;
+        cbData.lookFlags[0] = primaryLook.index ? 1.0f : 0.0f;
+        cbData.lookFlags[1] = secondaryLook.index ? 1.0f : 0.0f;
         cbData.camGrade[0] = static_cast<float>(style.cam_exposure);
         cbData.camGrade[1] = static_cast<float>(style.cam_contrast);
         cbData.camGrade[2] = static_cast<float>(style.cam_saturation);
@@ -1152,12 +1168,13 @@ struct GpuComposer {
         context->PSSetShader(ps.Get(), nullptr, 0);
         context->PSSetConstantBuffers(0, 1, cb.GetAddressOf());
         context->PSSetSamplers(0, 1, sampler.GetAddressOf());
-        ID3D11ShaderResourceView* srvs[5] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get(), previousSRV.Get()};
-        context->PSSetShaderResources(0, 5, srvs);
+        ID3D11ShaderResourceView* srvs[7] = {screenSRV.Get(), cameraSRV.Get(), backdropSRV.Get(), secondSRV.Get(),
+            previousSRV.Get(), primaryLook.view.Get(), secondaryLook.view.Get()};
+        context->PSSetShaderResources(0, 7, srvs);
         context->Draw(4, 0);
 
-        ID3D11ShaderResourceView* nulls[5] = {};
-        context->PSSetShaderResources(0, 5, nulls);
+        ID3D11ShaderResourceView* nulls[7] = {};
+        context->PSSetShaderResources(0, 7, nulls);
         context->OMSetRenderTargets(0, nullptr, nullptr);
 
         if (captionText && !captionText->empty()) {

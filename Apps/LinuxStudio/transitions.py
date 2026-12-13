@@ -51,6 +51,8 @@ def sections(*, scenes, start, duration, fps, still):
                     if first >= last:
                         continue
                     moving = {**target, **after, **{key: active[key] for key in feeds if key in active}}
+                    for look in ("cameraLook", "secondCameraLook"):
+                        moving[look] = active.get(look)
                     moving["motion"] = {**effect, "at": at - start, "first": first, "last": last}
                     yield dict(time=begin, style=moving)
             at = finish

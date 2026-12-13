@@ -946,3 +946,17 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .cropBar { gap:8px; padding:9px 14px; background:var(--chrome); border-top:1px solid var(--line); flex-wrap:wrap }
 .cropBar b { display:flex; align-items:center; gap:7px; font-size:12px }
 .cropBar small { font-variant-numeric:tabular-nums }
+
+.lookTiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px 8px }
+.lookTiles button {
+  position:relative; flex-direction:column; gap:5px; background:transparent; border:none;
+  padding:0; height:auto; border-radius:8px; overflow:hidden; color:var(--sub); font-size:11px
+}
+.lookTiles img { width:100%; aspect-ratio:1.26; object-fit:cover; border-radius:8px; border:2px solid transparent }
+.lookTiles button:hover { color:var(--text); background:var(--inset) }
+.lookTiles button span { text-overflow:ellipsis; overflow:hidden; width:100%; text-align:center; padding-bottom:3px }
+.lookTiles button[aria-pressed=true] img { border-color:var(--accent) }
+.lookTiles button[aria-pressed=true] { color:var(--text); font-weight:650 }
+.lookStrength:has(:disabled) { opacity:.5 }
+#lookCredit { padding:0; min-height:0; color:var(--accent); font-size:inherit; display:inline }
+#gradeCamera, #gradeProfile { width:100% }
