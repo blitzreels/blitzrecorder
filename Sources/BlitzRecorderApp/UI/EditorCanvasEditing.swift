@@ -70,6 +70,7 @@ enum EditorCanvasAppearance {
 
     static func copy(_ draft: RecordingScene, into scene: inout RecordingScene) {
         scene.canvasBackgroundStyle = draft.canvasBackgroundStyle
+        scene.canvasBackgroundAnimated = draft.canvasBackgroundAnimated
         scene.canvasPadding = draft.canvasPadding
         scene.screenCornerRadius = draft.screenCornerRadius
         scene.screenShadowEnabled = draft.screenShadowEnabled

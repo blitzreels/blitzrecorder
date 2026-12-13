@@ -52,6 +52,7 @@ struct EditorCompositedPlayer: NSViewRepresentable {
 final class EditorCompositedPlayerView: NSView {
     private let canvasLayer = CALayer()
     private let backgroundLayer = CALayer()
+    private let clickLayer = CALayer()
     private let cursorLayer = CALayer()
 
     private final class SourceLayers {
@@ -139,6 +140,7 @@ final class EditorCompositedPlayerView: NSView {
         let width: Int
         let height: Int
     }
+    private var backgroundOverlays: [(key: BackgroundKey, layer: CALayer)] = []
     private var renderedBackgroundKey: BackgroundKey?
     private var requestedBackgroundKey: BackgroundKey?
     private static let backgroundRenderQueue = DispatchQueue(label: "blitzrecorder.editor-background", qos: .userInitiated)
@@ -337,16 +339,29 @@ final class EditorCompositedPlayerView: NSView {
         }
         defer {
             if let layers = sourceLayers[.screen],
-               let sample = controller.cursorTrack.sample(.init(time: time, style: controller.edits.cursorStyle)),
-               let sprite = CursorPresentationRenderer.sprite(.init(
-                sample: sample, style: controller.edits.cursorStyle, sourceFrame: layers.contentFrame)) {
+               let sample = controller.cursorTrack.sample(.init(time: time, style: controller.edits.cursorStyle, timeMap: controller.timeMap)) {
+                let request = CursorPresentationRenderer.Request(
+                    sample: sample, style: controller.edits.cursorStyle,
+                    sourceFrame: CGRect(origin: .zero, size: layers.contentFrame.size))
+                let pointer = CursorPresentationRenderer.sprite(request)
+                let click = CursorPresentationRenderer.clickSprite(request)
                 performWithoutUIAnimation {
-                    cursorLayer.isHidden = false
-                    cursorLayer.contents = sprite.image
-                    cursorLayer.frame = sprite.frame
+                    cursorLayer.isHidden = pointer == nil
+                    if let pointer {
+                        cursorLayer.contents = pointer.image
+                        cursorLayer.frame = pointer.lowerLeftFrame(in: layers.contentFrame)
+                    }
+                    clickLayer.isHidden = click == nil
+                    if let click {
+                        clickLayer.contents = click.image
+                        clickLayer.frame = click.lowerLeftFrame(in: layers.contentFrame)
+                    }
                 }
-            } else if !cursorLayer.isHidden {
-                performWithoutUIAnimation { cursorLayer.isHidden = true }
+            } else if !cursorLayer.isHidden || !clickLayer.isHidden {
+                performWithoutUIAnimation {
+                    cursorLayer.isHidden = true
+                    clickLayer.isHidden = true
+                }
             }
         }
         guard renderedState != state else { return }
@@ -376,6 +391,7 @@ final class EditorCompositedPlayerView: NSView {
                 }
                 layers.shadowHost.isHidden = false
                 layers.shadowHost.zPosition = CGFloat(zIndex + 1)
+                layers.shadowHost.opacity = Float(scene.sourceOpacity(for: kind.source))
                 layoutSource(
                     kind: kind,
                     layers: layers,
@@ -392,7 +408,7 @@ final class EditorCompositedPlayerView: NSView {
 
     private func refreshPrivacyMasks(time: Double) {
         guard let controller else { return }
-        var masks = controller.edits.privacyMasks
+        var masks = controller.edits.screenMasks(at: time)
         if let draft = controller.privacyMaskPreview {
             masks.removeAll { $0.id == draft.id }
             masks.append(draft)
@@ -427,6 +443,10 @@ final class EditorCompositedPlayerView: NSView {
                 guard previous != look else { continue }
                 privacyLayerLooks[mask.id] = look
                 layer.frame = look.frame
+                if let part = mask.browserPart {
+                    ChromeToolbarRendering.configure(.init(layer: layer, part: part))
+                    continue
+                }
                 guard previous?.style != look.style || previous?.blurRadius != look.blurRadius else { continue }
                 if mask.style == .cover {
                     layer.backgroundFilters = nil
@@ -468,6 +488,10 @@ final class EditorCompositedPlayerView: NSView {
         layers.playerLayer.player = player
         layers.clip.addSublayer(layers.playerLayer)
         if kind == .screen {
+            clickLayer.zPosition = 201
+            cursorLayer.zPosition = 202
+            clickLayer.actions = disabledActions
+            layers.clip.addSublayer(clickLayer)
             cursorLayer.actions = disabledActions
             cursorLayer.contentsGravity = .resize
             layers.clip.addSublayer(cursorLayer)
@@ -519,11 +543,12 @@ final class EditorCompositedPlayerView: NSView {
         )
         let radius = geometry.sourceCornerRadius(for: kind) * scale
 
+        let visible = geometry.videoPlacement(for: kind).visibleBounds(of: sourceFrame)
         let clipFrame = CGRect(
-            x: targetRect.minX * scale,
-            y: targetRect.minY * scale,
-            width: targetRect.width * scale,
-            height: targetRect.height * scale
+            x: visible.minX * scale,
+            y: (targetRect.minY + (targetRect.maxY - visible.maxY)) * scale,
+            width: visible.width * scale,
+            height: visible.height * scale
         )
         layers.shadowHost.frame = clipFrame
         layers.clip.frame = CGRect(origin: .zero, size: clipFrame.size)
@@ -531,8 +556,8 @@ final class EditorCompositedPlayerView: NSView {
         layers.clip.cornerRadius = popsOut ? 0 : radius
         layers.place(.init(
             contentFrame: CGRect(
-                x: (sourceFrame.minX - targetRect.minX) * scale,
-                y: (sourceFrame.minY - targetRect.minY) * scale,
+                x: (sourceFrame.minX - visible.minX) * scale,
+                y: (sourceFrame.minY - visible.minY) * scale,
                 width: sourceFrame.width * scale,
                 height: sourceFrame.height * scale
             ),
@@ -545,7 +570,7 @@ final class EditorCompositedPlayerView: NSView {
             layers.shadowHost.shadowColor = CGColor(gray: 0, alpha: 1)
             layers.shadowHost.shadowRadius = 18 * scale
             layers.shadowHost.shadowOffset = CGSize(width: 0, height: 8 * scale)
-            layers.shadowHost.shadowOpacity = 0.45
+            layers.shadowHost.shadowOpacity = 0.38
             var shadowRect = CGRect(origin: .zero, size: clipFrame.size)
             if popsOut {
                 let headroom = scene.sceneLayout.cameraPopoutHeadroom
@@ -572,6 +597,31 @@ final class EditorCompositedPlayerView: NSView {
         let height = Int((canvasSize.height * scaleFactor).rounded(.up))
         guard width > 0, height > 0 else { return }
         let key = BackgroundKey(style: scene.canvasBackgroundStyle, width: width, height: height)
+        while backgroundOverlays.count > scene.backgroundOverlays.count {
+            let last = backgroundOverlays.removeLast()
+            if last.key == key {
+                backgroundLayer.contents = last.layer.contents
+                renderedBackgroundKey = key
+            }
+            last.layer.removeFromSuperlayer()
+        }
+        for (index, overlay) in scene.backgroundOverlays.enumerated() {
+            let overlayKey = BackgroundKey(style: overlay.style, width: width, height: height)
+            if index == backgroundOverlays.count || backgroundOverlays[index].key != overlayKey {
+                while backgroundOverlays.count > index {
+                    backgroundOverlays.removeLast().layer.removeFromSuperlayer()
+                }
+                let layer = CALayer()
+                layer.actions = disabledActions
+                layer.backgroundColor = overlay.style.appearance.solidCGColor
+                layer.contents = overlay.style.appearance.renderCGImage(pixelWidth: width, pixelHeight: height)
+                canvasLayer.insertSublayer(layer, above: backgroundOverlays.last?.layer ?? backgroundLayer)
+                backgroundOverlays.append((overlayKey, layer))
+            }
+            let layer = backgroundOverlays[index].layer
+            layer.frame = backgroundLayer.frame
+            layer.opacity = Float(overlay.opacity)
+        }
         guard renderedBackgroundKey != key else {
             // Back at the size already drawn: a render for another size still running must not land.
             requestedBackgroundKey = nil
@@ -608,6 +658,7 @@ final class EditorCompositedPlayerView: NSView {
         textLayers.removeAll()
         renderedTextRequests.removeAll()
         renderedTextState = nil
+        clickLayer.contents = nil
         cursorLayer.contents = nil
         for layers in sourceLayers.values {
             layers.playerLayer.player = nil

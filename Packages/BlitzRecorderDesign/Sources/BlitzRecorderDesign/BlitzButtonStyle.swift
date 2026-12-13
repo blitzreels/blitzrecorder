@@ -75,6 +75,7 @@ public struct BlitzButtonStyle: ButtonStyle {
     let emphasis: BlitzButtonEmphasis
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     public init(_ emphasis: BlitzButtonEmphasis) {
@@ -104,10 +105,12 @@ public struct BlitzButtonStyle: ButtonStyle {
                         .opacity(emphasis == .secondary || emphasis == .dock ? 1 : 0.7)
                 }
             }
-            .shadow(color: glow, radius: isEnabled ? 6 : 0, y: 2)
+            .shadow(color: isEnabled && !configuration.isPressed ? glow : .clear,
+                    radius: isHovering ? 6 : 3, y: isHovering ? 2 : 1)
             .blitzFocusRing(cornerRadius: radius)
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.975 : 1)
+            .animation(reduceMotion ? nil : .spring(duration: 0.16, bounce: 0.12), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: isHovering)
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.4)
             .contentShape(.rect(cornerRadius: radius, style: .continuous))
             .onHover { isHovering = $0 }
@@ -133,15 +136,16 @@ public struct BlitzButtonStyle: ButtonStyle {
         let hovered = isHovering && isEnabled
         switch emphasis {
         case .accent:
-            return AnyShapeStyle(LinearGradient(colors: [BlitzUI.accentHighlight, BlitzUI.accent],
-                                                startPoint: .top, endPoint: .bottom).opacity(hovered ? 0.92 : 1))
+            return AnyShapeStyle(BlitzUI.accentFill.opacity(hovered ? 1 : 0.96))
         case .emphasized: return AnyShapeStyle(hovered ? BlitzUI.supportingText : BlitzUI.primaryText)
         case .secondary:
+            if BlitzUI.finish == .matte { return AnyShapeStyle(hovered ? BlitzUI.strongFill : BlitzUI.raisedFillTop) }
             return AnyShapeStyle(LinearGradient(colors: [hovered ? BlitzUI.strongFill : BlitzUI.raisedFillTop,
                                                          hovered ? BlitzUI.hoverFill : BlitzUI.raisedFillBottom],
                                                 startPoint: .top, endPoint: .bottom))
-        case .quiet: return AnyShapeStyle(hovered ? BlitzUI.quietFill : .clear)
+        case .quiet: return AnyShapeStyle(hovered ? BlitzUI.hoverFill : .clear)
         case .record:
+            if BlitzUI.finish != .glow { return AnyShapeStyle(BlitzUI.recordRed.opacity(hovered ? 1 : 0.94)) }
             return AnyShapeStyle(LinearGradient(colors: [BlitzUI.recordRedHighlight, BlitzUI.recordRed],
                                                 startPoint: .top, endPoint: .bottom).opacity(hovered ? 1 : 0.94))
         case .dock: return AnyShapeStyle(hovered ? BlitzUI.strongFill : BlitzUI.selectedFill)
@@ -152,7 +156,8 @@ public struct BlitzButtonStyle: ButtonStyle {
         switch emphasis {
         case .accent: BlitzUI.accentGlow
         case .record: BlitzUI.recordGlow
-        case .emphasized, .secondary, .quiet, .dock: .clear
+        case .emphasized, .secondary, .dock: BlitzUI.elevationShadow.opacity(isHovering ? 0.6 : 0.34)
+        case .quiet: .clear
         }
     }
 }

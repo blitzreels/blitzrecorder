@@ -277,6 +277,16 @@ final class BlitzReelsConnection {
         }
     }
 
+    #if DEBUG
+    init(preview account: BlitzReelsAccount) {
+        let origin = URL(string: "https://preview.invalid")!
+        client = .init(origin: origin, session: .shared)
+        store = .init(origin: origin)
+        self.account = account
+        selectedWorkspaceID = account.default_workspace_id
+    }
+    #endif
+
     private var accountKey: String { "BlitzReelsAccount:\(client.origin.absoluteString)" }
 
     private func setAccount(_ value: BlitzReelsAccount?) {

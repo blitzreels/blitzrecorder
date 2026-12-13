@@ -120,7 +120,7 @@ extension AppDelegate {
     }
 
     @objc func toggleInspectorPanel() {
-        StudioPanels.toggle(key: StudioPanels.inspectorHiddenKey)
+        windowController?.viewModel.showsStudioInspector.toggle()
     }
 
     @objc func zoomIn() {

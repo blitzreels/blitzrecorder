@@ -27,10 +27,12 @@ protocol RemoteIPhoneCameraControlling: AnyObject {
     func pair(shortCode: String, challenge: RemoteCameraPairingChallenge)
     func disconnect()
     var remoteHost: NWEndpoint.Host? { get }
+    var usbDeviceID: Int? { get }
 }
 
 extension RemoteIPhoneCameraControlling {
     var remoteHost: NWEndpoint.Host? { nil }
+    var usbDeviceID: Int? { nil }
 }
 
 extension BonjourServiceBrowser: RemoteIPhoneCameraBrowsing {}
@@ -60,13 +62,16 @@ final class RemoteIPhoneCameraSession {
     var previewFramesReceived = 0
     /// While set, the Mac acts as if the network were gone: no connection, no reconnect.
     var isDebugOffline = false
+    var debugIgnoreFramesUntil: ContinuousClock.Instant?
     #endif
     var settingsSendTasks: [String: Task<Void, Never>] = [:]
     var previewSuppressedUntil: [String: Date] = [:]
     private var isDiscoveryStarted = false
     /// When the iPhone last sent anything. A connection that stays silent is dead even if the socket looks open,
     /// as when the iPhone app quits or Wi‑Fi drops without closing it.
-    private var lastEventAt = Date.distantPast
+    private var lastEventAt = ContinuousClock.now
+    private var pairingStartedAt: ContinuousClock.Instant?
+    var monitorHealth: RemoteCameraMonitorHealth?
     /// What happened to each iPhone the last time it went away, for the Mac to explain while it is gone.
     var absenceNotes: [String: RemoteCameraAbsence.Note] = [:]
     private var silenceWatchdog: Task<Void, Never>?
@@ -89,8 +94,6 @@ final class RemoteIPhoneCameraSession {
     var onStudioAction: ((RemoteCameraStudioAction) -> Void)?
     private var lastStudioHUDSentAt = Date.distantPast
     private var lastStudioHUD: RemoteCameraStudioHUD?
-    private var cachedUSBDeviceAttached = false
-    private var lastUSBDeviceCheckAt = Date.distantPast
 
     init(
         readSettings: @escaping () -> RecordingSettings,
@@ -128,17 +131,7 @@ final class RemoteIPhoneCameraSession {
     }
 
     var isUSBCompanionAttached: Bool {
-        let now = Date()
-        if now.timeIntervalSince(lastUSBDeviceCheckAt) >= 5 {
-            lastUSBDeviceCheckAt = now
-            Task.detached(priority: .utility) { [weak self] in
-                let attached = USBMuxClient.hasAttachedUSBDevice
-                await MainActor.run {
-                    self?.cachedUSBDeviceAttached = attached
-                }
-            }
-        }
-        return cachedUSBDeviceAttached
+        controlClient.isConnected && controlClient.usbDeviceID != nil
     }
 
     /// Streams the Mac's studio HUD state (live mic meter, pause tally, scene crop guide, teleprompter, and
@@ -173,6 +166,17 @@ final class RemoteIPhoneCameraSession {
         let currentSettings = readSettings()
         let isRetryingSelectedRemoteCamera = id == currentSettings.selectedCameraID
             && RemoteCameraProviderID.isRemote(id)
+        if isRetryingSelectedRemoteCamera, let serviceID = selectedRemoteServiceID(), isConnected(serviceID: serviceID) {
+            return
+        }
+        if let previous = selectedRemoteServiceID(), id != currentSettings.selectedCameraID {
+            runtime.disconnected()
+            controlClient.disconnect()
+            runtime.resetRecoveryQueue()
+            reconnectTasks.removeValue(forKey: previous)?.cancel()
+            settingsSendTasks.removeValue(forKey: previous)?.cancel()
+            sessionState.setConnectionState(.disconnected, for: previous)
+        }
         var settings = currentSettings
         settings.selectedCameraID = id
         saveSettings(settings)
@@ -210,9 +214,10 @@ final class RemoteIPhoneCameraSession {
         isDiscoveryStarted = true
 
         controlClient.onStateChanged = { [weak self] state in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self,
-                      let serviceID = self.selectedRemoteServiceID() else {
+                      let serviceID = self.selectedRemoteServiceID(),
+                      self.controlClient.connectedServiceID == serviceID || state == .disconnected else {
                     return
                 }
                 self.sessionState.setConnectionState(state, for: serviceID)
@@ -221,10 +226,16 @@ final class RemoteIPhoneCameraSession {
                     self.reconnectTasks[serviceID]?.cancel()
                     self.reconnectTasks[serviceID] = nil
                     if state == .connected {
+                        self.pairingStartedAt = nil
                         self.reconnectAttempts[serviceID] = nil
                         self.absenceNotes[serviceID] = nil
+                    } else if self.pairingStartedAt == nil {
+                        self.pairingStartedAt = .now
                     }
                 case .disconnected, .degraded:
+                    self.runtime.disconnected()
+                    self.monitorHealth = nil
+                    self.pairingStartedAt = nil
                     self.noteAbsence(.init(kind: .stoppedResponding, since: Date()), serviceID: serviceID)
                     #if DEBUG
                     self.connectionLog.append("\(Date().formatted(.iso8601.time(includingFractionalSeconds: true))) state \(state)")
@@ -237,15 +248,17 @@ final class RemoteIPhoneCameraSession {
             }
         }
         controlClient.onEvent = { [weak self] event in
-            Task { @MainActor [weak self] in
-                self?.lastEventAt = Date()
-                self?.handle(event)
+            MainActor.assumeIsolated {
+                guard let self, let serviceID = self.selectedRemoteServiceID(),
+                      self.controlClient.connectedServiceID == serviceID else { return }
+                self.lastEventAt = .now
+                self.handle(event)
             }
         }
         silenceWatchdog = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                self?.reconnectIfSilent()
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                self?.checkConnection(at: .now)
             }
         }
         browser.onStateChanged = { [weak self] state in
@@ -261,11 +274,7 @@ final class RemoteIPhoneCameraSession {
                 let previousServiceIDs = self.sessionState.replaceDiscoveredServices(services)
                 var settings = self.readSettings()
                 if let selectedServiceID = RemoteCameraProviderID.serviceID(from: settings.selectedCameraID),
-                   let service = self.bestMatchingService(for: selectedServiceID, services: services) {
-                    if service.id != selectedServiceID {
-                        settings.selectedCameraID = RemoteCameraProviderID.make(for: service.id)
-                        self.saveSettings(settings)
-                    }
+                   let service = services.first(where: { $0.id == selectedServiceID }) {
                     let wasRediscovered = !previousServiceIDs.contains(service.id)
                     self.connect(.init(serviceID: service.id, forceReconnect: wasRediscovered,
                                        reason: wasRediscovered ? "rediscovered" : "services changed"))
@@ -292,8 +301,6 @@ final class RemoteIPhoneCameraSession {
                 let attached = await Task.detached(priority: .utility) {
                     USBMuxClient.hasAttachedUSBDevice
                 }.value
-                self.cachedUSBDeviceAttached = attached
-                self.lastUSBDeviceCheckAt = Date()
                 if attached {
                     self.reconcileUSBCompanionService()
                 }
@@ -322,6 +329,7 @@ final class RemoteIPhoneCameraSession {
             return
         }
         guard sessionState.services.isEmpty else { return }
+        guard settings.trustedRemoteCameraServiceIDs.count <= 1 else { return }
         let serviceID = settings.trustedRemoteCameraServiceIDs.first
             ?? "iPhone.\(RemoteCameraConstants.bonjourServiceType).local."
         let usbService = DiscoveredBonjourService.usbCompanion(
@@ -402,25 +410,6 @@ final class RemoteIPhoneCameraSession {
         )
     }
 
-    private func bestMatchingService(
-        for selectedServiceID: String,
-        services: [DiscoveredBonjourService]
-    ) -> DiscoveredBonjourService? {
-        if let exactMatch = services.first(where: { $0.id == selectedServiceID }) {
-            return exactMatch
-        }
-        let selectedName = selectedServiceID
-            .split(separator: ".")
-            .first
-            .map(String.init)?
-            .removingPercentEncoding
-        if let selectedName,
-           let nameMatch = services.first(where: { $0.name == selectedName }) {
-            return nameMatch
-        }
-        return services.count == 1 ? services[0] : nil
-    }
-
     private struct ConnectRequest {
         let serviceID: String
         let forceReconnect: Bool
@@ -430,6 +419,8 @@ final class RemoteIPhoneCameraSession {
     #if DEBUG
     /// Drops the iPhone connection for a while, like a Wi‑Fi loss, then lets it reconnect.
     func debugDropConnection(seconds: Double) {
+        runtime.disconnected()
+        (controlClient as? RemoteCameraControlClient)?.simulateCableRemoval()
         isDebugOffline = true
         connectionLog.append("\(Date().formatted(.iso8601.time(includingFractionalSeconds: true))) debug network drop")
         controlClient.disconnect()
@@ -448,6 +439,7 @@ final class RemoteIPhoneCameraSession {
 
     private func connect(_ request: ConnectRequest) {
         let serviceID = request.serviceID
+        if isConnected(serviceID: serviceID) { return }
         let forceReconnect = request.forceReconnect
         #if DEBUG
         guard !isDebugOffline else { return }
@@ -460,26 +452,54 @@ final class RemoteIPhoneCameraSession {
             sessionState.setConnectionState(.discovering, for: serviceID)
             return
         }
-        // A rediscovery of the iPhone this Mac is already talking to changes nothing.
-        guard forceReconnect || controlClient.connectedServiceID != serviceID || !controlClient.isConnected else {
-            return
-        }
+        if !forceReconnect, controlClient.connectedServiceID == serviceID,
+           sessionState.connectionState(for: serviceID) == .pairing { return }
+        runtime.disconnected()
+        pairingStartedAt = .now
+        monitorHealth = nil
+        monitorSampleBufferFactory.reset()
         sessionState.setConnectionState(.pairing, for: serviceID)
-        if forceReconnect || controlClient.connectedServiceID != serviceID {
-            sessionState.clearSettingsRestoreMarker(for: serviceID)
-        }
+        sessionState.clearSettingsRestoreMarker(for: serviceID)
+        runtime.resetRecoveryQueue()
         controlClient.connect(to: service, forceReconnect: forceReconnect)
     }
 
-    private func reconnectIfSilent() {
-        guard let serviceID = selectedRemoteServiceID(),
-              isConnected(serviceID: serviceID),
-              Date().timeIntervalSince(lastEventAt) > Self.silenceLimit else { return }
-        lastEventAt = Date()
-        noteAbsence(.init(kind: .stoppedResponding, since: Date()), serviceID: serviceID)
-        sessionState.setConnectionState(.disconnected, for: serviceID)
-        onCameraConfigurationChanged?()
-        connect(.init(serviceID: serviceID, forceReconnect: true, reason: "iPhone went silent"))
+    func checkConnection(at now: ContinuousClock.Instant) {
+        guard let serviceID = selectedRemoteServiceID() else { return }
+        if sessionState.connectionState(for: serviceID) == .pairing {
+            if let pairingStartedAt, now - pairingStartedAt >= .seconds(12),
+               readSettings().trustedRemoteCameraServiceIDs.contains(serviceID) {
+                connect(.init(serviceID: serviceID, forceReconnect: true, reason: "pairing timed out"))
+            }
+            return
+        }
+        guard isConnected(serviceID: serviceID) else { return }
+        if now - lastEventAt > .seconds(Self.silenceLimit) {
+            lastEventAt = now
+            noteAbsence(.init(kind: .stoppedResponding, since: Date()), serviceID: serviceID)
+            sessionState.setConnectionState(.disconnected, for: serviceID)
+            onCameraConfigurationChanged?()
+            connect(.init(serviceID: serviceID, forceReconnect: true, reason: "iPhone went silent"))
+            return
+        }
+        guard monitorHealth != nil else { return }
+        let telemetry = sessionState.telemetry(for: serviceID)
+        let phase = telemetry?.phase ?? .idle
+        let recovery = monitorHealth?.recovery(.init(
+            now: now,
+            transferring: phase == .transferring || telemetry?.previewHealth?.isTransferActive == true
+                || isPreviewSuppressed(serviceID: serviceID) || settingsSendTasks[serviceID] != nil,
+            takingVideo: activeTakeID != nil || [.preparing, .recording, .stopping].contains(phase)
+        ))
+        if let recovery {
+            #if DEBUG
+            connectionLog.append("Preview recovery: " + recovery.rawValue)
+            connectionLog = Array(connectionLog.suffix(30))
+            #endif
+            monitorSampleBufferFactory.reset()
+            onPreviewReset?("Restoring iPhone live view…")
+        }
+        controlClient.send(.monitorHeartbeat(recovery: recovery))
     }
 
     /// The iPhone said goodbye, so the Mac lets go at once instead of waiting for silence. It comes back on its
@@ -487,6 +507,7 @@ final class RemoteIPhoneCameraSession {
     func dropSleepingIPhone(serviceID: String) {
         absenceNotes[serviceID] = .init(kind: .asleep, since: Date())
         reconnectAttempts[serviceID] = nil
+        runtime.disconnected()
         controlClient.disconnect()
         sessionState.setConnectionState(.disconnected, for: serviceID)
         onCameraConfigurationChanged?()

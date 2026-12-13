@@ -72,16 +72,19 @@ public struct RemoteCameraPairingTrust: Codable, Equatable, Sendable {
     public var deviceName: String
     public var publicKeyFingerprint: String
     public var trustedAt: Date
+    public var supportsMonitorHeartbeat: Bool?
 
     public init(
         deviceID: UUID,
         deviceName: String,
         publicKeyFingerprint: String,
-        trustedAt: Date = Date()
+        trustedAt: Date = Date(),
+        supportsMonitorHeartbeat: Bool? = nil
     ) {
         self.deviceID = deviceID
         self.deviceName = deviceName
         self.publicKeyFingerprint = publicKeyFingerprint
         self.trustedAt = trustedAt
+        self.supportsMonitorHeartbeat = supportsMonitorHeartbeat
     }
 }

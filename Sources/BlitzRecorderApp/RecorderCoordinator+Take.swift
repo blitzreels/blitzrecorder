@@ -249,7 +249,8 @@ extension RecorderCaptureRuntime {
                 await pendingScreenCaptureConfigurationTask?.value
                 let sceneEventsForFinalization = takeRecording.sceneEvents
                 committedRecordingSettings = nil
-                let takeToFinalize = stopContext.take
+                var takeToFinalize = stopContext.take
+                takeToFinalize?.chromePrivacy = takeRecording.chromeTrack
                 let takeSettings = stopContext.settings ?? settings
                 takeRecording.onStopProgress = { [weak self] progress in
                     self?.onCaptureStopProgress?(progress)

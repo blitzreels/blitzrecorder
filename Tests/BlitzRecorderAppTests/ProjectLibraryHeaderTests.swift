@@ -6,6 +6,36 @@ import XCTest
 
 @MainActor
 final class ProjectLibraryHeaderTests: XCTestCase {
+    func testCopyAIContextTargetsOneRecordingEvenWhenAnotherIsSelected() async throws {
+        let suite = "LibraryCopyContext.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let vm = RecorderViewModel(coordinator: RecorderCoordinator(
+            accessController: AccessController(defaults: defaults), defaults: defaults), previewStage: PreviewStageView())
+        defer { vm.prepareForWindowClose() }
+        await vm.reloadRecentProjects()
+        let projects = ["First", "Second"].map { title in
+            RecordingProjectHistory.Entry(id: UUID(), title: title,
+                projectPath: "/tmp/\(title)/project.blitzrecorder.json", takeDirectoryPath: "/tmp/\(title)",
+                finalVideoPath: nil, createdAt: Date(), updatedAt: Date(), exports: [])
+        }
+        vm.recentProjects = projects
+        vm.projectLibraryNavigation.selectedProjectIDs = [projects[0].id]
+        let library = ProjectLibraryView(vm: vm)
+        func hasCopyAction(_ selection: Set<UUID>) -> Bool {
+            library.projectMenuEntries(selection).contains { entry in
+                guard case .item(let item) = entry else { return false }
+                return item.title == "Copy AI context" && item.isEnabled
+            }
+        }
+        XCTAssertTrue(hasCopyAction([projects[1].id]))
+        XCTAssertFalse(hasCopyAction(Set(projects.map(\.id))))
+        let context = library.aiContext(for: projects[1])
+        XCTAssertEqual(context.projectId, projects[1].id)
+        XCTAssertEqual(context.projectFolder, projects[1].takeDirectoryPath)
+        XCTAssertFalse(ProjectAIPrompt.text(context).contains(projects[0].id.uuidString))
+    }
+
     func testLoadingHeaderRemainsReadableAtNarrowDetailWidths() async throws {
         let suite = "ProjectLibraryHeaderTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

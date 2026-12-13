@@ -6,6 +6,7 @@ public enum RemoteCameraSettingsResolver {
         capabilities: RemoteCameraCapabilities?,
         preferredFrameRate: Int
     ) -> RemoteCameraSettings {
+        guard capabilities != nil else { return proposedSettings }
         var remoteSettings = proposedSettings
         let supportedLenses = capabilities?.supportedLenses ?? []
         remoteSettings.lens = supportedLenses.contains(remoteSettings.lens)

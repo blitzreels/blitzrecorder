@@ -48,6 +48,38 @@ final class RemoteIPhoneCameraSessionTests: XCTestCase {
         )
     }
 
+    func testDiscoveryChurnKeepsLiveCameraAndSavedSettings() async {
+        let phone = makeService(id: "Alice._blitzrecorder-camera._tcp.local.", name: "Alice")
+        let other = makeService(id: "Bob._blitzrecorder-camera._tcp.local.", name: "Bob")
+        var settings = RecordingSettings()
+        let selected = RemoteCameraProviderID.make(for: phone.id)
+        settings.selectedCameraID = selected
+        settings.remoteCameraSettingsByServiceID[phone.id] = RemoteCameraSettings(lens: .telephoto)
+        let browser = FakeRemoteIPhoneCameraBrowser()
+        let control = FakeRemoteIPhoneCameraControl()
+        let session = makeSession(settings: { settings }, saveSettings: { settings = $0 },
+                                  browser: browser, control: control)
+        session.startDiscoveryIfNeeded()
+        browser.publish(services: [phone])
+        await Task.yield()
+        control.isConnected = true
+        control.onStateChanged?(.connected)
+        await Task.yield()
+        browser.publish(services: [])
+        await Task.yield()
+        XCTAssertEqual(session.cameraOptions().map(\.id), [selected])
+        browser.publish(services: [phone])
+        await Task.yield()
+        session.selectCamera(id: selected)
+        XCTAssertEqual(control.connections.count, 1)
+        browser.publish(services: [other])
+        await Task.yield()
+        XCTAssertEqual(settings.selectedCameraID, selected)
+        XCTAssertEqual(session.selectedConnectionState(), .connected)
+        XCTAssertEqual(session.selectedRemoteServiceID().flatMap { settings.remoteCameraSettingsByServiceID[$0]?.lens }, .telephoto)
+        session.shutdown()
+    }
+
     func testRediscoveredSelectedServiceForcesReconnect() async {
         let service = makeService(id: "Alice-iPhone._blitzrecorder-camera._tcp.local.", name: "Alice iPhone")
         var settings = RecordingSettings()
@@ -69,6 +101,23 @@ final class RemoteIPhoneCameraSessionTests: XCTestCase {
         XCTAssertEqual(control.connections.count, 1)
         XCTAssertEqual(control.connections.first?.service.id, service.id)
         XCTAssertTrue(control.connections.first?.forceReconnect ?? false)
+    }
+
+    func testRotationChangeWhileConnectingPreservesSavedLensAndFormat() {
+        var settings = RecordingSettings()
+        let serviceID = "Alice._blitzrecorder-camera._tcp.local."
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: serviceID)
+        var saved = RemoteCameraSettings(lens: .telephoto, formatID: "3840x2160")
+        saved.captureProfileID = .highEfficiency
+        settings.remoteCameraSettingsByServiceID[serviceID] = saved
+        let session = makeSession(settings: { settings }, saveSettings: { settings = $0 },
+                                  browser: FakeRemoteIPhoneCameraBrowser(), control: FakeRemoteIPhoneCameraControl())
+        session.applySettingsIntent(.rotationDegrees(270))
+        saved.usesAutomaticRotation = false
+        saved.rotationDegrees = 270
+        XCTAssertEqual(settings.remoteCameraSettingsByServiceID[serviceID], saved)
+        XCTAssertNil(session.sessionState.telemetry(for: serviceID))
+        session.shutdown()
     }
 
     func testRemoteSettingsSendIsDebouncedToLatestSettings() async throws {
@@ -197,6 +246,79 @@ final class RemoteIPhoneCameraSessionTests: XCTestCase {
         await Task.yield()
 
         XCTAssertEqual(settings.remoteCameraSettingsByServiceID[service.id]?.rotationDegrees, 180)
+    }
+
+    func testAutomaticRotationDoesNotHideLensMismatchDuringRestore() async {
+        let phone = makeService(id: "alice", name: "Alice")
+        var settings = RecordingSettings()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: phone.id)
+        settings.remoteCameraSettingsByServiceID[phone.id] = .init(
+            lens: .telephoto, usesAutomaticRotation: true, rotationDegrees: 180
+        )
+        let browser = FakeRemoteIPhoneCameraBrowser()
+        let control = FakeRemoteIPhoneCameraControl()
+        let session = makeSession(settings: { settings }, saveSettings: { settings = $0 }, browser: browser, control: control)
+        session.startDiscoveryIfNeeded()
+        defer { session.shutdown() }
+        browser.publish(services: [phone])
+        await Task.yield()
+        control.isConnected = true
+        control.publish(.capabilities(.init(
+            deviceName: "Alice", supportedLenses: [.wide, .telephoto], supportedFormats: [], supportsTorch: false,
+            supportsManualFocus: false, supportsFocusLock: false, supportsManualExposure: false,
+            supportsExposureLock: false, supportsWhiteBalanceLock: false, supportsManualWhiteBalance: false,
+            supportedStabilizationModes: [], minimumExposureBias: 0, maximumExposureBias: 0
+        )))
+        control.publish(.telemetry(makeTelemetry(rotationDegrees: 90)))
+        guard case .applySettings(let desired) = control.commands.last else { return XCTFail("Missing lens restore") }
+        XCTAssertEqual(desired.lens, .telephoto)
+        XCTAssertEqual(desired.rotationDegrees, 90)
+        XCTAssertEqual(session.sessionState.telemetry(for: phone.id)?.activeSettings.lens, .wide)
+        control.isConnected = false
+        control.onStateChanged?(.disconnected)
+        XCTAssertEqual(session.deviceSummaries().first?.status, "Disconnected")
+        XCTAssertFalse(session.deviceSummaries().first?.isReady ?? true)
+    }
+
+    func testLiveTelemetryWithoutUsableVideoRequestsEncoderRecovery() async {
+        let phone = makeService(id: "alice", name: "Alice")
+        var settings = RecordingSettings()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: phone.id)
+        let browser = FakeRemoteIPhoneCameraBrowser()
+        let control = FakeRemoteIPhoneCameraControl()
+        let session = makeSession(settings: { settings }, saveSettings: { settings = $0 }, browser: browser, control: control)
+        session.startDiscoveryIfNeeded()
+        browser.publish(services: [phone])
+        await Task.yield()
+        control.isConnected = true
+        control.publish(.paired(.init(deviceID: UUID(), deviceName: "Alice", publicKeyFingerprint: "key",
+                                      supportsMonitorHeartbeat: true)))
+        control.publish(.telemetry(makeTelemetry(phase: .recording, rotationDegrees: 90)))
+        session.checkConnection(at: .now + .seconds(5))
+        XCTAssertEqual(control.commands.last, .monitorHeartbeat(recovery: .resetEncoder))
+        XCTAssertEqual(control.connections.count, 1)
+        session.checkConnection(at: .now + .seconds(10))
+        XCTAssertEqual(control.connections.count, 2)
+        XCTAssertTrue(control.connections.last?.forceReconnect == true)
+        session.shutdown()
+    }
+
+    func testTrustedPhoneThatNeverAnswersHelloRetriesPairing() async {
+        let phone = makeService(id: "alice", name: "Alice")
+        var settings = RecordingSettings()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: phone.id)
+        settings.trustedRemoteCameraServiceIDs.insert(phone.id)
+        let browser = FakeRemoteIPhoneCameraBrowser()
+        let control = FakeRemoteIPhoneCameraControl()
+        let session = makeSession(settings: { settings }, saveSettings: { settings = $0 }, browser: browser, control: control)
+        session.startDiscoveryIfNeeded()
+        browser.publish(services: [phone])
+        await Task.yield()
+        session.checkConnection(at: .now + .seconds(4))
+        XCTAssertEqual(control.connections.count, 1)
+        session.checkConnection(at: .now + .seconds(13))
+        XCTAssertEqual(control.connections.count, 2)
+        session.shutdown()
     }
 
     private func waitForRemoteSettingsCommand(

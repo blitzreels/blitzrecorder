@@ -4,11 +4,13 @@ import SwiftUI
 struct ExportResultToast: View {
     @Bindable var vm: RecorderViewModel
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let successLifetime: Duration = .seconds(6)
 
     private var isVisible: Bool {
-        !vm.isExporting && !vm.isEditorVisible
+        !vm.isExporting && (!vm.isEditorVisible || (vm.exports.localResultProjectID != nil
+            && vm.exports.localResultProjectID != vm.lastExportedProject?.id))
             && (vm.exports.lastExportSucceededURL != nil || vm.exports.lastExportError != nil)
     }
 
@@ -17,13 +19,26 @@ struct ExportResultToast: View {
     }
 
     var body: some View {
-        ZStack {
+        VStack(alignment: .trailing, spacing: 10) {
+            if let saved = vm.session.savedRecording, vm.lastExportedProject?.id == saved.projectID,
+               vm.state == .idle, !vm.isShowingSettings {
+                RecordingSavedPill(moment: saved)
+                    .allowsHitTesting(false)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.88, anchor: .bottomTrailing).combined(with: .opacity))
+            }
             if isVisible {
                 content
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.snappy(duration: 0.18), value: isVisible)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isVisible)
+        .animation(reduceMotion ? nil : .spring(duration: 0.38, bounce: 0.22), value: vm.session.savedRecording)
+        .task(id: vm.session.savedRecording) {
+            guard let saved = vm.session.savedRecording else { return }
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled, vm.session.savedRecording == saved else { return }
+            vm.session.savedRecording = nil
+        }
         .task(id: dismissTaskID) {
             guard isVisible, vm.exports.lastExportError == nil, !isHovering else { return }
             try? await Task.sleep(for: Self.successLifetime)
@@ -34,9 +49,12 @@ struct ExportResultToast: View {
 
     private var content: some View {
         HStack(spacing: 10) {
-            Image(systemName: vm.exports.lastExportError == nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(BlitzType.symbol(14))
-                .foregroundStyle(vm.exports.lastExportError == nil ? BlitzUI.accent : BlitzUI.warning)
+            if vm.exports.lastExportError == nil {
+                MediaFinishCheck()
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(BlitzType.symbol(14)).foregroundStyle(BlitzUI.warning)
+            }
             Text(vm.exports.lastExportError.map { "Export failed: " + $0 } ?? savedTitle)
                 .font(BlitzType.label)
                 .foregroundStyle(BlitzUI.primaryText)
@@ -71,8 +89,37 @@ struct ExportResultToast: View {
     }
 
     private func dismiss() {
+        vm.exports.localResultProjectID = nil
         vm.exports.lastExportSucceededURL = nil
         vm.exports.lastExportError = nil
         vm.exports.variantExportURLs = []
+    }
+}
+
+struct RecordingSavedMoment: Equatable {
+    let projectID: UUID
+    let seconds: Int
+}
+
+struct RecordingSavedPill: View {
+    let moment: RecordingSavedMoment
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MediaFinishCheck()
+            Text("Recording saved").font(BlitzType.section).foregroundStyle(BlitzUI.primaryText)
+            if moment.seconds > 0 {
+                Rectangle().fill(BlitzUI.strongStroke).frame(width: 1, height: 14)
+                Text(ClockDuration.elapsedLabel(moment.seconds))
+                    .font(BlitzType.label.monospacedDigit()).foregroundStyle(BlitzUI.supportingText)
+            }
+        }
+        .padding(.vertical, 12).padding(.horizontal, 16)
+        .background {
+            MediaFinishBackground().clipShape(Capsule())
+        }
+        .overlay { BlitzEdgeHighlight(shape: Capsule()) }
+        .shadow(color: BlitzUI.deepShadow, radius: 16, y: 6)
+        .accessibilityElement(children: .combine)
     }
 }

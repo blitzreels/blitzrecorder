@@ -152,19 +152,14 @@ extension RecordingProject {
 
         init(_ transition: RecordingSceneTransition) {
             self.duration = transition.duration
-            switch transition.curve {
-            case .linear:
-                self.curve = "linear"
-            case .easeInOut:
-                self.curve = "easeInOut"
-            }
+            self.curve = transition.curve.rawValue
         }
     }
 
     struct SceneEventSnapshot: Codable, Equatable {
         let time: Double
         let scene: SceneSnapshot
-        let transition: TransitionSnapshot
+        var transition: TransitionSnapshot
 
         init(_ event: RecordingSceneEvent) {
             self.time = event.time
@@ -225,13 +220,7 @@ extension SceneCameraMask {
 
 extension RecordingSceneTransition {
     init(snapshot: RecordingProject.TransitionSnapshot) {
-        let curve: RecordingSceneTransitionCurve
-        switch snapshot.curve {
-        case "linear":
-            curve = .linear
-        default:
-            curve = .easeInOut
-        }
+        let curve = RecordingSceneTransitionCurve(rawValue: snapshot.curve) ?? .easeInOut
         self.init(duration: snapshot.duration, curve: curve)
     }
 }

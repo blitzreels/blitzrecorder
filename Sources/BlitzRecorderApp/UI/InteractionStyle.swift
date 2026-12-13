@@ -22,9 +22,10 @@ private struct BlitzCardModifier: ViewModifier {
 }
 
 struct BlitzSelectionButtonStyle: ButtonStyle {
-    enum Variant {
+    enum Variant: Equatable {
         /// Tiles and rows: a raised fill and mint content when chosen.
         case tile
+        case sidebar(isHovered: Bool)
         /// A segment of a segmented control: white text when chosen. The picker draws the lit plate behind it,
         /// so the plate can slide from one segment to the next.
         case segment
@@ -33,34 +34,44 @@ struct BlitzSelectionButtonStyle: ButtonStyle {
     let isSelected: Bool
     let variant: Variant
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     private var foreground: Color {
         switch variant {
-        case .tile: isSelected ? BlitzUI.accent : BlitzUI.secondaryText
+        case .tile, .sidebar: isSelected ? BlitzUI.accent : BlitzUI.secondaryText
         case .segment: isSelected ? BlitzUI.primaryText : (isHovering && isEnabled ? BlitzUI.supportingText : BlitzUI.secondaryText)
         }
     }
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-        return configuration.label
+        let hovered = if case let .sidebar(active) = variant { active } else { isHovering }
+        let button = configuration.label
             .foregroundStyle(foreground)
             .background {
-                if isSelected && variant == .tile {
-                    BlitzSelectedBackground(cornerRadius: BlitzUI.controlRadius)
+                if isSelected && variant != .segment {
+                    shape.fill(LinearGradient(colors: [BlitzUI.accent.opacity(0.17), BlitzUI.accent.opacity(0.065)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                    shape.strokeBorder(BlitzUI.accent.opacity(0.3), lineWidth: 1)
                 } else if !isSelected {
-                    shape.fill(isEnabled && isHovering ? BlitzUI.quietFill : Color.clear)
+                    shape.fill(isEnabled && hovered ? BlitzUI.quietFill : Color.clear)
                 }
             }
             .contentShape(.rect(cornerRadius: BlitzUI.controlRadius))
             .blitzFocusRing(cornerRadius: BlitzUI.controlRadius)
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.97 : 1)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.38)
-            .onHover { isHovering = $0 }
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
-            .animation(.easeOut(duration: 0.12), value: isHovering)
             .animation(.easeOut(duration: 0.12), value: isSelected)
+        if case .sidebar = variant {
+            button.transaction { $0.animation = nil }
+        } else {
+            button
+                .onHover { isHovering = $0 }
+                .animation(.easeOut(duration: 0.12), value: isHovering)
+        }
     }
 }
 
@@ -155,6 +166,7 @@ struct BlitzSegmentedPicker<Value: Hashable>: View {
         let options: [Value]
         let selection: Binding<Value>
         let label: (Value) -> String
+        var image: (Value) -> Image? = { _ in nil }
         var symbolName: (Value) -> String? = { _ in nil }
         var isOptionEnabled: (Value) -> Bool = { _ in true }
         var help: (Value) -> String? = { _ in nil }
@@ -176,7 +188,10 @@ struct BlitzSegmentedPicker<Value: Hashable>: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        if let symbolName = configuration.symbolName(value) {
+                        if let image = configuration.image(value) {
+                            image.resizable().scaledToFit().frame(width: 20, height: 16)
+                                .accessibilityHidden(true)
+                        } else if let symbolName = configuration.symbolName(value) {
                             BlitzSymbol(configuration: .init(name: symbolName, size: 16))
                                 .symbolVariant(isSelected ? .fill : .none)
                                 .foregroundStyle(isSelected ? BlitzUI.accent : BlitzUI.secondaryText)
@@ -192,7 +207,8 @@ struct BlitzSegmentedPicker<Value: Hashable>: View {
                     .background {
                         if isSelected {
                             RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-                                .fill(BlitzUI.segmentFill)
+                                .fill(LinearGradient(colors: [BlitzUI.segmentFill, BlitzUI.segmentFill.opacity(0.72)],
+                                                      startPoint: .top, endPoint: .bottom))
                                 .overlay { BlitzEdgeHighlight(cornerRadius: BlitzUI.controlRadius) }
                                 .shadow(color: BlitzUI.deepShadow, radius: 2, y: 1)
                                 .matchedGeometryEffect(id: "plate", in: plate)
@@ -293,7 +309,7 @@ struct BlitzToolTabBar<Value: Hashable>: View {
                         VStack(spacing: 4) {
                             icon(option)
                             Text(configuration.label(option))
-                                .font(BlitzType.footnote)
+                                .font(BlitzType.captionEmphasis)
                                 .foregroundStyle(isSelected ? BlitzUI.accent : BlitzUI.secondaryText)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -317,6 +333,9 @@ struct BlitzToolTabBar<Value: Hashable>: View {
         .frame(width: Self.railWidth)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(BlitzUI.insetWell)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(BlitzUI.separator).frame(width: 1).allowsHitTesting(false)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(configuration.title)
     }

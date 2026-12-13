@@ -54,6 +54,7 @@ private extension BottomDock {
                 .layoutPriority(1)
         }
         .dockGlass()
+        .shadow(color: BlitzUI.elevationShadow, radius: 16, y: 6)
     }
 }
 
@@ -89,7 +90,7 @@ private struct RecordingActionRow: View {
                             .foregroundStyle(BlitzUI.warning)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .frame(width: 170, alignment: .leading)
+                            .frame(maxWidth: 150, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                     .help(vm.recordingBlockerDetail ?? blocker)
@@ -191,8 +192,7 @@ private struct LiveOutputButton: View {
                     }
                 }
                 .padding(.horizontal, 10)
-                .frame(minWidth: RecorderSceneStrip.tileHeight, minHeight: RecorderSceneStrip.tileHeight,
-                       maxHeight: RecorderSceneStrip.tileHeight)
+                .frame(width: 50, height: 50)
             }
             .buttonStyle(BlitzSelectionButtonStyle(isSelected: vm.isLiveOutputOn, variant: .tile))
             .padding(RecorderSceneStrip.wellPadding)

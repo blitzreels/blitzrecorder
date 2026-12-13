@@ -213,6 +213,7 @@ struct USBCameraControlsPane: View {
                         range: Double(control.range.lowerBound)...Double(control.range.upperBound),
                         step: Double(control.step),
                         valueLabel: control.kind.label(control.kind == .roll ? Int(rollDraft ?? Double(control.value)) : control.value),
+                        input: .readOnly,
                         onEditingChanged: { editing in
                             if !editing, control.kind == .roll, let rollDraft {
                                 model.setValue(Int(rollDraft.rounded()), for: .roll)

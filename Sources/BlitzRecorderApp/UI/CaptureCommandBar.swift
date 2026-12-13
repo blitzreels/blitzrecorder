@@ -1,24 +1,58 @@
 import BlitzRecorderCore
 import SwiftUI
 
-/// The studio top bar. The centre capsule says what file you are about to make and whether you are ready
-/// (format, quality, readiness), like Xcode's activity view or Logic's display. Preview tools are quiet icons
-/// on the right. The side panels are shown and hidden from the View menu.
+extension EnvironmentValues {
+    @Entry var compactStudioToolbar = false
+}
+
 struct CaptureCommandBar: View {
     @Bindable var vm: RecorderViewModel
+    let compactInputs: Bool
+    @State private var showsInputs = false
+    @State private var compact = true
 
     var body: some View {
         StudioToolbarLayout(spacing: 12) {
-            HStack(spacing: 0) {
-                FolderRecordTargetChip(vm: vm)
-                    .frame(maxWidth: 220, alignment: .leading)
+            HStack(spacing: 10) {
+                if compactInputs {
+                    Button("Inputs", systemImage: "slider.horizontal.3") {
+                        showsInputs.toggle()
+                    }
+                    .blitzButton(.secondary)
+                    .controlSize(.small)
+                    .help("Screen, camera, microphone and Mac audio")
+                    .popover(isPresented: $showsInputs, arrowEdge: .bottom) {
+                        SourcesSidebar(vm: vm).frame(width: 280, height: 520)
+                    }
+                }
+                if vm.libraryActions.folderRecordTarget != nil {
+                    FolderRecordTargetChip(vm: vm)
+                        .frame(maxWidth: compact ? 136 : 220, alignment: .leading)
+                } else if !compactInputs {
+                    Text("Studio").font(BlitzType.section).foregroundStyle(BlitzUI.primaryText)
+                }
             }
             StudioOutputCapsule(vm: vm)
             HStack(spacing: 4) {
+                RecordingProfiles(vm: vm, compact: true)
                 GuidesChip(vm: vm)
                 RecorderVisibilityMenu(vm: vm)
+                Button {
+                    vm.showsStudioInspector.toggle()
+                } label: {
+                    StudioToolbarIcon(name: "sidebar.right", color: vm.showsStudioInspector ? BlitzUI.accent : BlitzUI.secondaryText)
+                }
+                .blitzButton(.quiet)
+                .controlSize(.small)
+                .help(vm.showsStudioInspector ? "Hide inspector" : "Show layout, effects and background")
+                .accessibilityLabel(vm.showsStudioInspector ? "Hide inspector" : "Show inspector")
             }
         }
+        .environment(\.compactStudioToolbar, compact)
+        .onChange(of: compactInputs && vm.isStudioOnScreen) { _, available in
+            if !available { showsInputs = false }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1180 } action: { compact = $0 }
     }
 }
 
@@ -63,6 +97,7 @@ struct StudioToolbarIcon: View {
 /// A toolbar setting that says its current state in words, "Guides · Framing", like Riverside's
 /// "Live stream · off". Opens its choices; never a bare switch or a coloured icon to decode.
 struct StudioStateChip: View {
+    @Environment(\.compactStudioToolbar) private var compact
     struct Configuration {
         let symbol: String
         let name: String
@@ -95,16 +130,18 @@ struct StudioStateChip: View {
                     .font(BlitzType.symbol(12))
                     .foregroundStyle(symbolColor)
                     .accessibilityHidden(true)
-                Text(configuration.name)
-                    .font(BlitzType.label)
-                    .foregroundStyle(BlitzUI.primaryText)
-                Text(configuration.state)
-                    .font(BlitzType.label)
-                    .foregroundStyle(configuration.tone == .warning ? BlitzUI.warning : BlitzUI.secondaryText)
-                Image(systemName: "chevron.down")
-                    .font(BlitzType.symbol(9))
-                    .foregroundStyle(BlitzUI.tertiaryText)
-                    .accessibilityHidden(true)
+                if !compact {
+                    Text(configuration.name)
+                        .font(BlitzType.label)
+                        .foregroundStyle(BlitzUI.primaryText)
+                    Text(configuration.state)
+                        .font(BlitzType.label)
+                        .foregroundStyle(configuration.tone == .warning ? BlitzUI.warning : BlitzUI.secondaryText)
+                    Image(systemName: "chevron.down")
+                        .font(BlitzType.symbol(9))
+                        .foregroundStyle(BlitzUI.tertiaryText)
+                        .accessibilityHidden(true)
+                }
             }
             .lineLimit(1)
             .fixedSize()
@@ -227,6 +264,7 @@ private struct CapsuleSegment<Label: View>: View {
 }
 
 private struct FormatSegment: View {
+    @Environment(\.compactStudioToolbar) private var compact
     @Bindable var vm: RecorderViewModel
     @State private var isPresented = false
 
@@ -239,9 +277,11 @@ private struct FormatSegment: View {
                 Image(systemName: layout.symbolName)
                     .font(BlitzType.symbol(12))
                     .foregroundStyle(BlitzUI.accent)
-                Text(layout.formatName)
-                    .font(BlitzType.strong)
-                    .foregroundStyle(BlitzUI.primaryText)
+                if !compact {
+                    Text(layout.formatName)
+                        .font(BlitzType.strong)
+                        .foregroundStyle(BlitzUI.primaryText)
+                }
                 Text(layout.ratioTitle)
                     .font(BlitzType.label)
                     .foregroundStyle(BlitzUI.secondaryText)
@@ -388,13 +428,68 @@ private struct QualitySegment: View {
 
 // MARK: - Readiness
 
-/// Ready, what to fix, or the running take. Opens a checklist of every input.
+struct StudioCaptureSummary {
+    struct Request {
+        let requested: RecordingSettings
+        let active: RecordingSettings?
+        let screenAccess: Bool
+    }
+
+    let settings: RecordingSettings
+    let skipsMacAudio: Bool
+
+    init(_ request: Request) {
+        var effective = request.active ?? RecordingStartSettings.effective(
+            request.requested, hasScreenCaptureAccess: request.screenAccess
+        )
+        effective.hiddenSources = request.requested.hiddenSources
+        settings = effective
+        skipsMacAudio = RecordingStartGate.skippedSystemAudio(
+            requested: request.requested.enabledSources, effective: effective.enabledSources
+        )
+    }
+
+    var sources: [CaptureSource] {
+        [CaptureSource.screen, .camera, .microphone, .systemAudio].filter(settings.enabledSources.contains)
+    }
+
+    var title: String {
+        let names = sources.map { source in
+            switch source {
+            case .screen: return "Screen"
+            case .camera:
+                let count = settings.recordedExtraCameraAngleIDs.count + 1
+                return count == 1 ? "Camera" : "\(count) cameras"
+            case .microphone:
+                let count = settings.recordedExtraMicrophoneIDs.count + 1
+                return count == 1 ? "Mic" : "\(count) mics"
+            case .systemAudio: return "Mac audio"
+            }
+        }
+        return names.isEmpty ? "No inputs" : names.joined(separator: " + ")
+    }
+
+    func detail(for source: CaptureSource) -> String? {
+        if source == .systemAudio, skipsMacAudio { return "Mac audio off · Screen Recording access required" }
+        guard settings.enabledSources.contains(source) else {
+            return source.isAudioSource ? "Muted · not recorded" : "Not recorded"
+        }
+        guard !source.isAudioSource, settings.hiddenSources.contains(source) else { return nil }
+        return settings.savesSourceFiles ? "Hidden · saved separately" : "Hidden · absent from this scene"
+    }
+
+    var output: String {
+        settings.savesSourceFiles ? "Source tracks saved" : "Final video only"
+    }
+}
+
 private struct ReadinessSegment: View {
     @Bindable var vm: RecorderViewModel
     @State private var isPresented = false
 
     var body: some View {
         let status = StudioReadiness(vm: vm)
+        let summary = status.summary
         CapsuleSegment(isPresented: isPresented, action: {
             if let fix = status.fix {
                 vm.resolveSourceReadiness(fix)
@@ -404,9 +499,23 @@ private struct ReadinessSegment: View {
         }) {
             HStack(spacing: 7) {
                 status.indicator
-                Text(status.title)
-                    .font(status.isTimer ? BlitzType.strong.monospacedDigit() : BlitzType.strong)
-                    .foregroundStyle(status.titleColor)
+                if status.kind == .ready {
+                    ViewThatFits(in: .horizontal) {
+                        Text(status.title).font(BlitzType.strong).fixedSize()
+                        HStack(spacing: 8) {
+                            ForEach(summary.sources, id: \.self) { source in
+                                Image(systemName: source.symbolName).font(BlitzType.symbol(12))
+                            }
+                        }
+                    }
+                    .frame(maxWidth: 220)
+                } else {
+                    Text(status.title)
+                        .font(status.isTimer ? BlitzType.strong.monospacedDigit() : BlitzType.strong)
+                        .foregroundStyle(status.titleColor)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 206)
+                }
                 if let detail = status.detail {
                     Text(detail)
                         .font(BlitzType.label)
@@ -415,13 +524,13 @@ private struct ReadinessSegment: View {
             }
             .lineLimit(1)
         }
-        .help(status.fix.map { "\($0.title). Click to fix it." } ?? "Check every input before you record")
+        .help(status.fix.map { "\($0.title). Click to fix it." } ?? "\(summary.title) · \(summary.output). Review inputs.")
         .accessibilityLabel("Status, \(status.title)")
         .contextMenu {
             Button("Show every input") { isPresented = true }
         }
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
-            ReadinessChecklist(vm: vm)
+            ReadinessChecklist(vm: vm, summary: summary)
         }
     }
 }
@@ -432,6 +541,7 @@ private struct StudioReadiness {
         case recording, paused, starting, waiting, ready, problems
     }
 
+    let summary: StudioCaptureSummary
     let kind: Kind
     let title: String
     let detail: String?
@@ -439,10 +549,10 @@ private struct StudioReadiness {
     var fix: SourceReadinessNotice.Action?
 
     init(vm: RecorderViewModel) {
-        let problems = vm.studioReadinessProblems
+        summary = vm.studioCaptureSummary
         switch vm.state {
         case .recording:
-            (kind, title, detail) = (.recording, vm.formattedElapsed, "Recording")
+            (kind, title, detail) = (.recording, vm.formattedElapsed, summary.skipsMacAudio ? "Mac audio off" : "Recording")
         case .paused:
             (kind, title, detail) = (.paused, vm.formattedElapsed, "Paused")
         case .starting:
@@ -451,6 +561,7 @@ private struct StudioReadiness {
         case .finishing:
             (kind, title, detail) = (.starting, "Saving…", nil)
         case .idle:
+            let problems = vm.studioReadinessProblems
             if let countdown = vm.session.countdownRemaining {
                 (kind, title, detail) = (.starting, "Starting in \(countdown)", nil)
             } else if problems.blocking.count == 1, let only = problems.blocking.first, let action = only.action {
@@ -462,7 +573,9 @@ private struct StudioReadiness {
             } else if !problems.waiting.isEmpty {
                 (kind, title, detail) = (.waiting, "Getting ready", nil)
             } else {
-                (kind, title, detail) = (.ready, "Ready", nil)
+                (kind, title, detail) = summary.sources.isEmpty
+                    ? (.problems, "Choose an input", nil)
+                    : (.ready, summary.title, nil)
             }
         }
     }
@@ -470,7 +583,7 @@ private struct StudioReadiness {
     var isTimer: Bool { kind == .recording || kind == .paused }
 
     var titleColor: Color {
-        kind == .problems ? BlitzUI.warning : BlitzUI.primaryText
+        kind == .problems || summary.skipsMacAudio ? BlitzUI.warning : BlitzUI.primaryText
     }
 
     @ViewBuilder
@@ -486,13 +599,31 @@ private struct StudioReadiness {
 }
 
 extension RecorderViewModel {
+    var studioCaptureSummary: StudioCaptureSummary {
+        let active = state == .recording || state == .paused ? coordinator.activeTakeSettings : nil
+        let needsAccess = active == nil && settings.enabledSources.contains(.systemAudio)
+        return StudioCaptureSummary(.init(
+            requested: settings,
+            active: active,
+            screenAccess: !needsAccess || isPersistentScreenCaptureAccessActive
+        ))
+    }
+
     /// Readiness notices for every input that is on, without duplicates, split into problems you fix and
     /// devices that are still starting.
     var studioReadinessProblems: (blocking: [SourceReadinessNotice], waiting: [SourceReadinessNotice]) {
         var seen = Set<String>()
-        let notices = [CaptureSource.screen, .camera, .microphone, .systemAudio]
+        var notices = [CaptureSource.screen, .camera, .microphone, .systemAudio]
             .compactMap { sourceReadinessNotice($0) }
             .filter { seen.insert($0.title).inserted }
+        if state == .idle {
+            let missingCameras = cameraAngles.filter { !$0.isConnected && settings.recordedExtraCameraAngleIDs.contains($0.deviceID) }
+            let missingMics = microphoneTracks.filter { !$0.isConnected && settings.recordedExtraMicrophoneIDs.contains($0.deviceID) }
+            for name in missingCameras.map(\.name) + missingMics.map(\.name) {
+                notices.append(.init(title: "\(name) unplugged", detail: "Reconnect or remove this input.",
+                                     action: nil, isWaiting: false, severity: .warning))
+            }
+        }
         return (notices.filter { !$0.isWaiting }, notices.filter(\.isWaiting))
     }
 }
@@ -500,6 +631,7 @@ extension RecorderViewModel {
 /// Every input with what it records and whether it is ready, and the fix when it is not.
 private struct ReadinessChecklist: View {
     @Bindable var vm: RecorderViewModel
+    let summary: StudioCaptureSummary
 
     private struct Row: Identifiable {
         let id: String
@@ -523,13 +655,13 @@ private struct ReadinessChecklist: View {
         let screenName = vm.hasActiveScreenPickerSelection ? vm.selectedScreenSourceDisplayName : "Nothing picked"
         rows.append(row(.init(id: "screen", source: .screen, title: "Screen", value: screenName)))
         rows.append(row(.init(id: "camera", source: .camera, title: vm.mainCameraTitle, value: vm.selectedCameraDisplayName)))
-        rows += vm.cameraAngles.map { angle in
+        rows += vm.cameraAngles.filter { summary.settings.recordedExtraCameraAngleIDs.contains($0.deviceID) }.map { angle in
             Row(id: "angle-\(angle.deviceID)", symbol: BlitzSymbols.camera, title: angle.name, value: angle.deviceName,
                 notice: nil, isOff: false, isMissing: !angle.isConnected)
         }
         rows.append(row(.init(id: "microphone", source: .microphone, title: vm.mainMicrophoneTitle,
                               value: vm.selectedMicrophoneDisplayName)))
-        rows += vm.microphoneTracks.map { track in
+        rows += vm.microphoneTracks.filter { summary.settings.recordedExtraMicrophoneIDs.contains($0.deviceID) }.map { track in
             Row(id: "mic-\(track.deviceID)", symbol: BlitzSymbols.microphone, title: track.name, value: track.deviceName,
                 notice: nil, isOff: false, isMissing: !track.isConnected)
         }
@@ -538,13 +670,13 @@ private struct ReadinessChecklist: View {
     }
 
     private func row(_ request: SourceRow) -> Row {
-        let isOff = !vm.isSourceConfigured(request.source)
+        let isOff = !summary.sources.contains(request.source)
         return Row(
             id: request.id,
             symbol: request.source.symbolName,
             title: request.title,
-            value: isOff ? (request.source.isAudioSource ? "Muted" : "Not recorded") : request.value,
-            notice: isOff ? nil : vm.sourceReadinessNotice(request.source),
+            value: summary.detail(for: request.source) ?? request.value,
+            notice: vm.sourceReadinessNotice(request.source),
             isOff: isOff,
             isMissing: false
         )
@@ -552,9 +684,12 @@ private struct ReadinessChecklist: View {
 
     private var heading: String {
         switch vm.state {
-        case .recording, .paused: return "Recording"
+        case .recording: return "Recording"
+        case .paused: return "Paused"
         case .starting, .finishing: return "Getting ready"
         case .idle:
+            if summary.sources.isEmpty && !summary.skipsMacAudio { return "Choose an input" }
+            if !vm.studioReadinessProblems.waiting.isEmpty { return "Checking inputs" }
             let count = vm.studioReadinessProblems.blocking.count
             return count == 0 ? "Ready to record" : count == 1 ? "1 thing to fix" : "\(count) things to fix"
         }
@@ -562,9 +697,14 @@ private struct ReadinessChecklist: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(heading)
-                .font(BlitzType.headline)
-                .foregroundStyle(BlitzUI.primaryText)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(heading)
+                    .font(BlitzType.headline)
+                    .foregroundStyle(BlitzUI.primaryText)
+                Text(summary.output)
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.secondaryText)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(rows) { row in
                     rowView(row)

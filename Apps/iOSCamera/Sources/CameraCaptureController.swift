@@ -150,12 +150,12 @@ final class CameraCaptureController {
         activeCaptureFormatLabel
     }
 
-    func configure() async {
+    func configure(lens: RemoteCameraLens) async {
         guard await requestAccess(for: .video) else {
             statusMessage = "Allow camera access"
             return
         }
-        await configureSession(lens: activeLens)
+        await configureSession(lens: lens)
     }
 
     func stopSessionIfIdle() async {

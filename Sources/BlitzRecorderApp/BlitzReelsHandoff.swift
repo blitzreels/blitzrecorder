@@ -8,11 +8,35 @@ struct BlitzReelsUploadResult: Decodable { let id: String; let processing_status
 
 /// The step a connection or a send is at, so every BlitzReels surface shows the same state.
 enum BlitzReelsHandoffPhase: Equatable {
-    case idle, connecting, disconnecting, preparing, uploading, saving, sent, cancelled
+    case idle, connecting, disconnecting, exporting, preparing, uploading, saving, sent, cancelled
     /// Signing in or reading the account failed.
     case connectionFailed
     /// A send failed. Sending again picks up where it stopped.
     case failed
+}
+
+enum BlitzReelsDeliveryMode: String, CaseIterable {
+    case project, video
+
+    var title: String { self == .project ? "Editable project" : "Finished video" }
+    var symbol: String { self == .project ? "square.stack.3d.up" : "play.rectangle" }
+}
+
+struct BlitzReelsDeliveryPreferences {
+    let defaults: UserDefaults
+    let destination: BlitzReelsReceiptDestination
+
+    private var key: String { "BlitzReels.delivery.\(destination.origin).\(destination.userID)" }
+
+    var mode: BlitzReelsDeliveryMode {
+        get { defaults.string(forKey: key).flatMap(BlitzReelsDeliveryMode.init) ?? .project }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: key) }
+    }
+
+    var look: BlitzReelsHandoffStyleChoice {
+        get { defaults.string(forKey: key + ".look").flatMap(BlitzReelsHandoffStyleChoice.init) ?? .asEdited }
+        nonmutating set { defaults.set(newValue.rawValue, forKey: key + ".look") }
+    }
 }
 
 struct BlitzReelsSendRequest {
@@ -93,10 +117,90 @@ enum BlitzReelsExportFiles {
 @MainActor
 @Observable
 final class BlitzReelsHandoffController {
-    static let shared = BlitzReelsHandoffController()
-    let connection = BlitzReelsConnection(client: .configured)
+    static let shared = BlitzReelsHandoffController(connection: BlitzReelsConnection(client: .configured))
+    let connection: BlitzReelsConnection
+
+    init(connection: BlitzReelsConnection) {
+        self.connection = connection
+    }
+
     private(set) var projectID: UUID?
     private(set) var selectedExportURL: URL?
+    private(set) var transfer: Transfer?
+    private var exportState: EditorExportState?
+    var includesExport: Bool { exportState != nil }
+
+    struct Transfer {
+        let projectID: UUID
+        let title: String
+        let workspace: String
+        let destination: BlitzReelsReceiptDestination
+        let mode: BlitzReelsDeliveryMode
+        let revision: Int
+        let look: BlitzReelsHandoffStyleChoice
+    }
+
+    struct ExportRequest {
+        let project: RecordingProject
+        let state: EditorExportState
+        let render: @MainActor () async throws -> BlitzReelsSendRequest
+    }
+
+    var fraction: Double? {
+        switch phase {
+        case .exporting: exportState?.exportProgress
+        case .uploading: progress
+        default: nil
+        }
+    }
+
+    var preferences: BlitzReelsDeliveryPreferences? {
+        connection.receiptDestination.map { .init(defaults: .standard, destination: $0) }
+    }
+
+    func dismissTransfer() {
+        guard !isWorking else { return }
+        transfer = nil
+        requestedExport = nil
+        selectedExportURL = nil
+        completedUpload = nil
+        status = ""
+        phase = .idle
+        upgradeURL = nil
+        setupURL = nil
+    }
+
+    private func startTransfer(_ item: Transfer) {
+        requestedExport = nil
+        transfer = item
+        projectID = item.projectID
+        selectedExportURL = nil
+        completedUpload = nil
+        progress = nil
+        uploadByteCount = nil
+    }
+
+    func exportAndSend(_ request: ExportRequest) {
+        guard !isWorking, let destination = connection.receiptDestination,
+              let workspace = connection.selectedWorkspace else { return }
+        startTransfer(.init(projectID: request.project.id, title: request.project.displayTitle,
+                            workspace: workspace.name, destination: destination, mode: .video,
+                            revision: request.project.editRevision, look: .asEdited))
+        exportState = request.state
+        phase = .exporting
+        status = "Exporting the current edit…"
+        perform {
+            try Task.checkCancellation()
+            let video = try await request.render()
+            try Task.checkCancellation()
+            guard video.project.id == request.project.id, self.connection.receiptDestination == destination else {
+                throw BlitzReelsHandoffError.workspaceAccess
+            }
+            self.selectedExportURL = video.fileURL
+            self.phase = .preparing
+            try await self.upload(video)
+        }
+    }
     private(set) var status = ""
     private(set) var isWorking = false
     private(set) var phase = BlitzReelsHandoffPhase.idle
@@ -112,29 +216,37 @@ final class BlitzReelsHandoffController {
     private(set) var setupURL: URL?
     @ObservationIgnored private var task: Task<Void, Never>?
 
+    private(set) var requestedExport: URL?
+
+    func consumeRequestedExport(_ id: UUID) -> URL? {
+        guard projectID == id else { return nil }
+        defer { requestedExport = nil }
+        return requestedExport
+    }
+
     func selectExport(_ request: BlitzReelsSendRequest) {
         guard !isWorking else { return }
         if projectID != request.project.id || selectedExportURL != request.fileURL {
-            completedUpload = nil
-            status = ""
-            phase = .idle
+            dismissTransfer()
         }
+        requestedExport = request.fileURL
         projectID = request.project.id
         selectedExportURL = request.fileURL
     }
 
-    func cancel() { task?.cancel() }
+    func cancel() {
+        task?.cancel()
+    }
 
     func selectWorkspace(_ id: String) {
         guard !isWorking else { return }
+        dismissTransfer()
         connection.selectWorkspace(id)
-        completedUpload = nil
-        status = ""
-        phase = .idle
     }
 
     func connect() {
         guard !isWorking else { return }
+        dismissTransfer()
         phase = .connecting
         perform {
             self.status = "Sign in through your browser to connect BlitzReels."
@@ -146,12 +258,13 @@ final class BlitzReelsHandoffController {
 
     func restoreConnection() async {
         guard !isWorking, connection.hasCredential else { return }
-        let wasBlocked = setupURL != nil || phase == .connectionFailed
+        let wasBlocked = setupURL != nil || upgradeURL != nil || phase == .connectionFailed
         do {
             try await connection.reload()
             guard !isWorking else { return }
             setupURL = nil
-            if wasBlocked {
+            upgradeURL = nil
+            if wasBlocked && phase == .connectionFailed {
                 status = ""
                 phase = .idle
             }
@@ -161,13 +274,16 @@ final class BlitzReelsHandoffController {
             if case BlitzReelsHandoffError.accountSetup = error {
                 setupURL = connection.client.origin.appendingPathComponent("dashboard/onboarding")
             }
-            status = error.localizedDescription
-            phase = .connectionFailed
+            if transfer == nil || connection.account == nil {
+                status = error.localizedDescription
+                phase = .connectionFailed
+            }
         }
     }
 
     func disconnect() {
         guard !isWorking else { return }
+        dismissTransfer()
         phase = .disconnecting
         perform {
             self.status = "Disconnecting…"
@@ -184,14 +300,24 @@ final class BlitzReelsHandoffController {
         upgradeURL = nil
         setupURL = nil
         task = Task {
-            defer { isWorking = false; progress = nil; uploadByteCount = nil; task = nil }
-            do { try await operation() }
+            defer {
+                isWorking = false
+                progress = nil
+                uploadByteCount = nil
+                exportState = nil
+                task = nil
+                if phase == .cancelled { transfer = nil }
+            }
+            do {
+                try Task.checkCancellation()
+                try await operation()
+            }
             catch is CancellationError {
-                status = "Cancelled. Your exported video is still on this Mac."
+                status = "Cancelled. Your files are still on this Mac."
                 phase = .cancelled
             }
             catch let error as URLError where error.code == .cancelled {
-                status = "Cancelled. Your exported video is still on this Mac."
+                status = "Cancelled. Your files are still on this Mac."
                 phase = .cancelled
             }
             catch {
@@ -210,9 +336,12 @@ final class BlitzReelsHandoffController {
     }
 
     func send(_ request: BlitzReelsSendRequest) {
-        guard !isWorking else { return }
-        selectExport(request)
-        completedUpload = nil
+        guard !isWorking, let destination = connection.receiptDestination,
+              let workspace = connection.selectedWorkspace else { return }
+        startTransfer(.init(projectID: request.project.id, title: request.project.displayTitle,
+                            workspace: workspace.name, destination: destination, mode: .video,
+                            revision: request.project.editRevision, look: .asEdited))
+        selectedExportURL = request.fileURL
         status = "Preparing \(request.fileURL.lastPathComponent)…"
         phase = .preparing
         perform { try await self.upload(request) }
@@ -221,10 +350,12 @@ final class BlitzReelsHandoffController {
     /// Uploads the project's original video & audio source tracks directly (passthrough-repackaged, zero re-encode)
     /// and creates a multi-layer BlitzReels project preserving all local cuts, scenes, crops, and transcript.
     func sendOriginalLayers(_ request: BlitzReelsOriginalLayersRequest) {
-        guard !isWorking else { return }
-        projectID = request.project.id
-        selectedExportURL = nil
-        completedUpload = nil
+        guard !isWorking, let destination = connection.receiptDestination,
+              let workspace = connection.selectedWorkspace else { return }
+        startTransfer(.init(projectID: request.project.id, title: request.project.displayTitle,
+                            workspace: workspace.name, destination: destination, mode: .project,
+                            revision: request.project.editRevision,
+                            look: request.framingPreset == .asEdited ? .asEdited : .houseStyle))
         status = "Preparing original layers…"
         phase = .preparing
         perform { try await self.uploadOriginalLayers(request) }
@@ -243,13 +374,10 @@ final class BlitzReelsHandoffController {
         defer { if scoped { request.fileURL.stopAccessingSecurityScopedResource() } }
         let sourceSize = Int64(try request.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         guard sourceSize > 0 && sourceSize <= Self.maximumUploadBytes else { throw BlitzReelsHandoffError.fileSize }
-        let chosenWorkspace = connection.selectedWorkspaceID
-        let chosenUser = connection.account?.user.id
         try await connection.reload()
         guard let workspace = connection.selectedWorkspace,
               let destination = connection.receiptDestination,
-              chosenWorkspace == destination.organizationID,
-              chosenUser == nil || chosenUser == destination.userID else { throw BlitzReelsHandoffError.workspaceAccess }
+              transfer?.destination == destination else { throw BlitzReelsHandoffError.workspaceAccess }
         status = "Preparing \(request.fileURL.lastPathComponent)…"
         let hashTask = Task.detached { try BlitzReelsExportFiles.fingerprint(request.fileURL) }
         let fingerprint = try await withTaskCancellationHandler { try await hashTask.value } onCancel: { hashTask.cancel() }
@@ -360,15 +488,10 @@ final class BlitzReelsHandoffController {
             throw BlitzReelsHandoffError.exportRequired
         }
 
-        let chosenWorkspace = connection.selectedWorkspaceID
-        let chosenUser = connection.account?.user.id
         try await connection.reload()
         guard let workspace = connection.selectedWorkspace,
               let destination = connection.receiptDestination,
-              chosenWorkspace == destination.organizationID,
-              chosenUser == nil || chosenUser == destination.userID else {
-            throw BlitzReelsHandoffError.workspaceAccess
-        }
+              transfer?.destination == destination else { throw BlitzReelsHandoffError.workspaceAccess }
 
         let videoSources = try await Merger.availableVideoSources(.init(
             take: take,
@@ -410,6 +533,7 @@ final class BlitzReelsHandoffController {
 
         for (index, track) in tracks.enumerated() {
             try Task.checkCancellation()
+            phase = .preparing
             status = "Uploading \(track.role) (\(index + 1)/\(tracks.count))…"
             let assetID = try await uploadSingleSourceTrack(
                 track: track,
@@ -460,6 +584,7 @@ final class BlitzReelsHandoffController {
             idempotencyKey: handoffKey
         ))
 
+        try Task.checkCancellation()
         guard let projectURL = URL(string: response.project_url) else {
             throw BlitzReelsHandoffError.invalidResponse
         }
@@ -478,12 +603,12 @@ final class BlitzReelsHandoffController {
             lookID: request.autoLookID,
             uploadedBytes: nil,
             sourcePath: request.project.takeDirectoryPath,
-            sentAt: Date()
+            sentAt: Date(),
+            editRevision: request.project.editRevision
         ))
         completedUpload = (destination, projectURL)
         phase = .sent
         status = "Multi-layer project created in BlitzReels."
-        NSWorkspace.shared.open(projectURL)
     }
 
     private func uploadSingleSourceTrack(
@@ -573,6 +698,7 @@ final class BlitzReelsHandoffController {
             try save(receipt!)
 
             uploadByteCount = size
+            progress = progressRange.lowerBound
             phase = .uploading
             var put = URLRequest(url: upload.upload_url)
             put.httpMethod = "PUT"
@@ -621,7 +747,6 @@ final class BlitzReelsHandoffController {
         completedUpload = (asset.destination, url)
         phase = .sent
         status = "Uploaded. Choose captions and optional B-roll in BlitzReels."
-        NSWorkspace.shared.open(url)
     }
 }
 

@@ -28,6 +28,35 @@ public enum BlitzAppearanceMode: String, CaseIterable, Identifiable {
     }
 }
 
+public enum BlitzFinish: String, CaseIterable {
+    case matte
+    case satin
+    case glow
+
+    public var title: String {
+        switch self {
+        case .matte: "Matte"
+        case .satin: "Satin"
+        case .glow: "Glow"
+        }
+    }
+
+    public func fill(_ colors: (base: Color, highlight: Color)) -> AnyShapeStyle {
+        switch self {
+        case .matte:
+            AnyShapeStyle(colors.base)
+        case .satin:
+            AnyShapeStyle(LinearGradient(
+                colors: [colors.base.mix(with: colors.highlight, by: 0.65), colors.base],
+                startPoint: .top, endPoint: .bottom
+            ))
+        case .glow:
+            AnyShapeStyle(LinearGradient(colors: [colors.highlight, colors.base],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+    }
+}
+
 /// The app's one accent. Red (record) and amber (warnings) stay fixed so they keep their meaning,
 /// which is why there is no red, orange or yellow theme. Light values are deeper so they read on white.
 public enum BlitzAccentTheme: String, CaseIterable, Identifiable {
@@ -220,6 +249,7 @@ public final class BlitzThemeStore {
     private enum Key {
         static let accent = "appearance.accentTheme"
         static let mode = "appearance.mode"
+        static let finish = "appearance.finish"
         static let tint = "appearance.surfaceTint"
     }
 
@@ -231,6 +261,23 @@ public final class BlitzThemeStore {
             defaults.set(accent.rawValue, forKey: Key.accent)
             NotificationCenter.default.post(name: .blitzAccentChanged, object: nil)
         }
+    }
+
+    public var finish: BlitzFinish {
+        didSet {
+            guard finish != oldValue else { return }
+            defaults.set(finish.rawValue, forKey: Key.finish)
+        }
+    }
+
+    public var usesSatinSilver: Bool {
+        accent == .graphite && finish == .satin && tint == .neutral
+    }
+
+    public func useSatinSilver() {
+        accent = .graphite
+        finish = .satin
+        tint = .neutral
     }
 
     public var mode: BlitzAppearanceMode {
@@ -252,6 +299,7 @@ public final class BlitzThemeStore {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         accent = defaults.string(forKey: Key.accent).flatMap(BlitzAccentTheme.init(rawValue:)) ?? .mint
+        finish = defaults.string(forKey: Key.finish).flatMap(BlitzFinish.init(rawValue:)) ?? .glow
         mode = defaults.string(forKey: Key.mode).flatMap(BlitzAppearanceMode.init(rawValue:)) ?? .dark
         tint = defaults.string(forKey: Key.tint).flatMap(BlitzSurfaceTint.init(rawValue:)) ?? .neutral
     }

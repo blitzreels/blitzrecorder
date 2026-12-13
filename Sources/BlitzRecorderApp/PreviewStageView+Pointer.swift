@@ -2,13 +2,13 @@ import AppKit
 
 extension PreviewStageView {
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard super.hitTest(point) != nil else { return nil }
+        guard isStudioOnScreen, super.hitTest(point) != nil else { return nil }
         return self
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        guard !canvasFrame.isEmpty else { return }
+        guard isStudioOnScreen, !canvasFrame.isEmpty else { return }
 
         if isScreenCropEditingEnabled, enabledSources.contains(.screen) {
             addCropCursorRects(frame: screenCropFrame(), sourceFrame: screenCropSourceFrame())
@@ -38,9 +38,16 @@ extension PreviewStageView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
+        syncPointerTracking()
+    }
+
+    func syncPointerTracking() {
+        guard isStudioOnScreen else {
+            if let trackingArea { removeTrackingArea(trackingArea) }
+            trackingArea = nil
+            return
         }
+        guard trackingArea == nil else { return }
         let trackingArea = NSTrackingArea(
             rect: bounds,
             options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
@@ -52,7 +59,9 @@ extension PreviewStageView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isStudioOnScreen else { return }
         let location = convert(event.locationInWindow, from: nil)
+        inspectionOrigin = nil
         let hit = interactionHit(at: location)
         let layer: SceneLayerKind?
         switch hit {
@@ -83,10 +92,12 @@ extension PreviewStageView {
             return
         case .background:
             isBackgroundLayerSelected = true
+            inspectionOrigin = event.locationInWindow
             onBackgroundSelected?()
             dragMode = nil
         case .select(let selected, let drag, let cursor):
             if case .layer = hit {
+                inspectionOrigin = event.locationInWindow
                 isBackgroundLayerSelected = false
             }
             selectedLayer = selected
@@ -102,17 +113,22 @@ extension PreviewStageView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard dragMode == nil else { return }
+        guard isStudioOnScreen, dragMode == nil else { return }
         let location = convert(event.locationInWindow, from: nil)
         cursor(at: location).set()
     }
 
     override func mouseExited(with event: NSEvent) {
-        guard dragMode == nil else { return }
+        guard isStudioOnScreen, dragMode == nil else { return }
         NSCursor.arrow.set()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard isStudioOnScreen else { return }
+        if let origin = inspectionOrigin,
+           hypot(event.locationInWindow.x - origin.x, event.locationInWindow.y - origin.y) > 3 {
+            inspectionOrigin = nil
+        }
         guard let dragMode else { return }
         guard PreviewStageDrag.allowsInteraction(
             kind: dragMode.kind,
@@ -173,6 +189,11 @@ extension PreviewStageView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        guard isStudioOnScreen else { return }
+        defer {
+            if inspectionOrigin != nil { onInspectSelection?() }
+            inspectionOrigin = nil
+        }
         let completedDragMode = dragMode
         let resizedLayer: SceneLayerKind?
         if case .resize = completedDragMode?.kind {

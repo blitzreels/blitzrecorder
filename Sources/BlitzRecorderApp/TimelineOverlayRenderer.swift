@@ -11,19 +11,26 @@ struct TimelineSceneRequest {
     let scene: RecordingScene
     let edits: TimelineEdits
     let time: Double
+    var cameraContext: CameraMotionContext?
 }
 
 enum TimelineOverlayRenderer {
     private static let images = NSCache<NSString, CGImage>()
 
     static func scene(_ request: TimelineSceneRequest) -> RecordingScene {
-        guard request.edits.zoom.isActive else { return request.scene }
+        let edits = request.edits
+        guard edits.zoom.isEnabled else { return request.scene }
         var scene = request.scene
-        let zoom = request.edits.zoom.sample(at: request.time)
-        scene.screenCropAmount = CGPoint(x: zoom.amount, y: zoom.amount)
-        scene.screenCropPosition = SceneCanvasOrigin.upperLeft.cropPosition(zoom.position)
-        if request.edits.cameraFollowsZoom {
-            scene = CameraZoomMotion.scene(.init(scene: scene, zoom: zoom, intensity: request.edits.zoom.intensity))
+        let zoom = edits.zoom.sample(at: request.time)
+        if edits.zoom.isActive {
+            scene.screenCropAmount = CGPoint(x: zoom.amount, y: zoom.amount)
+            scene.screenCropPosition = SceneCanvasOrigin.upperLeft.cropPosition(zoom.position)
+        }
+        if edits.cameraFollowsZoom {
+            let direction = request.cameraContext.map {
+                CameraZoomMotion.Direction(context: $0, edits: edits, time: request.time)
+            }
+            scene = CameraZoomMotion.scene(.init(scene: scene, zoom: zoom, intensity: edits.zoom.intensity, direction: direction))
         }
         return scene
     }

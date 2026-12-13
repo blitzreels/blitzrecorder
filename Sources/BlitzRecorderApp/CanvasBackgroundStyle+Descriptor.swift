@@ -12,6 +12,10 @@ extension CanvasBackgroundStyle {
             CanvasBackgroundBlob(center: CGPoint(x: x, y: y), radius: CGFloat(radius), color: color, alpha: CGFloat(alpha))
         }
 
+        if let palette = foldPalette {
+            return CanvasBackgroundDescriptor(baseStops: [(palette[1], 0)], blobs: [], glow: false,
+                                              grain: 0.026, representative: palette[1])
+        }
         if let color = solidColor {
             return CanvasBackgroundDescriptor(baseStops: [(color, 0)], blobs: [], glow: false, grain: 0, representative: color)
         }

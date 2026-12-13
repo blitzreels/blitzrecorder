@@ -3,6 +3,14 @@ import XCTest
 @testable import BlitzRecorderApp
 
 final class EditorTimelineZoomTests: XCTestCase {
+    func testZoomToSelectionFitsTheEditedRangeWithMargin() {
+        let zoom = EditorTimelineZoom.forSelection(.init(start: 4, end: 6, duration: 20))
+        XCTAssertEqual(20 / zoom, 2.3, accuracy: 0.001)
+        XCTAssertEqual(EditorTimelineZoom.forSelection(.init(start: 0, end: 20, duration: 20)), 1)
+        XCTAssertEqual(EditorTimelineZoom.forSelection(.init(start: 8, end: 8, duration: 20)), 1)
+        XCTAssertEqual(EditorTimelineZoom.forSelection(.init(start: 8, end: 8.001, duration: 20)), 40)
+    }
+
     func testZoomExtendsBelowFitAndReachesHalfSecondOnLongRecordings() {
         XCTAssertEqual(EditorTimelineZoom.clamp(.init(value: 0.1, duration: 1_978)), 0.25)
         XCTAssertEqual(EditorTimelineZoom.maximum(for: 1_978), 3_956)

@@ -39,6 +39,7 @@ struct CameraImageControls: View {
                 range: 0...0.75,
                 step: 0.01,
                 valueLabel: EditorSourceZoom.label(configuration.cropZoom.wrappedValue),
+                input: .cropZoom,
                 onEditingChanged: configuration.onCropZoomEditingChanged,
                 onReset: configuration.onResetCrop
             ))
@@ -193,6 +194,7 @@ struct CameraInsetFrameControlPanel: View {
                     range: configuration.sizeRange,
                     step: 0.005,
                     valueLabel: "\(Int((configuration.size.wrappedValue * 100).rounded()))%",
+                    input: .percent,
                     onEditingChanged: { _ in },
                     onReset: nil
                 ))

@@ -110,6 +110,22 @@ final class RecordingReadinessCache {
     }
 
     private var cached: (token: Int, readiness: RecordingReadiness)?
+    private var screenAccess: (token: Int, granted: Bool)?
+
+    struct ScreenAccessRequest {
+        let token: Int
+        let check: () -> Bool
+    }
+
+    func hasScreenAccess(_ request: ScreenAccessRequest) -> Bool {
+        if let screenAccess, screenAccess.token == request.token { return screenAccess.granted }
+        let granted = request.check()
+        if screenAccess == nil {
+            DispatchQueue.main.async { [weak self] in self?.screenAccess = nil }
+        }
+        screenAccess = (request.token, granted)
+        return granted
+    }
 
     func readiness(_ request: Request) -> RecordingReadiness {
         if let cached, cached.token == request.token { return cached.readiness }
@@ -123,5 +139,6 @@ final class RecordingReadinessCache {
 
     func clear() {
         cached = nil
+        screenAccess = nil
     }
 }

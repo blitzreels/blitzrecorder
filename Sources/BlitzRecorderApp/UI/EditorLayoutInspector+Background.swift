@@ -6,14 +6,15 @@ extension EditorLayoutInspector {
         if let scene = displayedCanvasScene {
             let isVisible = EditorCanvasAppearance.showsBackground(scene)
             VStack(alignment: .leading, spacing: 12) {
-                BlitzInspectorHeading(configuration: .init(title: "Background", detail: nil))
+                BlitzInspectorHeading(configuration: .init(title: "Background", detail: isVisible ? scene.canvasBackgroundStyle.displayName : nil))
                 BlitzInspectorSlider(
                     configuration: .init(
                         title: "Spacing",
                         value: Binding(get: { Double(canvasPaddingValue) }, set: { previewCanvasPadding(CGFloat($0)) }),
                         range: 0...0.12,
                         step: 0.005,
-                        valueLabel: canvasPaddingValue < 0.001 ? "None" : "\(Int((canvasPaddingValue * 100).rounded()))%",
+                        valueLabel: canvasPaddingValue < 0.001 ? "None" : Double(canvasPaddingValue).formatted(.percent.precision(.fractionLength(0...1))),
+                        input: .percent,
                         onEditingChanged: { if !$0 { commitCanvasSceneDraft() } },
                         onReset: {
                             previewCanvasPadding(0)
@@ -21,12 +22,29 @@ extension EditorLayoutInspector {
                         }
                     ))
                     .help("Space around your recording, filled with the background")
-                if isVisible {
-                    EditorBackgroundSwatches(configuration: .init(
-                        selection: scene.canvasBackgroundStyle,
-                        onSelect: setCanvasBackground
-                    ))
-                    if scene.renderedSources.contains(.screen) {
+                EditorBackgroundSwatches(configuration: .init(
+                    selection: scene.canvasBackgroundStyle,
+                    onSelect: setCanvasBackground
+                ), hasVisibleBackground: isVisible)
+                if !isVisible {
+                    Text("Choose a background to add 4% spacing.")
+                        .font(BlitzType.caption)
+                        .foregroundStyle(BlitzUI.secondaryText)
+                }
+                if scene.renderedSources.contains(.screen) {
+                    Button { showsFrameDetails.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: showsFrameDetails ? "chevron.down" : "chevron.right")
+                            Text("Corners & shadow")
+                            Spacer()
+                            Text(frameDetail(scene)).foregroundStyle(BlitzUI.secondaryText)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .blitzButton(.quiet)
+                    .controlSize(.small)
+                    .accessibilityValue(showsFrameDetails ? "Expanded" : "Collapsed")
+                    if showsFrameDetails {
                         BlitzInspectorSlider(
                             configuration: .init(
                                 title: "Corners",
@@ -35,7 +53,8 @@ extension EditorLayoutInspector {
                                     set: { previewScreenCornerRadius(CGFloat($0)) }),
                                 range: 0...0.12,
                                 step: 0.005,
-                                valueLabel: "\(Int((screenCornerRadiusValue * 100).rounded()))%",
+                                valueLabel: Double(screenCornerRadiusValue).formatted(.percent.precision(.fractionLength(0...1))),
+                                input: .percent,
                                 onEditingChanged: { if !$0 { commitCanvasSceneDraft() } },
                                 onReset: {
                                     previewScreenCornerRadius(0)
@@ -51,19 +70,27 @@ extension EditorLayoutInspector {
                             .frame(minHeight: 28)
                             .help("Add a soft shadow under the screen recording")
                     }
-                } else {
-                    Text("Your recording fills the frame. Add spacing to show a background.")
-                        .font(BlitzType.caption)
-                        .foregroundStyle(BlitzUI.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
 
+    private func frameDetail(_ scene: RecordingScene) -> String {
+        let radius = Double(scene.screenCornerRadius).formatted(.percent.precision(.fractionLength(0...1)))
+        return scene.screenShadowEnabled ? "\(radius) · Shadow on" : "\(radius) · Shadow off"
+    }
+
+    func applyCanvasLook(_ look: CanvasLook) {
+        previewCanvasScene { look.apply(to: &$0) }
+        commitCanvasSceneDraft()
+        selection = .segment(currentEventIndex)
+    }
+
     private func setCanvasBackground(_ style: CanvasBackgroundStyle) {
         previewCanvasScene { scene in
+            if !EditorCanvasAppearance.showsBackground(scene) { scene.canvasPadding = CanvasLook.tide.padding }
             scene.canvasBackgroundStyle = style
+            if !style.supportsBackgroundAnimation { scene.canvasBackgroundAnimated = false }
         }
         scheduleCanvasSceneCommit()
         selection = .segment(currentEventIndex)

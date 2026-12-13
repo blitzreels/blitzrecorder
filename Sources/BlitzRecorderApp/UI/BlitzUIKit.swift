@@ -290,7 +290,7 @@ private struct BlitzUIKitInspector: View {
                 BlitzInspectorHeading(configuration: .init(title: "Framing", detail: "Camera layer"))
                 BlitzInspectorSlider(configuration: .init(
                     title: "Zoom", value: $zoom, range: 0...1, step: 0.01,
-                    valueLabel: "\(Int((zoom * 100).rounded()))%", onEditingChanged: { _ in }, onReset: { zoom = 0 }
+                    valueLabel: "\(Int((zoom * 100).rounded()))%", input: .percent, onEditingChanged: { _ in }, onReset: { zoom = 0 }
                 ))
                 BlitzInspectorDisclosure(configuration: .init(title: "Silence", detail: "12 pauses", isExpanded: $isExpanded) {
                     Text("Pauses longer than 0.8 s are trimmed on export.")
@@ -311,43 +311,38 @@ private struct BlitzUIKitInspector: View {
 private struct BlitzUIKitNavigation: View {
 
     var body: some View {
-        BlitzUIKitSection(title: "Navigation", detail: "App sidebar rows, update card, studio exit.") {
+        BlitzUIKitSection(title: "Navigation", detail: "Workspaces, folders, update card and sidebar toggle.") {
             HStack(alignment: .top, spacing: 28) {
+                VStack(spacing: 5) {
+                    WorkspaceButton(title: "Studio", symbol: "video", help: "Studio", selected: false, badge: nil) {}
+                    WorkspaceButton(title: "Library", symbol: BlitzSymbols.library, help: "Library", selected: true, badge: nil) {}
+                    WorkspaceButton(title: "Editor", symbol: BlitzSymbols.edit, help: "Editor", selected: false, badge: nil) {}
+                    WorkspaceButton(title: "Shared", symbol: BlitzSymbols.share, help: "Shared", selected: false, badge: nil) {}
+                }
+                .frame(width: MainWindowChrome.sidebarWidth)
                 VStack(alignment: .leading, spacing: 2) {
-                    BlitzUI.sectionLabel("Library").padding(.horizontal, 8).padding(.bottom, 4)
-                    row(.init(item: item("Recordings", BlitzSymbols.library, detail: nil, trailing: "24"),
-                              isSelected: true, isDropTarget: false, action: {}))
-                    row(.init(item: item("Shared", BlitzSymbols.share, detail: nil, trailing: nil),
-                              isSelected: false, isDropTarget: false, action: {}))
-                    row(.init(item: item("Editor", BlitzSymbols.edit, detail: "trailer", trailing: nil),
-                              isSelected: false, isDropTarget: false, action: {}))
-                    BlitzUI.sectionLabel("Folders").padding(.horizontal, 8).padding(.vertical, 4).padding(.top, 10)
+                    BlitzUI.sectionLabel("Folders").padding(.horizontal, 8).padding(.bottom, 4)
                     row(.init(item: item("Formation IA", BlitzSymbols.folder, detail: nil, trailing: "12"),
                               isSelected: false, isDropTarget: true, action: {}))
                     row(.init(item: item("Client X", BlitzSymbols.folder, detail: nil, trailing: "3"),
                               isSelected: false, isDropTarget: false, action: {}))
-                    Spacer().frame(height: 12)
-                    row(.init(item: item("Settings", "gearshape", detail: nil, trailing: "⌘,"),
-                              isSelected: false, isDropTarget: false, action: {}))
                 }
                 .padding(10)
-                .frame(width: MainWindowChrome.sidebarWidth)
+                .frame(width: MainWindowChrome.sidebarCardWidth)
                 .background(BlitzUI.panelBackground, in: .rect(cornerRadius: BlitzUI.cardRadius))
                 .overlay(RoundedRectangle(cornerRadius: BlitzUI.cardRadius).strokeBorder(BlitzUI.separator))
 
                 VStack(alignment: .leading, spacing: 18) {
                     BlitzUIKitSpecimen(label: "AppUpdateSidebarCard · ready") {
-                        AppUpdateSidebarCard().frame(width: MainWindowChrome.sidebarWidth - 20)
+                        AppUpdateSidebarCard().frame(width: MainWindowChrome.sidebarCardWidth - 20)
                     }
                     HStack(spacing: 24) {
-                        BlitzUIKitSpecimen(label: "StudioExitButton") {
-                            StudioToolbarCapsule {
-                                StudioExitButton(configuration: .init(destination: .recordings, action: {}))
-                            }
+                        BlitzUIKitSpecimen(label: "SidebarToggleButton") {
+                            SidebarToggleButton(isHidden: .constant(false))
                         }
                         BlitzUIKitSpecimen(label: "AppUpdateBadge") { AppUpdateBadge() }
                     }
-                    Text("Row states: selected (Recordings) · drop target (Formation IA)")
+                    Text("Library selected · Formation IA drop target")
                         .font(BlitzType.caption)
                         .foregroundStyle(BlitzUI.secondaryText)
                         .frame(width: 320, alignment: .leading)
@@ -370,11 +365,11 @@ private struct BlitzUIKitLibrary: View {
         BlitzUIKitSection(title: "Library rows", detail: "Project list rows: lesson, duplicate lesson, shared, transcript match.") {
             VStack(alignment: .leading, spacing: 4) {
                 BlitzUI.sectionLabel("Module 01").padding(.horizontal, 6)
-                row(.init(title: "trailer", metadata: .empty, lessonNumber: "01", isDuplicateLesson: false,
+                row(.init(title: "trailer", metadata: .empty, allowsHover: false, lessonNumber: "01", isDuplicateLesson: false,
                           detail: "27 Sep 2026 · 1080p", match: nil, isShared: true, isSelected: true))
-                row(.init(title: "Prompting basics", metadata: .empty, lessonNumber: "02", isDuplicateLesson: true,
+                row(.init(title: "Prompting basics", metadata: .empty, allowsHover: false, lessonNumber: "02", isDuplicateLesson: true,
                           detail: "28 Sep 2026 · 4K", match: nil, isShared: false, isSelected: false))
-                row(.init(title: "Maîtriser l'IA pour ton business", metadata: .empty, lessonNumber: nil, isDuplicateLesson: false,
+                row(.init(title: "Maîtriser l'IA pour ton business", metadata: .empty, allowsHover: false, lessonNumber: nil, isDuplicateLesson: false,
                           detail: "Formation IA · M01L03 · 13:00", match: "00:42 · on travaille ensuite le prompting",
                           isShared: false, isSelected: false))
             }

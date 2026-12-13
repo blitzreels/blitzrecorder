@@ -40,7 +40,9 @@ actor ProjectTranscriptSearch {
             } else {
                 continue
             }
-            let found = Self.matches(.init(query: query, transcript: transcript))
+            let timeline = TimelineTimeMap(takeDuration: MediaTime(seconds: max(transcript.duration, 0)),
+                                           cuts: project.edits.enabledCuts)
+            let found = Self.matches(.init(query: query, transcript: transcript.mappedToEditedTimeline(timeline)))
             if !found.isEmpty { matches[entry.id] = found }
         }
         return matches

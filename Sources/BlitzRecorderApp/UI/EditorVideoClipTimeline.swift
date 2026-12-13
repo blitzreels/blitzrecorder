@@ -169,7 +169,11 @@ struct EditorVideoClipStrip: View {
     let configuration: Configuration
     @Environment(\.isEnabled) private var isEnabled
     @State private var pointer = EditorTimelineClipPointer.arrow
-    @State private var hoveredHandle: EditorVideoClipLayout.Clip.ID?
+    private struct HoveredEdge: Equatable {
+        let id: EditorVideoClipLayout.Clip.ID
+        let edge: EditorClipTrimSession.Edge
+    }
+    @State private var hoveredHandle: HoveredEdge?
     @State private var trimHandleRun: EditorVideoClipLayout.Run?
 
     var body: some View {
@@ -178,24 +182,26 @@ struct EditorVideoClipStrip: View {
         Canvas { context, size in
             for run in runs {
                 let hovered = isHovered(run)
+                let selected = isSelected(run)
                 let rect = CGRect(x: run.x, y: 2, width: max(1, run.width), height: size.height - 4)
-                let path = Path(roundedRect: rect, cornerRadius: run.width >= 8 ? 4 : 0)
-                context.fill(path, with: .color(BlitzUI.accent.opacity(hovered ? 0.26 : 0.12)))
-                context.stroke(path, with: .color(.black.opacity(0.7)), lineWidth: 3)
-                context.stroke(path, with: .color(hovered ? BlitzUI.accent : BlitzUI.strongFill), lineWidth: hovered ? 2 : 1)
-                guard run.width >= 64, hovered || isSelected(run) else { continue }
+                let path = Path(roundedRect: rect, cornerRadius: run.width >= 12 ? 6 : 0)
+                context.fill(path, with: .color(BlitzUI.accent.opacity(selected ? 0.18 : hovered ? 0.13 : 0.07)))
+                context.stroke(path, with: .color(.black.opacity(0.88)), lineWidth: 4)
+                context.stroke(path, with: .color(selected || hovered ? BlitzUI.accent : BlitzUI.onMediaStroke),
+                               lineWidth: selected ? 2 : 1)
+                guard run.width >= 76, hovered || selected else { continue }
                 var clipped = context
                 clipped.clip(to: path)
                 clipped.fill(Path(CGRect(x: rect.minX, y: rect.maxY - 19, width: rect.width, height: 19)),
                              with: .color(.black.opacity(0.8)))
                 clipped.draw(Text(run.clip.title).font(BlitzType.captionEmphasis)
                     .foregroundStyle(BlitzUI.onMediaText),
-                    at: CGPoint(x: rect.minX + 8, y: rect.maxY - 10), anchor: .leading)
+                    at: CGPoint(x: rect.minX + 16, y: rect.maxY - 10), anchor: .leading)
                 if run.width >= 140 {
                     clipped.draw(Text(String(format: "%.1fs", run.clip.end - run.clip.start))
                         .font(BlitzType.footnote).monospacedDigit()
-                        .foregroundStyle(BlitzUI.secondaryText),
-                        at: CGPoint(x: rect.maxX - 8, y: rect.maxY - 10), anchor: .trailing)
+                        .foregroundStyle(BlitzUI.onMediaText.opacity(0.82)),
+                        at: CGPoint(x: rect.maxX - 16, y: rect.maxY - 10), anchor: .trailing)
                 }
             }
         }
@@ -301,7 +307,8 @@ struct EditorVideoClipStrip: View {
         let edge = request.edge
         let origin = configuration.trimOrigin
         let isTrimming = origin?.clip == run.clip.range && origin?.edge == edge
-        let isActive = hoveredHandle == run.clip.id || isTrimming
+        let handle = HoveredEdge(id: run.clip.id, edge: edge)
+        let isActive = hoveredHandle == handle || isTrimming
         let showsHandle = isSelected(run) || isActive || isHovered(run)
         let selected = configuration.selectedRanges.first
         let shift = isTrimming ? (edge == .left
@@ -315,7 +322,8 @@ struct EditorVideoClipStrip: View {
         .contentShape(.rect)
         .blitzCursor(.resizeLeftRight)
         .onHover { hovering in
-            hoveredHandle = hovering && isEnabled ? run.clip.id : nil
+            if hovering && isEnabled { hoveredHandle = handle }
+            else if hoveredHandle == handle { hoveredHandle = nil }
         }
         .highPriorityGesture(
             DragGesture(minimumDistance: 3, coordinateSpace: .global)

@@ -246,6 +246,7 @@ public enum RemoteCameraCommand: Codable, Equatable, Sendable {
     case hello(protocolVersion: Int, macIdentity: RemoteCameraMacIdentity, macName: String?)
     case pair(shortCode: String, macIdentity: RemoteCameraMacIdentity, proof: RemoteCameraPairingProof)
     case requestCapabilities
+    case monitorHeartbeat(recovery: RemoteCameraPreviewRecovery?)
     case applySettings(RemoteCameraSettings)
     case updateStudioHUD(RemoteCameraStudioHUD)
     case prepare(RemoteCameraTimeline)

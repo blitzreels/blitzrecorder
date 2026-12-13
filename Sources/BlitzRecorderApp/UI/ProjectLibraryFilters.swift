@@ -176,3 +176,40 @@ enum ProjectLibraryDayGroups {
             : request.date.formatted(.dateTime.day().month(.wide).year())
     }
 }
+
+enum LibraryStage: String, CaseIterable {
+    case all = "All"
+    case recorded = "Recorded"
+    case edited = "Edited"
+    case exported = "Exported"
+    case shared = "Shared"
+
+    struct Status {
+        let project: RecordingProjectHistory.Entry
+        let revision: Int?
+        let shared: Bool
+
+        var exported: Bool { project.finalVideoPath != nil || project.exports?.isEmpty == false }
+        var edited: Bool { (revision ?? 0) > 0 }
+        var unfinished: Bool {
+            guard edited else { return false }
+            if !exported { return true }
+            guard let records = project.exports, !records.isEmpty else { return false }
+            return records.allSatisfy { ($0.editRevision ?? Int.max) < (revision ?? 0) }
+        }
+    }
+
+    func matches(_ status: Status) -> Bool {
+        switch self {
+        case .all: true
+        case .recorded: status.revision == 0 && !status.exported
+        case .edited: status.edited
+        case .exported: status.exported
+        case .shared: status.shared
+        }
+    }
+}
+
+enum LibraryDisplay: String, CaseIterable {
+    case list = "List", grid = "Grid"
+}

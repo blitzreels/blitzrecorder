@@ -21,11 +21,37 @@ struct EditorLayoutInspector: View {
     @Binding var selection: EditorSelection?
     @Binding var editErrorMessage: String?
     @State private var screenHeightDraft: Double?
+    @State private var cameraWidthDraft: Double?
+    @State var showsFrameDetails = false
     @State private var popoutHeadroomDraft: Double?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing + 8) {
+        VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
+            if let scene = displayedCanvasScene, sourceCropDraft == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    BlitzInspectorHeading(configuration: .init(
+                        title: "Canvas look",
+                        detail: sceneEvents.count > 1 ? "Part \(currentEventIndex + 1) of \(sceneEvents.count)" : "Whole video"
+                    ))
+                    CanvasLookRow(configuration: .init(
+                        scene: scene, preview: scenePresetPreview, scope: "this segment",
+                        hover: { look in
+                            guard let look, canvasSceneDraft == nil else {
+                                playback.previewCanvasLook(nil)
+                                return
+                            }
+                            var preview = scene
+                            look.apply(to: &preview)
+                            playback.previewCanvasLook(preview)
+                        }, select: applyCanvasLook
+                    ))
+                }
+            }
+            if sourceCropDraft == nil, currentEventIndex > 0, sceneEvents.indices.contains(currentEventIndex) {
+                transitionSection(sceneEvents[currentEventIndex])
+            }
             sceneControlsSection
+            backgroundSection
             if renders(.screen) {
                 sourceSection(.screen) { screenControls }
             }
@@ -36,7 +62,51 @@ struct EditorLayoutInspector: View {
                 sourceSection(.secondCamera) { secondCameraControls }
             }
             cameraTilesSection
-            backgroundSection
+        }
+        .onChange(of: currentEventIndex) { playback.previewCanvasLook(nil) }
+    }
+
+    private func transitionSection(_ event: RecordingSceneEvent) -> some View {
+        let duration = event.transition.duration
+        let detail = event.transition.isCut ? "Instant" : "\((duration * 1000).formatted(.number.precision(.fractionLength(0)))) ms"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                BlitzInspectorHeading(configuration: .init(title: "Transition", detail: detail))
+                Button {
+                    playback.play(from: max(0, event.time - 0.25))
+                } label: {
+                    Label("Replay", systemImage: "arrow.counterclockwise")
+                }
+                .blitzButton(.quiet)
+                .controlSize(.small)
+                .disabled(!playback.isReady || canvasCommitTask != nil)
+                .help("Play from just before this part starts")
+            }
+            BlitzSegmentedPicker<SceneTransitionPreset?>(configuration: .init(
+                title: "Transition into this part",
+                options: SceneTransitionPreset.allCases.map(Optional.some),
+                selection: Binding(get: { SceneTransitionPreset.matching(event.transition) }, set: { choice in
+                    guard let choice else { return }
+                    let index = currentEventIndex
+                    playback.pauseForEditing()
+                    if vm.applySceneTransition(.init(index: index, preset: choice, timelineDuration: timelineDuration)) {
+                        selection = .segment(index)
+                    } else {
+                        editErrorMessage = vm.detailMessage
+                    }
+                }),
+                label: { $0?.rawValue ?? "" },
+                help: { choice in
+                    switch choice {
+                    case .cut: "Switch immediately"
+                    case .quick: "Move quickly and settle in 0.2 seconds"
+                    case .smooth: "Ease in and out over 0.35 seconds"
+                    case .glide: "Start and finish gently over 0.55 seconds"
+                    case nil: nil
+                    }
+                }
+            ))
+            .controlSize(.small)
         }
     }
 
@@ -143,19 +213,7 @@ struct EditorLayoutInspector: View {
     private var sceneControlsSection: some View {
         if let scene = currentEventScene, captureLayout != nil {
             VStack(alignment: .leading, spacing: 12) {
-                BlitzInspectorHeading(
-                    configuration: .init(
-                        title: "Composition",
-                        detail: sceneEvents.count > 1 ? "Part \(currentEventIndex + 1) of \(sceneEvents.count)" : "Whole video"
-                    ))
-                BlitzInlineActions(entries: [.item(.init(
-                    title: "Split at playhead",
-                    subtitle: "Start a new part here, so the layout can change from this point on. "
-                        + "Right-click a layout to split and use it in one step.",
-                    systemImage: BlitzSymbols.edit,
-                    isEnabled: canSplitAtPlayhead,
-                    action: { _ = splitAtPlayhead() }
-                ))])
+                BlitzInspectorHeading(configuration: .init(title: "Composition", detail: nil))
                 LazyVGrid(columns: scenePresetColumns, spacing: 8) {
                     ForEach(
                         (ScenePreset.allCases + (playback.hasSecondCamera ? ScenePreset.twoCameraPresets : [])).filter {
@@ -191,6 +249,14 @@ struct EditorLayoutInspector: View {
                         }
                     }
                 }
+                BlitzInlineActions(entries: [.item(.init(
+                    title: "Split at playhead",
+                    subtitle: "Start a new part here, so the layout can change from this point on. "
+                        + "Right-click a layout to split and use it in one step.",
+                    systemImage: BlitzSymbols.edit,
+                    isEnabled: canSplitAtPlayhead,
+                    action: { _ = splitAtPlayhead() }
+                ))])
                 arrangementControls(scene)
             }
         }
@@ -216,6 +282,7 @@ struct EditorLayoutInspector: View {
                 range: 0...0.75,
                 step: 0.001,
                 valueLabel: EditorSourceZoom.label(screenZoomValue),
+                input: .cropZoom,
                 onEditingChanged: { if !$0 { commitScreenZoom() } },
                 onReset: {
                     previewScreenZoom(0)
@@ -289,6 +356,9 @@ struct EditorLayoutInspector: View {
                 preview: scenePresetPreview,
                 select: { applyArrangementLayout(SceneArrangementLayout.layout(.init(context: context, arrangement: $0))) }
             ))
+            if !isVertical, let side = scene.sceneLayout.cameraSide, arrangement == .split {
+                cameraWidthControl(.init(scene: scene, canvas: canvas, side: side))
+            }
             if let splitHeight = scene.sceneLayout.screenSplitHeight {
                 if arrangement == .split {
                     SceneLayoutChoiceRow(configuration: .init(
@@ -315,6 +385,7 @@ struct EditorLayoutInspector: View {
                     range: Double(SceneLayout.minimumScreenSplitHeight)...Double(SceneLayout.maximumScreenSplitHeight),
                     step: 0.005,
                     valueLabel: "\(Int(((screenHeightDraft ?? Double(splitHeight)) * 100).rounded()))%",
+                    input: .percent,
                     onEditingChanged: { editing in
                         guard !editing, let draft = screenHeightDraft else { return }
                         screenHeightDraft = nil
@@ -338,6 +409,7 @@ struct EditorLayoutInspector: View {
                             CameraPopoutStyle.headroomRange.upperBound),
                         step: 0.01,
                         valueLabel: "\(Int((headroom * 100).rounded()))%",
+                        input: .percent,
                         onEditingChanged: { editing in
                             guard !editing, let draft = popoutHeadroomDraft else { return }
                             popoutHeadroomDraft = nil
@@ -354,6 +426,43 @@ struct EditorLayoutInspector: View {
                 }
             }
         }
+    }
+
+    private struct CameraWidthContext {
+        let scene: RecordingScene
+        let canvas: CaptureLayout
+        let side: SceneCameraSide
+    }
+
+    private func cameraWidthControl(_ context: CameraWidthContext) -> some View {
+        let width = cameraWidthDraft ?? Double(context.scene.sceneLayout.cameraFrame.width)
+        func layout(_ value: Double) -> SceneLayout {
+            SceneLayout.sideBySideLayout(.init(cameraWidth: CGFloat(value), cameraSide: context.side))
+        }
+        return BlitzInspectorSlider(configuration: .init(
+            title: "Camera width",
+            value: Binding(get: { width }, set: { value in
+                if cameraWidthDraft == nil { playback.pauseForEditing() }
+                cameraWidthDraft = value
+                var preview = context.scene
+                preview.sceneLayout = layout(value)
+                playback.setPreviewSceneOverride(preview, at: playback.currentTime)
+            }),
+            range: Double(SceneLayout.minimumSideBySideCameraWidth)...Double(SceneLayout.maximumSideBySideCameraWidth),
+            step: 0.005,
+            valueLabel: width.formatted(.percent.precision(.fractionLength(0...1))),
+            input: .percent,
+            onEditingChanged: { editing in
+                guard !editing, let draft = cameraWidthDraft else { return }
+                cameraWidthDraft = nil
+                playback.setPreviewSceneOverride(nil, at: playback.currentTime)
+                applyArrangementLayout(layout(draft))
+            },
+            onReset: {
+                applyArrangementLayout(layout(Double(SceneLayout.defaultSideBySideCameraWidth(for: context.canvas))))
+            }
+        ))
+        .help("Adjust the space shared by the camera and screen in this segment")
     }
 
     private func applyArrangementLayout(_ layout: SceneLayout) {

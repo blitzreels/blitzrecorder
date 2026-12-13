@@ -134,10 +134,10 @@ extension EditorView {
     @discardableResult
     func handleKeyboardShortcut(_ event: NSEvent) -> Bool {
         guard vm.isEditorVisible else { return false }
-        switch EditorKeyboardDispatch.action(
+        let action = EditorKeyboardDispatch.action(
             EditorKeyboardSession.resolve(.init(
                 isShowingSettings: vm.isShowingSettings,
-                isExportPopoverPresented: vm.exports.isEditorExportPresented,
+                isExportPopoverPresented: showsOutputs || vm.exports.isEditorExportPresented,
                 showsTimelineShortcuts: showsTimelineShortcuts,
                 isFinishing: vm.state == .finishing,
                 isPlaybackReady: playback.isReady,
@@ -147,7 +147,18 @@ extension EditorView {
             )),
             zoom: timelineZoom,
             duration: timelineDuration
-        ) {
+        )
+        if focusMode {
+            switch action {
+            case .clearSelection:
+                toggleFocusMode()
+                return true
+            case .split, .deleteSelection, .restoreSelection, .toggleTrack, .markIn, .markOut, .zoom, .cameraShot:
+                return true
+            default: break
+            }
+        }
+        switch action {
         case .ignore:
             return false
         case .showHelp:

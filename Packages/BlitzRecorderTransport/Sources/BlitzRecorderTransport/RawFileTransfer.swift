@@ -260,6 +260,7 @@ public enum RawFileTransferClient {
 
     public struct Request: Sendable {
         public let host: NWEndpoint.Host?
+        public let usbDeviceID: Int?
         public let port: UInt16
         public let token: String
         /// The partial file; bytes are written from `offset` onwards.
@@ -271,8 +272,9 @@ public enum RawFileTransferClient {
         public let onProgress: @Sendable (Int64) -> Void
 
         public init(host: NWEndpoint.Host?, port: UInt16, token: String, destinationURL: URL, offset: Int64,
-                    byteCount: Int64, onProgress: @escaping @Sendable (Int64) -> Void) {
+                    byteCount: Int64, usbDeviceID: Int? = nil, onProgress: @escaping @Sendable (Int64) -> Void) {
             self.host = host
+            self.usbDeviceID = usbDeviceID
             self.port = port
             self.token = token
             self.destinationURL = destinationURL
@@ -288,14 +290,14 @@ public enum RawFileTransferClient {
     }
 
     /// Receives the file and computes its SHA-256 in RAM on the fly when `offset == 0`, eliminating a second disk
-    /// read pass on external drives. On macOS, automatically prefers a wired USB-C `usbmuxd` tunnel whenever the
-    /// iPhone is plugged in, falling back transparently to TCP over Wi-Fi/AWDL.
+    /// read pass on external drives.
     public static func receiveWithChecksum(_ request: Request) async throws -> ReceiveResult {
         #if os(macOS)
-        if let usbResult = try await receiveOverUSBIfAvailable(request) {
+        if request.usbDeviceID != nil, let usbResult = try await receiveOverUSBIfAvailable(request) {
             return usbResult
         }
         #endif
+        try Task.checkCancellation()
         guard let host = request.host else {
             throw RawFileTransfer.Failure.connectionFailed("The iPhone address is unknown.")
         }
@@ -327,6 +329,8 @@ public enum RawFileTransferClient {
                         receiver.finish(.failure(.connectionFailed(error.localizedDescription)))
                     case .waiting(let error):
                         receiver.finish(.failure(.connectionFailed(error.localizedDescription)))
+                    case .cancelled:
+                        receiver.finish(.failure(.connectionFailed("cancelled")))
                     default:
                         break
                     }
@@ -340,8 +344,10 @@ public enum RawFileTransferClient {
 
     #if os(macOS)
     private static func receiveOverUSBIfAvailable(_ request: Request) async throws -> ReceiveResult? {
-        try await Task.detached(priority: .userInitiated) { () -> ReceiveResult? in
-            guard let fd = USBMuxClient.connect(toPort: request.port, timeoutSeconds: 2) else {
+        let reader = Task.detached(priority: .userInitiated) { () -> ReceiveResult? in
+            try Task.checkCancellation()
+            guard let deviceID = request.usbDeviceID,
+                  let fd = USBMuxClient.connect(deviceID: deviceID, port: request.port, timeoutSeconds: 2) else {
                 return nil
             }
             defer { Darwin.close(fd) }
@@ -356,6 +362,7 @@ public enum RawFileTransferClient {
                 return nil
             }
 
+            try Task.checkCancellation()
             if !FileManager.default.fileExists(atPath: request.destinationURL.path) {
                 FileManager.default.createFile(atPath: request.destinationURL.path, contents: nil)
             }
@@ -381,6 +388,7 @@ public enum RawFileTransferClient {
                     guard let base = raw.baseAddress else { return 0 }
                     return Darwin.recv(fd, base, raw.count, 0)
                 }
+                try Task.checkCancellation()
                 if count > 0 {
                     let slice = buffer[0..<count]
                     hasher?.update(data: slice)
@@ -418,7 +426,12 @@ public enum RawFileTransferClient {
             request.onProgress(total)
             let sha256Hex = hasher.map { $0.finalize().map { String(format: "%02x", $0) }.joined() }
             return ReceiveResult(byteCount: total, sha256: sha256Hex)
-        }.value
+        }
+        return try await withTaskCancellationHandler {
+            try await reader.value
+        } onCancel: {
+            reader.cancel()
+        }
     }
     #endif
 
@@ -443,6 +456,7 @@ public enum RawFileTransferClient {
         func receiveNext() {
             connection.receive(minimumIncompleteLength: 1, maximumLength: RawFileTransfer.chunkSize) {
                 [self] data, _, isComplete, error in
+                guard continuation != nil else { return }
                 if let data, !data.isEmpty {
                     hasher?.update(data: data)
                     do {

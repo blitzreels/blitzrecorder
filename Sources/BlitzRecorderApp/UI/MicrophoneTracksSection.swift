@@ -25,7 +25,9 @@ struct MicrophoneTrackAddButton: View {
 
     var body: some View {
         if vm.isSourceConfigured(.microphone), !vm.microphoneTrackCandidates.isEmpty {
-            Button("Add") { showsPicker = true }
+            Button { showsPicker = true } label: {
+                Image(systemName: "plus").font(BlitzType.symbol(11))
+            }
             .blitzButton(.quiet)
             .controlSize(.small)
             .disabled(vm.state != .idle)

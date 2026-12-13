@@ -26,6 +26,7 @@ struct ProjectLibraryNavigationState: Equatable {
     var selectedProjectIDs: Set<UUID> = []
     var searchText = ""
     var filters = ProjectLibraryFilters()
+    var stage = LibraryStage.all
 
     mutating func reconcileSelection(availableProjectIDs: [UUID]) {
         let validSelection = selectedProjectIDs.intersection(availableProjectIDs)
@@ -61,6 +62,7 @@ struct ProjectLibraryView: View {
     @Bindable var vm: RecorderViewModel
     @Bindable var sharing = HostedVideoShareController.shared
     @State var dropTargetID: String?
+    @AppStorage("library.foldersExpanded") var foldersExpanded = true
     @State var openingProjectID: UUID?
     @State private var projectsPendingDeletion: [RecordingProjectHistory.Entry] = []
     @State private var projectPendingRename: RecordingProjectHistory.Entry?
@@ -75,6 +77,9 @@ struct ProjectLibraryView: View {
                          duration: metadata.durationLabel, image: image)
         }.prefix(3))
     }
+    @AppStorage("library.display") var display = LibraryDisplay.list
+    @State var detailTab = LibraryDetailTab.transcript
+    @State var gridAnchor: UUID?
     @State var showsFilters = false
     @State var transcriptSearch = ProjectTranscriptSearch()
     @State var transcriptMatches: [UUID: [ProjectTranscriptMatch]] = [:]
@@ -160,6 +165,9 @@ struct ProjectLibraryView: View {
         .onReceive(NotificationCenter.default.publisher(for: TranscriptSpeakerUndo.didChange)) { _ in
             Task { await loadSelectedTranscript() }
         }
+        .onChange(of: vm.projectLibraryNavigation.searchText) {
+            if !vm.projectLibraryNavigation.searchText.isEmpty { detailTab = .transcript }
+        }
         .onChange(of: filteredProjects.map(\.id)) {
             if !vm.projectTrash.isWorking { selectFirstProjectIfNeeded() }
         }
@@ -201,7 +209,7 @@ struct ProjectLibraryView: View {
 
     private var commandBarTitle: String {
         if vm.projectLibraryNavigation.section == .shared { return ProjectLibraryNavigationState.Section.shared.rawValue }
-        return vm.projectLibraryNavigation.folderScope?.title ?? ProjectLibraryNavigationState.Section.recordings.rawValue
+        return vm.projectLibraryNavigation.folderScope?.title ?? "Library"
     }
 
     private var commandBar: some View {
@@ -213,12 +221,22 @@ struct ProjectLibraryView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .help(commandBarTitle)
 
-
-            Button("Import video…", systemImage: BlitzSymbols.saveToMac, action: vm.chooseVideoToImport)
-                .blitzButton(.secondary)
-                .disabled(!vm.canImportVideos)
-                .keyboardShortcut("i", modifiers: .command)
-                .help("Create editable projects from MP4, MOV, or M4V videos, or drag them here from Finder (⌘I)")
+            HStack(spacing: 12) {
+                if workPolicy.loadsLocalProjects && vm.projectLibraryNavigation.folderScope == nil {
+                    BlitzSegmentedPicker(configuration: .init(
+                        title: "Library view", options: LibraryDisplay.allCases,
+                        selection: $display, label: { $0.rawValue },
+                        symbolName: { $0 == .list ? "list.bullet" : "square.grid.2x2" }
+                    ))
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+                Button("Import video…", systemImage: BlitzSymbols.saveToMac, action: vm.chooseVideoToImport)
+                    .blitzButton(.secondary)
+                    .disabled(!vm.canImportVideos)
+                    .keyboardShortcut("i", modifiers: .command)
+                    .help("Create editable projects from MP4, MOV, or M4V videos, or drag them here from Finder (⌘I)")
+            }
         }
     }
 
@@ -320,6 +338,8 @@ struct ProjectLibraryView: View {
         let query: String
         let scope: ProjectFolderScope?
         let filters: ProjectLibraryFilters
+        let stage: LibraryStage
+        let sharedIDs: Set<UUID>
         let transcriptMatchIDs: Set<UUID>
         let transcriptReadyIDs: Set<UUID>
         let day: Date
@@ -349,6 +369,9 @@ struct ProjectLibraryView: View {
             query: navigation.searchText,
             scope: scope,
             filters: filters,
+            stage: navigation.stage,
+            sharedIDs: navigation.stage == .shared
+                ? Set(projects.filter { sharing.sharedURL(forProject: $0.projectPath) != nil }.map(\.id)) : [],
             transcriptMatchIDs: Set(matches.keys),
             transcriptReadyIDs: transcriptReadyIDs,
             day: Calendar.current.startOfDay(for: now)
@@ -357,7 +380,9 @@ struct ProjectLibraryView: View {
             let titleMatchIDs = Set(titleMatches.map(\.id))
             return filters.apply(.init(
                 projects: projects.filter { entry in
-                    (titleMatchIDs.contains(entry.id) || matches[entry.id] != nil)
+                    navigation.stage.matches(.init(project: entry, revision: metadata[entry.id]?.editRevision,
+                                                   shared: key.sharedIDs.contains(entry.id)))
+                        && (titleMatchIDs.contains(entry.id) || matches[entry.id] != nil)
                         && scope.map { $0.contains(index.resolved(entry)) } != false
                 }, metadata: metadata,
                 transcriptReadyIDs: transcriptReadyIDs,

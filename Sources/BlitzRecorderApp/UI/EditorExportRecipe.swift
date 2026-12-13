@@ -38,6 +38,10 @@ struct EditorExportRecipe {
             customFramesPerSecond: request.customFramesPerSecond,
             customVideoQuality: request.customVideoQuality
         )
+        if request.destination == .blitzReels && profile.videoQuality.requiresQuickTime {
+            profile = ExportPerformanceProfile(preset: .custom, resolution: profile.resolution,
+                                               framesPerSecond: profile.framesPerSecond, videoQuality: .high)
+        }
         let dimensions = profile.resolution.dimensions(for: request.layout)
         var encoding = profile.videoQuality.encodingProfile(
             baseBitrate: SocialVideoEncoding.videoBitrate(
@@ -90,7 +94,7 @@ struct EditorExportRecipe {
     static func estimatedSize(_ request: Request, quality: ExportVideoQuality) -> String {
         let profile = make(request).profile
         return make(Request(
-            preset: .custom,
+            preset: quality == .maximum ? .maximum : .custom,
             sourceResolution: request.sourceResolution,
             sourceFramesPerSecond: request.sourceFramesPerSecond,
             customResolution: profile.resolution,

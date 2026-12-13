@@ -255,7 +255,7 @@ enum ProjectLibraryPosterPolicy {
     }
 }
 
-private struct ProjectLibraryExportedPlayer: NSViewRepresentable {
+struct ProjectLibraryExportedPlayer: NSViewRepresentable {
     struct Configuration {
         let player: AVPlayer
         let onReadyForDisplay: (Bool) -> Void

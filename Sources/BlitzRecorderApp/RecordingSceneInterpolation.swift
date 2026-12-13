@@ -25,6 +25,14 @@ extension RecordingScene {
             cameraCornerRadius: cameraCornerRadius + (target.cameraCornerRadius - cameraCornerRadius) * progress,
             sourceOpacities: interpolatedSourceOpacities(to: target, sources: enabledSources, progress: progress)
         )
+        if progress < 1 {
+            scene.backgroundOverlays = backgroundOverlays
+            if progress > 0 && (!backgroundOverlays.isEmpty || canvasBackgroundStyle != target.canvasBackgroundStyle
+                || canvasBackgroundAnimated != target.canvasBackgroundAnimated) {
+                scene.backgroundOverlays.append(.init(style: target.canvasBackgroundStyle,
+                    animated: target.canvasBackgroundAnimated, opacity: progress))
+            }
+        }
         scene.secondCameraCropAmount = secondCameraCropAmount.interpolated(to: target.secondCameraCropAmount, progress: progress)
         scene.secondCameraCropPosition = secondCameraCropPosition.interpolated(
             to: target.secondCameraCropPosition, progress: progress)
@@ -44,12 +52,15 @@ extension RecordingScene {
             default: moving
             }
         }
+        let keepsFrontLayer = progress < 1 && sceneLayout.layerOrder.last.map {
+            enabledSources.contains($0.source) && !target.enabledSources.contains($0.source)
+        } == true && enabledSources.contains(.screen) && enabledSources.contains(.camera)
         return SceneLayout(
             screenFrame: frame(.screen, moving: layout.screenFrame,
                                from: sceneLayout.screenFrame, to: target.sceneLayout.screenFrame),
             cameraFrame: frame(.camera, moving: layout.cameraFrame,
                                from: sceneLayout.cameraFrame, to: target.sceneLayout.cameraFrame),
-            layerOrder: layout.layerOrder,
+            layerOrder: keepsFrontLayer ? sceneLayout.layerOrder : layout.layerOrder,
             cameraMask: layout.cameraMask,
             secondCameraFrame: layout.secondCameraFrame
         )

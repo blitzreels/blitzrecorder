@@ -15,6 +15,8 @@ struct EditorView: View {
     @State var transcript: RecordingTranscript?
     @State var transcriptProjectPath: String?
     @State var timelineZoom: Double = 1
+    @State var focusMode = false
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
     @State var showsTimelineShortcuts = false
     @AppStorage("editor.showsSourceTracks") var showsSourceTracks = false
     @State var pendingRangeCutSeek: Double?
@@ -42,14 +44,9 @@ struct EditorView: View {
     @State var silence = SilenceEditingSession()
     @State var privacy = PrivacyEditingSession()
     @State var inspectorTab: EditorInspectorTab = .silence
-    @State var hidesShortFormNudge = false
-    /// The project whose video is already in BlitzReels, so the suggestion to send it stays away.
-    @State var projectInBlitzReels: UUID?
-    @AppStorage("blitzReels.shortFormNudgeDismissedProjects") var dismissedShortFormNudges = ""
+    @State var showsOutputs = false
     @State var exportDestination: EditorExportDestination = .file
     @State var preparesHostedExport = false
-    /// The running export was started from the BlitzReels tab and is sent there when it finishes.
-    @State var sendsExportToBlitzReels = false
     @State var showsExportResult = false
     @State var shareOutcome: EditorOutputResult?
     @State var aspectRatioLockedKinds: Set<SceneLayerKind> = [.screen, .camera, .secondCamera]
@@ -62,14 +59,14 @@ struct EditorView: View {
 
             divider
 
-            EditorWorkspaceSplitView(showsSourceTracks: showsSourceTracks) {
+            EditorWorkspaceSplitView(showsSourceTracks: showsSourceTracks, focusMode: focusMode) {
                 playerColumn
                     .background(BlitzUI.canvasBackground)
                     .overlay(alignment: .bottom) {
                         editorNotice
                             .padding(.horizontal, 20)
                             .padding(.bottom, 20)
-                            .animation(.spring(duration: 0.18, bounce: 0), value: noticeKey)
+                            .animation(reduceMotion ? nil : .spring(duration: 0.18, bounce: 0), value: noticeKey)
                     }
             } inspector: {
                 EditorInspector(
@@ -102,8 +99,6 @@ struct EditorView: View {
                     editErrorMessage: $editErrorMessage,
                     textSelection: placedSelection(.text),
                     zoomSelection: placedSelection(.zoom),
-                    outputs: outputsPane,
-                    blitzReelsExport: blitzReelsExport,
                     cameras: multicam.map { program in
                         EditorCamerasInspector.Configuration(
                             program: program, playback: playback, soundSwitch: vm.editorSoundSwitch,
@@ -119,6 +114,7 @@ struct EditorView: View {
                     .background(BlitzUI.panelBackground)
             } timeline: {
             EditorTimelineView(
+                focusMode: focusMode,
                 project: vm.editorProject,
                 transcript: transcript,
                 transcriptionStatus: vm.transcriptionController.jobStatuses[project?.projectPath ?? ""] ?? .notGenerated,
@@ -133,7 +129,7 @@ struct EditorView: View {
                 duration: timelineDuration,
                 playback: playback,
                 selection: $selection,
-                                onSeek: { playback.scrub(to: $0) },
+                onSeek: { playback.scrub(to: $0) },
                 onSeekEnded: { playback.endScrub() },
                 onTogglePlayback: { playback.togglePlayback() },
                 onPlaybackRateChange: { playback.setPlaybackRate($0) },
@@ -204,10 +200,8 @@ struct EditorView: View {
                   library.durations[microphone.id] != nil else { return }
             await library.showWaveform(.init(assetID: microphone.id, url: playback.heardMicrophoneURL ?? microphone.url))
         }
-        .task(id: "\(project?.id.uuidString ?? "-")|\(String(describing: BlitzReelsHandoffController.shared.phase))") {
-            guard let project else { return }
-            let sent = (try? BlitzReelsReceipts.Store(takeDirectoryPath: project.takeDirectoryPath).read().hasCompletedUpload) == true
-            projectInBlitzReels = sent ? project.id : nil
+        .sheet(isPresented: $showsOutputs) {
+            outputsPane
         }
         .task(id: assets) { await library.loadAssets(assets) }
         .task(id: vm.lastExportedSourceTakeURL) {
@@ -248,18 +242,22 @@ struct EditorView: View {
             }
         }
         .onChange(of: project?.projectPath) {
+            showsOutputs = false
             showsExportResult = false
             shareOutcome = nil
         }
         .onChange(of: vm.exports.isEditorExportPresented, initial: true) { _, requested in
             guard requested else { return }
+            let destination = vm.exports.editorExportDestination
             vm.exports.isEditorExportPresented = false
-            showOutputs(.file)
+            vm.exports.editorExportDestination = .file
+            showOutputs(destination)
         }
         .onChange(of: vm.isEditorVisible) { _, visible in
             guard !visible else { return }
             playback.pauseForEditing()
             NowPlayingController.shared.deactivate(playback)
+            showsOutputs = false
             showsTimelineShortcuts = false
             privacy.cancelGesture()
         }
@@ -278,9 +276,6 @@ struct EditorView: View {
         }
         .onChange(of: inspectorTab) { _, tab in
             if tab != .privacy { privacy.cancelGesture() }
-        }
-        .onChange(of: playback.isPlaying) { _, isPlaying in
-            if isPlaying { hidesShortFormNudge = true }
         }
         .onChange(of: selection) { _, selection in
             if case .placed(let id) = selection {
@@ -306,33 +301,27 @@ struct EditorView: View {
 
 
     enum EditorNoticeKey: Hashable {
-        case none, uploading, shortFormNudge
+        case none, uploading, exporting
         case result(EditorOutputResult)
     }
 
     var noticeKey: EditorNoticeKey {
+        if vm.showsExportCard {
+            return .exporting
+        }
         let sharing = HostedVideoShareController.shared
-        if sharing.isRunning, sharing.transferProgress != nil { return inspectorTab == .exports && exportDestination == .link ? .none : .uploading }
+        if sharing.isRunning, sharing.transferProgress != nil { return showsOutputs && exportDestination == .link ? .none : .uploading }
         if let result = outputResult { return .result(result) }
-        return showsShortFormNudge ? .shortFormNudge : .none
-    }
-
-    private var showsShortFormNudge: Bool {
-        guard let project, !hidesShortFormNudge, inspectorTab != .blitzReels, vm.state == .idle,
-              projectInBlitzReels != project.id,
-              !dismissedShortFormNudges.contains(project.id.uuidString) else { return false }
-        return BlitzReelsPitch.isShortForm(EditorTimelineProjection(.init(duration: playback.duration, cuts: project.edits.cuts)))
-    }
-
-    private func dismissShortFormNudge() {
-        guard let project else { return }
-        dismissedShortFormNudges += project.id.uuidString + ","
+        return .none
     }
 
     /// The newest export or link made in this editor. A share upload replaces its own export's result.
     private var outputResult: EditorOutputResult? {
         if let shareOutcome { return shareOutcome }
-        guard showsExportResult, !vm.isExporting else { return nil }
+        guard !vm.isExporting else { return nil }
+        if let id = vm.exports.localResultProjectID {
+            guard id == project?.id else { return nil }
+        } else if !showsExportResult { return nil }
         if let error = vm.exports.lastExportError { return .exportFailed(error) }
         guard let url = vm.exports.lastExportSucceededURL else { return nil }
         let sharing = HostedVideoShareController.shared
@@ -343,6 +332,7 @@ struct EditorView: View {
     private func dismissOutputResult() {
         shareOutcome = nil
         showsExportResult = false
+        vm.exports.localResultProjectID = nil
         vm.exports.lastExportSucceededURL = nil
         vm.exports.lastExportError = nil
         vm.exports.variantExportURLs = []
@@ -352,15 +342,11 @@ struct EditorView: View {
         switch noticeKey {
         case .none:
             EmptyView()
-        case .shortFormNudge:
-            EditorShortFormBlitzReelsNudge(configuration: .init(
-                open: {
-                    hidesShortFormNudge = true
-                    inspectorTab = .blitzReels
-                },
-                dismiss: dismissShortFormNudge
-            ))
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+        case .exporting:
+            if let local = vm.exports.localExport {
+                LocalExportProgressCard(export: local, state: vm.exports)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         case .uploading:
             if let progress = HostedVideoShareController.shared.transferProgress {
                 HStack(spacing: 16) {
@@ -408,7 +394,7 @@ struct EditorView: View {
         case .sendToBlitzReels(let url):
             guard let project else { return }
             BlitzReelsHandoffController.shared.selectExport(.init(fileURL: url, project: project, settings: vm.settings))
-            inspectorTab = .blitzReels
+            showOutputs(.blitzReels)
         }
     }
 
@@ -420,6 +406,7 @@ struct EditorView: View {
             return
         }
         if loadedProjectID != project.id {
+            focusMode = false
             loadedProjectID = project.id
             privacy.select(nil)
             additionalExportLayouts = []

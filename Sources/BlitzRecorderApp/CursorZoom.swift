@@ -12,6 +12,12 @@ struct RecordingCursorSample: Codable, Sendable {
 }
 
 extension RecordingCursorSample {
+    var isOnScreen: Bool { visible && (0...1).contains(x) && (0...1).contains(y) }
+
+    func distance(to other: Self) -> Double {
+        hypot(x - other.x, y - other.y)
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         time = try values.decode(Double.self, forKey: .time)
@@ -56,6 +62,8 @@ final class RecordingCursorTracker {
     private var configuration: Configuration?
     private var samples: [RecordingCursorSample] = []
     private var privacySignals: [RecordingPrivacySignal] = []
+    private var chrome = ChromePrivacy()
+    var chromeTrack: ChromePrivacy? { chrome.samples.contains { $0.height > 0 } ? chrome : nil }
     private var tick = 0
     private var timer: Timer?
     private var directory: URL?
@@ -80,6 +88,8 @@ final class RecordingCursorTracker {
         directory = request.directory
         configuration = request.configuration
         captureFrameProvider = request.captureFrame
+        chrome = ChromePrivacy(options: request.configuration.settings.chromePrivacy)
+        recordToolbar(at: 0)
         samples = []
         privacySignals = []
         tick = 0
@@ -137,7 +147,26 @@ final class RecordingCursorTracker {
                 .write(to: files.directory.appendingPathComponent(RecordingPrivacySignalTrack.fileName), options: .atomic)
         }
     }
+    private func recordToolbar(at time: Double) {
+        guard let config = configuration else { return }
+        let settings = config.settings
+        guard settings.enabledSources.contains(.screen), settings.screenSourceBinding?.isChromeWindow == true else {
+            chrome.record(.init(time: time, height: 0, crop: ChromePrivacy.fullFrame))
+            return
+        }
+        let size = cachedCaptureFrame(config)?.size ?? config.filter.map { SCShareableContent.info(for: $0).contentRect.size }
+        let previous = chrome.samples.last
+        if let size, size.width > 0, size.height > 0 {
+            chrome.record(.init(time: time, height: size.height, crop: settings.screenCrop ?? ChromePrivacy.fullFrame,
+                                width: size.width))
+        } else {
+            chrome.record(.init(time: time, height: previous.flatMap { $0.height > 0 ? $0.height : nil } ?? 480,
+                                crop: settings.screenCrop ?? ChromePrivacy.fullFrame, width: previous?.width))
+        }
+    }
+
     private func sample(_ time: Double) {
+        recordToolbar(at: time)
         let sourceFrame = captureFrameProvider?()
         guard let config = configuration, config.settings.enabledSources.contains(.screen),
               let frame = sourceFrame ?? cachedCaptureFrame(config), frame.width > 0, frame.height > 0,
@@ -217,7 +246,7 @@ final class RecordingCursorTracker {
                 if filter.style == .window { windowID = filter.includedWindows.first?.windowID }
                 else if filter.style == .display { return filter.includedDisplays.first?.frame }
                 else { return nil }
-            } else { return nil }
+            } else if windowID == nil { return nil }
         }
         if let windowID {
             guard let entries = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
@@ -309,34 +338,111 @@ enum CursorZoomPlanning {
         return track
     }
 
+    private struct Focus {
+        let sample: RecordingCursorSample
+        let time: Double
+        let bounds: Range<Double>
+    }
+
+    private static func targets(_ request: Request) -> [Focus] {
+        let map = TimelineTimeMap(takeDuration: TimelineTimeMap.time(request.duration), cuts: request.cuts)
+        var samples = request.samples.filter { $0.time.isFinite }
+        if !zip(samples, samples.dropFirst()).allSatisfy({ $0.time <= $1.time }) {
+            samples.sort { $0.time < $1.time }
+        }
+        var result: [Focus] = []
+        var kept = 0
+        var start = 0
+        while start < samples.count {
+            var end = start + 1
+            while end < samples.count && samples[end].segment == samples[start].segment { end += 1 }
+            let sourceStart = start == 0 ? 0 : samples[start].time - request.trimOffset
+            let sourceEnd = end == samples.count ? request.duration : samples[end].time - request.trimOffset
+            for index in start..<end where samples[index].clicked {
+                let click = samples[index]
+                let time = click.time - request.trimOffset
+                guard click.isOnScreen, time >= 0 else { continue }
+                while kept < map.keptRanges.count && map.keptRanges[kept].takeEnd.seconds <= time { kept += 1 }
+                guard kept < map.keptRanges.count else { return result }
+                let range = map.keptRanges[kept]
+                let lower = max(sourceStart, range.takeStart.seconds)
+                let upper = min(sourceEnd, range.takeEnd.seconds)
+                guard time >= lower, time < upper - 0.55 else { continue }
+                if let previous = result.last, previous.bounds.lowerBound == lower,
+                   time - previous.time < 0.34, click.distance(to: previous.sample) < 0.035 { continue }
+                var steady = 0
+                var observed = 0
+                for following in samples[(index + 1)..<end] {
+                    guard following.time - click.time <= 0.18, following.time - request.trimOffset < upper,
+                          following.isOnScreen else { break }
+                    guard following.time - click.time > 0.04 else { continue }
+                    observed += 1
+                    if following.distance(to: click) < 0.045 { steady += 1 }
+                }
+                if observed >= 3 && steady == 0 { continue }
+                result.append(.init(sample: click, time: time, bounds: lower..<upper))
+            }
+            start = end
+        }
+        return result
+    }
+
     static func plan(_ request: Request) -> ScreenZoomTrack {
         let amount = ScreenZoomTrack.amount(forMagnification: request.magnification)
-        let map = TimelineTimeMap(takeDuration: TimelineTimeMap.time(request.duration), cuts: request.cuts)
-        var keyframes: [ScreenZoomKeyframe] = [.init(time: 0, amount: 0, position: .zero)]
-        var lastEnd = 0.0
-        let samples = request.samples.filter { $0.visible && $0.time.isFinite && $0.x.isFinite && $0.y.isFinite }
-        for sample in samples where sample.clicked {
-            let time = sample.time - request.trimOffset
-            guard time >= lastEnd + 0.5, time < request.duration - 0.6, !map.isRemoved(takeTime: time) else { continue }
-            let end = min(request.duration, time + 3)
-            func position(_ sample: RecordingCursorSample) -> CGPoint {
-                Self.position(.init(sample: sample, amount: amount))
+        guard request.duration.isFinite, request.duration > 0, request.trimOffset.isFinite,
+              request.magnification.isFinite, amount > 0 else { return .empty }
+        let targets = targets(request)
+        var rapid = Set<Int>()
+        for index in targets.indices.dropFirst() {
+            let previous = targets[index - 1]
+            let target = targets[index]
+            if target.bounds == previous.bounds, target.time - previous.time < 0.37,
+               target.sample.distance(to: previous.sample) > (1 - amount) * 0.48 {
+                rapid.insert(index - 1)
+                rapid.insert(index)
             }
-            keyframes.append(.init(time: max(lastEnd, time - 0.4), amount: 0, position: position(sample)))
-            keyframes.append(.init(time: time + 0.15, amount: amount, position: position(sample)))
-            var lastSampleTime = time + 0.15
-            for follow in samples where follow.time - request.trimOffset > lastSampleTime && follow.time - request.trimOffset < end - 0.5 {
-                let followTime = follow.time - request.trimOffset
-                guard followTime - lastSampleTime >= 0.3 else { continue }
-                keyframes.append(.init(time: followTime, amount: amount, position: position(follow)))
-                lastSampleTime = followTime
-            }
-            let lastPosition = keyframes.last?.position ?? position(sample)
-            keyframes.append(.init(time: max(lastSampleTime, end - 0.4), amount: amount, position: lastPosition))
-            keyframes.append(.init(time: end, amount: 0, position: lastPosition))
-            lastEnd = end
         }
-        guard keyframes.count > 1 else { return .empty }
+        var keyframes: [ScreenZoomKeyframe] = []
+        var index = 0
+        while index < targets.count {
+            let first = targets[index]
+            index += 1
+            guard !rapid.contains(index - 1) else { continue }
+            let previousEnd = keyframes.last?.time ?? 0
+            let settled = rapid.contains(index - 2) ? targets[index - 2].time + 0.35 : 0
+            let start = max(first.bounds.lowerBound, first.time - 0.62, previousEnd, settled)
+            guard first.time - start >= 0.22 else { continue }
+            var focus = position(.init(sample: first.sample, amount: amount))
+            var last = first
+            let peak = first.time + 0.035
+            keyframes.append(.init(time: start, amount: 0, position: focus))
+            keyframes.append(.init(time: peak, amount: amount, position: focus))
+            while index < targets.count {
+                let next = targets[index]
+                guard !rapid.contains(index), next.bounds == first.bounds, next.time - last.time <= 2.45,
+                      next.time - first.time < 6.5 else { break }
+                index += 1
+                let center = CGPoint(x: 0.5 + focus.x * amount / 2, y: 0.5 + focus.y * amount / 2)
+                let distance = max(abs(next.sample.x - center.x), abs(next.sample.y - center.y))
+                let target = position(.init(sample: next.sample, amount: amount))
+                if distance > (1 - amount) * 0.29, target != focus {
+                    let depart = max(last.time + 0.13, next.time - 0.67)
+                    guard next.time - depart >= 0.24 else { continue }
+                    keyframes.append(.init(time: depart, amount: amount, position: focus))
+                    keyframes.append(.init(time: next.time, amount: amount, position: target))
+                    focus = target
+                }
+                last = next
+            }
+            let wide = rapid.contains(index) ? max(last.time + 0.45, targets[index].time) : .infinity
+            let end = min(first.bounds.upperBound, last.time + 2.18, wide)
+            let hold = max(last.time + 0.16, end - 0.72)
+            keyframes.append(.init(time: hold, amount: amount, position: focus))
+            keyframes.append(.init(time: end, amount: 0, position: focus))
+            while index < targets.count && targets[index].bounds == first.bounds
+                && targets[index].time < end + 1.05 { index += 1 }
+        }
+        guard !keyframes.isEmpty else { return .empty }
         return .init(keyframes: keyframes, generatedFromCursor: true, intensity: request.magnification)
     }
 }

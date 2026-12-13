@@ -251,12 +251,15 @@ extension EditorTimelineView {
     }
 
     private func scrollToFocus(_ focus: ScrollFocus) {
-        scrollPosition.scrollTo(x: EditorTimelineScroll.centered(
+        let target = EditorTimelineScroll.centered(
             on: projection.displayTime(selectionFocusTime ?? playback.currentTime),
             pixelsPerSecond: focus.pixelsPerSecond,
             contentWidth: focus.contentWidth,
             viewportWidth: focus.trackViewport
-        ))
+        )
+        withAnimation(reduceMotion || selectionFocusTime == nil ? nil : .easeOut(duration: 0.17)) {
+            scrollPosition.scrollTo(x: target)
+        }
     }
 
     private struct RangeOverlayRequest {

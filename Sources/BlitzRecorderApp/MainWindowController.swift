@@ -32,7 +32,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let sceneHotKeys = SceneHotKeys()
     let liveStatusItem = LiveStatusItem()
     var idlePreviewIsAllowed: Bool {
-        (viewModel.studioMode.keepsIdleCaptureResourcesActive && viewModel.isLivePreviewEnabled)
+        (!viewModel.showsFirstRunOnboarding && viewModel.studioMode.keepsIdleCaptureResourcesActive
+            && viewModel.isLivePreviewEnabled)
             || viewModel.isLiveOutputOn
     }
 
@@ -245,7 +246,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         window.minSize = Self.minimumWindowContentSize
 
         viewModel.applyState(coordinator.state)
-        if let saved = StudioPagePreference(defaults: .standard).load() {
+        if !viewModel.showsFirstRunOnboarding, let saved = StudioPagePreference(defaults: .standard).load() {
             viewModel.restoreStudioPage(saved)
         }
 

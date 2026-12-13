@@ -279,7 +279,9 @@ struct TimelineEdits: Equatable, Sendable {
     var silenceOverrides: [SilenceOverride] = []
     var cursorStyle: CursorPresentationStyle = .standard
     var cameraFollowsZoom: Bool = false
+    var cameraSpeech: [CameraSpeech] = []
     var privacyMasks: [PrivacyMask] = []
+    var chromePrivacy: ChromePrivacy?
     var outputVariants: [RecordingOutputVariant] = []
     var activeOutputLayout: CaptureLayout?
     var voiceCleanup: VoiceCleanupSettings = .disabled

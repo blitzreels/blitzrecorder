@@ -22,6 +22,7 @@ struct BlitzReelsHandoffRecord: Codable {
     var uploadedBytes: Int64?
     var sourcePath: String?
     var sentAt: Date?
+    var editRevision: Int?
 
     var destination: BlitzReelsReceiptDestination {
         .init(organizationID: organizationID, userID: userID, origin: origin)
@@ -49,6 +50,21 @@ struct BlitzReelsReceipts {
 
     func latestProjectHandoff(destination: BlitzReelsReceiptDestination) -> BlitzReelsHandoffRecord? {
         records.last { $0.destination == destination && $0.projectID != nil && $0.projectURL != nil }
+    }
+
+    struct ProjectLookup {
+        let destination: BlitzReelsReceiptDestination
+        let revision: Int
+        let lookID: String?
+    }
+
+    func completedProject(_ lookup: ProjectLookup) -> BlitzReelsHandoffRecord? {
+        records.last { record in
+            guard record.destination == lookup.destination, record.projectID != nil, record.projectURL != nil,
+                  record.lookID == lookup.lookID else { return false }
+            if let revision = record.editRevision { return revision == lookup.revision }
+            return record.idempotencyKey.contains("-r\(lookup.revision)-")
+        }
     }
 
     func latest(_ lookup: Lookup) -> BlitzReelsHandoffRecord? {

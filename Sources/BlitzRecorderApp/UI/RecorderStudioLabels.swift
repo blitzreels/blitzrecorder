@@ -22,11 +22,11 @@ enum RecorderStudioLabels {
 
     static func camera(_ request: CameraRequest) -> String {
         if request.isRemoteSelected {
-            return request.remoteName ?? "Remote iPhone"
+            return CameraOptionName.companion(request.remoteName)
         }
         if let selectedCameraID = request.selectedCameraID,
            let option = request.localOptions.first(where: { $0.id == selectedCameraID }) {
-            return option.name
+            return CameraOptionName.local(option)
         }
         return "Default camera"
     }

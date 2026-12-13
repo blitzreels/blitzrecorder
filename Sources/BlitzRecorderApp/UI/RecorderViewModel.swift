@@ -153,6 +153,8 @@ final class RecorderViewModel {
     @ObservationIgnored var automaticTitleTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var editorHistory = EditorProjectHistory()
     var editorHistoryRevision = 0
+    var showsStudioInspector = false
+    let scenePictures = ScenePictures()
     var inspectorSelection: RecorderInspectorSelection = .canvas
     var projectLibraryNavigation = ProjectLibraryNavigationState()
     let projectTrash = ProjectLibraryTrashController(operations: .live)
@@ -352,6 +354,9 @@ final class RecorderViewModel {
             previewStage.selectedLayer = selectedLayer
         }
 
+        previewStage.onInspectSelection = { [weak self] in
+            self?.showsStudioInspector = true
+        }
         previewStage.onLayerSelected = { [weak self] kind in
             self?.selectLayer(kind)
         }

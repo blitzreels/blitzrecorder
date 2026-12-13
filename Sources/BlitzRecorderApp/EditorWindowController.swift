@@ -4,12 +4,15 @@ import SwiftUI
 struct EditorWindowRequest {
     let project: RecordingProjectHistory.Entry?
     let presentsExport: Bool
+    var destination = EditorExportDestination.file
 }
 
 @MainActor
 final class EditorWindowController: NSWindowController, NSWindowDelegate {
     struct Configuration {
-        let coordinator: RecorderCoordinator
+        let recorder: RecorderViewModel
+        let mcpServer: BlitzRecorderMCPServer
+        let updateController: AppUpdateController
         let showRecorder: () -> Void
         let showSettings: (SettingsPane?) -> Void
         let historyChanged: () -> Void
@@ -21,7 +24,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     init(_ configuration: Configuration) {
         self.configuration = configuration
-        viewModel = RecorderViewModel(coordinator: configuration.coordinator, previewStage: PreviewStageView())
+        viewModel = RecorderViewModel(coordinator: configuration.recorder.coordinator, previewStage: PreviewStageView())
         viewModel.showsFirstRunOnboarding = false
         viewModel.onShowRecorder = configuration.showRecorder
         viewModel.onPresentSettings = configuration.showSettings
@@ -51,7 +54,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
             guard let window, let frame = window.screen?.visibleFrame else { return }
             window.setFrame(frame, display: true, animate: true)
         }
-        let host = NSHostingView(rootView: EditorWindowView(vm: viewModel))
+        let host = NSHostingView(rootView: EditorWindowView(
+            vm: viewModel, recorder: configuration.recorder, mcpServer: configuration.mcpServer
+        ).environmentObject(configuration.updateController))
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         window.contentView = host
@@ -67,7 +72,9 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         if let project = request.project {
             viewModel.openProject(project)
         }
-        if request.presentsExport, viewModel.isEditorVisible {
+        if request.presentsExport, viewModel.isEditorVisible,
+           request.project == nil || request.project?.id == viewModel.lastExportedProject?.id {
+            viewModel.exports.editorExportDestination = request.destination
             viewModel.exports.isEditorExportPresented = true
         }
         updateTitle()
@@ -84,7 +91,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
     /// Settings such as the export folder change in the main window; this window reads them when it comes back.
     private func adoptSharedSettings() {
-        viewModel.settings = configuration.coordinator.settings
+        viewModel.settings = configuration.recorder.coordinator.settings
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -102,35 +109,19 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
 
 private struct EditorWindowView: View {
     @Bindable var vm: RecorderViewModel
+    let recorder: RecorderViewModel
+    let mcpServer: BlitzRecorderMCPServer
 
     var body: some View {
-        Group {
+        WorkspaceNavigation(vm: vm, recorder: recorder, mcpServer: mcpServer) {
             if vm.isEditorVisible {
                 EditorView(vm: vm).id(vm.lastExportedProject?.id)
             } else {
                 ProjectLibraryView(vm: vm)
             }
         }
-        .overlay(alignment: .topLeading) {
-            StudioToolbarCapsule {
-                if vm.isEditorVisible {
-                    StudioExitButton(configuration: .init(destination: .recordings, action: vm.showProjects))
-                }
-                Button(action: vm.showRecorder) {
-                    StudioToolbarIcon(name: "record.circle", color: BlitzUI.secondaryText)
-                }
-                .buttonStyle(BlitzMenuTriggerStyle(isPresented: false, variant: .borderless))
-                .accessibilityLabel("Show Recorder")
-                .help("Bring the recorder window to the front")
-            }
-            .frame(height: MainWindowChrome.toolbarHeight)
-            .padding(.leading, MainWindowChrome.trafficLightsWidth + MainWindowChrome.toolbarLeadingGap)
-        }
         .overlay(alignment: .bottomTrailing) {
             ExportResultToast(vm: vm).padding(16)
         }
-        .environment(\.windowToolbarLeadingInset, MainWindowChrome.trafficLightsWidth + MainWindowChrome.studioExitWidth
-            + (vm.isEditorVisible ? MainWindowChrome.toolbarIconWidth : 0))
-        .workspaceWindowSurface(vm: vm)
     }
 }

@@ -1,4 +1,5 @@
 import BlitzRecorderCore
+import BlitzRecorderTransport
 import AVFoundation
 import Foundation
 @testable import BlitzRecorderApp
@@ -6,6 +7,245 @@ import XCTest
 
 @MainActor
 final class RemoteCameraTransferManagerTests: XCTestCase {
+    func testUnavailableFileChannelAllowsFallbackOnControlConnection() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        let take = makeTake(in: settings.outputDirectory)
+        let id = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in },
+            validateImportedMedia: { _, _ in [] }
+        )
+        let data = Data("camera".utf8)
+        XCTAssertEqual(manager.beginTransfer(takeID: id, destinationURL: take.cameraURL, expectedByteCount: 6), 0)
+        manager.receiveChannel(.init(takeID: id, host: nil, usbDeviceID: nil, port: 9,
+                                     token: "offline", offset: 0, byteCount: 6))
+        await manager.channelTasks[id]?.task.value
+        manager.writeChunk(takeID: id, offset: 0, data: data, isFinal: true)
+        await manager.completeTransfer(takeID: id, byteCount: 6, sha256: nil, settings: settings)
+        XCTAssertEqual(commands.last, .transferAck(takeID: id, receivedByteCount: 6))
+        XCTAssertEqual(try Data(contentsOf: take.cameraURL), data)
+    }
+
+    func testReconnectDuringNewRecordingDoesNotResumeOlderDownload() throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: "phone")
+        let older = makeTake(in: settings.outputDirectory.appendingPathComponent("old"))
+        let current = makeTake(in: settings.outputDirectory.appendingPathComponent("current"))
+        let olderID = UUID()
+        let currentID = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let runtime = RemoteCameraSessionRuntime(sendCommand: { commands.append($0) }, onMessage: { _ in })
+        try FileManager.default.createDirectory(at: older.scratchDirectory, withIntermediateDirectories: true)
+        runtime.beginTake(takeID: olderID, serviceID: "phone", take: older, settings: settings)
+        runtime.abandonTake(takeID: olderID)
+        runtime.requestPendingImports(serviceID: "phone", settings: settings)
+        XCTAssertEqual(commands, [.requestTransfer(takeID: olderID, resumeOffset: 0)])
+        runtime.beginTake(takeID: currentID, serviceID: "phone", take: current, settings: settings)
+        runtime.disconnected()
+        runtime.resendUnansweredStops(settings: settings)
+        runtime.requestPendingImports(serviceID: "phone", settings: settings)
+        XCTAssertEqual(commands.count, 1)
+        XCTAssertEqual(runtime.activeTakeID, currentID)
+    }
+
+    func testRepeatedDropsKeepTakeRunningAndResumeMovieAfterOfflineStop() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: "phone")
+        let take = makeTake(in: settings.outputDirectory)
+        let source = settings.outputDirectory.appendingPathComponent("source.mov")
+        try await writeTinyMovie(to: source)
+        let data = try Data(contentsOf: source)
+        let checksum = try RemoteCameraTransferManager.sha256HexDigest(for: source)
+        let size = Int64(data.count)
+        let id = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let runtime = RemoteCameraSessionRuntime(sendCommand: { commands.append($0) }, onMessage: { _ in })
+        runtime.beginTake(takeID: id, serviceID: "phone", take: take, settings: settings)
+        func reconnect() {
+            runtime.disconnected()
+            runtime.resetRecoveryQueue()
+            runtime.resendUnansweredStops(settings: settings)
+            runtime.requestPendingImports(serviceID: "phone", settings: settings)
+        }
+        for _ in 0..<20 { reconnect() }
+        XCTAssertTrue(commands.isEmpty)
+        runtime.disconnected()
+        let completion = Task { try await runtime.stopAndImport(take: take, settings: settings) }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while commands.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        guard case .stop(let stop) = commands.first else { return XCTFail("Missing stop") }
+        reconnect()
+        XCTAssertEqual(commands, [.stop(stop), .stop(stop)])
+        runtime.applyTransferReady(takeID: id, byteCount: size, manifest: .init(
+            takeID: id, recordingID: id, fileName: "camera.mov", byteCount: size, durationSeconds: 0.1
+        ), settings: settings)
+        for offset in 0..<10 {
+            runtime.writeChunk(takeID: id, offset: Int64(offset), data: Data([data[offset]]), isFinal: false)
+            reconnect()
+            XCTAssertEqual(commands.last, .requestTransfer(takeID: id, resumeOffset: Int64(offset + 1)))
+        }
+        let server = RawFileTransferServer()
+        defer { server.stop() }
+        let port = try await server.start()
+        let token = server.offer(.init(fileURL: source, offset: 10))
+        runtime.receiveChannel(.init(takeID: id, host: "127.0.0.1", usbDeviceID: nil, port: port,
+                                     token: token, offset: 10, byteCount: size))
+        await runtime.completeTransfer(takeID: id, byteCount: size, sha256: checksum, settings: settings)
+        _ = try await completion.value
+        XCTAssertEqual(try Data(contentsOf: take.cameraURL), data)
+        XCTAssertEqual(commands.last, .transferAck(takeID: id, receivedByteCount: size))
+        XCTAssertFalse(commands.contains(.cancel))
+        XCTAssertNil(runtime.activeTakeID)
+        XCTAssertTrue(RemoteCameraPendingImportStore().all(settings: settings).isEmpty)
+    }
+
+    func testReconnectWhileFileChannelClosesResumesFromDiskOnlyOnce() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: "phone")
+        let take = makeTake(in: settings.outputDirectory)
+        let id = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in },
+            validateImportedMedia: { _, _ in [] }
+        )
+        manager.registerPendingImport(takeID: id, serviceID: "phone", take: take, settings: settings)
+        XCTAssertEqual(manager.beginTransfer(takeID: id, destinationURL: take.cameraURL, expectedByteCount: 6), 0)
+        manager.writeChunk(takeID: id, offset: 0, data: Data("cam".utf8), isFinal: false)
+        manager.receiveChannel(.init(takeID: id, host: nil, usbDeviceID: nil, port: 9,
+                                     token: "old", offset: 3, byteCount: 6))
+        await manager.completeTransfer(takeID: id, byteCount: 6, sha256: "stale", settings: settings)
+        manager.disconnected()
+        manager.resendUnansweredStops(settings: settings)
+        await manager.channelTasks[id]?.task.value
+        XCTAssertEqual(commands, [.transferAck(takeID: id, receivedByteCount: 3),
+                                  .requestTransfer(takeID: id, resumeOffset: 3)])
+        XCTAssertNil(manager.pendingChannelCompletions[id])
+        manager.writeChunk(takeID: id, offset: 3, data: Data("era".utf8), isFinal: true)
+        await manager.completeTransfer(takeID: id, byteCount: 6, sha256: nil, settings: settings)
+        XCTAssertEqual(try Data(contentsOf: take.cameraURL), Data("camera".utf8))
+    }
+
+    func testReconnectedPhoneResumesAnInterruptedImportFromDurableBytes() throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        settings.selectedCameraID = RemoteCameraProviderID.make(for: "phone")
+        let take = makeTake(in: settings.outputDirectory)
+        let id = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in }
+        )
+        try FileManager.default.createDirectory(at: take.scratchDirectory, withIntermediateDirectories: true)
+        manager.registerPendingImport(takeID: id, serviceID: "phone", take: take, settings: settings)
+        let request = RemoteCameraTransferManager.PendingImportsRequest(
+            serviceID: "phone", recordingTakeID: nil, settings: settings
+        )
+        manager.requestPendingImports(request)
+        manager.writeChunk(takeID: id, offset: 0, data: Data([1, 2, 3]), isFinal: false)
+        manager.resetRecoveryQueue()
+        manager.resendUnansweredStops(settings: settings)
+        manager.requestPendingImports(request)
+        manager.requestPendingImports(request)
+        XCTAssertEqual(commands.last, .requestTransfer(takeID: id, resumeOffset: 3))
+        XCTAssertEqual(commands.count, 3)
+    }
+
+    func testRecoveriesUseOnePhoneTransferAtATimeEvenDuringValidation() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        let first = makeTake(in: settings.outputDirectory.appendingPathComponent("first"))
+        let second = makeTake(in: settings.outputDirectory.appendingPathComponent("second"))
+        let firstID = UUID()
+        let secondID = UUID()
+        var commands: [RemoteCameraCommand] = []
+        let request = RemoteCameraTransferManager.PendingImportsRequest(serviceID: "phone", recordingTakeID: nil, settings: settings)
+        weak var validating: RemoteCameraTransferManager?
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in },
+            validateImportedMedia: { _, _ in
+                validating?.requestPendingImports(request)
+                XCTAssertEqual(commands.last, .transferAck(takeID: firstID, receivedByteCount: 1))
+                return []
+            }
+        )
+        validating = manager
+        for (id, take) in [(firstID, first), (secondID, second)] {
+            try FileManager.default.createDirectory(at: take.scratchDirectory, withIntermediateDirectories: true)
+            manager.registerPendingImport(takeID: id, serviceID: "phone", take: take, settings: settings)
+        }
+        manager.requestPendingImports(request)
+        manager.requestPendingImports(request)
+        XCTAssertEqual(commands, [.requestTransfer(takeID: firstID, resumeOffset: 0)])
+        manager.writeChunk(takeID: firstID, offset: 0, data: Data([1]), isFinal: true)
+        await manager.completeTransfer(takeID: firstID, byteCount: 1, sha256: nil, settings: settings)
+        XCTAssertEqual(commands.last, .requestTransfer(takeID: secondID, resumeOffset: 0))
+    }
+
+    func testBadResumedChecksumRestartsOnceAndPreservesOriginalPartial() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        let take = makeTake(in: settings.outputDirectory)
+        let id = UUID()
+        let partial = take.cameraURL.appendingPathExtension("partial")
+        try FileManager.default.createDirectory(at: take.scratchDirectory, withIntermediateDirectories: true)
+        try Data([1]).write(to: partial)
+        var commands: [RemoteCameraCommand] = []
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in },
+            validateImportedMedia: { _, _ in [] }
+        )
+        manager.registerPendingImport(takeID: id, serviceID: "phone", take: take, settings: settings)
+        manager.requestPendingImports(.init(serviceID: "phone", recordingTakeID: nil, settings: settings))
+        await manager.completeTransfer(takeID: id, byteCount: 1, sha256: "wrong", settings: settings)
+        XCTAssertEqual(try Data(contentsOf: partial.appendingPathExtension("invalid")), Data([1]))
+        await manager.completeTransfer(takeID: id, byteCount: 0, sha256: "wrong", settings: settings)
+        XCTAssertEqual(commands, [.requestTransfer(takeID: id, resumeOffset: 1),
+                                  .requestTransfer(takeID: id, resumeOffset: 0)])
+    }
+
+    func testVerifiedDamagedMovieIsKeptWithoutRestartingOnEveryConnection() async throws {
+        var settings = RecordingSettings()
+        settings.outputDirectory = temporaryDirectory()
+        let take = makeTake(in: settings.outputDirectory)
+        let id = UUID()
+        let partial = take.cameraURL.appendingPathExtension("partial")
+        try FileManager.default.createDirectory(at: take.scratchDirectory, withIntermediateDirectories: true)
+        try Data([1]).write(to: partial)
+        var commands: [RemoteCameraCommand] = []
+        let manager = RemoteCameraTransferManager(
+            sendCommand: { commands.append($0) },
+            onMessage: { _ in },
+            onTransferFinished: { _ in },
+            validateImportedMedia: { _, _ in throw AVError(.fileFailedToParse) }
+        )
+        manager.registerPendingImport(takeID: id, serviceID: "phone", take: take, settings: settings)
+        let request = RemoteCameraTransferManager.PendingImportsRequest(serviceID: "phone", recordingTakeID: nil, settings: settings)
+        manager.requestPendingImports(request)
+        let digest = try RemoteCameraTransferManager.sha256HexDigest(for: partial)
+        await manager.completeTransfer(takeID: id, byteCount: 1, sha256: digest, settings: settings)
+        manager.resetRecoveryQueue()
+        manager.requestPendingImports(request)
+        XCTAssertEqual(commands, [.requestTransfer(takeID: id, resumeOffset: 1)])
+        XCTAssertEqual(try Data(contentsOf: partial), Data([1]))
+        XCTAssertEqual(RemoteCameraPendingImportStore().all(settings: settings).first?.phase, .failedUnrecoverable)
+    }
+
     func testChunkedImportCompletesFileManifestAndPendingRecovery() async throws {
         var settings = RecordingSettings()
         settings.outputDirectory = temporaryDirectory()

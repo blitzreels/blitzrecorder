@@ -15,12 +15,11 @@ struct EditorPrivacyInspector: View {
 
     var body: some View {
         EditorInspectorPane(configuration: .init(
-            title: "Privacy",
-            detail: "Hide emails, passwords and anything else viewers shouldn't see.",
             showsFooter: false,
             content: {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
                     if session.selected == nil, !session.isDrawing, playback.hideableKinds.contains(.screen) {
+                        browserPrivacy
                         EditorInspectorSection(configuration: .init(title: "Find private info", content: { scanSection }))
                     }
                     EditorInspectorSection(configuration: .init(
@@ -41,6 +40,33 @@ struct EditorPrivacyInspector: View {
             footer: { EmptyView() }
         ))
         .onAppear { session.configure(.init(vm: configuration.vm, playback: playback)) }
+    }
+
+    private var browserPrivacy: some View {
+        let vm = configuration.vm
+        let track = vm.lastExportedProject?.edits.chromePrivacy ?? ChromePrivacy()
+        return ChromePrivacyControls(options: Binding(
+            get: { track.options },
+            set: { options in
+                guard var edits = vm.lastExportedProject?.edits else { return }
+                playback.pauseForEditing()
+                var updated = edits.chromePrivacy ?? ChromePrivacy()
+                updated.options = options
+                edits.chromePrivacy = updated
+                if !vm.applyTimelineEdits(.init(edits: edits, actionName: "Change Chrome Privacy")) {
+                    playback.previewChromePrivacy(vm.lastExportedProject?.edits.chromePrivacy)
+                    session.error = vm.detailMessage
+                }
+            }
+        ), detail: track.samples.isEmpty
+            ? "Adjust the size to fit the top of your recording. Check both rows before sharing. Originals stay unblurred."
+            : "Follows recorded Chrome windows. Check the coverage before sharing. Originals stay unblurred.",
+            preview: { options in
+                playback.pauseForEditing()
+                var adjusted = track
+                adjusted.options = options
+                playback.previewChromePrivacy(adjusted)
+            })
     }
 
     @ViewBuilder

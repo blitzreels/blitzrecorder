@@ -74,6 +74,7 @@ final class TakeRecordingRuntime {
     var onStopProgress: ((CaptureStopProgress) -> Void)?
 
     private let cursorTracker = RecordingCursorTracker()
+    var chromeTrack: ChromePrivacy? { cursorTracker.chromeTrack }
     private var mode: Mode = .idle
     private var cameraAngleRun = CameraAngleRun.none
     private var microphoneTrackRun = MicrophoneTrackRun.none
@@ -468,6 +469,7 @@ final class TakeRecordingRuntime {
 
     static func shouldUseLiveCompositor(settings: RecordingSettings, isRemoteCameraSelected: Bool) -> Bool {
         !settings.savesSourceFiles
+            && !settings.chromePrivacy.enabled
             && !settings.removesCameraBackgroundAfterRecording
             && settings.cameraGrade.isNeutral
             && !isRemoteCameraSelected

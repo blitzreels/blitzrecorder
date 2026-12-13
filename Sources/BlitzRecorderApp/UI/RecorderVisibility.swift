@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Whether BlitzRecorder's own windows and controls show up in the recording, and what that means for screen shares.
 enum RecorderVisibility {
     static func symbol(hidden: Bool) -> String { hidden ? BlitzSymbols.recorderHidden : BlitzSymbols.recorderShown }
 
@@ -8,8 +7,8 @@ enum RecorderVisibility {
 
     static func help(hidden: Bool) -> String {
         hidden
-            ? "BlitzRecorder is hidden from this recording. To keep it out of a call too, share a window instead of your whole screen."
-            : "BlitzRecorder appears in this recording and in screen shares."
+            ? "BlitzRecorder stays out of this recording. Screenshots and other apps can still capture it."
+            : "Include BlitzRecorder windows and controls in this recording."
     }
 }
 
@@ -43,7 +42,7 @@ struct RecorderVisibilityMenu: View {
         [
             .section("BlitzRecorder in the video"),
             .item(.init(title: "Hide BlitzRecorder",
-                        subtitle: "Keep its windows and controls out of the video and of calls that allow it",
+                        subtitle: "Keep its windows and controls out of this recording",
                         systemImage: BlitzSymbols.recorderHidden, isSelected: hidden,
                         action: { vm.setRecorderUIIncluded(false) })),
             .item(.init(title: "Show BlitzRecorder", subtitle: "Record BlitzRecorder itself, for a tutorial",
@@ -54,7 +53,7 @@ struct RecorderVisibilityMenu: View {
 }
 
 /// The sidebar's one preview control. It says whether previews run, with a switch, never the action's name.
-struct AppSidebarRecordingControls: View {
+struct StudioLivePreviewControl: View {
     @Bindable var vm: RecorderViewModel
 
     private var isLive: Bool { vm.isLivePreviewEnabled }
@@ -81,8 +80,7 @@ struct AppSidebarRecordingControls: View {
             .controlSize(.small)
             .disabled(vm.state != .idle)
         }
-        .padding(.horizontal, AppSidebarRow.inset)
-        .frame(minHeight: AppSidebarRow.height)
+        .frame(minHeight: 32)
         .help(isLive
               ? "Camera, mic and screen previews are on (⌥⌘L). Recording works either way."
               : "Camera, mic and screen previews are paused (⌥⌘L). Recording still works.")

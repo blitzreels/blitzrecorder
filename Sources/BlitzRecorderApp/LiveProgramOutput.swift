@@ -127,7 +127,7 @@ final class LiveProgramOutput: @unchecked Sendable {
     }
 
     private func backgroundPhase(for scene: RecordingScene) -> Double? {
-        guard scene.canvasBackgroundAnimated, scene.canvasBackgroundStyle.supportsBackgroundAnimation else {
+        guard scene.hasAnimatedBackground else {
             backgroundAnimationStart = nil
             return nil
         }

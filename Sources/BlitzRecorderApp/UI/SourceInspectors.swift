@@ -27,6 +27,17 @@ struct ScreenSourceInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if enabled && vm.settings.screenSourceBinding?.isChromeWindow == true {
+                ChromePrivacyControls(options: Binding(
+                    get: { vm.settings.chromePrivacy }, set: vm.setChromePrivacy
+                ), detail: "For Chrome window recordings. Check coverage in Privacy before sharing. Source files stay unblurred.",
+                   preview: { options in
+                       var settings = vm.settings
+                       settings.chromePrivacy = options
+                       vm.previewStage.screenPreview.configureChromePrivacy(settings)
+                   })
+                .disabled(vm.state != .idle)
+            }
             if enabled && vm.hasActiveScreenPickerSelection {
                 if vm.supportsScreenWindowScaling {
                     ScreenSourceFramingControl(vm: vm, enabled: enabled)
@@ -116,6 +127,7 @@ private struct ScreenSourceFramingControl: View {
                 range: 0.5...2,
                 step: 0.05,
                 valueLabel: "\(Int((vm.screenSource.targetWindowZoom * 100).rounded()))%",
+                input: .percent,
                 onEditingChanged: { if !$0 { vm.applyTargetWindowZoom() } },
                 onReset: vm.resetTargetWindowZoom
             ))

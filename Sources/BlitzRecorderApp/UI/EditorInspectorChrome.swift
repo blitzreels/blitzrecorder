@@ -12,30 +12,31 @@ struct EditorInspectorTabBar: View {
     let configuration: Configuration
 
     private var tabs: [EditorInspectorTab] {
-        (configuration.showsCameras ? [.cameras] : []) + [.layout, .color, .silence, .mistakes, .captions, .text, .zoom, .privacy, .audio, .exports, .blitzReels]
+        (configuration.showsCameras ? [.cameras] : []) + EditorInspectorTab.tools
     }
 
     var body: some View {
         BlitzToolTabBar(configuration: .init(
             title: "Editor tools",
             options: tabs,
-            selection: configuration.selection.wrappedValue,
-            label: { $0.rawValue },
+            selection: configuration.selection.wrappedValue.tool,
+            label: { $0.toolName },
             symbolName: { $0.systemImage },
-            brandImage: { $0 == .blitzReels ? BlitzReelsPitch.mark : nil },
+            brandImage: { _ in nil },
             help: {
                 switch $0 {
                 case .cameras: "Pick which camera is on screen and whose sound plays"
-                case .layout: "Scene layout and canvas"
-                case .color: "Grade each camera"
-                case .mistakes: "Lines said twice, filler words and sounds without words"
-                case .exports: "Save a file, share a link, and see earlier exports"
-                case .blitzReels: BlitzReelsPitch.tagline
+                case .layout: "Arrange the canvas, set transitions and adjust camera color"
+                case .text: "Add text and captions"
+                case .silence: "Remove silence and fix mistakes"
+                case .zoom: "Control zoom and cursor effects"
                 default: $0.rawValue
                 }
             },
             isOptionEnabled: { _ in true },
-            select: { configuration.selection.wrappedValue = $0 }
+            select: { tool in
+                if configuration.selection.wrappedValue.tool != tool { configuration.selection.wrappedValue = tool }
+            }
         ))
     }
 }

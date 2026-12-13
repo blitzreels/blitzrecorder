@@ -12,6 +12,18 @@ struct RecordingScene: Equatable {
     var cameraCropPosition: CGPoint
     var canvasBackgroundStyle: CanvasBackgroundStyle
     var canvasBackgroundAnimated: Bool
+    struct BackgroundOverlay: Equatable {
+        let style: CanvasBackgroundStyle
+        let animated: Bool
+        let opacity: CGFloat
+    }
+
+    var backgroundOverlays: [BackgroundOverlay] = []
+    var hasAnimatedBackground: Bool {
+        (canvasBackgroundAnimated && canvasBackgroundStyle.supportsBackgroundAnimation)
+            || backgroundOverlays.contains { $0.animated && $0.style.supportsBackgroundAnimation }
+    }
+
     var canvasPadding: CGFloat
     var screenCornerRadius: CGFloat
     var screenShadowEnabled: Bool
@@ -113,9 +125,11 @@ struct RecordingScene: Equatable {
     }
 }
 
-enum RecordingSceneTransitionCurve: Equatable {
+enum RecordingSceneTransitionCurve: String, Equatable {
     case linear
     case easeInOut
+    case quick
+    case glide
 
     func value(at progress: CGFloat) -> CGFloat {
         let progress = min(1, max(0, progress))
@@ -124,6 +138,10 @@ enum RecordingSceneTransitionCurve: Equatable {
             return progress
         case .easeInOut:
             return progress * progress * (3 - 2 * progress)
+        case .quick:
+            return progress * progress * (6 - 8 * progress + 3 * progress * progress)
+        case .glide:
+            return progress * progress * progress * (10 + progress * (6 * progress - 15))
         }
     }
 }
@@ -147,6 +165,27 @@ struct RecordingSceneTransition: Equatable {
     func progress(elapsed: TimeInterval) -> CGFloat {
         guard duration > 0 else { return 1 }
         return curve.value(at: CGFloat(elapsed / duration))
+    }
+}
+
+enum SceneTransitionPreset: String, CaseIterable {
+    case cut = "Cut"
+    case quick = "Quick"
+    case smooth = "Smooth"
+    case glide = "Glide"
+
+    var transition: RecordingSceneTransition {
+        switch self {
+        case .cut: .cut
+        case .quick: .init(duration: 0.20, curve: .quick)
+        case .smooth: .sceneSwitch
+        case .glide: .init(duration: 0.55, curve: .glide)
+        }
+    }
+
+    static func matching(_ transition: RecordingSceneTransition) -> Self? {
+        if transition.isCut { return .cut }
+        return allCases.first { $0.transition.curve == transition.curve && $0 != .cut }
     }
 }
 

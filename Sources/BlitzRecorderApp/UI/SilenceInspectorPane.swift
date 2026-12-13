@@ -21,8 +21,6 @@ struct SilenceInspectorPane: View {
             selectStrength: session.selectStrength
         )
         EditorInspectorPane(configuration: .init(
-            title: "Silence",
-            detail: "Cut the long pauses between phrases.",
             showsFooter: presentation.phase.showsFooter,
             content: {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
@@ -70,6 +68,7 @@ struct SilenceInspectorPane: View {
                 value: Binding(get: { session.threshold }, set: session.setThreshold),
                 range: SilenceRemovalSettings.thresholdRange, step: 1,
                 valueLabel: "\(Int(session.threshold.rounded())) dB",
+                input: .number,
                 onEditingChanged: { _ in },
                 onReset: session.useAutomaticThreshold
             ))
@@ -131,6 +130,7 @@ struct SilenceInspectorPane: View {
                 range: parameter.range,
                 step: parameter.step,
                 valueLabel: Self.seconds(parameter.value.wrappedValue),
+                input: .number,
                 onEditingChanged: { _ in },
                 onReset: {
                     session.selectPacing(SilencePacing(rawValue: Int(session.intensity.rounded())) ?? .tight)

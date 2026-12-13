@@ -104,6 +104,7 @@ extension RecordingProject {
 }
 
 struct EditorVariantExportRequest {
+    let local: LocalVideoExport.Details?
     let export: EditorExportRequest
     let layouts: [CaptureLayout]
     let onCompletion: ([URL]) -> Void
@@ -153,7 +154,7 @@ extension RecorderViewModel {
         guard var scene = RecordingScene(snapshot: snapshot.scene) else { return false }
         request.mutate(&scene)
         edits.outputVariants[index].scenes[request.index] = .init(.init(time: snapshot.time, scene: scene,
-            transition: RecordingSceneTransition(duration: snapshot.transition.duration, curve: snapshot.transition.curve == "linear" ? .linear : .easeInOut)))
+            transition: RecordingSceneTransition(snapshot: snapshot.transition)))
         return applyTimelineEdits(.init(edits: edits, actionName: "Edit Output Framing"))
     }
 

@@ -1,66 +1,32 @@
 import AppKit
 import SwiftUI
 
+enum LibraryDetailTab: String, CaseIterable {
+    case transcript = "Transcript", files = "Files", exports = "Exports", notes = "Notes"
+}
+
 extension ProjectLibraryView {
     @ViewBuilder
     var projectDetail: some View {
         if vm.projectLibraryNavigation.selectedProjectIDs.count > 1 {
             bulkSelectionDetail
         } else if let project = selectedProject {
+            let request = ProjectActionsRequest(project: project, context: aiContext(for: project))
             VStack(spacing: 0) {
-                detailHeader(project)
+                detailHeader(request)
                     .padding(.horizontal, 32)
                     .padding(.top, 22)
                     .padding(.bottom, 6)
                 GeometryReader { proxy in
-                    if proxy.size.width >= Self.splitDetailWidth {
-                        let transcriptWidth = min(440, max(340, proxy.size.width * 0.38))
-                        HStack(alignment: .top, spacing: 0) {
-                            ScrollView {
-                                overviewColumn(project, layout: ProjectLibraryOverviewSizing.layout(.init(
-                                    viewportSize: CGSize(width: proxy.size.width - transcriptWidth - 1, height: proxy.size.height)
-                                )))
-                                .padding(.horizontal, 32)
-                                .padding(.vertical, 24)
-                            }
-                            .scrollIndicators(.hidden)
-                            Rectangle().fill(BlitzUI.separator).frame(width: 1)
-                            VStack(alignment: .leading, spacing: 0) {
-                                transcriptHeader(project)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 16)
-                                Rectangle().fill(BlitzUI.separator).frame(height: 1)
-                                ScrollView {
-                                    transcriptBody(project)
-                                        .padding(.horizontal, 20)
-                                        .padding(.vertical, 12)
-                                }
-                            }
-                            .frame(width: transcriptWidth)
-                        }
-                    } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 28) {
-                                overviewColumn(project, layout: ProjectLibraryOverviewSizing.layout(.init(
-                                    viewportSize: proxy.size
-                                )))
-                                VStack(alignment: .leading, spacing: 14) {
-                                    transcriptHeader(project)
-                                    transcriptBody(project)
-                                }
-                            }
-                            .padding(.horizontal, 32)
-                            .padding(.vertical, 24)
-                        }
+                    ScrollView {
+                        overviewColumn(request, layout: ProjectLibraryOverviewSizing.layout(.init(
+                            viewportSize: proxy.size
+                        )))
+                        .padding(.horizontal, 32)
+                        .padding(.vertical, 16)
                     }
+                    .id(project.id)
                 }
-            }
-            .background(alignment: .top) {
-                BlitzAmbientGlow(image: metadataByProjectID[project.id]?.thumbnail)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 480)
-                    .clipped()
-                    .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
             }
             .background(BlitzUI.projectLibraryBackground)
             .clipped()
@@ -69,21 +35,79 @@ extension ProjectLibraryView {
         }
     }
 
-    private static let splitDetailWidth: CGFloat = 900
-
     private func overviewColumn(
-        _ project: RecordingProjectHistory.Entry,
+        _ request: ProjectActionsRequest,
         layout: ProjectLibraryOverviewLayout
     ) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
+        let project = request.project
+        return VStack(alignment: .leading, spacing: 16) {
             detailPreview(project, overviewLayout: layout)
-            detailMetadata(project)
-            ProjectSyncReportSection(takeDirectory: project.takeDirectory)
-            ProjectCallNotesSection(takeDirectory: project.takeDirectory)
-            projectMedia(project)
+            BlitzSegmentedPicker(configuration: .init(
+                title: "Recording details", options: LibraryDetailTab.allCases,
+                selection: $detailTab, label: { $0.rawValue }
+            ))
+            .frame(maxWidth: 450)
+            switch detailTab {
+            case .transcript:
+                if let matches = transcriptMatches[project.id], !matches.isEmpty {
+                    HStack {
+                        Text(matches.count == 1 ? "1 matching moment" : "\(matches.count) matching moments")
+                            .font(BlitzType.section)
+                        Spacer()
+                        Button("Show full transcript") { vm.projectLibraryNavigation.searchText = "" }
+                            .blitzButton(.quiet)
+                            .controlSize(.small)
+                    }
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(matches) { match in
+                            Button {
+                                projectPlayback.playFromOutput(match.time)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "play.fill")
+                                    Text(ProjectLibraryMetadata.durationLabel(match.time)).monospacedDigit()
+                                    Text(highlightedMatch(match.text))
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .foregroundStyle(BlitzUI.primaryText)
+                                    Spacer(minLength: 0)
+                                }
+                                .font(BlitzType.body)
+                                .foregroundStyle(BlitzUI.accent)
+                                .contentShape(.rect)
+                            }
+                            .blitzButton(.quiet)
+                            .help("Play from this sentence")
+                            .disabled(playbackProjectID != project.id || playbackLoadError != nil)
+                        }
+                    }
+                } else {
+                    transcriptHeader(project)
+                    transcriptBody(project)
+                }
+            case .files:
+                detailMetadata(project)
+                projectMedia(project)
+                BlitzInlineActions(entries: projectActions(request)).disabled(vm.projectTrash.isWorking)
+                ProjectSyncReportSection(takeDirectory: project.takeDirectory)
+            case .exports:
+                exportHistory(project)
+            case .notes:
+                ProjectCallNotesSection(takeDirectory: project.takeDirectory)
+            }
         }
         .frame(maxWidth: layout.contentWidth, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    private func highlightedMatch(_ text: String) -> AttributedString {
+        let term = vm.projectLibraryNavigation.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var line = AttributedString(text)
+        if let range = line.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) {
+            line[range].foregroundColor = BlitzUI.accent
+            line[range].font = BlitzType.strong
+        }
+        return line
     }
 
     private func detailPreview(
@@ -105,19 +129,19 @@ extension ProjectLibraryView {
         }
     }
 
-    private func detailHeader(
-        _ project: RecordingProjectHistory.Entry
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
+    private func detailHeader(_ request: ProjectActionsRequest) -> some View {
+        let project = request.project
+        let actions = detailActions(request)
+        return ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: 24) {
                 detailHeading(project)
                     .frame(minWidth: 340, maxWidth: .infinity, alignment: .leading)
-                detailActions(project)
+                actions
                     .fixedSize()
             }
             VStack(alignment: .leading, spacing: 18) {
                 detailHeading(project)
-                detailActions(project)
+                actions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -169,38 +193,41 @@ extension ProjectLibraryView {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func detailActions(_ project: RecordingProjectHistory.Entry) -> some View {
-        let exportedVideos = ProjectAIPrompt.exportedVideos(.init(
-            records: project.exports ?? [], finalVideoPath: project.finalVideoPath))
-        let aiContext = aiContextButton(.init(project: project, exportedVideos: exportedVideos))
-        let actions = BlitzInlineActions(entries: projectActions(.init(project: project, exportedVideos: exportedVideos)))
+    private func detailActions(_ request: ProjectActionsRequest) -> some View {
+        let edit = editRecordingAction(request.project)
+        let copy = ProjectAIPromptButton(context: request.context, emphasis: .secondary)
+        let output = outputActions(request.project)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                editRecordingAction(project)
-                aiContext
-                actions
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 10) {
+                edit
+                output
+                copy
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    editRecordingAction(project)
-                    aiContext
+                    edit
+                    copy
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                actions
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                editRecordingAction(project)
-                aiContext
-                actions
+                output
             }
         }
         .disabled(vm.projectTrash.isWorking)
     }
 
-    private func aiContextButton(_ request: ProjectActionsRequest) -> some View {
-        let project = request.project
-        return ProjectAIPromptButton(context: .init(
+    private func outputActions(_ project: RecordingProjectHistory.Entry) -> some View {
+        HStack(spacing: 8) {
+            Button("Export", systemImage: BlitzSymbols.export) { vm.exportProject(project) }
+                .blitzButton(.secondary)
+                .help("Choose settings and save a video to your Mac")
+            Button("Share", systemImage: BlitzSymbols.share) { vm.shareProject(project) }
+                .blitzButton(.secondary)
+                .help("Review sharing options before creating a watch link")
+        }
+        .disabled(vm.isExporting || !vm.canOpenProjectEditor)
+    }
+
+    func aiContext(for project: RecordingProjectHistory.Entry) -> ProjectAIPrompt.Context {
+        .init(
             projectId: project.id,
             title: displayTitle(project),
             recordedAt: project.recordedAt,
@@ -208,21 +235,19 @@ extension ProjectLibraryView {
             previewQuality: metadataByProjectID[project.id]?.videoQuality?.label,
             sources: metadataByProjectID[project.id]?.sourceRoles.sorted() ?? [],
             projectFolder: project.takeDirectoryPath,
-            exportedVideos: request.exportedVideos
-        ), emphasis: .secondary)
+            exportedVideos: ProjectAIPrompt.exportedVideos(.init(
+                records: project.exports ?? [], finalVideoPath: project.finalVideoPath))
+        )
     }
 
     private struct ProjectActionsRequest {
         let project: RecordingProjectHistory.Entry
-        let exportedVideos: [ProjectAIPrompt.ExportedVideo]
+        let context: ProjectAIPrompt.Context
     }
 
     private func projectActions(_ request: ProjectActionsRequest) -> [BlitzMenuEntry] {
         let project = request.project
         var entries: [BlitzMenuEntry] = [
-            .item(.init(title: "Export", subtitle: "Choose export settings and save a video file to your Mac",
-                        systemImage: BlitzSymbols.export, isEnabled: !vm.isExporting && vm.canOpenProjectEditor,
-                        action: { vm.exportProject(project) })),
             .item(.init(title: "Rename", subtitle: "Rename this recording (or double-click the title)",
                         systemImage: BlitzSymbols.rename, action: { beginRename(project) }))
         ]
@@ -231,7 +256,7 @@ extension ProjectLibraryView {
                                        action: { BlitzClipboard.copyInBackground(url.absoluteString) })))
         }
         entries += ProjectCopyActions.entries(.init(
-            projectFolder: project.takeDirectoryPath, exportedVideos: request.exportedVideos))
+            projectFolder: project.takeDirectoryPath, exportedVideos: request.context.exportedVideos))
         entries.append(.item(.init(title: "Delete", subtitle: "Move to Trash (⌫)", systemImage: BlitzSymbols.delete,
                                    isDestructive: true, action: { queueDeletion([project]) })))
         return entries
@@ -269,7 +294,7 @@ extension ProjectLibraryView {
     }
 
     private var detailEmptyState: some View {
-        let hasFilters = filteredProjects.isEmpty && vm.projectLibraryNavigation.filters.activeCount > 0
+        let hasFilters = vm.projectLibraryNavigation.filters.activeCount > 0 || vm.projectLibraryNavigation.stage != .all
         let configuration: BlitzEmptyState.Configuration
         if vm.recentProjects.isEmpty {
             configuration = .init(
@@ -283,6 +308,7 @@ extension ProjectLibraryView {
                 symbol: "magnifyingglass", title: "No recordings found",
                 detail: "Try a different search or clear the filters.",
                 action: hasFilters ? .init(title: "Clear filters", run: {
+                    vm.projectLibraryNavigation.stage = .all
                     vm.projectLibraryNavigation.filters = .init(sort: vm.projectLibraryNavigation.filters.sort)
                 }) : nil)
         } else {

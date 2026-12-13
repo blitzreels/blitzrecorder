@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 struct EditorSceneTimelineSceneRequest {
     let savedScene: RecordingScene
@@ -38,12 +38,16 @@ struct EditorSceneTimelineItemPresentation: Equatable {
     let detail: String?
 
     static func make(scene: RecordingScene) -> EditorSceneTimelineItemPresentation {
+        func percent(_ value: CGFloat) -> String {
+            let percent = value * 100
+            return percent == percent.rounded() ? "\(Int(percent))%" : String(format: "%.1f%%", percent)
+        }
         var details: [String] = []
         if scene.canvasPadding > 0.001 {
-            details.append("\(Int((scene.canvasPadding * 100).rounded()))% padding")
+            details.append("\(percent(scene.canvasPadding)) padding")
         }
         if scene.screenCornerRadius > 0.001 {
-            details.append("\(Int((scene.screenCornerRadius * 100).rounded()))% corners")
+            details.append("\(percent(scene.screenCornerRadius)) corners")
         }
         if scene.screenShadowEnabled || scene.cameraShadowEnabled {
             details.append("shadow")

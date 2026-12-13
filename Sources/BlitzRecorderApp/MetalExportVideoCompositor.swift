@@ -21,6 +21,7 @@ struct MetalExportInstructionRequest {
     var edits: TimelineEdits = .empty
     var timeMap: TimelineTimeMap = .identity(takeDuration: MediaTime.zero)
     var cursorTrack: CursorPresentationTrack = .empty
+    var preview: ExportPreviewSampler? = nil
 }
 
 final class MetalExportInstruction: NSObject, AVVideoCompositionInstructionProtocol, @unchecked Sendable {
@@ -37,17 +38,20 @@ final class MetalExportInstruction: NSObject, AVVideoCompositionInstructionProto
     let captionTimeline: CaptionTimeline
     let timeMap: TimelineTimeMap
     let cursorTrack: CursorPresentationTrack
+    let preview: ExportPreviewSampler?
 
     init(_ request: MetalExportInstructionRequest) {
         edits = request.edits
         captionTimeline = CaptionTimeline(.init(track: request.edits.captions, cuts: request.edits.cuts))
         timeMap = request.timeMap
         cursorTrack = request.cursorTrack
+        preview = request.preview
         timeRange = request.timeRange
         scene = request.scene
         settings = request.settings
-        containsTweening = request.scene.canvasBackgroundAnimated || request.edits.zoom.isActive
+        containsTweening = request.scene.canvasBackgroundAnimated || request.edits.zoom.isActive || request.edits.cameraFollowsZoom
             || !captionTimeline.cues.isEmpty
+            || request.edits.chromePrivacy?.options.enabled == true
             || !request.edits.privacyMasks.isEmpty || !request.edits.textOverlays.isEmpty || !request.cursorTrack.isEmpty
         let availableFeeds = Set(request.sourceDescriptors.map(\.feed))
         sourceDescriptors = request.activeLayerOrder.compactMap { kind in
@@ -151,19 +155,19 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
 
         let renderer = rendererPool.acquire()
         defer { rendererPool.release(renderer) }
-        let phase = instruction.scene.canvasBackgroundAnimated
+        let phase = instruction.scene.hasAnimatedBackground
             ? (request.compositionTime.seconds / CanvasAppearance.animationLoopDuration)
                 .truncatingRemainder(dividingBy: 1)
             : nil
         let takeTime = instruction.timeMap.takeSeconds(forOutputSeconds: request.compositionTime.seconds)
         if let frame = screenFrame {
             screenFrame = LiveCompositorImageFrame(image: PrivacyMaskRenderer.render(.init(
-                image: frame.image, masks: instruction.edits.privacyMasks, source: .screen, time: takeTime,
+                image: frame.image, masks: instruction.edits.screenMasks(at: takeTime), source: .screen, time: takeTime,
                 bake: renderer.bakedPrivacyPatch)))
         }
         // The cursor goes over the privacy masks: under a blur, its movement made the blur slow to prepare.
         if let frame = screenFrame,
-           let sample = instruction.cursorTrack.sample(.init(time: takeTime, style: instruction.edits.cursorStyle)) {
+           let sample = instruction.cursorTrack.sample(.init(time: takeTime, style: instruction.edits.cursorStyle, timeMap: instruction.timeMap)) {
             screenFrame = LiveCompositorImageFrame(image: CursorPresentationRenderer.composite(.init(
                 image: frame.image, sample: sample, style: instruction.edits.cursorStyle)))
         }
@@ -177,8 +181,14 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
                 image: frame.image, masks: instruction.edits.privacyMasks, source: .secondCamera, time: takeTime,
                 bake: renderer.bakedPrivacyPatch)))
         }
-        let scene = TimelineOverlayRenderer.scene(.init(scene: instruction.scene, edits: instruction.edits, time: takeTime))
         let size = request.renderContext.size
+        let context = instruction.edits.cameraFollowsZoom ? CameraMotionContext(
+            interactions: instruction.cursorTrack.interactions, timeMap: instruction.timeMap, canvas: size,
+            screenAspect: screenFrame.map { $0.image.extent.width / max(1, $0.image.extent.height) }
+        ) : nil
+        let scene = TimelineOverlayRenderer.scene(.init(
+            scene: instruction.scene, edits: instruction.edits, time: takeTime, cameraContext: context
+        ))
         var overlays = instruction.edits.textOverlays.compactMap { overlay -> CIImage? in
             guard overlay.opacity(at: takeTime) > 0,
                   let sprite = TimelineOverlayRenderer.sprite(.init(overlay: overlay, size: size)) else { return nil }
@@ -201,6 +211,7 @@ final class MetalExportVideoCompositor: NSObject, AVVideoCompositing, @unchecked
             overlays: overlays
         ))
         if rendered {
+            instruction.preview?.sample(.init(buffer: outputBuffer, time: request.compositionTime.seconds))
             request.finish(withComposedVideoFrame: outputBuffer)
         } else {
             request.finish(with: MetalExportCompositorError.renderFailed)

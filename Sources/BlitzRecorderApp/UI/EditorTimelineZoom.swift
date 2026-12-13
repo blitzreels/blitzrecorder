@@ -18,6 +18,18 @@ enum EditorTimelineZoom {
         min(max(request.value.isFinite ? request.value : 1, minimum), maximum(for: request.duration))
     }
 
+    struct Selection {
+        let start: Double
+        let end: Double
+        let duration: Double
+    }
+
+    static func forSelection(_ selection: Selection) -> Double {
+        let width = selection.end - selection.start
+        guard width.isFinite, width > 0 else { return 1 }
+        return max(1, clamp(.init(value: selection.duration / (width * 1.15), duration: selection.duration)))
+    }
+
     static func stepped(_ request: Request, factor: Double) -> Double {
         clamp(.init(value: request.value * factor, duration: request.duration))
     }

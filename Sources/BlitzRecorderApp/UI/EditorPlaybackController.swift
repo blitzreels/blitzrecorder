@@ -11,6 +11,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
     private(set) var isPlaying = false {
         didSet {
             guard oldValue != isPlaying else { return }
+            if isPlaying { previewCanvasLook(nil) }
             NowPlayingController.shared.refresh()
             cameraGradePreview.setInMotion(isPlaying || isScrubbing)
         }
@@ -41,6 +42,11 @@ final class EditorPlaybackController: NowPlayingPlayback {
     }
     private(set) var captionTimeline = CaptionTimeline.empty
     private(set) var privacyMaskPreview: PrivacyMask?
+
+    func previewChromePrivacy(_ track: ChromePrivacy?) {
+        edits.chromePrivacy = track
+        previewSceneRevision &+= 1
+    }
 
     func setPrivacyMaskPreview(_ mask: PrivacyMask?) {
         privacyMaskPreview = mask
@@ -145,7 +151,10 @@ final class EditorPlaybackController: NowPlayingPlayback {
         }
     }
     @ObservationIgnored private var previewSceneOverride: (scene: RecordingScene, time: Double)? {
-        didSet { cachedPreviewRenderSegments = nil }
+        didSet {
+            if previewSceneOverride == nil { showingLookPreview = false }
+            cachedPreviewRenderSegments = nil
+        }
     }
 
     var hideableKinds: Set<SceneLayerKind> {
@@ -629,8 +638,12 @@ final class EditorPlaybackController: NowPlayingPlayback {
                 scene: segmentScene
             )
         }
-        guard edits.zoom.isActive else { return segmentScene }
-        return TimelineOverlayRenderer.scene(.init(scene: segmentScene, edits: edits, time: seconds))
+        guard edits.zoom.isActive || edits.cameraFollowsZoom else { return segmentScene }
+        let context = edits.cameraFollowsZoom ? CameraMotionContext(
+            interactions: cursorTrack.interactions, timeMap: timeMap, canvas: renderSize,
+            screenAspect: sourceAspectRatios(for: segmentScene)[.screen]
+        ) : nil
+        return TimelineOverlayRenderer.scene(.init(scene: segmentScene, edits: edits, time: seconds, cameraContext: context))
     }
 
     func togglePlayback() {
@@ -880,8 +893,21 @@ final class EditorPlaybackController: NowPlayingPlayback {
         refreshAudioMix()
     }
 
+    @ObservationIgnored private var showingLookPreview = false
+
+    func previewCanvasLook(_ scene: RecordingScene?) {
+        if let scene {
+            guard isReady, !isPlaying, !isScrubbing, showingLookPreview || previewSceneOverride == nil else { return }
+            setPreviewSceneOverride(scene, at: currentTime)
+            showingLookPreview = true
+        } else if showingLookPreview {
+            setPreviewSceneOverride(nil, at: currentTime)
+        }
+    }
+
     func setPreviewSceneOverride(_ scene: RecordingScene?, at seconds: Double) {
         guard playback != nil else { return }
+        showingLookPreview = false
         previewSceneOverride = scene.map { ($0, clampedTime(seconds)) }
         previewSceneRevision &+= 1
     }

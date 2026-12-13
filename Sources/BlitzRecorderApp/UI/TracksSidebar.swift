@@ -24,9 +24,9 @@ struct SourcesSidebar: View {
             .scrollIndicators(.automatic)
             .blitzScrollFade(edges: .bottom)
 
-            AppSidebarRecordingControls(vm: vm)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
+            StudioLivePreviewControl(vm: vm)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -46,9 +46,10 @@ struct InputBlockHeader<Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Text(title)
                 .font(BlitzType.section)
+                .minimumScaleFactor(0.9)
                 .foregroundStyle(BlitzUI.primaryText)
                 .lineLimit(1)
             if let status {
@@ -142,7 +143,7 @@ struct InputField<Leading: View>: View {
             }
             .padding(.leading, 5)
             .padding(.trailing, 10)
-            .frame(height: 36)
+            .frame(height: 42)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(BlitzMenuTriggerStyle(isPresented: configuration.isPresented))
@@ -154,33 +155,58 @@ struct InputField<Leading: View>: View {
 
 /// The picture slot at the leading edge of every field: a live or still frame, or the device's symbol.
 enum InputFieldSlot {
-    static let size = CGSize(width: 40, height: 26)
+    static let size = CGSize(width: 50, height: 32)
     static let radius: CGFloat = BlitzUI.controlRadius / 2
 }
 
-/// A still frame of the screen source being recorded, refreshed when the source changes.
-private struct ScreenSourceThumbnail: View {
-    let binding: ScreenSourceBinding
-    @Bindable var vm: RecorderViewModel
-    @State private var image: NSImage?
+private struct StudioInputPicture: View {
+    let image: CGImage?
+    let symbol: String
 
     var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                InputFieldSymbol(name: BlitzSymbols.screen)
-            }
-        }
-        .task(id: binding.runtimeID) {
-            image = await vm.screenSourceThumbnail(binding)
+        if let image {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .scaledToFill()
+                .accessibilityHidden(true)
+        } else {
+            InputFieldSymbol(name: symbol)
         }
     }
 }
 
-/// A device's symbol at the leading edge of its field.
+private struct VideoInputActions: View {
+    @Bindable var vm: RecorderViewModel
+    let source: CaptureSource
+
+    var body: some View {
+        if vm.isSourceConfigured(source) {
+            let isVisible = vm.isSourceVisible(source)
+            if vm.coordinator.canChangeSourceVisibility {
+                InputHeaderAction(configuration: .init(
+                    title: isVisible ? "Hide" : "Show",
+                    help: isVisible ? "Hide in this scene without turning off capture" : "Show in this scene",
+                    isEnabled: vm.canEditScene,
+                    action: { vm.setSourceVisible(source, visible: !isVisible) }
+                ))
+            }
+            Button {
+                vm.selectSource(source)
+                vm.showsStudioInspector = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(BlitzType.symbol(12))
+            }
+            .blitzButton(.quiet)
+            .controlSize(.small)
+            .accessibilityLabel("Edit \(source.rawValue)")
+            .help("Edit \(source.rawValue) framing and effects")
+        } else {
+            Text("Off").font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)
+        }
+    }
+}
+
 private struct InputFieldSymbol: View {
     let name: String
 
@@ -268,8 +294,8 @@ extension RecorderViewModel {
     }
 
     func sceneVisibilityNote(_ source: CaptureSource) -> String? {
-        guard state == .idle, isSourceConfigured(source), !isSourceVisible(source) else { return nil }
-        return "Hidden in \(selectedSceneName). Still recorded on its own track."
+        guard settings.enabledSources.contains(source), !isSourceVisible(source) else { return nil }
+        return "Hidden in this scene. Saved on a separate track."
     }
 }
 
@@ -283,7 +309,7 @@ private struct ScreenInputBlock: View {
 
     private var value: (text: String, tone: InputFieldTone) {
         guard isOn else { return ("No screen", .placeholder) }
-        guard vm.hasActiveScreenPickerSelection else { return ("Choose a screen", .placeholder) }
+        guard vm.hasActiveScreenPickerSelection else { return ("Select…", .placeholder) }
         let name = vm.selectedScreenSourceDisplayName.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? ("Window closed", .warning) : (name, .value)
     }
@@ -296,7 +322,9 @@ private struct ScreenInputBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            InputBlockHeader(title: "Screen", status: vm.inputStatus(.screen)) { EmptyView() }
+            InputBlockHeader(title: "Screen", status: vm.inputStatus(.screen)) {
+                VideoInputActions(vm: vm, source: .screen)
+            }
             InputField(configuration: .init(
                 value: value.text,
                 track: nil,
@@ -306,12 +334,7 @@ private struct ScreenInputBlock: View {
                 open: open,
                 isPresented: vm.showsScreenSourcePicker
             )) {
-                if isOn, vm.hasActiveScreenPickerSelection, !vm.settings.usesPickedScreenContent,
-                   let binding = vm.settings.screenSourceBinding {
-                    ScreenSourceThumbnail(binding: binding, vm: vm)
-                } else {
-                    InputFieldSymbol(name: BlitzSymbols.screen)
-                }
+                StudioInputPicture(image: vm.scenePictures.screen, symbol: BlitzSymbols.screen)
             }
             .accessibilityLabel("Screen")
             .popover(isPresented: $vm.showsScreenSourcePicker, arrowEdge: .trailing) {
@@ -365,7 +388,9 @@ private struct CameraInputBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            InputBlockHeader(title: hasAngles ? "Cameras" : "Camera", status: vm.inputStatus(.camera)) { EmptyView() }
+            InputBlockHeader(title: hasAngles ? "Cameras" : "Camera", status: vm.inputStatus(.camera)) {
+                VideoInputActions(vm: vm, source: .camera)
+            }
             InputField(configuration: .init(
                 value: value.text,
                 track: hasAngles ? vm.mainCameraTitle : nil,
@@ -375,7 +400,7 @@ private struct CameraInputBlock: View {
                 open: { showsPicker = true },
                 isPresented: showsPicker
             )) {
-                InputFieldSymbol(name: symbol)
+                StudioInputPicture(image: vm.scenePictures.camera, symbol: symbol)
             }
             .accessibilityLabel(vm.mainCameraTitle)
             .popover(isPresented: $showsPicker, arrowEdge: .trailing) {
@@ -415,7 +440,7 @@ private struct CameraInputBlock: View {
 extension RecorderViewModel {
     /// The camera macOS picks when BlitzRecorder follows the system default.
     var systemDefaultCameraName: String? {
-        AVCaptureDevice.default(for: .video).map { CameraOptionName.plain($0.localizedName) }
+        CaptureDeviceCatalog.defaultCamera().map(CaptureDeviceCatalog.displayName)
     }
 }
 
@@ -427,7 +452,8 @@ struct CameraPickerPopover: View {
     @State private var camerasInDriveMode: [String] = []
 
     private var isOn: Bool { vm.isSourceConfigured(.camera) }
-    private var local: [SourceOption] { vm.localCameraOptions.filter { $0.cameraKind != .deskView } }
+    private var local: [SourceOption] { vm.localCameraOptions.filter { $0.cameraKind?.isContinuity != true } }
+    private var continuity: [SourceOption] { vm.localCameraOptions.filter { $0.cameraKind == .continuity } }
     private var deskViews: [SourceOption] { vm.localCameraOptions.filter { $0.cameraKind == .deskView } }
     private var mainDeviceID: String? { vm.coordinator.mainLocalCameraDeviceID }
 
@@ -456,20 +482,21 @@ struct CameraPickerPopover: View {
             ForEach(camerasInDriveMode, id: \.self) { name in
                 driveModeNote(name)
             }
-            if local.isEmpty && vm.remoteCameraOptions.isEmpty {
+            if vm.localCameraOptions.isEmpty && vm.remoteCameraOptions.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
+                        sectionTitle("BlitzRecorder for iPhone")
+                        ForEach(vm.remoteCameraOptions, id: \.id) { option in remoteRow(option) }
+                        iPhoneSetupRow
                         if !local.isEmpty {
                             sectionTitle("Connected cameras")
                             ForEach(local, id: \.id) { option in localRow(option) }
                         }
-                        sectionTitle("Wireless iPhone · BlitzRecorder Camera")
-                        ForEach(vm.remoteCameraOptions, id: \.id) { option in remoteRow(option) }
-                        iPhoneSetupRow
-                        if !deskViews.isEmpty {
-                            sectionTitle("Desk View")
+                        if !continuity.isEmpty || !deskViews.isEmpty {
+                            sectionTitle("Apple Continuity")
+                            ForEach(continuity, id: \.id) { option in localRow(option) }
                             ForEach(deskViews, id: \.id) { option in localRow(option) }
                         }
                     }
@@ -565,7 +592,7 @@ struct CameraPickerPopover: View {
         let canBeAngle = isOn && !isMain && kind != .deskView && vm.state == .idle
         return CameraPickerRow(configuration: .init(
             symbol: kind.systemImage,
-            title: CameraOptionName.plain(option.name),
+            title: CameraOptionName.local(option),
             detail: angle.map { "Recording as \($0.name)" } ?? kind.subtitle,
             isSelected: isMain,
             select: {
@@ -591,8 +618,8 @@ struct CameraPickerPopover: View {
     private func remoteRow(_ option: SourceOption) -> some View {
         CameraPickerRow(configuration: .init(
             symbol: "iphone.gen3",
-            title: option.name,
-            detail: "BlitzRecorder Camera · up to 4K",
+            title: CameraOptionName.companion(option.name),
+            detail: "iPhone app · Lens controls · Up to 4K",
             isSelected: isOn && vm.settings.selectedCameraID == option.id,
             select: {
                 dismiss()
@@ -617,7 +644,7 @@ struct CameraPickerPopover: View {
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if !local.isEmpty {
+            if !vm.localCameraOptions.isEmpty {
                 CameraPickerRow(configuration: .init(
                     symbol: "macbook.and.iphone",
                     title: "Follow the macOS default",
@@ -852,13 +879,9 @@ private struct SystemAudioInputBlock: View {
                 ))
             }
             if isOn {
-                VolumeRow(configuration: .init(
-                    title: "Mac audio volume",
-                    levels: vm.sysLevels,
-                    active: vm.sourceReadinessNotice(.systemAudio) == nil,
-                    gain: Binding(get: { vm.settings.systemAudioGain }, set: { vm.setSystemAudioGain($0) }),
-                    isEnabled: vm.state == .idle
-                ))
+                if !vm.studioCaptureSummary.skipsMacAudio {
+                    volume
+                }
                 if let notice = vm.sourceReadinessNotice(.systemAudio) {
                     InputProblem(notice: notice, vm: vm)
                 }
@@ -866,6 +889,16 @@ private struct SystemAudioInputBlock: View {
                 InputNote(text: "Muted · app sound isn't recorded")
             }
         }
+    }
+
+    private var volume: some View {
+        VolumeRow(configuration: .init(
+            title: "Mac audio volume",
+            levels: vm.sysLevels,
+            active: vm.sourceReadinessNotice(.systemAudio) == nil,
+            gain: Binding(get: { vm.settings.systemAudioGain }, set: { vm.setSystemAudioGain($0) }),
+            isEnabled: vm.state == .idle
+        ))
     }
 }
 

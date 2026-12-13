@@ -187,20 +187,20 @@ struct AppSidebarBlitzReelsCard: View {
     private var isConnected: Bool { connection.account != nil }
 
     var body: some View {
-        if !isDismissed {
+        if !isDismissed && !isConnected {
             VStack(alignment: .leading, spacing: 10) {
                 BlitzReelsLockup(configuration: .init(
                     scale: .sidebar, title: BlitzReelsPitch.sidebarHeadline, detail: BlitzReelsPitch.sidebarDetail
                 ))
                 Button {
-                    NSWorkspace.shared.open(isConnected ? BlitzReelsPitch.dashboardURL : BlitzReelsPitch.trialURL)
+                    NSWorkspace.shared.open(BlitzReelsPitch.trialURL)
                 } label: {
-                    Label(isConnected ? "Open BlitzReels" : "Try free for 7 days", systemImage: BlitzReelsPitch.openSymbol)
+                    Label("Try free for 7 days", systemImage: BlitzReelsPitch.openSymbol)
                         .frame(maxWidth: .infinity)
                 }
-                .blitzButton(isConnected ? .secondary : .accent)
+                .blitzButton(.accent)
                 .controlSize(.small)
-                .help(isConnected ? "Open your BlitzReels dashboard in the browser" : BlitzReelsPitch.trialTerms)
+                .help(BlitzReelsPitch.trialTerms)
             }
             .padding(10)
             .overlay(alignment: .topTrailing) {
@@ -220,28 +220,6 @@ struct AppSidebarBlitzReelsCard: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("BlitzReels")
         }
-    }
-}
-
-struct EditorExportBlitzReelsOffer: View {
-    let send: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                BlitzReelsBrand().frame(height: 13)
-                Text(BlitzReelsPitch.tagline)
-                    .font(BlitzType.caption)
-                    .foregroundStyle(BlitzUI.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            Button(BlitzReelsPitch.sendTitle, systemImage: BlitzReelsPitch.sendSymbol, action: send)
-                .blitzButton(.accent)
-                .controlSize(.small)
-                .fixedSize()
-        }
-        .help(BlitzReelsPitch.summary)
     }
 }
 
@@ -332,7 +310,7 @@ struct EditorShortFormBlitzReelsNudge: View {
 
 #Preview("BlitzReels card and suggestion") {
     VStack(alignment: .leading, spacing: 24) {
-        AppSidebarBlitzReelsCard().frame(width: MainWindowChrome.sidebarWidth - 20)
+        AppSidebarBlitzReelsCard().frame(width: MainWindowChrome.sidebarCardWidth - 20)
         EditorShortFormBlitzReelsNudge(configuration: .init(open: {}, dismiss: {}))
         EditorOutputsBlitzReelsRow(open: {}).frame(width: 300)
     }

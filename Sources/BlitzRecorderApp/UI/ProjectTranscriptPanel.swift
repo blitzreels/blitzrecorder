@@ -122,8 +122,6 @@ extension ProjectLibraryView {
     ) -> some View {
         let status = vm.transcriptionController.status(for: project)
         if let transcript = selectedTranscript {
-            let matches = transcriptMatches[project.id] ?? []
-            let matchIDs = Set(matches.map(\.id))
             VStack(alignment: .leading, spacing: 8) {
                 if let quality = transcript.quality, quality.needsReview {
                     VStack(alignment: .leading, spacing: 6) {
@@ -142,18 +140,13 @@ extension ProjectLibraryView {
                         }
                     }
                 }
-                if !matches.isEmpty {
-                    Text("\(matches.count) matching moments · Click a timestamp to play")
-                        .font(BlitzType.body)
-                        .foregroundStyle(BlitzUI.accent)
-                }
                 if transcript.segments.isEmpty {
                     let emptyMessage = transcript.quality?.issues.contains { $0.kind == .missingSpeech } == true
                         ? "Speech was detected, but no words could be confirmed." : "No speech detected"
                     Text(transcript.text.isEmpty ? emptyMessage : transcript.text)
                         .font(BlitzType.callout).textSelection(.enabled)
                 }
-                let segments = matches.isEmpty ? transcript.segments : transcript.segments.filter { matchIDs.contains($0.id) }
+                let segments = transcript.segments
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
                         inlineTranscriptRow(TranscriptRowRequest(

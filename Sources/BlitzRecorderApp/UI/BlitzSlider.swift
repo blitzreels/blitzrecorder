@@ -14,6 +14,7 @@ struct BlitzSlider: View {
 
     let configuration: Configuration
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDragging = false
     @State private var isHovering = false
 
@@ -36,21 +37,29 @@ struct BlitzSlider: View {
             let travel = max(0, geometry.size.width - Self.knob)
             let knobX = fraction(configuration.value.wrappedValue) * travel
             let fillEnd = knobX + Self.knob / 2
+            let thickness: CGFloat = isDragging || isHovering ? 6 : Self.trackHeight
             let fillStart = origin == configuration.range.lowerBound ? 0 : fraction(origin) * travel + Self.knob / 2
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(BlitzUI.strongFill)
-                    .frame(height: Self.trackHeight)
+                    .frame(height: thickness)
+                if origin == 0, configuration.range.lowerBound < 0 {
+                    Capsule()
+                        .fill(BlitzUI.supportingText)
+                        .frame(width: 1, height: 12)
+                        .offset(x: fillStart)
+                }
                 Capsule()
                     .fill(isEnabled ? BlitzUI.accent : BlitzUI.strongStroke)
-                    .frame(width: abs(fillEnd - fillStart), height: Self.trackHeight)
+                    .frame(width: abs(fillEnd - fillStart), height: thickness)
                     .offset(x: min(fillEnd, fillStart))
                 Circle()
                     .fill(Color.white)
                     .overlay { Circle().strokeBorder(BlitzUI.separator, lineWidth: 0.5) }
-                    .shadow(color: BlitzUI.deepShadow, radius: isDragging ? 3 : 1.5, y: 1)
+                    .overlay { Circle().strokeBorder(BlitzUI.deepShadow.opacity(0.32), lineWidth: 1) }
+                    .shadow(color: isDragging ? BlitzUI.accent.opacity(0.4) : BlitzUI.deepShadow, radius: isDragging ? 5 : 2, y: 1)
                     .frame(width: Self.knob, height: Self.knob)
-                    .scaleEffect(isDragging ? 1.12 : (isHovering ? 1.05 : 1))
+                    .scaleEffect(reduceMotion ? 1 : (isDragging ? 1.12 : (isHovering ? 1.05 : 1)))
                     .offset(x: knobX)
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -75,8 +84,8 @@ struct BlitzSlider: View {
         .opacity(isEnabled ? 1 : 0.4)
         .allowsHitTesting(isEnabled)
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: isDragging)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDragging)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
         .accessibilityElement()
         .accessibilityLabel(configuration.title)
         .accessibilityValue(configuration.valueLabel)

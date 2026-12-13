@@ -11,6 +11,14 @@ final class AppShellProofTests: XCTestCase {
               let output = environment["BLITZRECORDER_EXPORT_UI_PROOF"] else {
             throw XCTSkip("Provide an isolated library copy and a proof output directory.")
         }
+        let theme = BlitzThemeStore.shared
+        let previous = (theme.accent, theme.finish, theme.tint)
+        theme.useSatinSilver()
+        defer {
+            theme.accent = previous.0
+            theme.finish = previous.1
+            theme.tint = previous.2
+        }
         let suite = "AppShellProof.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -63,10 +71,13 @@ final class AppShellProofTests: XCTestCase {
         vm.startNewRecording()
         try await snap("record-into-folder", wait: .seconds(2))
         vm.libraryActions.folderRecordTarget = nil
+        try await snap("studio", wait: .seconds(1))
 
         vm.showSidebarDestination(.shared)
         try await snap("shared", wait: .seconds(2))
 
+        vm.showSettings(.recording)
+        try await snap("settings", wait: .seconds(1))
         vm.showSettings(.uiKit)
         try await snap("settings-ui-kit", wait: .seconds(1))
         vm.dismissSettings()

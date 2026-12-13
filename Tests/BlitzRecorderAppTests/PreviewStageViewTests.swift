@@ -205,6 +205,46 @@ final class PreviewStageViewTests: XCTestCase {
         XCTAssertTrue(view.renderedSelectionShowsResizeHandlesForTesting)
     }
 
+    func testHiddenStudioReleasesPointerAndRestoresResizeHandlesOnReturn() throws {
+        let view = PreviewStageView()
+        let window = hostInWindow(view)
+        view.captureLayout = .horizontal
+        view.enabledSources = [.screen]
+        view.selectedLayer = .screen
+        view.screenContentMode = .fill
+        var layout = SceneLayout()
+        layout.screenFrame = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.4)
+        view.sceneLayout = layout
+        view.layoutSubtreeIfNeeded()
+        view.updateTrackingAreas()
+        let frame = view.renderedScreenFrameForTesting
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let edge = CGPoint(x: frame.maxX, y: frame.midY)
+        var inspections = 0
+        view.onInspectSelection = { inspections += 1 }
+
+        for _ in 0..<2 {
+            let previous = try XCTUnwrap(view.trackingArea)
+            XCTAssertTrue(view.hitTest(center) === view)
+            view.mouseDown(with: mouseEvent(.leftMouseDown, at: center, in: window))
+            XCTAssertNotNil(view.dragMode)
+            view.isStudioOnScreen = false
+            view.updateTrackingAreas()
+            XCTAssertNil(view.trackingArea)
+            XCTAssertFalse(view.trackingAreas.contains { $0 === previous })
+            XCTAssertNil(view.hitTest(center))
+            XCTAssertNil(view.dragMode)
+            view.mouseDown(with: mouseEvent(.leftMouseDown, at: center, in: window))
+            view.mouseUp(with: mouseEvent(.leftMouseUp, at: center, in: window))
+            XCTAssertEqual(inspections, 0)
+            view.isStudioOnScreen = true
+            view.updateTrackingAreas()
+            XCTAssertEqual(view.trackingAreas.filter { $0.owner === view }.count, 1)
+            XCTAssertTrue(view.cursor(at: center) === NSCursor.openHand)
+            XCTAssertTrue(view.cursor(at: edge) === NSCursor.resizeLeftRight)
+        }
+    }
+
     func testSingleVisibleScreenCanBeMovedAndResized() {
         let view = PreviewStageView()
         let window = hostInWindow(view)

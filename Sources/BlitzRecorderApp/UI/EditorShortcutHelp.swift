@@ -22,7 +22,7 @@ struct EditorShortcutHelp: View {
                 row(.init(title: "Mute / hide selected track", keys: "Delete / ⌫"))
                 row(.init(title: "Delete selected range or clips from all tracks", keys: "Return / Delete"))
                 row(.init(title: "Restore removed footage in range", keys: "⇧ Delete"))
-                row(.init(title: "Shorten clip or restore cut footage", keys: "Drag right edge"))
+                row(.init(title: "Shorten clip or restore cut footage", keys: "Drag either edge"))
                 row(.init(title: "Split clip at playhead (all tracks)", keys: "⌘ B / S"))
                 row(.init(title: "Cut to a camera at playhead (multicam)", keys: "1 – 9"))
                 row(.init(title: "Toggle selected track", keys: "M / H"))
@@ -32,6 +32,7 @@ struct EditorShortcutHelp: View {
             VStack(spacing: 8) {
                 row(.init(title: "Zoom out / in", keys: "⌘ −  /  ⌘ +"))
                 row(.init(title: "Fit recording", keys: "F"))
+                row(.init(title: "Toggle Focus", keys: "⇧ ⌘ F"))
                 row(.init(title: "Show shortcuts", keys: "?"))
             }
             Text("Drag a range, then press Return or Delete to remove it from every track and close the gap. The same keys delete selected clips, words, and sound or silence sections. ⌘B splits at the playhead. Undo with ⌘Z.")

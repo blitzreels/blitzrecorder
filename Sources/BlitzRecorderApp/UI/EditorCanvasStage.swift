@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct EditorCanvasStage: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let focusMode: Bool
     var playback: EditorPlaybackController
     var inspectorTab: EditorInspectorTab
     var privacy: PrivacyEditingSession
@@ -38,9 +40,18 @@ struct EditorCanvasStage: View {
                 .allowsHitTesting(false)
             }
 
-            overlay
-            if playback.isReady, inspectorTab != .privacy, sourceCropDraft == nil {
-                EditorTextCanvas(configuration: textCanvas)
+            if focusMode && playback.isReady {
+                Color.clear
+                    .contentShape(.rect)
+                    .onTapGesture { playback.togglePlayback() }
+                    .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
+                    .accessibilityAddTraits(.isButton)
+                    .help("Click to play or pause (Space)")
+            } else if isEnabled {
+                overlay
+                if playback.isReady, inspectorTab != .privacy, sourceCropDraft == nil {
+                    EditorTextCanvas(configuration: textCanvas)
+                }
             }
         }
         .aspectRatio(canvasAspectRatio, contentMode: .fit)
@@ -49,7 +60,7 @@ struct EditorCanvasStage: View {
             transaction.animation = nil
         }
         .overlay(alignment: .top) {
-            if let frameRatioBar {
+            if !focusMode, let frameRatioBar {
                 EditorFrameRatioBar(configuration: frameRatioBar)
                     .padding(.top, 10)
                     .transition(.opacity)

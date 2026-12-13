@@ -82,57 +82,68 @@ struct AppSidebarRow: View {
     }
 }
 
-/// Settings, with the AI agents (MCP) status as a dot, so the footer is one row.
-struct AppSidebarSettingsRow: View {
-    struct Configuration {
-        let mcpServer: BlitzRecorderMCPServer
-        let isSelected: Bool
-        let action: () -> Void
-    }
-
-    let configuration: Configuration
-    @State private var isHovering = false
-
-    private var status: BlitzRecorderMCPServerStatus { configuration.mcpServer.status }
+struct WorkspaceButton: View {
+    let title: String
+    let symbol: String
+    let help: String
+    let selected: Bool
+    let badge: BlitzStatusTone?
+    let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button(action: configuration.action) {
-            HStack(spacing: 10) {
-                Image(systemName: "gearshape")
-                    .font(BlitzType.symbol(14))
-                    .symbolVariant(configuration.isSelected ? .fill : .none)
-                    .foregroundStyle(configuration.isSelected ? BlitzUI.accent : BlitzUI.secondaryText)
-                    .frame(width: 20)
-                Text("Settings")
-                    .font(BlitzType.navigation)
-                    .foregroundStyle(configuration.isSelected ? BlitzUI.primaryText : BlitzUI.supportingText)
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .symbolVariant(selected ? .fill : .none)
+                    .font(BlitzType.symbol(17))
+                    .frame(width: 26, height: 22)
+                    .overlay(alignment: .topTrailing) {
+                        if let badge {
+                            BlitzStatusDot(tone: badge, diameter: 6)
+                                .offset(x: 3)
+                        }
+                    }
+                Text(title)
+                    .font(BlitzType.captionEmphasis)
+                    .monospacedDigit()
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                BlitzStatusDot(tone: tone, diameter: 6)
-                Text("Agents")
-                    .font(BlitzType.caption)
-                    .foregroundStyle(status.servesAgents ? BlitzUI.secondaryText : BlitzUI.tertiaryText)
-                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, AppSidebarRow.inset)
-            .frame(minHeight: AppSidebarRow.height)
+            .foregroundStyle(selected ? BlitzUI.primaryText : BlitzUI.secondaryText)
+            .frame(width: 60, height: 54)
             .contentShape(.rect)
         }
         .buttonStyle(BlitzPressButtonStyle())
         .background {
-            if configuration.isSelected {
+            if selected {
                 BlitzSelectedBackground(cornerRadius: BlitzUI.controlRadius)
-            } else {
-                RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
-                    .fill(isHovering ? BlitzUI.quietFill : .clear)
+            } else if hovering {
+                RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous).fill(BlitzUI.quietFill)
             }
         }
-        .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: status)
-        .help("Settings (⌘,). AI agents: \(status.title). \(help)")
-        .accessibilityLabel("Settings")
-        .accessibilityValue("AI agents \(status.title)")
-        .accessibilityAddTraits(configuration.isSelected ? .isSelected : [])
+        .onHover { hovering = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hovering)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help(help)
+    }
+
+    @State private var hovering = false
+}
+
+struct WorkspaceAgentsButton: View {
+    let mcpServer: BlitzRecorderMCPServer
+    let selected: Bool
+    let action: () -> Void
+
+    private var status: BlitzRecorderMCPServerStatus { mcpServer.status }
+
+    var body: some View {
+        WorkspaceButton(title: "Agents", symbol: "terminal", help: "AI agents: \(status.title). \(help)",
+                        selected: selected, badge: tone, action: action)
+            .accessibilityValue(status.title)
     }
 
     private var tone: BlitzStatusTone {
@@ -144,88 +155,12 @@ struct AppSidebarSettingsRow: View {
     }
 
     private var help: String {
-        let handshake = configuration.mcpServer.lastClientHandshake.map {
+        let handshake = mcpServer.lastClientHandshake.map {
             " \($0.name) last connected at \($0.date.formatted(date: .omitted, time: .shortened))."
         } ?? ""
         let reach = status.servesAgents
             ? "Claude Code, Codex and other MCP clients can use your recordings."
             : "MCP clients cannot reach BlitzRecorder right now."
         return "\(reach) \(status.detail)\(handshake)"
-    }
-}
-
-struct AppSidebarRecordButton: View {
-    @Bindable var vm: RecorderViewModel
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: vm.startNewRecording) {
-            HStack(spacing: 10) {
-                glyph.frame(width: 20)
-                Text(title)
-                    .font(BlitzType.section)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(trailing)
-                    .font(BlitzType.captionEmphasis)
-                    .opacity(0.75)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36, alignment: .leading)
-            .background(LinearGradient(colors: [BlitzUI.recordRedHighlight, BlitzUI.recordRed],
-                                       startPoint: .top, endPoint: .bottom).opacity(isHovering ? 1 : 0.94),
-                        in: .rect(cornerRadius: BlitzUI.controlRadius, style: .continuous))
-            .overlay { BlitzEdgeHighlight(cornerRadius: BlitzUI.controlRadius).opacity(0.8) }
-            .shadow(color: BlitzUI.recordGlow, radius: 6, y: 2)
-            .contentShape(.rect(cornerRadius: BlitzUI.controlRadius, style: .continuous))
-        }
-        .buttonStyle(BlitzPressButtonStyle())
-        .disabled(vm.projectTrash.isWorking)
-        .onHover { isHovering = $0 }
-        .help(help)
-        .accessibilityLabel(title)
-        .accessibilityHint(help)
-    }
-
-    @ViewBuilder
-    private var glyph: some View {
-        switch vm.state {
-        case .idle:
-            Circle().fill(.white).frame(width: 11, height: 11)
-        case .recording:
-            Image(systemName: "circle.fill")
-                .font(BlitzType.glyph(11))
-                .symbolEffect(.pulse, options: .repeating, isActive: true)
-        case .paused:
-            Image(systemName: "pause.fill").font(BlitzType.glyph(11))
-        case .starting, .finishing:
-            ProgressView().controlSize(.small).tint(.white)
-        }
-    }
-
-    private var title: String {
-        switch vm.state {
-        case .idle: "Record"
-        case .recording, .paused: vm.formattedElapsed
-        case .starting: "Starting…"
-        case .finishing: "Saving…"
-        }
-    }
-
-    private var trailing: String {
-        switch vm.state {
-        case .idle: "⌘N"
-        case .recording: "Recording"
-        case .paused: "Paused"
-        case .starting, .finishing: ""
-        }
-    }
-
-    private var help: String {
-        guard vm.state == .idle else { return "Back to the studio" }
-        return vm.newRecordingFolder.map { "Record into \($0.title) (⌘N)" } ?? "Open the studio to record (⌘N)"
     }
 }

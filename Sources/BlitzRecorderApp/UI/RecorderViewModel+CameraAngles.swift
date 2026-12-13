@@ -20,7 +20,7 @@ extension RecorderViewModel {
             return CameraAngleItem(
                 deviceID: deviceID,
                 name: NumberedSourceTracks.cameraAngles.displayName(index: index),
-                deviceName: option.map { CameraOptionName.plain($0.name) } ?? "Unplugged",
+                deviceName: option.map(CameraOptionName.local) ?? "Unplugged",
                 kind: option?.cameraKind ?? .external,
                 isConnected: option != nil
             )
@@ -75,6 +75,15 @@ extension RecorderViewModel {
 
 /// A camera's name without the "(Continuity)" or "(Desk View)" tag the catalog adds for the camera menu.
 enum CameraOptionName {
+    static func companion(_ name: String?) -> String {
+        "BlitzRecorder · \(name ?? "iPhone")"
+    }
+
+    static func local(_ option: SourceOption) -> String {
+        let name = plain(option.name)
+        return option.cameraKind == .continuity ? "Continuity · \(name)" : name
+    }
+
     static func plain(_ optionName: String) -> String {
         optionName
             .replacingOccurrences(of: " (Continuity)", with: "")

@@ -29,8 +29,6 @@ struct EditorTextInspector: View {
 
     var body: some View {
         EditorInspectorPane(configuration: .init(
-            title: "Text",
-            detail: "Add titles and callouts on top of your video.",
             showsFooter: false,
             content: {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {

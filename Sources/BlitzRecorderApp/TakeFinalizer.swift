@@ -359,6 +359,7 @@ final class TakeFinalizer {
 
     private func studioGradeEdits(take: RecordingTake, settings: RecordingSettings) -> TimelineEdits {
         var edits = TimelineEdits.empty
+        edits.chromePrivacy = take.chromePrivacy
         guard !settings.cameraGrade.isNeutral else { return edits }
         edits.cameraGrades[CameraFeeds.mainRole] = settings.cameraGrade
         for angle in take.cameraAngles {
@@ -368,12 +369,14 @@ final class TakeFinalizer {
     }
 
     private func newProjectEdits(take: RecordingTake, settings: RecordingSettings) -> RecordingProject.TimelineEditsSnapshot? {
-        guard !settings.cameraGrade.isNeutral else { return nil }
+        guard !settings.cameraGrade.isNeutral || take.chromePrivacy != nil else { return nil }
         var edits = FileManager.default.fileExists(atPath: take.projectURL.path)
             ? (try? fileStore.loadRecordingProject(at: take.projectURL))?.edits ?? .empty
             : .empty
-        guard edits.cameraGrades.isEmpty else { return nil }
-        edits.cameraGrades = studioGradeEdits(take: take, settings: settings).cameraGrades
+        if edits.chromePrivacy == nil { edits.chromePrivacy = take.chromePrivacy }
+        if edits.cameraGrades.isEmpty {
+            edits.cameraGrades = studioGradeEdits(take: take, settings: settings).cameraGrades
+        }
         return RecordingProject.TimelineEditsSnapshot(edits)
     }
 
@@ -433,6 +436,7 @@ final class TakeFinalizer {
             outputVideoFormat: take.outputVideoFormat,
             titleSlug: take.titleSlug
         )
+        updatedTake.chromePrivacy = take.chromePrivacy
         updatedTake.timelineTrimOffset = take.timelineTrimOffset
         updatedTake.sourceTimelineOffsets = take.sourceTimelineOffsets
         updatedTake.cameraAngleFiles = take.cameraAngleFiles

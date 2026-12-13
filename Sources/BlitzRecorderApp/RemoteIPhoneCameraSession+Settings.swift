@@ -166,7 +166,6 @@ extension RemoteIPhoneCameraSession {
         }
         refreshSelectedScenePresetLayoutIfNeeded(settings: &settings)
         saveSettings(settings)
-        sessionState.updateTelemetrySettings(for: selectedServiceID, activeSettings: remoteSettings)
         if sendImmediately || isSeamlessRearLensSwitch {
             settingsSendTasks[selectedServiceID]?.cancel()
             settingsSendTasks[selectedServiceID] = nil
@@ -233,20 +232,20 @@ extension RemoteIPhoneCameraSession {
         _ telemetry: RemoteCameraTelemetry,
         serviceID: String,
         settings: inout RecordingSettings
-    ) -> (telemetry: RemoteCameraTelemetry, didUpdateSettings: Bool) {
+    ) -> Bool {
         let hadSavedSettings = settings.remoteCameraSettingsByServiceID[serviceID] != nil
         var savedSettings = settings.remoteCameraSettingsByServiceID[serviceID] ?? telemetry.activeSettings
         guard savedSettings.usesAutomaticRotation,
               telemetry.activeSettings.usesAutomaticRotation else {
-            return (telemetry, false)
+            return false
         }
-        guard telemetry.phase == .idle || telemetry.phase == .preparing else {
-            return (telemetry, false)
+        guard [.idle, .preparing, .pendingImport].contains(telemetry.phase) else {
+            return false
         }
 
         let rotationDegrees = RemoteCameraSettings.normalizedRotationDegrees(telemetry.activeSettings.rotationDegrees)
         guard !hadSavedSettings || savedSettings.rotationDegrees != rotationDegrees else {
-            return (telemetry, false)
+            return false
         }
 
         savedSettings.rotationDegrees = rotationDegrees
@@ -255,9 +254,7 @@ extension RemoteIPhoneCameraSession {
             refreshSelectedScenePresetLayoutIfNeeded(settings: &settings)
         }
 
-        var mergedTelemetry = telemetry
-        mergedTelemetry.activeSettings = savedSettings
-        return (mergedTelemetry, true)
+        return true
     }
 
     func suppressPreview(serviceID: String, message: String) {

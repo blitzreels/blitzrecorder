@@ -65,6 +65,20 @@ final class RecorderStudioConfiguration {
         SceneLibraryStore.save(sceneLibrary, defaults: defaults)
     }
 
+    @discardableResult
+    func restoreProfile(_ setup: RecordingSetup) -> Bool {
+        guard state == .idle, let id = setup.sceneID, sceneLibrary.layout(ofSceneID: id) == setup.layout else { return false }
+        saveCurrentSceneSnapshotIfNeeded()
+        _ = sceneLibrary.selectScene(id: id, layout: setup.layout)
+        layoutBeforeBackgroundRemoval = nil
+        settings = setup.applying(to: settings)
+        persist()
+        refreshAudio?()
+        onScreenCaptureConfigurationChanged?()
+        onCameraConfigurationChanged?()
+        return true
+    }
+
     func applySceneSnapshot(_ snapshot: RecordingSceneSnapshot) {
         settings = snapshot.applying(to: settings)
         if snapshot.restoresConcreteScreenSource {
@@ -279,6 +293,12 @@ final class RecorderStudioConfiguration {
             persist()
             onScreenCaptureConfigurationChanged?()
         }
+    }
+
+    func setChromePrivacy(_ options: ChromePrivacy.Options) {
+        guard state == .idle else { return }
+        settings.chromePrivacy = options
+        persist(saveSceneSnapshot: false)
     }
 
     func setCursorIncluded(_ included: Bool) {

@@ -90,8 +90,11 @@ extension RecorderCoordinator {
 
     func setRecorderUIIncluded(_ included: Bool) {
         studio.setRecorderUIIncluded(included)
-        recorderUISharing.update(includesRecorderUI: settings.includesRecorderUI)
         applyRecorderVisibilityToTake()
+    }
+
+    func setChromePrivacy(_ options: ChromePrivacy.Options) {
+        studio.setChromePrivacy(options)
     }
 
     func setCursorIncluded(_ included: Bool) {
@@ -156,6 +159,10 @@ extension RecorderCoordinator {
 
     func setPauseMessage(_ message: String) {
         studio.setPauseMessage(message)
+    }
+
+    func applyCanvasLook(_ look: CanvasLook) {
+        studio.applyCanvasLook(look)
     }
 
     func setCanvasPadding(_ padding: CGFloat) {

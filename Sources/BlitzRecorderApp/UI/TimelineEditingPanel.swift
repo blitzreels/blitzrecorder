@@ -50,12 +50,14 @@ struct TimelineEditingPanel: View {
         let vm: RecorderViewModel
         let playback: EditorPlaybackController
         let preview: BlitzScenePreview
+        let transcript: RecordingTranscript?
         let selectedKeyframeID: Binding<UUID?>
     }
 
     @Bindable var vm: RecorderViewModel
     let playback: EditorPlaybackController
     let scenePreview: BlitzScenePreview
+    let transcript: RecordingTranscript?
     let selectedKeyframeID: Binding<UUID?>
     @State private var magnification = 1.7
     @State private var cursorScale = 1.5
@@ -67,6 +69,7 @@ struct TimelineEditingPanel: View {
         vm = configuration.vm
         playback = configuration.playback
         scenePreview = configuration.preview
+        transcript = configuration.transcript
         selectedKeyframeID = configuration.selectedKeyframeID
     }
 
@@ -76,8 +79,6 @@ struct TimelineEditingPanel: View {
 
     var body: some View {
         EditorInspectorPane(configuration: .init(
-            title: "Motion",
-            detail: "Zoom in on what matters and keep the cursor easy to follow.",
             showsFooter: false,
             content: {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
@@ -124,7 +125,7 @@ struct TimelineEditingPanel: View {
     }
 
     private var zoomDetail: String {
-        if edits.zoom.isEmpty { return "Zoom in where you clicked." }
+        if edits.zoom.isEmpty { return "Group nearby clicks and glide between targets." }
         if !edits.zoom.isActive { return "Off. Your zooms are kept." }
         return zoomCount == 1 ? "1 zoom. Eases back after it." : "\(zoomCount) zooms. Eases back after each one."
     }
@@ -183,23 +184,49 @@ struct TimelineEditingPanel: View {
                         .help("Replace every zoom with new ones from your clicks")
                 }
             }
-            if edits.zoom.isActive && playback.hideableKinds.contains(.camera) {
+            if playback.hideableKinds.contains(.camera) && playback.hideableKinds.contains(.screen)
+                && (edits.zoom.isActive || edits.cameraFollowsZoom || hasCursorClicks || transcript != nil) {
                 Toggle(isOn: Binding(
                     get: { edits.cameraFollowsZoom },
                     set: { value in
                         var updated = edits
                         updated.cameraFollowsZoom = value
+                        updated.cameraSpeech = value ? CameraSpeech.phrases(transcript) : []
                         apply(.init(edits: updated, actionName: "Change Camera Motion"))
                     })) {
                         illustratedLabel(.init(
-                            title: "Camera follows zoom", detail: "Shrink the camera during close-ups.",
+                            title: "Smart camera", detail: cameraDetail,
                             effect: .cameraFollow(edits.cameraFollowsZoom)
                         ))
                     }
                     .toggleStyle(.blitzSwitch)
-                    .help("The picture-in-picture camera shrinks during screen zooms, then returns to its original size.")
+                    .disabled(!edits.zoom.isEnabled && !edits.cameraFollowsZoom)
+                    .help("Move the inset away from clicks and shrink it during demos. Use transcript timing to enlarge it during speech.")
+                if edits.cameraFollowsZoom, edits.cameraSpeech.isEmpty, let transcript, edits.zoom.isEnabled {
+                    Button {
+                        var updated = edits
+                        updated.cameraSpeech = CameraSpeech.phrases(transcript)
+                        guard !updated.cameraSpeech.isEmpty else {
+                            message = "No sustained speech found in this transcript."
+                            messageIsError = false
+                            return
+                        }
+                        apply(.init(edits: updated, actionName: "Use Speech Timing"))
+                    } label: {
+                        Label("Use speech timing", systemImage: "waveform")
+                    }
+                    .blitzButton(.quiet).controlSize(.small)
+                }
             }
         }
+    }
+
+    private var cameraDetail: String {
+        if !edits.zoom.isEnabled { return "Paused while screen zoom is off." }
+        if edits.cameraFollowsZoom && !edits.cameraSpeech.isEmpty {
+            return "Avoid clicks and enlarge the inset as you speak."
+        }
+        return "Move the inset away from clicks and shrink it for close-ups."
     }
 
     @ViewBuilder
@@ -214,7 +241,7 @@ struct TimelineEditingPanel: View {
                         apply(.init(edits: updated, actionName: "Change Cursor Smoothing"))
                     })) {
                         illustratedLabel(.init(
-                            title: "Smooth movement", detail: "Soften the cursor’s path.",
+                            title: "Smooth movement", detail: "Ease into clicks and blur fast movement.",
                             effect: .smoothing(edits.cursorStyle.smoothed)
                         ))
                     }
@@ -227,11 +254,23 @@ struct TimelineEditingPanel: View {
                         apply(.init(edits: updated, actionName: "Change Cursor Clicks"))
                     })) {
                         illustratedLabel(.init(
-                            title: "Emphasize clicks", detail: "Highlight each click with a ring.",
+                            title: "Emphasize clicks", detail: edits.cursorStyle.effect.detail,
                             effect: .clicks(edits.cursorStyle.emphasizesClicks)
                         ))
                     }
                 .toggleStyle(.blitzSwitch)
+                if edits.cursorStyle.emphasizesClicks {
+                    BlitzSegmentedPicker(configuration: .init(
+                        title: "Click effect", options: CursorClickEffect.allCases,
+                        selection: Binding(get: { edits.cursorStyle.effect }, set: { effect in
+                            var updated = edits
+                            updated.cursorStyle.effect = effect
+                            apply(.init(edits: updated, actionName: "Change Click Effect"))
+                        }),
+                        label: { $0.rawValue.capitalized }, help: { $0.detail }
+                    ))
+                    .controlSize(.small)
+                }
                 illustratedLabel(.init(
                     title: "Cursor size", detail: "Keep the pointer easy to follow.",
                     effect: .cursorSize(cursorScale)
@@ -241,7 +280,8 @@ struct TimelineEditingPanel: View {
                     value: $cursorScale,
                     range: 0.75...3,
                     step: 0.25,
-                    valueLabel: String(format: "%.1f×", cursorScale),
+                    valueLabel: "\(cursorScale.formatted(.number.precision(.fractionLength(0...2))))×",
+                    input: .number,
                     onEditingChanged: { editing in
                         guard !editing else { return }
                         var updated = edits
@@ -256,6 +296,17 @@ struct TimelineEditingPanel: View {
                     }
                 ))
                 .accessibilityLabel("Cursor size")
+                BlitzSegmentedPicker(configuration: .init(
+                    title: "Pointer color", options: CursorInk.allCases,
+                    selection: Binding(get: { edits.cursorStyle.ink }, set: { ink in
+                        var updated = edits
+                        updated.cursorStyle.ink = ink
+                        apply(.init(edits: updated, actionName: "Change Pointer Color"))
+                    }),
+                    label: { $0.rawValue.capitalized }
+                ))
+                .controlSize(.small)
+                .help("Pointer color for the entire recording")
             }
         } else {
             Text("Cursor effects need a full-screen recording made in BlitzRecorder. This take keeps its original cursor.")
@@ -294,7 +345,7 @@ struct TimelineEditingPanel: View {
             detail: request.detail,
             preview: { isAnimating in
                 EditorMotionPreview(configuration: .init(
-                    effect: request.effect, source: scenePreview, isAnimating: isAnimating
+                    effect: request.effect, source: scenePreview, cursorStyle: edits.cursorStyle, isAnimating: isAnimating
                 ))
             }
         ))
@@ -349,8 +400,14 @@ struct TimelineEditingPanel: View {
             .init(
                 samples: cursorTrack.samples, duration: playback.duration,
                 trimOffset: project.timelineTrimOffsetSeconds, cuts: edits.enabledCuts, magnification: magnification))
+        guard !updated.zoom.isEmpty else {
+            message = "No settled clicks found in the kept footage. Add a zoom at the playhead."
+            messageIsError = false
+            return
+        }
+        if updated.cameraFollowsZoom, let transcript { updated.cameraSpeech = CameraSpeech.phrases(transcript) }
         guard apply(.init(edits: updated, actionName: "Follow Cursor")) else { return }
-        message = updated.zoom.isEmpty ? "No usable clicks remain after your cuts." : nil
+        selectedKeyframeID.wrappedValue = nil
     }
 
 }

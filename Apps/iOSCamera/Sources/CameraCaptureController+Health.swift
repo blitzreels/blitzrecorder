@@ -69,9 +69,9 @@ extension CameraCaptureController {
         for state: AVCaptureDevice.SystemPressureState
     ) -> CameraMonitorPreviewLoadProfile {
         switch state.level {
-        case .serious:
+        case .fair:
             return .reduced
-        case .critical, .shutdown:
+        case .serious, .critical, .shutdown:
             return .minimal
         default:
             return .highQuality

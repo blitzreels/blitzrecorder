@@ -277,7 +277,8 @@ extension EditorTimelineView {
         )
 
         return ZStack(alignment: .leading) {
-            shape.fill(asset.tint.opacity(asset.isVideo ? 0.1 : 0.12))
+            shape.fill(LinearGradient(colors: [asset.tint.opacity(asset.isVideo ? 0.1 : 0.17), asset.tint.opacity(0.065)],
+                                      startPoint: .top, endPoint: .bottom))
             EditorTimelineMediaCanvas(
                 frames: frames,
                 waveform: library.timelineWaveforms[asset.id],

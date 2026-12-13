@@ -290,7 +290,7 @@ private enum CameraAnglePickerModel {
         let kind = option.cameraKind ?? .external
         return BlitzSourcePickerItem(
             id: "camera:\(option.id)",
-            title: CameraOptionName.plain(option.name),
+            title: CameraOptionName.local(option),
             subtitle: kind.subtitle,
             systemImage: kind.systemImage,
             icon: nil,

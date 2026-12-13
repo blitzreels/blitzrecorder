@@ -16,8 +16,6 @@ struct MistakesInspectorPane: View {
     var body: some View {
         let mistakes = session.mistakes
         EditorInspectorPane(configuration: .init(
-            title: "Mistakes",
-            detail: "Cut lines said twice, filler words and sounds without words.",
             showsFooter: !mistakes.isEmpty,
             content: {
                 if mistakes.isEmpty {

@@ -11,12 +11,10 @@ struct MainView: View {
     @Bindable var vm: RecorderViewModel
     private let mcpServer: BlitzRecorderMCPServer
     @State private var retainsEditor = false
-    @AppStorage(StudioPanels.appSidebarHiddenKey) private var isSidebarHidden = false
-    @State private var studioExitDestination: AppSidebarDestination = .recordings
+    @State private var recorderWidth: CGFloat = 0
     @AppStorage("recorder.sourcesWidth") private var savedSourcesWidth = 232.0
     @State private var sourcesWidthDraft: Double?
     @AppStorage(StudioPanels.sourcesHiddenKey) private var sourcesHidden = false
-    @AppStorage(StudioPanels.inspectorHiddenKey) private var inspectorHidden = false
     private static let sourcesWidthRange = 200.0...380.0
 
     init(configuration: Configuration) {
@@ -25,12 +23,7 @@ struct MainView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if !isSidebarHidden && !vm.isStudioOnScreen {
-                AppSidebar(vm: vm, mcpServer: mcpServer)
-                    .shadow(color: BlitzUI.elevationShadow, radius: 8, x: 2)
-                    .zIndex(1)
-            }
+        WorkspaceNavigation(vm: vm, recorder: vm, mcpServer: mcpServer) {
             ZStack {
                 backgroundLayer
                 recorderContent()
@@ -55,35 +48,19 @@ struct MainView: View {
                 }
             }
         }
-        .overlay(alignment: .topLeading) {
-            if vm.isStudioOnScreen {
-                StudioToolbarCapsule {
-                    StudioExitButton(configuration: .init(destination: studioExitDestination) {
-                        vm.showSidebarDestination(studioExitDestination)
-                    })
-                }
-                .frame(height: MainWindowChrome.toolbarHeight)
-                .padding(.leading, MainWindowChrome.trafficLightsWidth + MainWindowChrome.toolbarLeadingGap)
-            }
-        }
         .overlay(alignment: .bottomTrailing) {
             ExportResultToast(vm: vm)
                 .padding(.trailing, 16)
                 .padding(.bottom, 44)
         }
-        .background { AppSidebarShortcuts(vm: vm) }
-        .environment(\.windowToolbarLeadingInset, toolbarLeadingInset)
-        .workspaceWindowSurface(vm: vm)
         .onChange(of: vm.studioMode, initial: true) { _, mode in
             if mode == .edit { retainsEditor = true }
         }
         .onChange(of: vm.isStudioOnScreen, initial: true) { _, onScreen in
             vm.previewStage.isStudioOnScreen = onScreen
         }
-        .onChange(of: vm.sidebarDestination) { previous, destination in
-            guard destination == .record, previous != .settings else { return }
-            studioExitDestination = previous == .editor ? .editor : .recordings
-        }
+        .disabled(vm.showsFirstRunOnboarding && !vm.isShowingSettings)
+        .accessibilityHidden(vm.showsFirstRunOnboarding && !vm.isShowingSettings)
         .overlay {
             if vm.showsFirstRunOnboarding && !vm.isShowingSettings {
                 RecordingAccessCover(vm: vm)
@@ -118,18 +95,17 @@ struct MainView: View {
         }
     }
 
-    private var toolbarLeadingInset: CGFloat {
-        if vm.isStudioOnScreen { return MainWindowChrome.trafficLightsWidth + MainWindowChrome.studioExitWidth }
-        if isSidebarHidden { return MainWindowChrome.trafficLightsWidth }
-        return 16
-    }
-
     private func recorderContent() -> some View {
-        VStack(spacing: 0) {
-            CaptureCommandBar(vm: vm)
+        let compactInputs = !sourcesHidden && vm.showsStudioInspector
+            && recorderWidth < savedSourcesWidth + EditorPaneSizing.Pane.recorderInspector.minimum
+                + EditorPaneSizing.Pane.recorderInspector.previewMinimum + 2 * EditorPaneSizing.dividerSize
+        return VStack(spacing: 0) {
+            CaptureCommandBar(vm: vm, compactInputs: compactInputs)
                 .blitzWindowToolbar()
-            recordContent()
+            recordContent(showSources: !sourcesHidden && !compactInputs)
+                .modifier(ScenePicturesModifier(vm: vm))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { recorderWidth = $0 }
         .confirmationDialog(
             "\(vm.session.pendingMicrophoneFallback?.preferredName ?? "Your preferred mic") is not connected",
             isPresented: Binding(
@@ -149,9 +125,9 @@ struct MainView: View {
         }
     }
 
-    private func recordContent() -> some View {
+    private func recordContent(showSources: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
-            if !sourcesHidden {
+            if showSources {
                 SourcesSidebar(vm: vm)
                     .frame(width: sourcesWidthDraft ?? savedSourcesWidth)
                     .zIndex(1)
@@ -169,16 +145,16 @@ struct MainView: View {
                 ))
             }
 
-            RecorderInspectorSplitView(showsInspector: !inspectorHidden) {
+            RecorderInspectorSplitView(showsInspector: vm.showsStudioInspector) {
                 VStack(spacing: 12) {
                     ZStack(alignment: .top) {
                         PreviewStageRepresentable(view: vm.previewStage)
                             .accessibilityElement()
                             .accessibilityLabel("Scene preview, \(vm.selectedSceneName)")
                             .accessibilityHint("Use the actions to choose which layer to edit.")
-                            .accessibilityAction(named: "Edit screen") { vm.selectSource(.screen) }
-                            .accessibilityAction(named: "Edit camera") { vm.selectSource(.camera) }
-                            .accessibilityAction(named: "Edit background") { vm.selectBackgroundLayer() }
+                            .accessibilityAction(named: "Edit screen") { vm.selectSource(.screen); vm.showsStudioInspector = true }
+                            .accessibilityAction(named: "Edit camera") { vm.selectSource(.camera); vm.showsStudioInspector = true }
+                            .accessibilityAction(named: "Edit background") { vm.selectBackgroundLayer(); vm.showsStudioInspector = true }
 
                         if vm.screenNeedsPicking {
                             ScreenPickPromptOverlay(vm: vm)

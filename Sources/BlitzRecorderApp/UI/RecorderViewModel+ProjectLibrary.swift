@@ -148,6 +148,7 @@ extension RecorderViewModel {
         projectLibraryNavigation.section = .recordings
         projectLibraryNavigation.folderScope = nil
         projectLibraryNavigation.searchText = ""
+        projectLibraryNavigation.stage = .all
         projectLibraryNavigation.filters = ProjectLibraryFilters()
         projectLibraryNavigation.selectedProjectIDs = [projectID]
         showProjects()
@@ -436,7 +437,13 @@ extension RecorderViewModel {
 
     func exportOutputVariants(_ request: EditorVariantExportRequest) {
         guard let projectURL = lastExportedProjectURL, let project = lastExportedProject, state == .idle,
-              !isExporting, !request.layouts.isEmpty else { return }
+              !isExporting, let first = request.layouts.first else { return }
+        let local = request.local.map { LocalVideoExport(details: $0, layout: first) }
+        exports.localExport = local
+        exports.localResultProjectID = nil
+        exports.lastExportSucceededURL = nil
+        exports.lastExportError = nil
+        exports.exportProgress = 0
         exports.isExportingVariants = true
         exports.variantExportIndex = 0
         exports.variantExportTotal = request.layouts.count
@@ -444,9 +451,16 @@ extension RecorderViewModel {
         let outputDirectory = settings.outputDirectory
         let baseName = ProjectExportFilename.slug(from: project.title)
         Task {
-            defer { exports.isExportingVariants = false }
+            defer {
+                local?.sampler?.setEnabled(false)
+                exports.localExport = nil
+                exports.localResultProjectID = local?.details.projectID
+                exports.isExportingVariants = false
+            }
             for layout in request.layouts {
+                exports.exportProgress = 0
                 exports.variantExportIndex += 1
+                local?.begin(layout)
                 if Task.isCancelled { return }
                 let suffix = ProjectExportFilename.variantSuffix(for: layout)
                 let destination = coordinator.uniqueOutputURL(outputDirectory
@@ -454,13 +468,17 @@ extension RecorderViewModel {
                     .appendingPathExtension(request.export.outputFormat.fileExtension))
                 do {
                     let result = try await coordinator.exportProjectForAgent(.init(
-                        outputLayout: layout, projectURL: projectURL, outputFormat: request.export.outputFormat,
+                        preview: local?.sampler, outputLayout: layout, projectURL: projectURL, outputFormat: request.export.outputFormat,
                         performanceProfile: request.export.performanceProfile, destinationURL: destination,
                         hiddenVideoSources: request.export.hiddenVideoSources, mutedAudioSources: request.export.mutedAudioSources,
                         backgroundMusic: request.export.backgroundMusic, playbackRate: request.export.playbackRate
                     ))
                     exports.variantExportURLs.append(result.url)
-                } catch { return }
+                    exports.lastExportSucceededURL = result.url
+                } catch {
+                    if exports.lastExportError == nil { applyExportFailure(error.recorderFailureDescription) }
+                    return
+                }
             }
             request.onCompletion(exports.variantExportURLs)
         }
@@ -532,12 +550,32 @@ extension RecorderViewModel {
         presentExportIfEditing()
     }
 
+    func showBlitzReelsTransfer(_ id: UUID) {
+        if lastExportedProject?.id == id, isEditorVisible {
+            exports.editorExportDestination = .blitzReels
+            exports.isEditorExportPresented = true
+        } else if let entry = recentProjects.first(where: { $0.id == id }) {
+            openOutputs(.init(project: entry, presentsExport: true, destination: .blitzReels))
+        }
+    }
+
+    func shareProject(_ project: RecordingProjectHistory.Entry) {
+        openOutputs(.init(project: project, presentsExport: true, destination: .link))
+    }
+
     func exportProject(_ project: RecordingProjectHistory.Entry) {
+        openOutputs(.init(project: project, presentsExport: true))
+    }
+
+    private func openOutputs(_ request: EditorWindowRequest) {
+        guard let project = request.project else { return }
         if hasSeparateEditorWindow || (coordinator.state != .idle && onOpenEditorWindow != nil) {
-            onOpenEditorWindow?(.init(project: project, presentsExport: true))
+            onOpenEditorWindow?(request)
             return
         }
         openProject(project)
+        guard studioMode == .edit, lastExportedProject?.id == project.id else { return }
+        exports.editorExportDestination = request.destination
         presentExportIfEditing()
     }
 

@@ -29,6 +29,8 @@ extension RemoteIPhoneCameraSession {
             onMessage?("Pairing \(challenge.deviceName)...")
             onCameraConfigurationChanged?()
         case .paired(let trust):
+            monitorHealth = trust.supportsMonitorHeartbeat == true ? .init(now: .now) : nil
+            if monitorHealth != nil { controlClient.send(.monitorHeartbeat(recovery: nil)) }
             var settings = readSettings()
             settings.trustedRemoteCameraServiceIDs.insert(serviceID)
             saveSettings(settings)
@@ -52,13 +54,12 @@ extension RemoteIPhoneCameraSession {
             onCameraConfigurationChanged?()
         case .telemetry(let telemetry):
             var settings = readSettings()
-            let mergeResult = mergeAutomaticRotationTelemetry(
+            sessionState.setTelemetry(telemetry, for: serviceID)
+            if mergeAutomaticRotationTelemetry(
                 telemetry,
                 serviceID: serviceID,
                 settings: &settings
-            )
-            sessionState.setTelemetry(mergeResult.telemetry, for: serviceID)
-            if mergeResult.didUpdateSettings {
+            ) {
                 saveSettings(settings)
             }
             clearPreviewSuppressionIfMatching(serviceID: serviceID, phoneSettings: telemetry.activeSettings)
@@ -79,6 +80,7 @@ extension RemoteIPhoneCameraSession {
             runtime.handleFailed(takeID: failedTakeID, reason: reason)
             if let failedTakeID, reason == RemoteCameraTransferProtocol.unavailableRecordingReason {
                 runtime.forgetPendingImport(takeID: failedTakeID, settings: readSettings())
+                attemptPendingImports(serviceID: serviceID)
             }
         case .transferReady(let takeID, _, let byteCount, let manifest):
             runtime.applyTransferReady(
@@ -89,23 +91,30 @@ extension RemoteIPhoneCameraSession {
             )
             onCameraConfigurationChanged?()
         case .monitorFrame(let jpegData, _, _):
+            #if DEBUG
+            if let debugIgnoreFramesUntil, .now < debugIgnoreFramesUntil { return }
+            #endif
             guard !isPreviewSuppressed(serviceID: serviceID) else { return }
             if let image = Self.makeCGImage(fromJPEGData: jpegData) {
+                monitorHealth?.receivedFrame(at: .now)
                 onPreviewFrame?(image)
             }
         case .monitorVideoFrame(let frame):
             #if DEBUG
+            if let debugIgnoreFramesUntil, .now < debugIgnoreFramesUntil { return }
             previewFramesReceived += 1
             #endif
             guard !isPreviewSuppressed(serviceID: serviceID) else { return }
             if let sampleBuffer = monitorSampleBufferFactory.makeSampleBuffer(from: frame) {
+                monitorHealth?.receivedFrame(at: .now)
                 onPreviewSampleBuffer?(sampleBuffer, frame.width, frame.height)
             }
         case .transferChunk(let takeID, let offset, let data, let isFinal):
             runtime.writeChunk(takeID: takeID, offset: offset, data: data, isFinal: isFinal)
             onCameraConfigurationChanged?()
         case .transferChannel(let takeID, let port, let token, let offset, let byteCount):
-            runtime.receiveChannel(.init(takeID: takeID, host: controlClient.remoteHost, port: port, token: token,
+            runtime.receiveChannel(.init(takeID: takeID, host: controlClient.remoteHost,
+                                         usbDeviceID: controlClient.usbDeviceID, port: port, token: token,
                                          offset: offset, byteCount: byteCount))
             onCameraConfigurationChanged?()
         case .transferComplete(let takeID, let byteCount, let sha256):
@@ -140,12 +149,13 @@ extension RemoteIPhoneCameraSession {
     private func restoreSettingsIfNeeded(serviceID: String, phoneSettings: RemoteCameraSettings) {
         guard readSettings().remoteCameraSettingsByServiceID[serviceID] != nil,
               runtime.activeTakeID == nil,
+              let phase = sessionState.telemetry(for: serviceID)?.phase,
+              ![.preparing, .recording, .stopping].contains(phase),
               sessionState.capabilities(for: serviceID) != nil,
               !sessionState.hasSentSettingsRestore(for: serviceID) else { return }
         sessionState.markSettingsRestoreSent(for: serviceID)
         let restoredSettings = remoteSettings(for: serviceID)
         guard restoredSettings != phoneSettings else { return }
-        sessionState.updateTelemetrySettings(for: serviceID, activeSettings: restoredSettings)
         suppressPreview(serviceID: serviceID, message: "Updating iPhone camera...")
         controlClient.send(.applySettings(restoredSettings))
     }

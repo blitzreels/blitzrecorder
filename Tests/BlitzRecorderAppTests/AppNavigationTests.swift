@@ -69,6 +69,43 @@ final class AppNavigationTests: XCTestCase {
         XCTAssertEqual(vm.sidebarDestination, .record)
     }
 
+    func testWorkspaceEditorOpensLibrarySelectionThenResumesTheOpenProject() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vm = fixture.vm
+        let store = TakeFileStore()
+        let otherTake = try store.createTake(settings: vm.settings)
+        try Data().write(to: otherTake.screenURL)
+        let other = try XCTUnwrap(store.loadProjectHistory(settings: vm.settings).entries.first { $0.id != fixture.entry.id })
+        vm.recentProjects = [other, fixture.entry]
+        vm.showSidebarDestination(.recordings)
+        vm.projectLibraryNavigation.selectedProjectIDs = [fixture.entry.id]
+        XCTAssertTrue(vm.canOpenEditorFromSidebar)
+        vm.showSidebarDestination(.editor)
+        XCTAssertEqual(vm.lastExportedProject?.id, fixture.entry.id)
+        vm.showSidebarDestination(.recordings)
+        vm.projectLibraryNavigation.selectedProjectIDs = [other.id]
+        vm.showSidebarDestination(.editor)
+        XCTAssertEqual(vm.lastExportedProject?.id, fixture.entry.id)
+        XCTAssertEqual(vm.sidebarDestination, .editor)
+    }
+
+    func testAgentShortcutAndRecordingSettingsAreDistinctDuringCapture() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vm = fixture.vm
+        vm.showRecorder()
+        vm.applyState(.recording)
+        defer { vm.applyState(.idle) }
+        vm.showAgentSettings()
+        XCTAssertEqual(vm.selectedSettingsPane, .agents)
+        vm.showSidebarDestination(.settings)
+        XCTAssertEqual(vm.selectedSettingsPane, .recording)
+        vm.dismissSettings()
+        XCTAssertTrue(vm.isStudioOnScreen)
+        XCTAssertEqual(vm.state, .recording)
+    }
+
     func testBrowsingPagesDuringCaptureKeepsItsStateAndBlocksOpeningAnotherTake() throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }
@@ -88,6 +125,49 @@ final class AppNavigationTests: XCTestCase {
             XCTAssertEqual(fixture.vm.settings.sceneLayout, settings)
         }
         fixture.vm.applyState(.idle)
+    }
+
+    func testRecordingSettingsReturnToStudioWithoutInterruptingTheTake() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let vm = fixture.vm
+        vm.showRecorder()
+        for state in [RecordingState.idle, .recording, .paused] {
+            vm.applyState(state)
+            let sources = vm.settings.enabledSources
+            let layout = vm.settings.sceneLayout
+            vm.selectedSettingsPane = .appearance
+            vm.showSidebarDestination(.settings)
+            XCTAssertEqual(vm.selectedSettingsPane, .recording)
+            XCTAssertEqual(vm.sidebarDestination, .settings)
+            XCTAssertEqual(vm.studioMode, .record)
+            XCTAssertFalse(vm.isStudioOnScreen)
+            if state != .idle { XCTAssertFalse(vm.canApplyProfile) }
+            vm.showSettings(.files)
+            XCTAssertEqual(vm.selectedSettingsPane, .files)
+            vm.dismissSettings()
+            XCTAssertTrue(vm.isStudioOnScreen)
+            XCTAssertEqual(vm.state, state)
+            XCTAssertEqual(vm.settings.enabledSources, sources)
+            XCTAssertEqual(vm.settings.sceneLayout, layout)
+        }
+        vm.applyState(.idle)
+    }
+
+    func testDetachedEditorRoutesSettingsToRecorderAndKeepsProjectOpen() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let editor = fixture.vm
+        editor.openProject(fixture.entry)
+        let recorder = RecorderViewModel(coordinator: editor.coordinator, previewStage: PreviewStageView())
+        defer { recorder.prepareForWindowClose() }
+        recorder.selectedSettingsPane = .appearance
+        editor.onPresentSettings = recorder.showSettings
+        editor.showSidebarDestination(.settings)
+        XCTAssertEqual(recorder.sidebarDestination, .settings)
+        XCTAssertEqual(recorder.selectedSettingsPane, .appearance)
+        XCTAssertEqual(editor.sidebarDestination, .editor)
+        XCTAssertEqual(editor.lastExportedProject?.id, fixture.entry.id)
     }
 
     func testHiddenEditorDoesNotConsumeProjectOrRecorderShortcuts() throws {

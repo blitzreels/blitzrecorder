@@ -27,6 +27,7 @@ extension RecorderViewModel {
     func applyExportProject(_ url: URL?) {
         exports.activeExportProjectURL = url
         if url != nil {
+            exports.localResultProjectID = nil
             exports.exportProgress = 0
             exports.lastExportError = nil
             exports.lastExportSucceededURL = nil
@@ -40,6 +41,8 @@ extension RecorderViewModel {
         syncPreviewInteractionState()
         switch newState {
         case .starting:
+            session.stoppedDuration = 0
+            session.savedRecording = nil
             exports.isEditorExportPresented = false
             exports.renderProgress = 0
             detailMessage = RecordingStartCopy.preparing
@@ -51,7 +54,10 @@ extension RecorderViewModel {
         case .paused:
             break
         case .finishing:
-            if previousState != .finishing { session.finishingStartedAt = Date() }
+            if previousState != .finishing {
+                session.finishingStartedAt = Date()
+                session.stoppedDuration = session.elapsedSeconds
+            }
             session.captureStopProgress = nil
             exports.renderProgress = 0
         case .idle:
@@ -124,6 +130,9 @@ extension RecorderViewModel {
         transcriptionController.enqueueProject(output.projectURL)
         clearEditorHistory()
         presentNewRecording()
+        guard let project = lastExportedProject, lastExportedProjectURL == output.projectURL,
+              output.warning?.isEmpty != false else { return }
+        session.savedRecording = RecordingSavedMoment(projectID: project.id, seconds: session.stoppedDuration)
     }
 
     func applyRecoveryOutput(_ output: RecordingRecoveryOutput) {
@@ -158,14 +167,24 @@ extension RecorderViewModel {
     }
 
     func syncSettings() {
-        if settings.selectedCameraID != coordinator.settings.selectedCameraID {
+        let next = coordinator.settings
+        if settings.chromePrivacy != next.chromePrivacy || settings.screenSourceBinding != next.screenSourceBinding
+            || settings.screenCrop != next.screenCrop
+            || settings.enabledSources.contains(.screen) != next.enabledSources.contains(.screen) {
+            scenePictures.screenFrame.clear()
+        }
+        if settings.selectedCameraID != next.selectedCameraID || settings.cameraFeeds != next.cameraFeeds
+            || settings.enabledSources.contains(.camera) != next.enabledSources.contains(.camera) {
+            scenePictures.cameraFrame.clear()
+        }
+        if settings.selectedCameraID != next.selectedCameraID {
             cameraIncomingSize = nil
             cameraUsablePictureSize = nil
             cameraDeliveryShortfall = nil
             cameraFrameHealthIssue = nil
             continuityEffectsSummary = nil
         }
-        settings = coordinator.settings
+        settings = next
         let sceneID = coordinator.selectedSceneIDForCurrentLayout()
         if previewStage.sceneID != sceneID || previewStage.captureLayout != settings.layout {
             canvas.isCameraCropModeEnabled = false
@@ -189,6 +208,7 @@ extension RecorderViewModel {
             coordinator.settings.enabledSources.intersection([.screen, .camera]).count == 1
         previewStage.applySettingsAspectRatio(coordinator.currentScreenSourceAspectRatio())
         previewStage.screenFillsSceneFrame = ScreenSourceGeometry.fillsSceneFrame(for: coordinator.settings)
+        previewStage.screenPreview.configureChromePrivacy(settings)
         previewStage.screenCrop = coordinator.settings.screenCrop
         previewStage.cameraCropAmount = coordinator.settings.cameraCropAmount
         previewStage.cameraCropPosition = coordinator.settings.cameraCropPosition
@@ -298,7 +318,7 @@ extension RecorderViewModel {
     }
 
     func isSourceConfigured(_ source: CaptureSource) -> Bool {
-        settings.enabledSources.contains(source) || settings.hiddenSources.contains(source)
+        settings.enabledSources.contains(source)
     }
 
     func isSourceVisible(_ source: CaptureSource) -> Bool {

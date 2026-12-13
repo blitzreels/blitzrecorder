@@ -11,6 +11,7 @@ final class CameraCompanionTransferSender {
     private let channel = RawFileTransferServer()
     private var channelToken: String?
     private var channelOutcome: CheckedContinuation<RawFileTransferServer.Outcome, Never>?
+    private var earlyOutcome: RawFileTransferServer.Outcome?
     private var channelStarted: CheckedContinuation<Bool, Never>?
     /// How long the Mac has to open the file channel before the clip goes over the control connection instead.
     private static let channelConnectTimeout: Duration = .seconds(10)
@@ -54,7 +55,7 @@ final class CameraCompanionTransferSender {
             guard let self else { return }
             let request = FileRequest(takeID: takeID, recordingURL: recordingURL, fileSize: fileSize,
                                       resumeOffset: clampedResumeOffset)
-            if await self.sendThroughChannel(request) { return }
+            if request.resumeOffset < request.fileSize, await self.sendThroughChannel(request) { return }
             guard !Task.isCancelled else { return }
             self.sendInChunks(request)
         }
@@ -86,8 +87,13 @@ final class CameraCompanionTransferSender {
             channelStarted = continuation
             Task { [weak self] in
                 try? await Task.sleep(for: Self.channelConnectTimeout)
+                guard self?.channelToken == token else { return }
                 self?.resolveChannelStarted(false)
             }
+        }
+        guard !Task.isCancelled, channelToken == token else {
+            hashTask?.cancel()
+            return true
         }
         guard started else {
             channel.revoke(token)
@@ -95,12 +101,18 @@ final class CameraCompanionTransferSender {
             hashTask?.cancel()
             return false
         }
-        let outcome = await withCheckedContinuation { channelOutcome = $0 }
-        channelToken = nil
-        guard !Task.isCancelled else {
+        let outcome: RawFileTransferServer.Outcome
+        if let earlyOutcome {
+            outcome = earlyOutcome
+            self.earlyOutcome = nil
+        } else {
+            outcome = await withCheckedContinuation { channelOutcome = $0 }
+        }
+        guard !Task.isCancelled, channelToken == token else {
             hashTask?.cancel()
             return true
         }
+        channelToken = nil
         switch outcome {
         case .sent(_, let streamedSHA256):
             do {
@@ -114,9 +126,11 @@ final class CameraCompanionTransferSender {
                         try Self.sha256(of: url)
                     }.value
                 }
+                guard !Task.isCancelled else { return true }
                 finishTransfer(takeID: request.takeID, recordingURL: request.recordingURL, byteCount: request.fileSize,
                                resumeOffset: request.resumeOffset, sha256: sha256)
             } catch {
+                guard !Task.isCancelled else { return true }
                 failTransfer(takeID: request.takeID, error: error)
             }
         case .failed(let reason):
@@ -157,8 +171,13 @@ final class CameraCompanionTransferSender {
 
     private func channelDidFinish(_ result: ChannelResult) {
         guard result.token == channelToken else { return }
-        channelOutcome?.resume(returning: result.outcome)
-        channelOutcome = nil
+        if let channelOutcome {
+            self.channelOutcome = nil
+            channelOutcome.resume(returning: result.outcome)
+        } else {
+            earlyOutcome = result.outcome
+            resolveChannelStarted(true)
+        }
     }
 
     nonisolated private static func sha256(of url: URL) throws -> String {
@@ -243,6 +262,7 @@ final class CameraCompanionTransferSender {
         activeTransferTask = nil
         if let channelToken { channel.revoke(channelToken) }
         channelToken = nil
+        earlyOutcome = nil
         resolveChannelStarted(false)
         channelOutcome?.resume(returning: .failed(reason))
         channelOutcome = nil
@@ -254,9 +274,11 @@ final class CameraCompanionTransferSender {
         if notifyMac, let takeID = activeProgress?.takeID {
             sendEvent(.failed(takeID: takeID, reason: reason))
         }
+        activeProgress = nil
     }
 
     private func sendTransferChunkAndWaitForAck(takeID: UUID, offset: Int64, data: Data, isFinal: Bool) async throws {
+        try Task.checkCancellation()
         let transferredByteCount = offset + Int64(data.count)
         let expectedByteCount = activeProgress?.expectedByteCount ?? transferredByteCount
         let acknowledgedByteCount = try await withCheckedThrowingContinuation { continuation in
@@ -264,6 +286,7 @@ final class CameraCompanionTransferSender {
             transferAckContinuations[takeID] = continuation
             sendEvent(.transferChunk(takeID: takeID, offset: offset, data: data, isFinal: isFinal))
         }
+        try Task.checkCancellation()
         guard RemoteCameraTransferProtocol.isAcknowledgementValid(
             receivedByteCount: acknowledgedByteCount,
             expectedMinimumByteCount: transferredByteCount
@@ -281,6 +304,7 @@ final class CameraCompanionTransferSender {
     }
 
     private func finishTransfer(takeID: UUID, recordingURL: URL, byteCount: Int64, resumeOffset: Int64, sha256: String) {
+        guard !Task.isCancelled else { return }
         setProgress(RemoteCameraTransferProtocol.progress(
             takeID: takeID,
             transferredByteCount: byteCount,
@@ -291,6 +315,7 @@ final class CameraCompanionTransferSender {
     }
 
     private func failTransfer(takeID: UUID, error: Error) {
+        guard !Task.isCancelled else { return }
         activeTransferTask = nil
         transferAckContinuations.removeValue(forKey: takeID)?.resume(throwing: error)
         onFailed?(takeID, error)

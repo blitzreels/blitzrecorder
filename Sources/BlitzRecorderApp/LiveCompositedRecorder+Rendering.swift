@@ -53,7 +53,7 @@ extension LiveCompositedRecorder {
     /// Loop phase (0...1) for the animated background, anchored to the first
     /// animated frame. Runs on `renderQueue` only. `nil` when not animating.
     private func backgroundAnimationPhase(for scene: RecordingScene) -> Double? {
-        guard scene.canvasBackgroundAnimated, scene.canvasBackgroundStyle.supportsBackgroundAnimation else {
+        guard scene.hasAnimatedBackground else {
             backgroundAnimationStartUptime = nil
             return nil
         }

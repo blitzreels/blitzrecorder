@@ -20,13 +20,11 @@ struct RemoteIPhoneCameraState {
     mutating func replaceDiscoveredServices(_ discoveredServices: [DiscoveredBonjourService]) -> Set<String> {
         let previousServiceIDs = Set(services.map(\.id))
         let discoveredIDs = Set(discoveredServices.map(\.id))
-        // Keep any active USB-C discovered service that Bonjour doesn't see (e.g. Wi-Fi off).
-        let retainedUSB = services.filter { service in
-            service.isUSBDiscovered
-                && !discoveredIDs.contains(service.id)
+        let retained = services.filter { service in
+            !discoveredIDs.contains(service.id)
                 && (connectionStates[service.id] == .connected || connectionStates[service.id] == .pairing)
         }
-        services = discoveredServices + retainedUSB
+        services = discoveredServices + retained
         return previousServiceIDs
     }
 
@@ -53,6 +51,10 @@ struct RemoteIPhoneCameraState {
 
     mutating func setConnectionState(_ state: RemoteCameraConnectionState, for serviceID: String) {
         connectionStates[serviceID] = state
+        if state == .disconnected || state == .degraded || state == .pairing {
+            telemetry[serviceID] = nil
+            capabilities[serviceID] = nil
+        }
     }
 
     func connectionState(for serviceID: String) -> RemoteCameraConnectionState? {
@@ -88,20 +90,6 @@ struct RemoteIPhoneCameraState {
 
     func telemetry(for serviceID: String) -> RemoteCameraTelemetry? {
         telemetry[serviceID]
-    }
-
-    mutating func updateTelemetrySettings(for serviceID: String, activeSettings: RemoteCameraSettings) {
-        telemetry[serviceID] = RemoteCameraTelemetry(
-            phase: telemetry[serviceID]?.phase ?? .idle,
-            elapsedSeconds: telemetry[serviceID]?.elapsedSeconds ?? 0,
-            batteryLevel: telemetry[serviceID]?.batteryLevel,
-            thermalState: telemetry[serviceID]?.thermalState ?? "unknown",
-            storageFreeBytes: telemetry[serviceID]?.storageFreeBytes,
-            activeSettings: activeSettings,
-            transferProgress: telemetry[serviceID]?.transferProgress,
-            previewHealth: telemetry[serviceID]?.previewHealth,
-            captureWarning: telemetry[serviceID]?.captureWarning
-        )
     }
 
     mutating func clearSettingsRestoreMarker(for serviceID: String) {

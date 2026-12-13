@@ -4,12 +4,26 @@ import SwiftUI
 enum EditorExportDestination: String, CaseIterable {
     case file
     case link
+    case blitzReels
 
-    var title: String { self == .file ? "Save to Mac" : "Share link" }
-    var systemImage: String { self == .file ? BlitzSymbols.saveToMac : BlitzSymbols.share }
+    var title: String {
+        switch self {
+        case .file: "Save to Mac"
+        case .link: "Share link"
+        case .blitzReels: "BlitzReels"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .file: BlitzSymbols.saveToMac
+        case .link: BlitzSymbols.share
+        case .blitzReels: "wand.and.sparkles"
+        }
+    }
 
     func layouts(_ request: EditorExportLayouts.Request) -> [CaptureLayout] {
-        EditorExportLayouts.resolve(.init(current: request.current, additional: self == .link ? [] : request.additional))
+        EditorExportLayouts.resolve(.init(current: request.current, additional: self == .file ? request.additional : []))
     }
 }
 
@@ -67,27 +81,35 @@ struct EditorExportSettings: View {
 
     @ViewBuilder private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text("Quality")
+                .font(BlitzType.captionEmphasis)
+                .foregroundStyle(BlitzUI.secondaryText)
             EditorExportQualityPicker(configuration: .init(
                 selection: configuration.quality, size: configuration.sizeEstimate
             ))
             Text(configuration.fileSize.isCustom && configuration.fileSize.isAvailable
                  ? "Custom size, encoded like \(configuration.quality.wrappedValue.displayName). Pick a quality to undo."
-                 : configuration.quality.wrappedValue.plainDescription)
+                 : configuration.quality.wrappedValue == .proRes ? "ProRes master for editing · very large MOV file"
+                 : configuration.quality.wrappedValue == .web ? "Web · H.264 for fast uploads"
+                 : configuration.quality.wrappedValue == .maximum
+                    ? "Source resolution and frame rate, re-encoded at high quality."
+                    : configuration.quality.wrappedValue.plainDescription)
                 .font(BlitzType.caption)
                 .foregroundStyle(BlitzUI.secondaryText)
                 .lineLimit(1)
         }
 
         VStack(alignment: .leading, spacing: 14) {
-            EditorExportSizeSlider(configuration: configuration.fileSize)
             EditorExportChoiceRow(configuration: .init(
-                title: "Resolution", options: OutputResolution.allCases,
+                title: "Resolution", options: OutputResolution.allCases.filter {
+                    showsAdvanced || $0 != .p1440 || configuration.resolution.wrappedValue == .p1440
+                },
                 selection: configuration.resolution, label: { $0.displayName }
             ))
         }
 
         BlitzInspectorDisclosure(configuration: .init(
-            title: "More options", detail: showsAdvanced ? nil : advancedDetail, isExpanded: $showsAdvanced,
+            title: "Advanced settings", detail: showsAdvanced ? nil : advancedDetail, isExpanded: $showsAdvanced,
             content: { advancedSettings }
         ))
 
@@ -123,6 +145,14 @@ struct EditorExportSettings: View {
 
     private var advancedSettings: some View {
         VStack(alignment: .leading, spacing: 12) {
+            EditorExportSizeSlider(configuration: configuration.fileSize)
+            EditorExportChoiceRow(configuration: .init(
+                title: "Encoding profile", options: ExportVideoQuality.menuCases,
+                selection: Binding(
+                    get: { configuration.quality.wrappedValue.resolvedMenuQuality },
+                    set: { configuration.quality.wrappedValue = $0 }
+                ), label: { $0 == .proRes ? "ProRes" : $0.displayName }
+            ))
             EditorExportSpeedControl(selection: configuration.playbackRate)
             EditorExportChoiceRow(configuration: .init(
                 title: "Frame rate", options: RecordingSettings.supportedFrameRates,
@@ -270,11 +300,12 @@ struct EditorExportQualityPicker: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(ExportVideoQuality.menuCases, id: \.self) { quality in
+            ForEach([ExportVideoQuality.compact, .high, .maximum], id: \.self) { quality in
+                let name = quality == .maximum ? "Original" : quality == .compact ? "Compact" : "High"
                 let isSelected = configuration.selection.wrappedValue == quality
                 Button { configuration.selection.wrappedValue = quality } label: {
                     VStack(spacing: 2) {
-                        Text(quality.displayName)
+                        Text(name)
                             .font(BlitzType.captionEmphasis)
                             .foregroundStyle(isSelected ? BlitzUI.primaryText : BlitzUI.supportingText)
                         Text(configuration.size(quality).replacingOccurrences(of: "≈ ", with: ""))
@@ -287,9 +318,9 @@ struct EditorExportQualityPicker: View {
                     .frame(height: 46)
                 }
                 .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
-                .accessibilityLabel("\(quality.displayName), about \(configuration.size(quality))")
+                .accessibilityLabel("\(name), about \(configuration.size(quality))")
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                .help(quality.plainDescription)
+                .help(quality == .maximum ? "Use the source resolution and frame rate" : quality.plainDescription)
             }
         }
         .blitzTabGroup()

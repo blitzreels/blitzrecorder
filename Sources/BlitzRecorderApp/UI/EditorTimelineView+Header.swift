@@ -15,38 +15,43 @@ extension EditorTimelineView {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { transportWidth = $0 }
                 }
                 .blitzWorkspaceToolbar()
-            } else if headerWidth >= Self.compactRowHeaderWidth {
-                HStack(spacing: 12) {
-                    editActions(compact: true)
-                    Spacer(minLength: 0)
-                    playbackControls.fixedSize()
-                    Spacer(minLength: 0)
-                    listeningAndZoomControls(compact: true).fixedSize()
-                }
-                .blitzWorkspaceToolbar()
             } else {
-                VStack(spacing: 0) {
-                    HStack {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
                         editActions(compact: true)
+                        Spacer(minLength: 0)
+                        playbackControls.fixedSize()
                         Spacer(minLength: 0)
                         listeningAndZoomControls(compact: true).fixedSize()
                     }
                     .blitzWorkspaceToolbar()
-                    playbackControls
-                        .frame(maxWidth: .infinity)
+
+                    VStack(spacing: 0) {
+                        HStack {
+                            editActions(compact: true)
+                            Spacer(minLength: 0)
+                            listeningAndZoomControls(compact: true).fixedSize()
+                        }
                         .blitzWorkspaceToolbar()
+                        playbackControls
+                            .frame(maxWidth: .infinity)
+                            .blitzWorkspaceToolbar()
+                    }
                 }
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { headerWidth = $0 }
     }
 
-    private static let singleRowHeaderWidth: CGFloat = 1_120
-    private static let compactRowHeaderWidth: CGFloat = 840
+    private static let singleRowHeaderWidth: CGFloat = 1_240
 
     private func editActions(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            Button(action: onSplit) { Label("Split", systemImage: BlitzSymbols.edit) }
+            Button(action: onSplit) {
+                Label("Split", systemImage: BlitzSymbols.edit)
+                    .labelStyle(EditorHeaderLabelStyle(compact: compact))
+            }
                 .blitzButton(.secondary)
                 .disabled(!isInteractive || !canSplitSelection)
                 .help(selectedPlacedItem == nil ? "Split the clip at the playhead. All sources stay linked (⌘B)."
@@ -54,6 +59,7 @@ extension EditorTimelineView {
             Button(action: onDeleteSelection) {
                 Label(deleteAction == .toggleAsset ? "Hide" : "Delete",
                       systemImage: deleteAction == .toggleAsset ? "eye.slash.fill" : "trash.fill")
+                    .labelStyle(EditorHeaderLabelStyle(compact: compact))
             }
                 .blitzButton(.secondary)
                 .disabled(!isInteractive || deleteAction == nil)
@@ -71,7 +77,6 @@ extension EditorTimelineView {
             .accessibilityLabel("Range actions")
             .help("Mark, restore, or classify a time range")
         }
-        .labelStyle(EditorHeaderLabelStyle(compact: compact))
         .controlSize(.small)
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -84,7 +89,17 @@ extension EditorTimelineView {
                 Text(String(format: "%.2f s selected", selected.displayRanges.reduce(0) {
                     $0 + projection.displayTime($1.end) - projection.displayTime($1.start)
                 }))
-                Text("Return to delete")
+                Button("Zoom to selection") { zoomToSelection(selected.bounds) }
+                    .blitzButton(.secondary)
+                    .controlSize(.mini)
+                    .help("Fill the timeline with this range. Press F to fit the whole video.")
+                if canRestoreSelection {
+                    Button("Restore", systemImage: "arrow.uturn.backward", action: onRestoreRange)
+                        .blitzButton(.secondary)
+                        .controlSize(.mini)
+                        .disabled(!isInteractive)
+                        .help("Restore removed footage within the selection (⇧Delete)")
+                }
                 Button { selection = nil } label: { Image(systemName: "xmark") }
                     .blitzButton(.quiet)
                     .controlSize(.mini)
@@ -129,6 +144,20 @@ extension EditorTimelineView {
         }
     }
 
+    private var canRestoreSelection: Bool {
+        guard let selected = selection?.rangeSelection else { return false }
+        return project?.edits.enabledCuts.contains { cut in
+            selected.ranges.contains { $0.start < cut.end && $0.end > cut.start }
+        } ?? false
+    }
+
+    private func zoomToSelection(_ range: EditorTimeRange) {
+        let start = projection.displayTime(range.start)
+        let end = projection.displayTime(range.end)
+        selectionFocusTime = projection.takeTime((start + end) / 2)
+        zoomLevel = EditorTimelineZoom.forSelection(.init(start: start, end: end, duration: projection.duration))
+    }
+
     private var selectionEntries: [BlitzMenuEntry] {
         var entries: [BlitzMenuEntry] = [
             .item(.init(title: "Mark range start", subtitle: "I", systemImage: "selection.pin.in.out",
@@ -137,21 +166,13 @@ extension EditorTimelineView {
                         isEnabled: isInteractive, action: onMarkOut))
         ]
         if let selected = selection?.rangeSelection {
-            let canRestore = project?.edits.enabledCuts.contains { cut in
-                selected.ranges.contains { $0.start < cut.end && $0.end > cut.start }
-            } ?? false
             entries += [
                 .divider,
                 .item(.init(title: "Zoom to selection", systemImage: "viewfinder", action: {
-                    let range = selected.bounds
-                    let width = projection.displayTime(range.end) - projection.displayTime(range.start)
-                    selectionFocusTime = (range.start + range.end) / 2
-                    zoomLevel = EditorTimelineZoom.clamp(.init(
-                        value: projection.duration / max(1, width * 2), duration: projection.duration
-                    ))
+                    zoomToSelection(selected.bounds)
                 })),
                 .item(.init(title: "Restore footage in selection", subtitle: "Shift Delete",
-                            systemImage: "arrow.uturn.backward", isEnabled: isInteractive && canRestore,
+                            systemImage: "arrow.uturn.backward", isEnabled: isInteractive && canRestoreSelection,
                             action: onRestoreRange)),
                 .item(.init(title: "Keep as speech", systemImage: "waveform",
                             isEnabled: isInteractive && silence.canClassify,
@@ -164,6 +185,24 @@ extension EditorTimelineView {
         entries.append(.item(.init(title: "Clear selection", subtitle: "Esc", systemImage: "xmark",
                                   isEnabled: selection != nil, action: { selection = nil })))
         return entries
+    }
+
+    var focusControls: some View {
+        VStack(spacing: 0) {
+            BlitzSlider(configuration: .init(
+                title: "Playhead",
+                value: Binding(get: { projection.displayTime(playback.currentTime) },
+                               set: { onSeek(projection.takeTime($0)) }),
+                range: 0...max(0, projection.duration), step: 0,
+                valueLabel: rangeTime(projection.displayTime(playback.currentTime)),
+                onEditingChanged: { if !$0 { onSeekEnded() } }
+            ))
+            .disabled(!isInteractive || projection.duration <= 0)
+            playbackControls
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity)
     }
 
     private var playbackControls: some View {
@@ -203,8 +242,10 @@ extension EditorTimelineView {
                     .help("Timeline zoom (⌘− / ⌘+). Fit with F.")
                 zoomButton(.init(symbol: "plus.magnifyingglass", title: "Zoom in", help: "Zoom in (⌘+)", factor: 1.5))
             }
-            Button { zoomLevel = 1 } label: { Label("Fit", systemImage: "arrow.left.and.right") }
-                .labelStyle(EditorHeaderLabelStyle(compact: compact))
+            Button { selectionFocusTime = nil; zoomLevel = 1 } label: {
+                Label("Fit", systemImage: "arrow.left.and.right")
+                    .labelStyle(EditorHeaderLabelStyle(compact: compact))
+            }
                 .blitzButton(.secondary)
                 .controlSize(.small)
                 .disabled(zoomLevel == 1)

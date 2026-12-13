@@ -139,6 +139,7 @@ private struct LiveTrimFixture: View {
 
     var body: some View {
         EditorTimelineView(
+            focusMode: false,
             project: model.project, transcript: nil, transcriptionStatus: .notGenerated,
             onGenerateTranscript: {}, assets: [], library: model.library, draftScene: nil, draftSceneEventIndex: nil,
             duration: 14, playback: model.playback, selection: $model.selection, onSeek: { _ in }, onSeekEnded: {},

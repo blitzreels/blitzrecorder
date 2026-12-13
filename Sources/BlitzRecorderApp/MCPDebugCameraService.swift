@@ -42,6 +42,8 @@ final class MCPDebugCameraService {
         let expectedBytes: Int64?
         let captureWarning: String?
         let phonePhase: String?
+        let transport: String?
+        let reportedSettings: RemoteCameraSettings?
         let thermalState: String?
         let connectionLog: [String]
         let previewFramesReceived: Int
@@ -97,7 +99,9 @@ final class MCPDebugCameraService {
 
     func status() throws -> Status {
         guard let coordinator else { throw Failure.unavailable }
-        let telemetry = coordinator.selectedRemoteCameraTelemetry()
+        let session = coordinator.remoteCamera
+        let telemetry = session.selectedRemoteServiceID().flatMap { session.sessionState.telemetry(for: $0) }
+        let wired = session.controlClient.usbDeviceID != nil
         return Status(
             recordingState: "\(coordinator.state)",
             selectedCameraID: coordinator.settings.selectedCameraID,
@@ -115,6 +119,8 @@ final class MCPDebugCameraService {
             expectedBytes: telemetry?.transferProgress?.expectedByteCount,
             captureWarning: telemetry?.captureWarning,
             phonePhase: telemetry.map { $0.phase.rawValue },
+            transport: session.selectedConnectionState() == .connected ? (wired ? "USB-C" : "Network") : nil,
+            reportedSettings: telemetry?.activeSettings,
             thermalState: telemetry?.thermalState,
             connectionLog: coordinator.remoteCamera.connectionLog,
             previewFramesReceived: coordinator.remoteCamera.previewFramesReceived,
@@ -142,16 +148,14 @@ final class MCPDebugCameraService {
         /// Simulates a Wi‑Fi loss this many seconds into the take; nil records without one.
         let dropAfterSeconds: Double?
         let offlineSeconds: Double
+        let cameraOnly: Bool
+        let stallPreviewSeconds: Double
     }
 
     /// Chooses a Mac-attached camera, such as Continuity Camera, by part of its name.
     func selectLocalCamera(nameContains name: String) throws -> Status {
         guard let coordinator else { throw Failure.unavailable }
-        let devices = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.continuityCamera, .external, .builtInWideAngleCamera],
-            mediaType: .video,
-            position: .unspecified
-        ).devices
+        let devices = CaptureDeviceCatalog.connectedCameras().filter { $0.deviceType != .deskViewCamera }
         guard let device = devices.first(where: { $0.localizedName.localizedCaseInsensitiveContains(name) }) else {
             throw Failure.timedOut("finding a camera named \(name); found \(devices.map(\.localizedName))")
         }
@@ -321,6 +325,25 @@ final class MCPDebugCameraService {
         let seconds = request.seconds
         guard let coordinator else { throw Failure.unavailable }
         guard coordinator.state == .idle else { throw Failure.busy("\(coordinator.state)") }
+        let prior = coordinator.settings
+        if request.cameraOnly {
+            guard coordinator.isRemoteCameraSelected else { throw Failure.noIPhone }
+            var isolated = prior
+            isolated.enabledSources = [.camera]
+            isolated.extraCameraAngleIDs = []
+            isolated.extraMicrophoneIDs = []
+            coordinator.settings = isolated
+        }
+        defer {
+            coordinator.remoteCamera.debugIgnoreFramesUntil = nil
+            if request.cameraOnly {
+                var restored = coordinator.settings
+                restored.enabledSources = prior.enabledSources
+                restored.extraCameraAngleIDs = prior.extraCameraAngleIDs
+                restored.extraMicrophoneIDs = prior.extraMicrophoneIDs
+                coordinator.settings = restored
+            }
+        }
         let previousTake = coordinator.lastTake?.projectURL
         let clock = ContinuousClock()
         let started = clock.now
@@ -332,6 +355,9 @@ final class MCPDebugCameraService {
         }
         let startSeconds = Self.seconds(started.duration(to: clock.now))
         let recordingStarted = clock.now
+        if request.stallPreviewSeconds > 0 {
+            coordinator.remoteCamera.debugIgnoreFramesUntil = recordingStarted + .seconds(request.stallPreviewSeconds)
+        }
         if let dropAfter = request.dropAfterSeconds, dropAfter < seconds {
             try await Task.sleep(for: .seconds(dropAfter))
             coordinator.remoteCamera.debugDropConnection(seconds: request.offlineSeconds)
@@ -563,6 +589,8 @@ extension BlitzRecorderMCPServer {
                 "type": "object",
                 "properties": .object([
                     "seconds": .object(["type": "number", "description": "Recording length, 2 to 600 seconds."]),
+                    "cameraOnly": .object(["type": "boolean", "description": "Only record the iPhone camera."]),
+                    "stallPreviewSeconds": .object(["type": "number", "description": "Ignore preview frames for up to 30 seconds."]),
                     "dropAfterSeconds": .object(["type": "number", "description": "Drop the iPhone connection this many seconds into the take, like a Wi‑Fi loss."]),
                     "offlineSeconds": .object(["type": "number", "description": "How long the connection stays down. Default 10."]),
                 ]),
@@ -647,7 +675,9 @@ extension BlitzRecorderMCPServer {
                 return try Self.debugResult(await service.recordTake(.init(
                     seconds: min(600, max(2, number("seconds") ?? 10)),
                     dropAfterSeconds: number("dropAfterSeconds"),
-                    offlineSeconds: number("offlineSeconds") ?? 10
+                    offlineSeconds: number("offlineSeconds") ?? 10,
+                    cameraOnly: parameters.arguments?["cameraOnly"]?.boolValue == true,
+                    stallPreviewSeconds: min(30, max(0, number("stallPreviewSeconds") ?? 0))
                 )))
             default:
                 return nil

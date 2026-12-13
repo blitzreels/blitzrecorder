@@ -15,6 +15,10 @@ struct CanvasBackgroundStyle: RawRepresentable, Hashable, CaseIterable, Sendable
         rawValue = preset
     }
 
+    static let tide = Self(preset: "tide")
+    static let bloom = Self(preset: "bloom")
+    static let linen = Self(preset: "linen")
+    static let iris = Self(preset: "iris")
     static let black = Self(preset: "black")
     static let graphite = Self(preset: "graphite")
     static let slate = Self(preset: "slate")
@@ -53,6 +57,7 @@ struct CanvasBackgroundStyle: RawRepresentable, Hashable, CaseIterable, Sendable
     static let electric = Self(preset: "electric")
 
     static let allCases: [CanvasBackgroundStyle] = [
+        .tide, .bloom, .linen, .iris,
         .black,
         .graphite,
         .slate,
@@ -152,6 +157,10 @@ struct CanvasBackgroundStyle: RawRepresentable, Hashable, CaseIterable, Sendable
         if solidColor != nil { return "Custom color" }
         if customImageURL != nil { return "Your image" }
         switch base {
+        case .tide: return "Tide"
+        case .bloom: return "Bloom"
+        case .linen: return "Linen"
+        case .iris: return "Iris"
         case .black: return "Black"
         case .graphite: return "Titanium"
         case .slate: return "Slate"

@@ -17,7 +17,9 @@ extension AppDelegate {
         guard let recorder = windowController?.viewModel else { return }
         if editorWindowController == nil {
             editorWindowController = EditorWindowController(.init(
-                coordinator: coordinator,
+                recorder: recorder,
+                mcpServer: mcpServer,
+                updateController: updateController,
                 showRecorder: { [weak self] in self?.showRecorderWindow() },
                 showSettings: { [weak self] pane in self?.windowController?.presentSettings(selecting: pane) },
                 historyChanged: { [weak self] in self?.mainMenuBuilder?.rebuild() },

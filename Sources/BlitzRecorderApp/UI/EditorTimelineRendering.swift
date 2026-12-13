@@ -69,17 +69,17 @@ struct EditorTimelineGrip: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 3)
-            .fill(isActive ? BlitzUI.strongFill : BlitzUI.hoverFill)
+            .fill(isActive ? tint : BlitzUI.panelBackground.opacity(0.94))
             .overlay {
                 RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(isActive ? BlitzUI.strongStroke : BlitzUI.panelStroke, lineWidth: 1)
             }
             .overlay {
                 Capsule()
-                    .fill(isActive ? tint : BlitzUI.supportingText)
+                    .fill(isActive ? BlitzUI.onAccent : BlitzUI.primaryText)
                     .frame(width: 2, height: 12)
             }
-            .frame(width: 8, height: 24)
+            .frame(width: 9, height: isActive ? 30 : 24)
             .shadow(color: BlitzUI.elevationShadow, radius: 2, y: 1)
     }
 }
@@ -286,7 +286,8 @@ struct EditorTimelineMediaCanvas: View, Equatable {
                                 .init(
                                     start: startTime / sourceDuration, end: endTime / sourceDuration
                                 )) ?? 0)
-                        let height = max(1 / displayScale, amplitude * barArea)
+                        let visibleAmplitude = min(1, max(0, amplitude))
+                        let height = max(1 / displayScale, sqrt(visibleAmplitude) * barArea)
                         bars.addRect(
                             CGRect(
                                 x: columnStart - viewport.lowerBound, y: barCenter - height / 2,
@@ -296,7 +297,9 @@ struct EditorTimelineMediaCanvas: View, Equatable {
                 }
             }
             switch (isVideo, videoSound) {
-            case (false, _): context.fill(bars, with: .color(tint.opacity(0.9)))
+            case (false, _):
+                let gradient = Gradient(colors: [tint, tint.opacity(0.76), tint])
+                context.fill(bars, with: .linearGradient(gradient, startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
             case (true, .playing): context.fill(bars, with: .color(BlitzUI.onMediaText.opacity(0.92)))
             case (true, .muted): context.fill(bars, with: .color(BlitzUI.onMediaStroke))
             case (true, .hidden): break

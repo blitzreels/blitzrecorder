@@ -95,48 +95,97 @@ private struct SceneLayoutChoiceCard: View {
     }
 }
 
-/// Stills of the live screen and camera for layout choices. Refreshes every few seconds while the studio is in
-/// front and idle, from the running previews when they have frames; with live previews off it takes one still.
 struct ScenePicturesModifier: ViewModifier {
     @Bindable var vm: RecorderViewModel
-    @Binding var pictures: ScenePictures
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Refresh: Equatable {
         let binding: ScreenSourceBinding?
-        let isActive: Bool
-        let isLive: Bool
+        let cameraID: String?
+        let feeds: CameraFeeds
+        let crop: CGRect?
+        let privacy: ChromePrivacy.Options
+        let screen: Bool
+        let camera: Bool
+        let isRecording: Bool
+        let reduceMotion: Bool
+    }
+
+    private var refresh: Refresh {
+        let recording = vm.state == .recording
+        let active = vm.isStudioOnScreen && !vm.showsFirstRunOnboarding
+            && (recording || (vm.state == .idle && vm.isLivePreviewEnabled))
+        return Refresh(
+            binding: vm.settings.screenSourceBinding,
+            cameraID: vm.settings.selectedCameraID,
+            feeds: vm.settings.cameraFeeds,
+            crop: vm.settings.screenCrop,
+            privacy: vm.settings.chromePrivacy,
+            screen: active && vm.settings.enabledSources.contains(.screen) && vm.hasActiveScreenPickerSelection,
+            camera: active && vm.settings.enabledSources.contains(.camera),
+            isRecording: recording,
+            reduceMotion: reduceMotion
+        )
     }
 
     func body(content: Content) -> some View {
-        content.task(id: Refresh(
-            binding: vm.settings.screenSourceBinding,
-            isActive: vm.isStudioOnScreen && vm.state == .idle,
-            isLive: vm.isLivePreviewEnabled
-        )) {
-            guard vm.isStudioOnScreen, vm.state == .idle else { return }
+        let request = refresh
+        content.task(id: request) {
+            guard !Task.isCancelled else { return }
+            let pictures = vm.scenePictures
+            pictures.reset()
+            guard request.screen || request.camera else { return }
             while !Task.isCancelled {
-                vm.requestCameraStill { if let image = $0 { pictures.camera = image } }
-                await refreshScreenPicture()
-                guard vm.isLivePreviewEnabled else { return }
-                try? await Task.sleep(for: .seconds(5))
+                if vm.previewStage.window?.occlusionState.contains(.visible) == true, NSApp.isActive {
+                    if request.camera {
+                        pictures.cameraFrame.update(using: vm.requestCameraStill)
+                    }
+                    let preview = vm.previewStage.screenPreview
+                    if request.screen, preview.showsLiveFrames {
+                        pictures.screenFrame.update(using: preview.requestStillFrame)
+                    }
+                }
+                let interval = request.reduceMotion ? 5000 : request.isRecording ? 1000 : 400
+                try? await Task.sleep(for: .milliseconds(interval))
             }
         }
-    }
-
-    private func refreshScreenPicture() async {
-        let screenPreview = vm.previewStage.screenPreview
-        if screenPreview.showsLiveFrames {
-            screenPreview.requestStillFrame { if let image = $0 { pictures.screen = image } }
-            return
-        }
-        guard let binding = vm.settings.screenSourceBinding,
-              let image = await vm.screenSourceThumbnail(binding)?
-                .cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
-        pictures.screen = image
+        .onDisappear { vm.scenePictures.reset() }
     }
 }
 
-struct ScenePictures {
-    var screen: CGImage?
-    var camera: CGImage?
+@MainActor
+final class ScenePictures {
+    let screenFrame = Frame()
+    let cameraFrame = Frame()
+    var screen: CGImage? { screenFrame.image }
+    var camera: CGImage? { cameraFrame.image }
+
+    func reset() {
+        screenFrame.clear()
+        cameraFrame.clear()
+    }
+
+    @MainActor
+    @Observable
+    final class Frame {
+        private(set) var image: CGImage?
+        @ObservationIgnored private var pending = false
+        @ObservationIgnored private var generation = 0
+
+        func clear() {
+            generation += 1
+            image = nil
+        }
+
+        func update(using request: (@escaping @MainActor (CGImage?) -> Void) -> Void) {
+            guard !pending else { return }
+            pending = true
+            request { [weak self, generation] image in
+                guard let self else { return }
+                self.pending = false
+                guard generation == self.generation else { return }
+                self.image = image
+            }
+        }
+    }
 }

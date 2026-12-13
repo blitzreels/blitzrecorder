@@ -11,8 +11,43 @@ enum EditorInspectorTab: String, CaseIterable {
     case mistakes = "Mistakes"
     case privacy = "Privacy"
     case audio = "Audio"
-    case exports = "Export"
-    case blitzReels = "BlitzReels"
+
+    static let tools: [Self] = [.layout, .zoom, .text, .silence, .audio, .privacy]
+
+    var tool: Self {
+        switch self {
+        case .color: .layout
+        case .captions: .text
+        case .mistakes: .silence
+        default: self
+        }
+    }
+
+    var toolName: String { tool == .silence ? "Cleanup" : tool.rawValue }
+
+    var sections: [Self] {
+        switch tool {
+        case .layout: [.layout, .color]
+        case .text: [.text, .captions]
+        case .silence: [.silence, .mistakes]
+        default: [self]
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .captions: "Turn what you say into captions, made on this Mac."
+        case .cameras: "Pick the shot from the playhead on, and whose sound plays."
+        case .audio: "Set volumes, clean up your voice and add music."
+        case .color: "Choose a look, compare before and after, then fine-tune."
+        case .layout: "Hover over a look to preview it while paused. Click to apply it to this part."
+        case .text: "Add titles and callouts on top of your video."
+        case .privacy: "Hide emails, passwords and anything else viewers shouldn't see."
+        case .mistakes: "Cut lines said twice, filler words and sounds without words."
+        case .silence: "Cut the long pauses between phrases."
+        case .zoom: "Zoom in on what matters and keep the cursor easy to follow."
+        }
+    }
 
     var systemImage: String {
         switch self {
@@ -26,8 +61,6 @@ enum EditorInspectorTab: String, CaseIterable {
         case .mistakes: return "text.badge.xmark"
         case .privacy: return "eye.slash"
         case .audio: return BlitzSymbols.systemAudio
-        case .exports: return BlitzSymbols.export
-        case .blitzReels: return "wand.and.sparkles"
         }
     }
 }

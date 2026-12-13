@@ -398,9 +398,11 @@ extension RecorderViewModel {
             return
         case .secondCamera where isSourceConfigured(.camera) && settings.sceneLayout.secondCameraFrame != nil:
             return
-        case .canvas, .layout, .color:
+        case .canvas, .layout:
             return
-        case .source, .secondCamera:
+        case .color where isSourceConfigured(.camera):
+            return
+        case .source, .secondCamera, .color:
             break
         }
         inspectorSelection = RecorderInspectorSelection.initial(settings: settings)

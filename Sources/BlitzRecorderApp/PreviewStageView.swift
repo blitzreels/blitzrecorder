@@ -49,6 +49,13 @@ final class PreviewStageView: NSView {
     var isStudioOnScreen = true {
         didSet {
             guard oldValue != isStudioOnScreen else { return }
+            if !isStudioOnScreen {
+                inspectionOrigin = nil
+                dragMode = nil
+                discardCursorRects()
+            }
+            syncPointerTracking()
+            window?.invalidateCursorRects(for: self)
             updateBackgroundAnimation()
         }
     }
@@ -109,7 +116,7 @@ final class PreviewStageView: NSView {
             guard oldValue != allowsLayerInteraction else { return }
             if !allowsLayerInteraction {
                 dragMode = nil
-                NSCursor.arrow.set()
+                if isStudioOnScreen { NSCursor.arrow.set() }
             }
             updateSelectionOverlay()
             invalidateResizeCursorRects()
@@ -123,7 +130,7 @@ final class PreviewStageView: NSView {
                 isCameraCropEditingEnabled = false
                 cameraCropDraftAmount = nil
                 cameraCropDraftPosition = nil
-                NSCursor.arrow.set()
+                if isStudioOnScreen { NSCursor.arrow.set() }
             }
             updateSelectionOverlay()
             invalidateResizeCursorRects()
@@ -133,6 +140,8 @@ final class PreviewStageView: NSView {
     var onSceneLayoutChanged: ((SceneLayout) -> Void)?
     var onSceneLayoutEditingEnded: ((SceneLayout) -> Void)?
     var onLayerResizeEnded: ((SceneLayerKind) -> Void)?
+    var inspectionOrigin: CGPoint?
+    var onInspectSelection: (() -> Void)?
     var onLayerSelected: ((SceneLayerKind) -> Void)?
     var onBackgroundSelected: (() -> Void)?
     var onCropToolbarFrameChanged: ((CGRect?) -> Void)?

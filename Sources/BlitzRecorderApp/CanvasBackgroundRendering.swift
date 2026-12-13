@@ -89,7 +89,9 @@ struct CanvasAppearance {
         let descriptor = self.descriptor
 
         // Base gradient (vertical).
-        if descriptor.baseStops.count <= 1 {
+        if let palette = style.foldPalette {
+            Self.drawFolds(.init(context: ctx, size: size, palette: palette))
+        } else if descriptor.baseStops.count <= 1 {
             ctx.setFillColor((descriptor.baseStops.first?.color ?? .black).cgColor)
             ctx.fill(CGRect(origin: .zero, size: size))
         } else {
@@ -199,7 +201,7 @@ struct CanvasAppearance {
 extension CanvasBackgroundStyle {
     var appearance: CanvasAppearance { CanvasAppearance(style: self) }
 
-    var supportsBackgroundAnimation: Bool { !isImageBased && base != .black && solidColor == nil }
+    var supportsBackgroundAnimation: Bool { !isImageBased && base != .black && solidColor == nil && !Self.folds.contains(base) }
 
     var isImageBased: Bool { isSystemWallpaper || customImageURL != nil }
 

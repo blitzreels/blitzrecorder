@@ -161,6 +161,20 @@ final class RawFileTransferTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: resumeDestination), data)
     }
 
+    func testCancellingAndReleasingUSBConnectionKeepsDescriptorUntilReaderStops() throws {
+        var sockets: [Int32] = [-1, -1]
+        try XCTSkipUnless(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0)
+        defer { Darwin.close(sockets[1]) }
+        let queue = DispatchQueue(label: "test.usb.reader")
+        queue.suspend()
+        defer { queue.resume() }
+        var link: JSONFrameConnection? = JSONFrameConnection(usbFileDescriptor: sockets[0], queue: queue)
+        link?.start()
+        link?.cancel()
+        link = nil
+        XCTAssertNotEqual(Darwin.fcntl(sockets[0], F_GETFD), -1)
+    }
+
     func testUSBFileDescriptorJSONFrameConnectionRoundTrip() async throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)

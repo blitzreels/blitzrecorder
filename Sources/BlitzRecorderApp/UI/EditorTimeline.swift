@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 struct EditorTimelineView: View {
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    let focusMode: Bool
     let project: RecordingProject?
     let transcript: RecordingTranscript?
     let transcriptionStatus: TranscriptionJobStatus
@@ -104,6 +106,8 @@ struct EditorTimelineView: View {
     var body: some View {
         timelineContent
             .onDisappear { cancelTimelineDrag() }
+            .onChange(of: focusMode) { cancelTimelineDrag() }
+            .onChange(of: selection) { selectionFocusTime = nil }
             .onChange(of: project?.edits) { cancelTimelineDrag() }
             .onChange(of: isInteractive) { if !isInteractive { cancelTimelineDrag() } }
             .onChange(of: showsSourceTracks) {
@@ -114,17 +118,21 @@ struct EditorTimelineView: View {
 
     private var timelineContent: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            Rectangle()
-                .fill(BlitzUI.separator)
-                .frame(height: 1)
-            GeometryReader { proxy in
-                timelineBody(viewportWidth: proxy.size.width)
+            if focusMode {
+                focusControls
+            } else {
+                header
+                Rectangle()
+                    .fill(BlitzUI.separator)
+                    .frame(height: 1)
+                GeometryReader { proxy in
+                    timelineBody(viewportWidth: proxy.size.width)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .frame(maxHeight: .infinity, alignment: .top)
+                selectionStatus
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .frame(maxHeight: .infinity, alignment: .top)
-            selectionStatus
         }
         .background(BlitzUI.projectLibraryBackground)
         .onChange(of: projection) { updateTranscriptLayout() }

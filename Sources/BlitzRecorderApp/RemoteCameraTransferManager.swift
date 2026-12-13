@@ -34,7 +34,17 @@ final class RemoteCameraTransferManager {
     }
 
     private var transfers: [UUID: TransferSession] = [:]
-    var channelTasks: [UUID: Task<Void, Never>] = [:]
+    private var validating = Set<UUID>()
+    private var recoveryRequest: PendingImportsRequest?
+    private var attemptedRecoveries = Set<UUID>()
+    private var resumeAfterChannel = Set<UUID>()
+
+    struct ChannelRead {
+        let token: String
+        let task: Task<Void, Never>
+    }
+
+    var channelTasks: [UUID: ChannelRead] = [:]
     var channelSHA256: [UUID: String] = [:]
     var pendingChannelCompletions: [UUID: PendingChannelCompletion] = [:]
     private var continuations: [UUID: CheckedContinuation<MediaWriterCompletion, Error>] = [:]
@@ -55,6 +65,14 @@ final class RemoteCameraTransferManager {
         self.onMessage = onMessage
         self.onTransferFinished = onTransferFinished
         self.validateImportedMedia = validateImportedMedia
+    }
+
+    func pauseBackgroundImports() {
+        for id in Array(transfers.keys) where continuations[id] == nil && unansweredStops[id] == nil {
+            finish(takeID: id, result: .failure(RecorderError.remoteCameraTransferFailed(
+                RemoteCameraTransferProtocol.pausedForTakeReason
+            )))
+        }
     }
 
     func registerPendingImport(
@@ -181,6 +199,13 @@ final class RemoteCameraTransferManager {
         estimatedHostStartTime: UInt64?
     ) {
         unansweredStops.removeValue(forKey: takeID)
+        if transfers.isEmpty, validating.isEmpty,
+           let pending = pendingImportStore.all(settings: settings).first(where: { $0.takeID == takeID }),
+           pending.phase == .failedUnrecoverable,
+           pending.serviceID == nil || pending.serviceID == RemoteCameraProviderID.serviceID(from: settings.selectedCameraID) {
+            _ = beginTransfer(takeID: takeID, destinationURL: pending.destinationURL,
+                              expectedByteCount: byteCount, settings: settings)
+        }
         guard var transfer = transfers[takeID] else { return }
         var manifest = manifest
         manifest.hostTimelineStartTime = manifest.hostTimelineStartTime ?? hostTimelineStartTime
@@ -215,10 +240,7 @@ final class RemoteCameraTransferManager {
     }
 
     func writeChunk(takeID: UUID, offset: Int64, data: Data, isFinal: Bool) {
-        guard var transfer = transfers[takeID] else {
-            finish(takeID: takeID, result: .failure(RecorderError.remoteCameraTransferFailed("Transfer was not initialized.")))
-            return
-        }
+        guard var transfer = transfers[takeID] else { return }
         do {
             switch RemoteCameraTransferProtocol.chunkDisposition(
                 offset: offset,
@@ -276,13 +298,26 @@ final class RemoteCameraTransferManager {
         let settings: RecordingSettings
     }
 
+    func disconnected() {
+        channelTasks.values.forEach { $0.task.cancel() }
+        resumeAfterChannel.removeAll()
+        recoveryRequest = nil
+    }
+
+    func resetRecoveryQueue() {
+        recoveryRequest = nil
+        attemptedRecoveries.removeAll()
+    }
+
     func requestPendingImports(_ request: PendingImportsRequest) {
+        guard request.recordingTakeID == nil else { return }
+        recoveryRequest = request
+        guard transfers.isEmpty, validating.isEmpty, unansweredStops.isEmpty else { return }
         let settings = request.settings
         for pendingImport in pendingImportStore.all(settings: settings) {
             guard pendingImport.serviceID == nil || pendingImport.serviceID == request.serviceID else { continue }
-            guard pendingImport.takeID != request.recordingTakeID,
-                  unansweredStops[pendingImport.takeID] == nil else { continue }
-            guard transfers[pendingImport.takeID] == nil else { continue }
+            guard pendingImport.phase != .failedUnrecoverable,
+                  attemptedRecoveries.insert(pendingImport.takeID).inserted else { continue }
             guard FileManager.default.fileExists(atPath: pendingImport.scratchDirectory.path) else {
                 pendingImportStore.remove(takeID: pendingImport.takeID, settings: settings)
                 continue
@@ -294,22 +329,58 @@ final class RemoteCameraTransferManager {
                 settings: settings
             ) else { continue }
             sendCommand(.requestTransfer(takeID: pendingImport.takeID, resumeOffset: resumeOffset))
+            return
         }
     }
 
     /// After a reconnect only: stops sent while the iPhone was out of reach go out again with their original time.
     func resendUnansweredStops(settings: RecordingSettings) {
+        let serviceID = RemoteCameraProviderID.serviceID(from: settings.selectedCameraID)
         let pendingImports = pendingImportStore.all(settings: settings)
+        for pending in pendingImports where pending.serviceID == nil || pending.serviceID == serviceID {
+            let id = pending.takeID
+            guard transfers[id] != nil, unansweredStops[id] == nil, !validating.contains(id) else { continue }
+            if channelTasks[id] != nil {
+                resumeAfterChannel.insert(id)
+            } else {
+                resumeTransfer(id)
+            }
+        }
         for stop in unansweredStops.values {
             guard let pendingImport = pendingImports.first(where: { $0.takeID == stop.takeID }) else {
                 unansweredStops.removeValue(forKey: stop.takeID)
                 continue
             }
+            guard pendingImport.serviceID == nil || pendingImport.serviceID == serviceID else { continue }
             if transfers[stop.takeID] == nil {
                 _ = beginTransfer(takeID: stop.takeID, destinationURL: pendingImport.destinationURL,
                                   expectedByteCount: 0, settings: settings)
             }
             sendCommand(.stop(stop))
+        }
+    }
+
+    func resumeAfterClosingChannel(_ id: UUID) -> Bool {
+        guard transfers[id] != nil else { return false }
+        guard resumeAfterChannel.remove(id) != nil else { return Task.isCancelled }
+        resumeTransfer(id)
+        return true
+    }
+
+    private func resumeTransfer(_ id: UUID) {
+        guard var transfer = transfers[id] else { return }
+        do {
+            try transfer.fileHandle.synchronize()
+            let size = try transfer.fileHandle.seekToEnd()
+            transfer.receivedByteCount = Int64(size)
+            transfers[id] = transfer
+            channelSHA256.removeValue(forKey: id)
+            pendingChannelCompletions.removeValue(forKey: id)
+            attemptedRecoveries.insert(id)
+            scheduleTimeout(takeID: id, reason: "Timed out resuming the iPhone recording.")
+            sendCommand(.requestTransfer(takeID: id, resumeOffset: transfer.receivedByteCount))
+        } catch {
+            finish(takeID: id, result: .failure(error))
         }
     }
 
@@ -341,7 +412,8 @@ final class RemoteCameraTransferManager {
 
     private func finish(takeID: UUID, result: Result<MediaWriterCompletion, Error>) {
         timeoutTasks.removeValue(forKey: takeID)?.cancel()
-        channelTasks.removeValue(forKey: takeID)?.cancel()
+        resumeAfterChannel.remove(takeID)
+        channelTasks.removeValue(forKey: takeID)?.task.cancel()
         channelSHA256.removeValue(forKey: takeID)
         pendingChannelCompletions.removeValue(forKey: takeID)
         if let transfer = transfers.removeValue(forKey: takeID) {
@@ -358,7 +430,6 @@ final class RemoteCameraTransferManager {
         case .success(let completion):
             continuation.resume(returning: completion)
         case .failure(let error):
-            sendCommand(.cancel)
             continuation.resume(throwing: error)
         }
     }
@@ -370,6 +441,11 @@ final class RemoteCameraTransferManager {
         sha256: String?,
         settings: RecordingSettings
     ) async {
+        guard validating.insert(takeID).inserted else { return }
+        defer {
+            validating.remove(takeID)
+            if let recoveryRequest { requestPendingImports(recoveryRequest) }
+        }
         timeoutTasks.removeValue(forKey: takeID)?.cancel()
         do {
             try transfer.fileHandle.synchronize()
@@ -378,6 +454,9 @@ final class RemoteCameraTransferManager {
             let importedByteCount = (try FileManager.default
                 .attributesOfItem(atPath: transfer.partialURL.path)[.size] as? NSNumber)?
                 .int64Value ?? 0
+            guard transfer.expectedByteCount <= 0 || transfer.expectedByteCount == byteCount else {
+                throw RecorderError.remoteCameraTransferFailed("The iPhone returned a different clip size.")
+            }
             guard importedByteCount == byteCount else {
                 throw RecorderError.remoteCameraTransferFailed("Expected \(byteCount) bytes, imported \(importedByteCount).")
             }
@@ -392,6 +471,15 @@ final class RemoteCameraTransferManager {
                     }.value
                 }
                 guard importedSHA256 == sha256 else {
+                    if attemptedRecoveries.contains(takeID), continuations[takeID] == nil {
+                        let invalid = transfer.partialURL.appendingPathExtension("invalid")
+                        if !FileManager.default.fileExists(atPath: invalid.path) {
+                            try FileManager.default.moveItem(at: transfer.partialURL, to: invalid)
+                            attemptedRecoveries.remove(takeID)
+                            onMessage("The partial copy differs from the iPhone. Downloading a fresh copy.")
+                            return
+                        }
+                    }
                     throw RecorderError.remoteCameraTransferFailed("Checksum mismatch.")
                 }
             } else {
@@ -429,10 +517,15 @@ final class RemoteCameraTransferManager {
             }
             continuation.resume(returning: .wrote(transfer.destinationURL))
         } catch {
-            let failureMessage = Self.importFailureStatusMessage(for: error)
+            let damaged = sha256 != nil && (error as? AVError)?.code == .fileFailedToParse
+            let failureMessage = damaged
+                ? "The iPhone movie is damaged. Both copies were kept. Automatic retries stopped."
+                : Self.importFailureStatusMessage(for: error)
             CaptureLog.note("camera.mov remote import failed: \(failureMessage)")
             onMessage(failureMessage)
-            pendingImportStore.updatePhase(takeID: takeID, phase: .failedRecoverable, settings: settings)
+            pendingImportStore.updatePhase(
+                takeID: takeID, phase: damaged ? .failedUnrecoverable : .failedRecoverable, settings: settings
+            )
             transfers.removeValue(forKey: takeID)
             onTransferFinished(takeID)
             if let continuation = continuations.removeValue(forKey: takeID) {

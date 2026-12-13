@@ -115,20 +115,10 @@ enum LocalCameraSessionConfiguration {
     static func selectedCamera(settings: RecordingSettings, fallbackToDefault: Bool = true) -> AVCaptureDevice? {
         if let selectedCameraID = settings.selectedCameraID,
            let device = AVCaptureDevice(uniqueID: selectedCameraID),
-           device.isConnected,
-           !device.isSuspended {
+           CaptureDeviceCatalog.isCameraInput(device) {
             return device
         }
-
-        let fallback = AVCaptureDevice.default(for: .video)
-            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .unspecified)
-        if fallbackToDefault,
-           fallback?.isConnected == true,
-           fallback?.isSuspended == false {
-            return fallback
-        }
-
-        return CaptureDeviceCatalog.connectedCameras().first
+        return fallbackToDefault ? CaptureDeviceCatalog.defaultCamera() : nil
     }
 
     /// Needs the device lock.

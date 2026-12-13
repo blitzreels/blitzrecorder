@@ -564,12 +564,7 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 
     private func selectedCamera(settings: RecordingSettings) -> AVCaptureDevice? {
-        guard fallsBackToDefaultCamera else {
-            return settings.selectedCameraID
-                .flatMap(AVCaptureDevice.init(uniqueID:))
-                .flatMap { $0.isConnected && !$0.isSuspended ? $0 : nil }
-        }
-        return LocalCameraSessionConfiguration.selectedCamera(settings: settings)
+        LocalCameraSessionConfiguration.selectedCamera(settings: settings, fallbackToDefault: fallsBackToDefaultCamera)
     }
 
     private func makeWriter(

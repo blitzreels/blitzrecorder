@@ -90,7 +90,7 @@ enum BlitzCommandCatalog {
         for pane in studioPanes {
             add(.init(id: "studio-\(pane.0)", group: .studio, title: "\(pane.0) Settings", detail: pane.1,
                       symbol: pane.2, keywords: pane.3, shortcut: nil,
-                      run: { vm.showRecorder(); pane.4() }))
+                      run: { vm.showRecorder(); pane.4(); vm.showsStudioInspector = true }))
         }
         let removes = vm.settings.removesCameraBackgroundAfterRecording
         add(.init(id: "remove-background", group: .studio,
@@ -110,6 +110,11 @@ enum BlitzCommandCatalog {
                       run: { vm.showRecorder(); vm.selectScene(scene.id) }))
         }
 
+        if !theme.usesSatinSilver {
+            add(.init(id: "satin-silver", group: .appearance, title: "Use Satin Silver",
+                      detail: "Graphite accent, satin finish and neutral background", symbol: "circle.lefthalf.filled",
+                      keywords: ["gray", "grey", "theme", "graphite", "silver"], shortcut: nil, run: theme.useSatinSilver))
+        }
         for mode in BlitzAppearanceMode.allCases where mode != theme.mode {
             add(.init(id: "mode-\(mode.rawValue)", group: .appearance, title: "Use \(mode.title) Mode", detail: nil,
                       symbol: mode.symbolName, keywords: ["theme", "appearance", "dark", "light"], shortcut: nil,

@@ -4,6 +4,7 @@ import SwiftUI
 /// connected disk the app does not read yet, with the one action that brings them in.
 struct ProjectLibraryLocationsBar: View {
     @Bindable var vm: RecorderViewModel
+    @State private var expanded = false
     @State private var dismissed: Set<String> = []
 
     private var offline: [ProjectLibraryLocations.Location] {
@@ -25,13 +26,31 @@ struct ProjectLibraryLocationsBar: View {
                     action: nil
                 ))
             }
-            ForEach(suggestions) { suggestion in
-                bar(.init(
-                    id: suggestion.id, symbol: "externaldrive",
-                    message: "\(suggestion.recordingCount) recording\(suggestion.recordingCount == 1 ? "" : "s") on "
-                        + "“\(suggestion.diskName)” in \(suggestion.url.lastPathComponent) aren’t in your library.",
-                    action: .init(title: "Add to Library") { vm.addProjectLibrary(suggestion.url) }
-                ))
+            if suggestions.count > 1 {
+                HStack(spacing: 10) {
+                    Image(systemName: "externaldrive").foregroundStyle(BlitzUI.secondaryText)
+                    Text("Recordings found in \(suggestions.count) other folders")
+                        .font(BlitzType.label)
+                        .foregroundStyle(BlitzUI.supportingText)
+                    Spacer(minLength: 4)
+                    Button(expanded ? "Hide folders" : "Review folders") { expanded.toggle() }
+                        .blitzButton(.secondary)
+                    Button { dismissed.formUnion(suggestions.map(\.id)) } label: { Image(systemName: "xmark") }
+                        .blitzButton(.quiet)
+                        .accessibilityLabel("Dismiss folder suggestions")
+                }
+                .controlSize(.small)
+                .blitzWorkspaceToolbar()
+            }
+            if suggestions.count == 1 || expanded {
+                ForEach(suggestions) { suggestion in
+                    bar(.init(
+                        id: suggestion.id, symbol: "externaldrive",
+                        message: "\(suggestion.recordingCount) recording\(suggestion.recordingCount == 1 ? "" : "s") found in "
+                            + "“\(suggestion.url.lastPathComponent)” on “\(suggestion.diskName)”",
+                        action: .init(title: "Add to Library") { vm.addProjectLibrary(suggestion.url) }
+                    ))
+                }
             }
         }
     }
@@ -60,7 +79,7 @@ struct ProjectLibraryLocationsBar: View {
             if let action = bar.action {
                 Button(action.title, action: action.perform).blitzButton(.secondary)
             }
-            Button("Library Settings…") { vm.showSettings(.recording) }
+            Button("Library Settings…") { vm.showSettings(.files) }
                 .blitzButton(.quiet)
             BlitzToolbarButton(configuration: .init(
                 title: "Dismiss", symbolName: "xmark", showsTitle: false,

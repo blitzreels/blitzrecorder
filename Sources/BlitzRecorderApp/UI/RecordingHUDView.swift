@@ -14,6 +14,7 @@ struct RecordingHUDView: View {
     /// The take's live transcript and notes, shown under the controls when turned on.
     let liveNotes: LiveCallSession
     let actions: RecordingHUDActions
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isDragHovering = false
 
     private var hasPrompt: Bool { vm.hasRecordingControlsPrompt }
@@ -46,9 +47,9 @@ struct RecordingHUDView: View {
         .background(RecordingHUDSurface())
         .onGeometryChange(for: CGSize.self) { $0.size } action: { actions.resize($0) }
         .environment(\.colorScheme, .dark)
-        .animation(.easeOut(duration: 0.12), value: controls.mode)
-        .animation(.easeOut(duration: 0.12), value: showsLiveNotes)
-        .animation(.easeOut(duration: 0.12), value: hasPrompt)
+        .animation(reduceMotion || model.isDragging ? nil : .easeOut(duration: 0.16), value: controls.mode)
+        .animation(reduceMotion || model.isDragging ? nil : .easeOut(duration: 0.16), value: showsLiveNotes)
+        .animation(reduceMotion || model.isDragging ? nil : .easeOut(duration: 0.16), value: hasPrompt)
     }
 
     private var recorderHidden: Bool { !vm.settings.includesRecorderUI }
@@ -76,6 +77,13 @@ struct RecordingHUDView: View {
                     RecordingHUDMeter(levels: vm.micLevels, isActive: vm.state == .recording)
                         .help(vm.selectedMicrophoneDisplayName)
                 }
+                if vm.studioCaptureSummary.skipsMacAudio {
+                    Image(systemName: "speaker.slash.fill")
+                        .font(BlitzType.glyph(11))
+                        .foregroundStyle(BlitzUI.warning)
+                        .accessibilityLabel("Mac audio is off")
+                        .help("This take started without Mac audio")
+                }
                 if !recorderHidden {
                     Image(systemName: RecorderVisibility.symbol(hidden: false))
                         .font(BlitzType.glyph(11))
@@ -92,7 +100,7 @@ struct RecordingHUDView: View {
                 RecordingHUDDragHandle(onBegan: actions.dragChanged, onEnded: actions.dragEnded)
                     .blitzCursor(model.isDragging ? .closedHand : .openHand)
                     .onHover { isDragHovering = $0 }
-                    .help("Drag to move recording controls")
+                    .help("\(vm.studioCaptureSummary.title) · Drag to move · \(RecordingControls.shortcutLabel) to hide")
                     .accessibilityHidden(true)
             }
             buttons
@@ -122,7 +130,7 @@ struct RecordingHUDView: View {
                 Image(systemName: "pause.fill")
                     .font(BlitzType.symbol(9))
                     .foregroundStyle(BlitzUI.warning)
-                Text(vm.formattedElapsed).foregroundStyle(BlitzUI.supportingText)
+                Text(vm.formattedElapsed).foregroundStyle(BlitzUI.warning)
             default:
                 RecordingHUDDot()
                 Text(vm.formattedElapsed).foregroundStyle(BlitzUI.primaryText)
@@ -143,9 +151,14 @@ struct RecordingHUDView: View {
             .transition(.opacity)
     }
 
-    @ViewBuilder
-    private var buttons: some View {
-        if isDiscreet { discreetControls } else { largeControls }
+    private var pauseButton: some View {
+        RecordingHUDIconButton(configuration: .init(
+            symbol: vm.state == .paused ? "play.fill" : "pause.fill",
+            fill: vm.state == .paused ? BlitzUI.warning.opacity(0.25) : .clear,
+            help: vm.state == .paused ? "Resume" : "Pause",
+            isEnabled: vm.state == .recording || vm.state == .paused,
+            action: vm.togglePause
+        ))
     }
 
     private var sizeButton: some View {
@@ -167,16 +180,9 @@ struct RecordingHUDView: View {
         ))
     }
 
-    private var discreetControls: some View {
+    private var buttons: some View {
         HStack(spacing: 2) {
-            sizeButton
-            stopButton
-        }
-    }
-
-    private var largeControls: some View {
-        HStack(spacing: 2) {
-            if hasLiveNotes {
+            if hasLiveNotes && !isDiscreet {
                 RecordingHUDIconButton(configuration: .init(
                     symbol: "flag", fill: .clear,
                     help: "Mark this moment (⌃⌥M from any app). It becomes a titled moment and a chapter.",
@@ -193,13 +199,7 @@ struct RecordingHUDView: View {
                 ))
             }
             sizeButton
-            RecordingHUDIconButton(configuration: .init(
-                symbol: vm.state == .paused ? "play.fill" : "pause.fill",
-                fill: .clear,
-                help: vm.state == .paused ? "Resume" : "Pause",
-                isEnabled: vm.state == .recording || vm.state == .paused,
-                action: vm.togglePause
-            ))
+            pauseButton
             stopButton
         }
     }
@@ -218,8 +218,7 @@ struct RecordingHUDView: View {
                     BlitzSourcePicker(model: ScreenCaptureSourcePickerModel(vm: vm, enabled: vm.canAdjustScreenCapture).model)
                 }
             }
-        }
-        if let notice = vm.screenSource.autoSwitchNotice {
+        } else if let notice = vm.screenSource.autoSwitchNotice {
             promptRow {
                 RecordingSourceAppIcon(binding: notice)
                     .frame(width: 24, height: 24)
@@ -228,44 +227,76 @@ struct RecordingHUDView: View {
                 Spacer(minLength: 0)
             }
         } else if let suggestion = vm.screenSource.suggestedScreenSource, vm.state == .recording {
-            HStack {
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("This window isn’t being recorded", systemImage: "exclamationmark.triangle.fill")
-                        .font(BlitzType.section)
-                        .foregroundStyle(BlitzUI.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let current = vm.settings.screenSourceBinding {
-                        Text("Still recording: \(current.displayName)")
-                            .font(BlitzType.caption)
-                            .foregroundStyle(BlitzUI.primaryText)
-                            .lineLimit(2)
-                            .help(current.displayName)
-                    }
-                    HStack(spacing: 8) {
-                        RecordingSourceAppIcon(binding: suggestion)
-                            .frame(width: 32, height: 32)
-                        Text(suggestion.displayName)
-                            .foregroundStyle(BlitzUI.secondaryText)
-                            .lineLimit(2)
-                            .help(suggestion.displayName)
-                    }
-                    HStack {
-                        Button("Keep current", action: vm.dismissScreenSuggestion)
-                            .blitzButton(.quiet)
-                        Spacer(minLength: 8)
-                        Button("Switch to this window", action: vm.acceptScreenSuggestion)
-                            .blitzButton(.accent)
-                    }
-                    .controlSize(.regular)
-                }
+            if isDiscreet {
+                compactSuggestion(suggestion)
+            } else {
+                expandedSuggestion(suggestion)
             }
-            .font(BlitzType.label)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(BlitzUI.warning.opacity(0.1), in: .rect(cornerRadius: BlitzUI.surfaceRadius, style: .continuous))
-            .padding(4)
-            .transition(.opacity)
         }
+    }
+
+    private func compactSuggestion(_ suggestion: ScreenSourceBinding) -> some View {
+        promptRow {
+            RecordingSourceAppIcon(binding: suggestion)
+                .frame(width: 24, height: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Outside the recording")
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.warning)
+                Text(suggestion.displayName)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(suggestion.displayName)
+            }
+            Spacer(minLength: 0)
+            Button("Keep current", action: vm.dismissScreenSuggestion)
+                .blitzButton(.quiet)
+                .help("Keep recording the current window")
+            Button("Switch", action: vm.acceptScreenSuggestion)
+                .blitzButton(.accent)
+                .help("Record \(suggestion.displayName)")
+        }
+        .controlSize(.small)
+    }
+
+    private func expandedSuggestion(_ suggestion: ScreenSourceBinding) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("This window isn’t being recorded", systemImage: "exclamationmark.triangle.fill")
+                    .font(BlitzType.section)
+                    .foregroundStyle(BlitzUI.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let current = vm.settings.screenSourceBinding {
+                    Text("Still recording: \(current.displayName)")
+                        .font(BlitzType.caption)
+                        .foregroundStyle(BlitzUI.primaryText)
+                        .lineLimit(2)
+                        .help(current.displayName)
+                }
+                HStack(spacing: 8) {
+                    RecordingSourceAppIcon(binding: suggestion)
+                        .frame(width: 32, height: 32)
+                    Text(suggestion.displayName)
+                        .foregroundStyle(BlitzUI.secondaryText)
+                        .lineLimit(2)
+                        .help(suggestion.displayName)
+                }
+                HStack {
+                    Button("Keep current", action: vm.dismissScreenSuggestion)
+                        .blitzButton(.quiet)
+                    Spacer(minLength: 8)
+                    Button("Switch to this window", action: vm.acceptScreenSuggestion)
+                        .blitzButton(.accent)
+                }
+                .controlSize(.regular)
+            }
+        }
+        .font(BlitzType.label)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(BlitzUI.warning.opacity(0.1), in: .rect(cornerRadius: BlitzUI.surfaceRadius, style: .continuous))
+        .padding(4)
+        .transition(.opacity)
     }
 
     private func promptRow<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {

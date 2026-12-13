@@ -27,10 +27,29 @@ extension RecorderViewModel {
         cancelPendingPermissionRequests()
         UserDefaults.standard.set(true, forKey: Self.firstRunOnboardingKey)
         showsFirstRunOnboarding = false
+        if studioMode == .record { onLivePreviewChanged?(isLivePreviewEnabled) }
+    }
+
+    func configureFirstRecording(_ sources: Set<CaptureSource>) {
+        guard state == .idle, !isRequestingPermissions, showsFirstRunOnboarding else { return }
+        let current = settings.enabledSources
+        for source in current.subtracting(sources) { coordinator.removeSource(source) }
+        for source in sources.subtracting(current) { coordinator.addSource(source) }
+        syncSettings()
+        refreshPermissionStatus()
     }
 
     func startFromCover() {
+        guard state == .idle, let setup = FirstRecordingSetup.selected(in: settings.enabledSources) else { return }
+        let preset = setup.preset(for: settings.layout)
+        if let scene = currentScenes.first(where: { $0.snapshot.selectedScenePreset == preset }) {
+            selectScene(scene.id)
+        }
+        for source in setup.video where !settings.visibleSources.contains(source) { coordinator.addSource(source) }
+        syncSettings()
         dismissFirstRunOnboarding()
+        showRecorder()
+        if screenNeedsPicking { pickScreen() }
     }
 
     private func requestScreenAccessUntilRestart() async -> PermissionRequestResult {
@@ -52,12 +71,6 @@ extension RecorderViewModel {
                 await refreshSources()
             }
         }
-    }
-
-    func enableSystemAudioFromCover() {
-        coordinator.addSource(.systemAudio)
-        syncSettings()
-        requestScreenAccessFromCover()
     }
 
     func requestCameraAccessFromCover() {
@@ -263,7 +276,7 @@ extension RecorderViewModel {
     var permissionStatusRows: [PermissionStatusRow] {
         _ = permissionRefreshToken
         let readiness = recordingReadiness
-        let hasPersistentScreenCaptureAccess = coordinator.hasScreenCaptureAccess()
+        let hasPersistentScreenCaptureAccess = isPersistentScreenCaptureAccessActive
         let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? "BlitzRecorder"
         let permissionGate = coordinator.permissionGate
@@ -313,7 +326,7 @@ extension RecorderViewModel {
     }
 
     var isPersistentScreenCaptureAccessActive: Bool {
-        coordinator.hasScreenCaptureAccess()
+        readinessCache.hasScreenAccess(.init(token: permissionRefreshToken, check: coordinator.hasScreenCaptureAccess))
     }
 
     var shouldShowAppWindowSourcePermissionHint: Bool {

@@ -41,7 +41,7 @@ final class BlitzIllustratedLabelTests: XCTestCase {
                 EditorMotionPreview(configuration: .init(
                     effect: effect,
                     source: .init(screen: nil, camera: nil, background: .black),
-                    isAnimating: false
+                    cursorStyle: .standard, isAnimating: false
                 ))
                 .frame(width: 80, height: 50)
             )

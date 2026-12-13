@@ -72,7 +72,7 @@ final class CameraCompanionRecordingRuntime {
         case .cancel:
             cancelActiveTransfer(reason: "Mac cancelled remote camera command")
             cancelActiveRecording(reason: "Mac cancelled remote camera command")
-        case .hello, .pair, .requestCapabilities, .applySettings, .updateStudioHUD:
+        case .hello, .pair, .requestCapabilities, .applySettings, .updateStudioHUD, .monitorHeartbeat:
             break
         }
     }
@@ -117,6 +117,10 @@ final class CameraCompanionRecordingRuntime {
 
     func cancelActiveTransfer(reason: String, notifyMac: Bool = true) {
         transferSender.cancel(reason: reason, notifyMac: notifyMac)
+        if recordingStateMachine.phase == .transferring {
+            recordingStateMachine.markPendingImport(deviceStopTime: activeDeviceStopTime ?? DispatchTime.now().uptimeNanoseconds)
+            statusMessage = "Waiting to resume import"
+        }
         setActiveTransferProgress(nil)
     }
 
@@ -463,7 +467,8 @@ final class CameraCompanionRecordingRuntime {
     }
 
     private func announceTransferReady(takeID: UUID) {
-        let recordingURL = activeRecordingURL ?? dependencies.existingRecordingURL(takeID)
+        let currentURL = takeID == activeTakeID ? activeRecordingURL : nil
+        let recordingURL = currentURL ?? dependencies.existingRecordingURL(takeID)
         guard let recordingURL,
               let byteCount = Self.fileSize(at: recordingURL) else {
             recordingStateMachine.fail("Clip is still saving.")
@@ -513,7 +518,8 @@ final class CameraCompanionRecordingRuntime {
             return
         }
         guard takeID != activeTakeID || recordingStateMachine.phase != .stopping else { return }
-        let recordingURL = activeRecordingURL ?? dependencies.existingRecordingURL(takeID)
+        let currentURL = takeID == activeTakeID ? activeRecordingURL : nil
+        let recordingURL = currentURL ?? dependencies.existingRecordingURL(takeID)
         let fileSize = recordingURL.flatMap(Self.fileSize(at:)) ?? 0
         guard let recordingURL, fileSize > 0 else {
             if let recordingURL, recordingURL != activeRecordingURL {
@@ -524,6 +530,7 @@ final class CameraCompanionRecordingRuntime {
             return
         }
 
+        activeTakeID = takeID
         activeRecordingURL = recordingURL
         let clampedResumeOffset = RemoteCameraTransferProtocol.clampedResumeOffset(resumeOffset, fileSize: fileSize)
         recordingStateMachine.transfer(takeID: takeID, recordingURL: recordingURL)
@@ -566,7 +573,8 @@ final class CameraCompanionRecordingRuntime {
             return
         }
 
-        guard let progress = activeTransferProgress,
+        guard recordingStateMachine.phase == .pendingImport,
+              let progress = activeTransferProgress,
               progress.takeID == takeID,
               RemoteCameraTransferProtocol.shouldCompleteImport(
                 receivedByteCount: receivedByteCount,
@@ -604,7 +612,7 @@ final class CameraCompanionRecordingRuntime {
         onSnapshotChanged?(CameraCompanionRecordingSnapshot(
             phase: recordingStateMachine.phase,
             activeRecordingURL: activeRecordingURL,
-            activeTransferProgress: activeTransferProgress,
+            activeTransferProgress: recordingStateMachine.phase == .transferring ? activeTransferProgress : nil,
             statusMessage: statusMessage
         ))
     }

@@ -6,6 +6,9 @@ import Observation
 @Observable
 @MainActor
 final class EditorExportState {
+    var localExport: LocalVideoExport?
+    var localResultProjectID: UUID?
+    var editorExportDestination = EditorExportDestination.file
     var isEditorExportPresented = false
     var isExportingVariants = false
     var variantExportIndex = 0
@@ -84,6 +87,8 @@ final class RecordingSessionUIState {
     var elapsedSeconds: Int = 0
     var captureStopProgress: CaptureStopProgress?
     var finishingStartedAt: Date?
+    var stoppedDuration = 0
+    var savedRecording: RecordingSavedMoment?
     var countdownRemaining: Int?
     var countdownSeconds = RecordingCountdownPreference().seconds
     var countdownTask: Task<Void, Never>?

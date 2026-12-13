@@ -278,7 +278,9 @@ extension RecordingProject {
         let outputVariants: [RecordingOutputVariant]
         let activeOutputLayout: CaptureLayout?
         let privacyMasks: [PrivacyMask]
+        let chromePrivacy: ChromePrivacy?
         let cameraFollowsZoom: Bool
+        let cameraSpeech: [CameraSpeech]
         let cameraGrades: [String: CameraColorGrade]
 
         static let empty = TimelineEditsSnapshot(cuts: [], textOverlays: [], zoom: .empty)
@@ -294,8 +296,10 @@ extension RecordingProject {
             self.silenceOverrides = []
             self.cursorStyle = .standard
             self.cameraFollowsZoom = false
+            self.cameraSpeech = []
             self.cameraGrades = [:]
             self.privacyMasks = []
+            self.chromePrivacy = nil
             self.outputVariants = []
             self.voiceCleanup = .disabled
             self.activeOutputLayout = nil
@@ -312,8 +316,10 @@ extension RecordingProject {
             silenceOverrides = edits.silenceOverrides
             cursorStyle = edits.cursorStyle
             cameraFollowsZoom = edits.cameraFollowsZoom
+            cameraSpeech = edits.cameraSpeech
             cameraGrades = edits.cameraGrades
             privacyMasks = edits.privacyMasks
+            chromePrivacy = edits.chromePrivacy
             outputVariants = edits.outputVariants
             voiceCleanup = edits.voiceCleanup
             activeOutputLayout = edits.activeOutputLayout
@@ -334,8 +340,10 @@ extension RecordingProject {
             voiceCleanup = try container.decodeIfPresent(VoiceCleanupSettings.self, forKey: .voiceCleanup) ?? .disabled
             outputVariants = try container.decodeIfPresent([RecordingOutputVariant].self, forKey: .outputVariants) ?? []
             activeOutputLayout = try container.decodeIfPresent(CaptureLayout.self, forKey: .activeOutputLayout)
+            chromePrivacy = try container.decodeIfPresent(ChromePrivacy.self, forKey: .chromePrivacy)
             privacyMasks = try container.decodeIfPresent([PrivacyMask].self, forKey: .privacyMasks) ?? []
             cameraFollowsZoom = try container.decodeIfPresent(Bool.self, forKey: .cameraFollowsZoom) ?? false
+            cameraSpeech = try container.decodeIfPresent([CameraSpeech].self, forKey: .cameraSpeech) ?? []
             cameraGrades = try container.decodeIfPresent([String: CameraColorGrade].self, forKey: .cameraGrades) ?? [:]
         }
 
@@ -347,7 +355,9 @@ extension RecordingProject {
                 silenceOverrides: silenceOverrides,
                 cursorStyle: cursorStyle,
                 cameraFollowsZoom: cameraFollowsZoom,
+                cameraSpeech: cameraSpeech,
                 privacyMasks: privacyMasks,
+                chromePrivacy: chromePrivacy,
                 outputVariants: outputVariants,
                 activeOutputLayout: activeOutputLayout,
                 voiceCleanup: voiceCleanup,
@@ -361,7 +371,7 @@ extension RecordingProject {
 
         var isEmpty: Bool {
             captions == .empty && silenceSettings == nil && videoSplits.isEmpty && !silenceRemovalApplied && cuts.isEmpty && textOverlays.isEmpty && zoom.keyframes.isEmpty && silenceOverrides.isEmpty
-                && cursorStyle == .standard && !cameraFollowsZoom && cameraGrades.isEmpty && privacyMasks.isEmpty && outputVariants.isEmpty && activeOutputLayout == nil && voiceCleanup == .disabled
+                && cursorStyle == .standard && !cameraFollowsZoom && cameraGrades.isEmpty && privacyMasks.isEmpty && chromePrivacy == nil && outputVariants.isEmpty && activeOutputLayout == nil && voiceCleanup == .disabled
         }
     }
 

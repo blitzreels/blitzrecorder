@@ -2,45 +2,38 @@ import SwiftUI
 
 enum EditorInspectorMetrics {
     static let horizontalPadding: CGFloat = 20
-    static let verticalPadding: CGFloat = 16
+    static let verticalPadding: CGFloat = 12
     static let sectionSpacing: CGFloat = 20
 }
 
 struct EditorInspectorPane<Content: View, Footer: View>: View {
     struct Configuration {
-        let title: String
-        let detail: String
         let showsFooter: Bool
         @ViewBuilder let content: () -> Content
         @ViewBuilder let footer: () -> Footer
     }
 
     let configuration: Configuration
+    @State private var moreBelow = false
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(configuration.title)
-                            .font(BlitzType.title)
-                            .foregroundStyle(BlitzUI.primaryText)
-                        Text(configuration.detail)
-                            .font(BlitzType.body)
-                            .foregroundStyle(BlitzUI.supportingText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
                     configuration.content()
                 }
                 .padding(.horizontal, EditorInspectorMetrics.horizontalPadding)
                 .padding(.top, EditorInspectorMetrics.verticalPadding)
-                .padding(.bottom, EditorInspectorMetrics.verticalPadding + BlitzScrollFade.height)
+                .padding(.bottom, EditorInspectorMetrics.verticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
-            .blitzScrollFade(edges: configuration.showsFooter ? .bottom : [])
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.contentSize.height - geometry.visibleRect.maxY > 2
+            } action: { _, below in
+                moreBelow = below
+            }
+            .blitzScrollFade(edges: moreBelow ? .bottom : [])
             if configuration.showsFooter {
                 VStack(alignment: .leading, spacing: 10) {
                     configuration.footer()
@@ -54,7 +47,6 @@ struct EditorInspectorPane<Content: View, Footer: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(BlitzMaterialBackground(kind: .sidebar))
         .foregroundStyle(BlitzUI.primaryText)
         .buttonStyle(BlitzButtonStyle(.secondary))
         .controlSize(.regular)

@@ -1,7 +1,42 @@
 import AVFoundation
 import Foundation
 
+struct EditorSceneTransitionChange {
+    let index: Int
+    let preset: SceneTransitionPreset
+    let timelineDuration: Double
+
+    func apply(to events: inout [RecordingProject.SceneEventSnapshot]) -> Bool {
+        guard index > 0, events.indices.contains(index) else { return false }
+        let end = events.indices.contains(index + 1) ? min(events[index + 1].time, timelineDuration) : timelineDuration
+        guard end > events[index].time else { return false }
+        var transition = preset.transition
+        transition.duration = min(transition.duration, end - events[index].time)
+        events[index].transition = .init(transition)
+        return true
+    }
+}
+
 extension RecorderViewModel {
+    func applySceneTransition(_ change: EditorSceneTransitionChange) -> Bool {
+        guard var project = lastExportedProject else { return false }
+        let action = "Change Transition"
+        var edits = project.edits
+        if let layout = edits.activeOutputLayout {
+            guard let index = edits.outputVariants.firstIndex(where: { $0.layout == layout }) else { return false }
+            var variant = edits.outputVariants[index].restoringSecondCameras(from: project)
+            guard change.apply(to: &variant.scenes) else { return false }
+            edits.outputVariants[index] = variant
+            return applyTimelineEdits(.init(edits: edits, actionName: action))
+        }
+        guard change.apply(to: &project.sceneEvents) else { return false }
+        guard project.sceneEvents != lastExportedProject?.sceneEvents else { return true }
+        return commitEditorWrite(.init(actionName: action, successMessage: nil, refreshesLibrary: false) {
+            [coordinator, settings, project] url in
+            try coordinator.restoreProjectSceneTimeline(.init(projectURL: url, snapshot: project, baseSettings: settings))
+        })
+    }
+
     @discardableResult
     func applyProjectSceneCorrection(_ request: EditorProjectSceneCorrectionRequest) -> Bool {
         if let layout = lastExportedProject?.edits.activeOutputLayout {

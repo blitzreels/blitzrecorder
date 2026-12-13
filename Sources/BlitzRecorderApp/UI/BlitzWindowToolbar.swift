@@ -98,6 +98,8 @@ private struct WindowToolbarLeadingInsetKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var hasAppSidebar = false
+
     var workspaceRecorder: RecorderViewModel? {
         get { self[WorkspaceRecorderKey.self] }
         set { self[WorkspaceRecorderKey.self] = newValue }
@@ -116,22 +118,21 @@ private struct GlobalExportProgressBar: View {
         vm.recentProjects.first { $0.projectPath == vm.exports.activeExportProjectURL?.path }?.displayTitle ?? "video"
     }
 
-    private var progress: Double {
-        guard vm.exports.isExportingVariants else { return vm.exports.exportProgress }
-        return (Double(max(0, vm.exports.variantExportIndex - 1)) + vm.exports.exportProgress) / Double(max(1, vm.exports.variantExportTotal))
-    }
+    @Environment(\.hasAppSidebar) private var hasSidebar
 
     var body: some View {
-        if vm.isExporting {
+        if vm.isExporting && (vm.exports.localExport == nil || (!hasSidebar && !vm.showsExportCard)) {
+            let progress = vm.exports.totalProgress
             BlitzAdaptiveRow() {
                 Text("Exporting \(projectTitle)")
                     .lineLimit(1)
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(BlitzUI.accent)
+                BlitzTransferProgress(fraction: progress, height: 6)
                     .frame(minWidth: 80, maxWidth: 220)
                 Text("\(Int((progress * 100).rounded()))%")
                     .monospacedDigit()
+                if vm.exports.localExport != nil {
+                    Button("Show progress", action: vm.restoreLocalExport).blitzButton(.secondary)
+                }
             }
             .font(BlitzType.caption)
             .controlSize(.small)

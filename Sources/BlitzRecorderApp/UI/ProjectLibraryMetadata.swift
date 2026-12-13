@@ -34,6 +34,10 @@ struct ProjectLibraryMetadata {
     let sizeBytes: Int64?
     let videoQuality: ProjectVideoQuality?
     let sourceRoles: Set<String>
+    var editRevision: Int?
+    var hoverURL: URL?
+    var hoverStart: Double = 0
+    var protectedPoster = false
 
     var durationLabel: String? {
         durationSeconds.map(Self.durationLabel)
@@ -162,6 +166,7 @@ enum ProjectLibraryMetadataLoader {
     private struct ThumbnailRequest {
         let url: URL?
         let generatesThumbnail: Bool
+        let protectedPoster: Bool
         let startSeconds: Double
     }
 
@@ -190,8 +195,10 @@ enum ProjectLibraryMetadataLoader {
         let captureSource: CaptureSource = source?.role == "camera" ? .camera : .screen
         let startSeconds = source == nil ? 0 : max(0,
             project.timelineTrimOffsetSeconds - (project.sourceTimelineOffsetSeconds[captureSource.rawValue] ?? 0))
+        let protected = source != nil && (!project.edits.privacyMasks.isEmpty || project.edits.chromePrivacy?.options.enabled == true)
         async let thumbnail = thumbnail(.init(
-            url: previewURL, generatesThumbnail: request.generatesThumbnails, startSeconds: startSeconds))
+            url: previewURL, generatesThumbnail: request.generatesThumbnails,
+            protectedPoster: protected, startSeconds: startSeconds))
         async let videoDetails = videoDetails(for: previewURL)
         let details = await videoDetails
 
@@ -201,7 +208,10 @@ enum ProjectLibraryMetadataLoader {
             sourceSummary: sourceSummary(existingSources),
             sizeBytes: sizeBytes(existingSources),
             videoQuality: details.quality,
-            sourceRoles: Set(existingSources.map(\.role))
+            sourceRoles: Set(existingSources.map(\.role)),
+            editRevision: project.editRevision,
+            hoverURL: protected || (source != nil && !project.edits.cuts.isEmpty) || details.quality == nil ? nil : previewURL,
+            hoverStart: startSeconds, protectedPoster: protected
         )
     }
 
@@ -222,12 +232,14 @@ enum ProjectLibraryMetadataLoader {
     private static func thumbnail(_ request: ThumbnailRequest) async -> NSImage? {
         guard !Task.isCancelled, let url = request.url else { return nil }
         let cacheURL = MediaFileFingerprint(url: url).map {
-            thumbnailCacheDirectory.appendingPathComponent("\($0.cacheKey)-\(request.startSeconds.bitPattern).jpg")
+            let variant = request.protectedPoster ? "-private" : ""
+            return thumbnailCacheDirectory.appendingPathComponent("\($0.cacheKey)-\(request.startSeconds.bitPattern)\(variant).jpg")
         }
         if let cacheURL, let cached = NSImage(contentsOf: cacheURL) { return cached }
         guard request.generatesThumbnail, !Task.isCancelled else { return nil }
         let frame = await ProjectThumbnailSampling.firstFrame(.init(url: url, startSeconds: request.startSeconds))
-        let generated = frame.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+        let poster = request.protectedPoster ? frame.flatMap(privatePoster) : frame
+        let generated = poster.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
         if let cacheURL, let generated,
            let tiff = generated.tiffRepresentation,
            let data = NSBitmapImageRep(data: tiff)?.representation(using: .jpeg, properties: [.compressionFactor: 0.82]) {
@@ -235,6 +247,15 @@ enum ProjectLibraryMetadataLoader {
             try? data.write(to: cacheURL, options: .atomic)
         }
         return generated
+    }
+
+    private static func privatePoster(_ frame: CGImage) -> CGImage? {
+        guard let context = CGContext(data: nil, width: 8, height: 5, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(frame, in: CGRect(x: 0, y: 0, width: 8, height: 5))
+        return context.makeImage()
     }
 
     private static let thumbnailCacheDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -352,9 +373,11 @@ final class ProjectLibraryMetadataStore {
         var next = metadata
         for (entry, value) in request.values {
             next[entry.id] = ProjectLibraryMetadata(
-                thumbnail: value.thumbnail ?? (request.generatesThumbnails ? nil : next[entry.id]?.thumbnail),
+                thumbnail: value.thumbnail ?? (request.generatesThumbnails || value.protectedPoster ? nil : next[entry.id]?.thumbnail),
                 durationSeconds: value.durationSeconds, sourceSummary: value.sourceSummary,
-                sizeBytes: value.sizeBytes, videoQuality: value.videoQuality, sourceRoles: value.sourceRoles)
+                sizeBytes: value.sizeBytes, videoQuality: value.videoQuality, sourceRoles: value.sourceRoles,
+                editRevision: value.editRevision, hoverURL: value.hoverURL, hoverStart: value.hoverStart,
+                protectedPoster: value.protectedPoster)
             loadedVersions[entry.id] = entry.updatedAt
             if request.generatesThumbnails { thumbnailVersions[entry.id] = entry.updatedAt }
         }

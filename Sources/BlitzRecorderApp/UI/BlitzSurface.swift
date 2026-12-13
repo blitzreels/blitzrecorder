@@ -1,25 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Soft light taken from the content itself, placed behind it.
-struct BlitzAmbientGlow: View {
-    let image: NSImage?
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        if let image {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .blur(radius: 90)
-                .saturation(colorScheme == .dark ? 1.7 : 2)
-                .opacity(colorScheme == .dark ? 0.5 : 0.22)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
 /// System material behind a pane, so macOS draws the glass (and adopts Liquid Glass on Tahoe).
 struct BlitzMaterialBackground: NSViewRepresentable {
     enum Kind {

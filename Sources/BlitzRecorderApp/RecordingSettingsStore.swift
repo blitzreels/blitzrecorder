@@ -18,6 +18,7 @@ enum RecordingSettingsStore {
         static let savesSourceFiles = "recording.savesSourceFiles"
         static let showsRuleOfThirdsOverlay = "recording.showsRuleOfThirdsOverlay"
         static let socialSafeZoneOverlay = "recording.socialSafeZoneOverlay"
+        static let chromePrivacy = "recording.chromePrivacy"
         static let includeCursor = "recording.includeCursor"
         static let includesRecorderUI = "recording.includesRecorderUI"
         static let enabledSources = "recording.enabledSources"
@@ -130,6 +131,10 @@ enum RecordingSettingsStore {
             settings.socialSafeZoneOverlay = socialSafeZoneOverlay
         }
 
+        if let data = defaults.data(forKey: Key.chromePrivacy),
+           let options = try? JSONDecoder().decode(ChromePrivacy.Options.self, from: data) {
+            settings.chromePrivacy = options
+        }
         if defaults.object(forKey: Key.includeCursor) != nil {
             settings.includeCursor = defaults.bool(forKey: Key.includeCursor)
         }
@@ -341,6 +346,7 @@ enum RecordingSettingsStore {
         defaults.set(true, forKey: Key.savesSourceFiles)
         defaults.set(settings.showsRuleOfThirdsOverlay, forKey: Key.showsRuleOfThirdsOverlay)
         defaults.set(settings.socialSafeZoneOverlay.rawValue, forKey: Key.socialSafeZoneOverlay)
+        defaults.set(try? JSONEncoder().encode(settings.chromePrivacy), forKey: Key.chromePrivacy)
         defaults.set(settings.includeCursor, forKey: Key.includeCursor)
         defaults.set(settings.includesRecorderUI, forKey: Key.includesRecorderUI)
         defaults.set(settings.enabledSources.map(\.rawValue).sorted(), forKey: Key.enabledSources)

@@ -27,6 +27,16 @@ final class RemoteCameraControlClientTests: XCTestCase {
         client.cancel()
     }
 
+    func testWiredSelectionUsesKnownPhoneOrAvoidsAnAmbiguousUSBConnection() throws {
+        let first = USBMuxClient.Device(deviceID: 1, serialNumber: "first", connectionType: "USB")
+        let second = USBMuxClient.Device(deviceID: 2, serialNumber: "second", connectionType: "USB")
+        let known = try XCTUnwrap(RemoteCameraControlClient.usbFingerprint(second))
+        XCTAssertNil(RemoteCameraControlClient.usbDevice(for: .init(devices: [first, second], knownDevice: nil)))
+        XCTAssertNil(RemoteCameraControlClient.usbDevice(for: .init(devices: [first], knownDevice: known)))
+        XCTAssertEqual(RemoteCameraControlClient.usbDevice(for: .init(devices: [first, second], knownDevice: known)), second)
+        XCTAssertEqual(RemoteCameraControlClient.usbDevice(for: .init(devices: [first], knownDevice: nil)), first)
+    }
+
     private func makeService() -> DiscoveredBonjourService {
         DiscoveredBonjourService(
             id: "Alice-iPhone._blitzrecorder-camera._tcp.local.",

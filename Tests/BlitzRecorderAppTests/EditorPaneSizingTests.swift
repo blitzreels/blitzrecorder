@@ -7,7 +7,7 @@ import SwiftUI
 final class EditorPaneSizingTests: XCTestCase {
     @MainActor
     func testInspectorAlwaysSitsAboveTheTimeline() throws {
-        let host = NSHostingView(rootView: EditorWorkspaceSplitView(showsSourceTracks: true,
+        let host = NSHostingView(rootView: EditorWorkspaceSplitView(showsSourceTracks: true, focusMode: false,
             preview: { Color(red: 1, green: 0, blue: 0) },
             inspector: { Color(red: 0, green: 0, blue: 1) },
             timeline: { Color(red: 0, green: 1, blue: 0) }).frame(width: 1200, height: 700))
@@ -19,6 +19,36 @@ final class EditorPaneSizingTests: XCTestCase {
         let bottom = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide - 10, y: bitmap.pixelsHigh - 10)?.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(top.blueComponent, top.greenComponent + 0.5)
         XCTAssertGreaterThan(bottom.greenComponent, bottom.blueComponent + 0.5)
+    }
+
+    @MainActor
+    func testWideTimelineCannotPushInspectorToolsBeyondSidebarWorkspace() throws {
+        let width = MainWindowController.minimumWindowContentSize.width - MainWindowChrome.sidebarWidth
+        let host = NSHostingView(rootView: EditorWorkspaceSplitView(showsSourceTracks: true, focusMode: false,
+            preview: { Color.red },
+            inspector: { Color.red.overlay(alignment: .trailing) { Color.blue.frame(width: 20) } },
+            timeline: { Color.green.frame(width: width + 60) }).frame(width: width, height: 700))
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let edge = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide - 8, y: 10)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(edge.blueComponent, edge.redComponent + 0.5)
+    }
+
+    @MainActor
+    func testFocusModeGivesTheFullWidthToThePlayerAndKeepsTransport() throws {
+        let host = NSHostingView(rootView: EditorWorkspaceSplitView(showsSourceTracks: true, focusMode: true,
+            preview: { Color.red }, inspector: { Color.blue }, timeline: { Color.green })
+            .frame(width: 1200, height: 700))
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        let preview = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide - 10, y: bitmap.pixelsHigh * 4 / 5)?.usingColorSpace(.sRGB))
+        let transport = try XCTUnwrap(bitmap.colorAt(x: 10, y: bitmap.pixelsHigh - 10)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(preview.redComponent, max(preview.greenComponent, preview.blueComponent))
+        XCTAssertGreaterThan(transport.greenComponent, transport.redComponent)
     }
 
     func testInspectorBoundsPreservePreviewSpace() {

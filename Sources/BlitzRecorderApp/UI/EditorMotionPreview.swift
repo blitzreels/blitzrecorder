@@ -20,6 +20,7 @@ struct EditorMotionPreview: View {
     struct Configuration {
         let effect: EditorMotionEffect
         let source: BlitzScenePreview
+        let cursorStyle: CursorPresentationStyle
         let isAnimating: Bool
     }
 
@@ -68,24 +69,16 @@ struct EditorMotionPreview: View {
         case .clicks(let enabled):
             ZStack {
                 screen.opacity(0.4)
-                if enabled {
-                    Circle()
-                        .stroke(BlitzUI.accent.opacity(0.85 - frame.pulse * 0.4), lineWidth: 1.5)
-                        .frame(width: 15 + frame.pulse * 20, height: 15 + frame.pulse * 20)
-                        .position(frame.point(CGPoint(x: 0.51, y: 0.47)))
-                    Circle()
-                        .fill(BlitzUI.accent.opacity(0.18))
-                        .frame(width: 16, height: 16)
-                        .position(frame.point(CGPoint(x: 0.51, y: 0.47)))
-                }
-                cursor(.init(frame: frame, location: CGPoint(x: 0.56, y: 0.6), size: 18))
+                let age = animates ? (frame.progress * 2.8).truncatingRemainder(dividingBy: 1.4) : 0.12
+                cursor(.init(frame: frame, location: CGPoint(x: 0.48, y: 0.43), size: 17,
+                             age: enabled ? age : .infinity))
             }
         case .cursorSize(let scale):
             ZStack {
                 screen.opacity(0.3)
-                cursor(.init(frame: frame, location: CGPoint(x: 0.3, y: 0.55), size: 10))
+                cursor(.init(frame: frame, location: CGPoint(x: 0.22, y: 0.38), size: 10))
                     .opacity(0.4)
-                cursor(.init(frame: frame, location: CGPoint(x: 0.68, y: 0.5), size: 11 * scale))
+                cursor(.init(frame: frame, location: CGPoint(x: 0.56, y: 0.5 - 5.5 * scale / frame.size.height), size: 11 * scale))
             }
         case .zoom(let amount, let enabled):
             ZStack {
@@ -117,14 +110,24 @@ struct EditorMotionPreview: View {
         let frame: Frame
         let location: CGPoint
         let size: Double
+        var age: Double = .infinity
     }
 
     private func cursor(_ request: Cursor) -> some View {
-        Image(systemName: "cursorarrow")
-            .font(BlitzType.glyph(request.size))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.9), radius: 1, y: 1)
-            .position(request.frame.point(request.location))
+        let sample = CursorPresentationSample(position: request.location, clickAge: request.age, rotation: 0)
+        let drawing = CursorPresentationRenderer.Request(
+            sample: sample, style: configuration.cursorStyle, sourceFrame: CGRect(origin: .zero, size: request.frame.size))
+        let size = request.size * 128 / 38
+        return ZStack {
+            if let click = CursorPresentationRenderer.clickSprite(drawing) {
+                Image(decorative: click.image, scale: 1).resizable()
+            }
+            if let pointer = CursorPresentationRenderer.sprite(drawing) {
+                Image(decorative: pointer.image, scale: 1).resizable()
+            }
+        }
+        .frame(width: size, height: size)
+        .position(request.frame.point(request.location))
     }
 
     private struct MotionPath {
@@ -166,12 +169,13 @@ struct EditorMotionPreview: View {
     }
 
     private func cameraLayout(_ request: CameraMotion) -> SceneLayout {
-        let scale = request.enabled ? 1 - request.progress * 0.35 : 1
+        let progress = request.enabled ? ScreenZoomEasing.easeInOut.progress(request.progress) : 0
+        let scale = 1 - progress * 0.25
         let width = 0.4 * scale
         let height = 0.5 * scale
         return SceneLayout(
             screenFrame: CGRect(x: 0, y: 0, width: 1, height: 1),
-            cameraFrame: CGRect(x: 0.95 - width, y: 0.05, width: width, height: height)
+            cameraFrame: CGRect(x: 0.95 - width - (0.9 - width) * progress, y: 0.05, width: width, height: height)
         )
     }
 }

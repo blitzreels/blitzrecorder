@@ -70,6 +70,7 @@ struct EditorPaneSizing: Equatable {
 
 struct EditorWorkspaceSplitView<Preview: View, Inspector: View, Timeline: View>: View {
     let showsSourceTracks: Bool
+    let focusMode: Bool
     @ViewBuilder let preview: () -> Preview
     @ViewBuilder let inspector: () -> Inspector
     @ViewBuilder let timeline: () -> Timeline
@@ -99,35 +100,46 @@ struct EditorWorkspaceSplitView<Preview: View, Inspector: View, Timeline: View>:
                     preview()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
-                    BlitzPaneDivider(configuration: .init(
-                        axis: .horizontal, paneSide: .trailing, label: "Inspector width",
-                        value: Binding(get: { inspectorSize.value }, set: { inspectorWidthDraft = $0 }),
-                        bounds: inspectorSize.bounds, defaultValue: EditorPaneSizing.Pane.inspector.defaultSize,
-                        onCommit: {
-                            savedInspectorWidth = inspectorWidthDraft ?? inspectorSize.value
-                            inspectorWidthDraft = nil
-                        }
-                    ))
-                    inspector().frame(width: inspectorSize.value).frame(maxHeight: .infinity).clipped()
+                    if !focusMode {
+                        BlitzPaneDivider(configuration: .init(
+                            axis: .horizontal, paneSide: .trailing, label: "Inspector width",
+                            value: Binding(get: { inspectorSize.value }, set: { inspectorWidthDraft = $0 }),
+                            bounds: inspectorSize.bounds, defaultValue: EditorPaneSizing.Pane.inspector.defaultSize,
+                            onCommit: {
+                                savedInspectorWidth = inspectorWidthDraft ?? inspectorSize.value
+                                inspectorWidthDraft = nil
+                            }
+                        ))
+                    }
+                    inspector()
+                        .frame(width: inspectorSize.value)
+                        .frame(width: focusMode ? 0 : inspectorSize.value, alignment: .leading)
+                        .frame(maxHeight: .infinity)
+                        .clipped()
+                        .opacity(focusMode ? 0 : 1)
+                        .disabled(focusMode)
+                        .accessibilityHidden(focusMode)
                 }
-                .frame(height: max(0, proxy.size.height - timelineSize.value - EditorPaneSizing.dividerSize))
-                BlitzPaneDivider(
-                    configuration: .init(
-                        axis: .vertical,
-                        paneSide: .trailing,
-                        label: "Timeline height",
-                        value: Binding(get: { timelineSize.value }, set: { timelineHeightDraft = $0 }),
-                        bounds: timelineSize.bounds,
-                        defaultValue: showsSourceTracks ? 430 : EditorPaneSizing.Pane.timeline.defaultSize,
-                        onCommit: {
-                            let height = timelineHeightDraft ?? timelineSize.value
-                            if showsSourceTracks { savedTimelineHeight = height }
-                            else { savedCompactTimelineHeight = height }
-                            timelineHeightDraft = nil
-                        }
-                    ))
+                .frame(height: max(0, proxy.size.height - (focusMode ? 72 : timelineSize.value + EditorPaneSizing.dividerSize)))
+                if !focusMode {
+                    BlitzPaneDivider(
+                        configuration: .init(
+                            axis: .vertical,
+                            paneSide: .trailing,
+                            label: "Timeline height",
+                            value: Binding(get: { timelineSize.value }, set: { timelineHeightDraft = $0 }),
+                            bounds: timelineSize.bounds,
+                            defaultValue: showsSourceTracks ? 430 : EditorPaneSizing.Pane.timeline.defaultSize,
+                            onCommit: {
+                                let height = timelineHeightDraft ?? timelineSize.value
+                                if showsSourceTracks { savedTimelineHeight = height }
+                                else { savedCompactTimelineHeight = height }
+                                timelineHeightDraft = nil
+                            }
+                        ))
+                }
                 timeline()
-                    .frame(height: timelineSize.value)
+                    .frame(width: proxy.size.width, height: focusMode ? 72 : timelineSize.value, alignment: .leading)
                     .clipped()
             }
         }

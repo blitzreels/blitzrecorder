@@ -340,6 +340,30 @@ extension CameraCaptureController {
         }
     }
 
+    func hardwareMismatch(_ expected: RemoteCameraSettings) async -> String? {
+        let target = expected.cinematicVideoEnabled
+            ? capabilityBuilder.cinematicDevice(for: expected.lens)
+            : capabilityBuilder.device(for: expected.lens)
+        let zoom = capabilityBuilder.virtualZoomFactor(for: expected.lens, on: activeDevice) ?? 1
+        return await runOnSessionQueue { [activeDevice, movieOutput, previewOutput, session] in
+            guard session.isRunning, let activeDevice else { return "iPhone camera is paused." }
+            guard activeDevice.uniqueID == target?.uniqueID else { return "The selected iPhone lens is unavailable." }
+            if !activeDevice.isRampingVideoZoom, abs(activeDevice.videoZoomFactor - zoom) > 0.02 {
+                return "The iPhone zoom does not match the selected lens."
+            }
+            if let mismatch = Self.recordingStartSettingsMismatch(expected: expected, activeDevice: activeDevice) {
+                return mismatch
+            }
+            for output in [movieOutput as AVCaptureOutput, previewOutput] {
+                guard let connection = output.connection(with: .video) else { return "iPhone video is unavailable." }
+                if let mismatch = Self.recordingStartRotationMismatch(
+                    expected: expected.rotationDegrees, actual: Self.rotationDegrees(for: connection)
+                ) { return mismatch }
+            }
+            return nil
+        }
+    }
+
     private nonisolated static func recordingStartSettingsMismatch(
         expected: RemoteCameraSettings,
         activeDevice: AVCaptureDevice?

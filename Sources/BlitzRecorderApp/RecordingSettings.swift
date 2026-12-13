@@ -31,6 +31,7 @@ struct RecordingSettings {
     var savesSourceFiles: Bool = true
     var showsRuleOfThirdsOverlay: Bool = false
     var socialSafeZoneOverlay: SocialVideoSafeZone = .none
+    var chromePrivacy = ChromePrivacy.Options()
     var includeCursor: Bool = true
     var includesRecorderUI: Bool = false
     var enabledSources: Set<CaptureSource> = [.screen, .camera, .microphone]
@@ -162,6 +163,7 @@ struct RecordingTake {
     let finalVideoURL: URL
     let outputVideoFormat: OutputVideoFormat
     var titleSlug: String?
+    var chromePrivacy: ChromePrivacy?
     var timelineTrimOffset: CMTime = .zero
     var sourceTimelineOffsets: [CaptureSource: CMTime] = [:]
     var sourceReferences: [RecordingProject.SourceFile] = []

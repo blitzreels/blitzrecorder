@@ -251,7 +251,7 @@ final class RecorderStudioLabelsTests: XCTestCase {
                 selectedCameraID: nil,
                 localOptions: []
             )),
-            "Remote iPhone"
+            "BlitzRecorder · iPhone"
         )
     }
 }

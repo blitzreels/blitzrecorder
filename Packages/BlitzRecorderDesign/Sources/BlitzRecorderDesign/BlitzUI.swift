@@ -117,11 +117,18 @@ public struct BlitzSymbol: View {
 public enum BlitzUI {
     public static var accent: Color { BlitzThemeStore.shared.accent.accentPair.color }
     public static var accentHighlight: Color { BlitzThemeStore.shared.accent.highlightPair.color }
-    public static var accentGlow: Color { BlitzThemeStore.shared.accent.accentPair.alpha(.init(light: 0.18, dark: 0.28)).color }
+    public static var finish: BlitzFinish { BlitzThemeStore.shared.finish }
+    public static var accentFill: AnyShapeStyle { finish.fill((accent, accentHighlight)) }
+    public static var accentGlow: Color {
+        guard finish == .glow else { return .clear }
+        return BlitzThemeStore.shared.accent.accentPair.alpha(.init(light: 0.18, dark: 0.28)).color
+    }
     public static var onAccent: Color { BlitzThemeStore.shared.accent.onAccentPair.color }
     public static let recordRed = BlitzColors.recordRed.color
     public static let recordRedHighlight = Color(red: 1.0, green: 0.38, blue: 0.35)
-    public static let recordGlow = BlitzColors.recordRed.alpha(.init(light: 0.2, dark: 0.3)).color
+    public static var recordGlow: Color {
+        finish == .glow ? BlitzColors.recordRed.alpha(.init(light: 0.2, dark: 0.3)).color : .clear
+    }
     public static let warning = BlitzColors.warning.color
 
     public static var canvasBackground: Color { BlitzThemeStore.shared.tint.palette.canvas.color }

@@ -151,8 +151,9 @@ extension PreviewStageView {
     }
 
     func cancelCanvasInteraction() {
+        inspectionOrigin = nil
         dragMode = nil
-        NSCursor.arrow.set()
+        if isStudioOnScreen { NSCursor.arrow.set() }
         if isCameraCropEditingEnabled { cancelCameraCropEditing() }
         if isScreenCropEditingEnabled { cancelScreenCropEditing() }
     }

@@ -65,9 +65,10 @@ extension RecorderViewModel {
     }
 
     func sceneVisibleSources(_ scene: RecordingSceneDefinition) -> Set<CaptureSource> {
-        settings.enabledSources
+        let hidden = scene.id == selectedSceneID ? settings.hiddenSources : scene.snapshot.hiddenVideoSources
+        return settings.enabledSources
             .intersection([.screen, .camera])
-            .subtracting(scene.snapshot.hiddenVideoSources)
+            .subtracting(hidden)
     }
 
     /// Names the camera by number once a second camera exists: "Screen + Camera 2".

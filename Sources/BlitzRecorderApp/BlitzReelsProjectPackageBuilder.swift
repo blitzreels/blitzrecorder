@@ -174,6 +174,7 @@ enum BlitzReelsProjectPackageBuilder {
         settings: RecordingSettings,
         sceneEvents: [RecordingSceneEvent]
     ) -> [BlitzReelsOriginalTrackFile] {
+        guard project.edits.chromePrivacy?.options.enabled != true, project.edits.privacyMasks.isEmpty else { return [] }
         let store = TakeFileStore()
         let take = store.recordingTake(from: project, settings: settings, outputFormat: .mp4)
         let scenes = [RecordingScene(settings: settings)] + sceneEvents.map(\.scene)

@@ -107,7 +107,15 @@ struct MissingPreferredMicrophone: Equatable {
 extension RecorderViewModel {
     func sourceReadinessNotice(_ source: CaptureSource) -> SourceReadinessNotice? {
         if source == .screen, let notice = unavailableScreenSourceNotice { return notice }
-        guard state == .idle, isSourceConfigured(source) else { return nil }
+        guard isSourceConfigured(source) else { return nil }
+        if source == .systemAudio, studioCaptureSummary.skipsMacAudio {
+            let idle = state == .idle
+            return .init(title: "Mac audio off", detail: idle
+                ? "Allow Screen Recording to include sound from apps."
+                : "This take started without sound from apps.",
+                action: idle ? .screenSettings : nil, isWaiting: false, severity: .warning)
+        }
+        guard state == .idle else { return nil }
         if let notice = SourceReadinessNotice.resolve(.init(source: source, blockers: recordingReadiness.blockers)) {
             return notice
         }

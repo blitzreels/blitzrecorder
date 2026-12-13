@@ -54,6 +54,17 @@ final class CompanionConnectionSession {
     private let deviceID: UUID
     private var pairingState: RemoteCameraPairingState = .waitingForHello
     private var snapshot: CompanionConnectionSnapshot
+    private var macHeartbeat = RemoteCameraMacHeartbeat()
+
+    func expireSilentMac() {
+        guard snapshot.isPairedWithMac, macHeartbeat.expired(at: .now) else { return }
+        let expired = controlConnection
+        markMacDisconnected(status: isRecordingOnDisconnect()
+            ? "Mac stopped responding. Recording continues on iPhone."
+            : "Waiting for Mac")
+        expired?.cancel()
+        onControlChannelClosed?()
+    }
 
     init(dependencies: CompanionConnectionDependencies = .live()) {
         self.dependencies = dependencies
@@ -227,6 +238,7 @@ final class CompanionConnectionSession {
     private func acceptMacConnection(_ connection: any CompanionFrameConnection) {
         Self.diagnosticLog("Accepted Mac control connection")
         cancelDiscoveryRetry()
+        expireSilentMac()
         candidateConnections.append(connection)
         if controlConnection == nil {
             snapshot.connectionState = .pairing
@@ -235,7 +247,14 @@ final class CompanionConnectionSession {
         }
 
         connection.onStateChanged = { [weak self, weak connection] state in
-            guard let self, let connection, self.isActiveConnection(connection) else { return }
+            guard let self, let connection else { return }
+            guard self.isActiveConnection(connection) else {
+                switch state {
+                case .failed, .cancelled: self.candidateConnections.removeAll { $0 === connection }
+                default: break
+                }
+                return
+            }
             self.handleConnectionState(state, connection: connection)
         }
         connection.onFrameReceived = { [weak self, weak connection] data in
@@ -243,7 +262,14 @@ final class CompanionConnectionSession {
             do {
                 let command = try JSONMessageCodec.decode(RemoteCameraCommand.self, from: data)
                 if !self.isActiveConnection(connection) {
-                    guard case .hello = command else { return }
+                    guard self.candidateConnections.contains(where: { $0 === connection }),
+                          case .hello = command else { return }
+                    guard !self.snapshot.isPairedWithMac else {
+                        Self.diagnosticLog("Keeping the paired Mac connection")
+                        self.candidateConnections.removeAll { $0 === connection }
+                        connection.cancel()
+                        return
+                    }
                     self.promote(connection)
                 }
                 self.handle(command)
@@ -262,6 +288,12 @@ final class CompanionConnectionSession {
             self.markMacDisconnected(status: "Mac not connected: \(message)")
         }
         connection.start()
+        Task { [weak self, weak connection] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, let connection, self.candidateConnections.contains(where: { $0 === connection }) else { return }
+            self.candidateConnections.removeAll { $0 === connection }
+            connection.cancel()
+        }
     }
 
     private func promote(_ connection: any CompanionFrameConnection) {
@@ -292,6 +324,7 @@ final class CompanionConnectionSession {
             snapshot.statusMessage = "Connecting to Mac: \(message)"
             publish()
         case .failed(let message):
+            onControlChannelClosed?()
             markMacDisconnected(
                 status: "Mac not connected: \(message)",
                 connection: connection
@@ -329,10 +362,13 @@ final class CompanionConnectionSession {
             handleHello(.init(protocolVersion: protocolVersion, macIdentity: macIdentity, macName: macName))
         case .pair(let shortCode, let macIdentity, let proof):
             handlePair(shortCode: shortCode, macIdentity: macIdentity, proof: proof)
-        case .requestCapabilities, .applySettings, .updateStudioHUD, .prepare, .start, .stop, .requestTransfer:
-            guard isCommandAllowed() else { return }
+        case .monitorHeartbeat:
+            guard snapshot.isPairedWithMac else { return }
+            macHeartbeat.receive(at: .now)
             onCommand?(command)
-        case .transferAck, .cancel:
+        case .requestCapabilities, .applySettings, .updateStudioHUD, .prepare, .start, .stop, .requestTransfer,
+             .transferAck, .cancel:
+            guard isCommandAllowed() else { return }
             onCommand?(command)
         }
     }
@@ -466,6 +502,7 @@ final class CompanionConnectionSession {
             send(.failed(takeID: nil, reason: "Couldn’t connect to Mac."))
             return
         }
+        macHeartbeat = RemoteCameraMacHeartbeat()
         snapshot.isPairedWithMac = true
         Self.diagnosticLog("Remote camera pairing completed: \(status)")
         cancelDiscoveryRetry()
@@ -475,7 +512,8 @@ final class CompanionConnectionSession {
         send(.paired(RemoteCameraPairingTrust(
             deviceID: deviceID,
             deviceName: dependencies.deviceName(),
-            publicKeyFingerprint: macIdentity.publicKeyFingerprint
+            publicKeyFingerprint: macIdentity.publicKeyFingerprint,
+            supportsMonitorHeartbeat: true
         )))
         onPairingCompleted?(status)
     }

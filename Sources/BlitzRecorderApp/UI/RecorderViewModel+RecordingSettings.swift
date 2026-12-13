@@ -20,6 +20,11 @@ extension RecorderViewModel {
         syncSettings()
     }
 
+    func applyCanvasLook(_ look: CanvasLook) {
+        coordinator.applyCanvasLook(look)
+        syncSettings()
+    }
+
     func setCanvasPadding(_ padding: CGFloat) {
         coordinator.setCanvasPadding(padding)
         syncSettings()
@@ -80,6 +85,11 @@ extension RecorderViewModel {
         coordinator.setRecorderUIIncluded(included)
         syncSettings()
         Task { [weak self] in await self?.refreshSources() }
+    }
+
+    func setChromePrivacy(_ options: ChromePrivacy.Options) {
+        coordinator.setChromePrivacy(options)
+        syncSettings()
     }
 
     func setCursorIncluded(_ included: Bool) {

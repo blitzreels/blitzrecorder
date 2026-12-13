@@ -17,7 +17,7 @@ enum RecordingControlsMode: String, CaseIterable, Identifiable {
     var help: String {
         switch self {
         case .large: "The timer, screen, mic and live notes float over your screen."
-        case .discreet: "A small timer with Stop floats over your screen."
+        case .discreet: "A compact timer with Pause and Stop. Expand it for inputs and live notes."
         case .hidden: "Nothing floats over your screen. The timer stays in the menu bar."
         }
     }
@@ -30,6 +30,7 @@ enum RecordingControlsMode: String, CaseIterable, Identifiable {
 final class RecordingControls {
     static let shared = RecordingControls()
     static let shortcutLabel = "⌃⌥H"
+    static let defaultMode = RecordingControlsMode.discreet
     static let modeKey = "recordingControls.mode"
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -44,7 +45,7 @@ final class RecordingControls {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        let stored = defaults.string(forKey: Self.modeKey).flatMap(RecordingControlsMode.init) ?? .large
+        let stored = defaults.string(forKey: Self.modeKey).flatMap(RecordingControlsMode.init) ?? Self.defaultMode
         mode = stored
         lastShownMode = stored == .hidden ? .discreet : stored
     }

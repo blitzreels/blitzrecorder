@@ -52,6 +52,82 @@ final class RemoteCameraControlClient {
     private(set) var isConnected = false
     private(set) var connectionAttemptCount = 0
     private let macCredential = RemoteCameraMacIdentityStore.load()
+    private var activeService: DiscoveredBonjourService?
+    private var pendingDeviceID: UUID?
+    private var pairedDeviceID: UUID?
+    private var usbDevice: USBMuxClient.Device?
+    private var preferNetworkOnce = false
+    #if DEBUG
+    func simulateCableRemoval() {
+        preferNetworkOnce = true
+    }
+    #endif
+    var usbDeviceID: Int? { usbDevice?.deviceID }
+
+    struct USBSelection {
+        let devices: [USBMuxClient.Device]
+        let knownDevice: String?
+    }
+
+    nonisolated static func usbDevice(for selection: USBSelection) -> USBMuxClient.Device? {
+        if let known = selection.knownDevice {
+            return selection.devices.first { usbFingerprint($0) == known }
+        }
+        return selection.devices.count == 1 ? selection.devices.first : nil
+    }
+
+    nonisolated static func usbFingerprint(_ device: USBMuxClient.Device) -> String? {
+        guard let serial = device.serialNumber, !serial.isEmpty else { return nil }
+        return SHA256.hash(data: Data(serial.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func rejectOtherPhone() {
+        let service = activeService
+        let wasWired = usbDevice != nil
+        cancel()
+        report("That iPhone does not match the selected camera.")
+        if let service, wasWired, !service.isUSBDiscovered {
+            preferNetworkOnce = true
+            connect(to: service, forceReconnect: true)
+            return
+        }
+        onStateChanged?(.disconnected)
+    }
+
+    private func accepts(_ event: RemoteCameraEvent) -> Bool {
+        guard let service = activeService else { return false }
+        let defaults = UserDefaults.standard
+        let key = "remoteCamera.pairedDevice." + service.id
+        switch event {
+        case .pairingChallenge(let challenge):
+            let knownID = defaults.string(forKey: key)
+            if let knownID, knownID != challenge.deviceID.uuidString {
+                rejectOtherPhone()
+                return false
+            }
+            if knownID == nil, usbDevice != nil, !service.isUSBDiscovered, challenge.deviceName != service.name {
+                rejectOtherPhone()
+                return false
+            }
+            pendingDeviceID = challenge.deviceID
+        case .paired(let trust):
+            guard pendingDeviceID == trust.deviceID,
+                  trust.publicKeyFingerprint == macCredential.identity.publicKeyFingerprint else {
+                rejectOtherPhone()
+                return false
+            }
+            pairedDeviceID = trust.deviceID
+            defaults.set(trust.deviceID.uuidString, forKey: key)
+            if let usbDevice, let fingerprint = Self.usbFingerprint(usbDevice) {
+                defaults.set(fingerprint, forKey: "remoteCamera.usbDevice." + service.id)
+            }
+        case .failed(let takeID, _):
+            return takeID == nil || pairedDeviceID != nil
+        default:
+            return pairedDeviceID != nil
+        }
+        return true
+    }
 
     /// The name the iPhone shows for this Mac, as set in System Settings > General > Sharing.
     private static let computerName = SCDynamicStoreCopyComputerName(nil, nil) as String?
@@ -70,7 +146,10 @@ final class RemoteCameraControlClient {
             return
         }
 
+        let bypassUSB = preferNetworkOnce || (forceReconnect && connectedServiceID == service.id && usbDevice != nil)
+        preferNetworkOnce = false
         cancel()
+        activeService = service
         connectedServiceID = service.id
         capabilities = nil
         telemetry = nil
@@ -86,13 +165,18 @@ final class RemoteCameraControlClient {
         // commands run with sub-millisecond wired latency instead of competing with Wi-Fi/AWDL.
         let shouldProbeUSB: Bool = {
             if service.isUSBDiscovered { return true }
-            if case .service = service.endpoint { return true }
+            if case .service = service.endpoint { return !bypassUSB }
             return false
         }()
         if shouldProbeUSB {
             connectTask = Task { [weak self] in
-                let usbFD = await Task.detached(priority: .userInitiated) {
-                    USBMuxClient.connect(toPort: RemoteCameraConstants.defaultControlPort, timeoutSeconds: 1)
+                let known = UserDefaults.standard.string(forKey: "remoteCamera.usbDevice." + service.id)
+                let (device, usbFD) = await Task.detached(priority: .userInitiated) {
+                    let device = Self.usbDevice(for: .init(devices: USBMuxClient.attachedUSBDevices(), knownDevice: known))
+                    let socket = device.flatMap {
+                        USBMuxClient.connect(deviceID: $0.deviceID, port: RemoteCameraConstants.defaultControlPort, timeoutSeconds: 1)
+                    }
+                    return (device, socket)
                 }.value
                 await MainActor.run { [weak self] in
                     guard let self, self.connectGeneration == generation else {
@@ -101,6 +185,7 @@ final class RemoteCameraControlClient {
                     }
                     self.connectTask = nil
                     if let usbFD {
+                        self.usbDevice = device
                         self.attachAndStart(JSONFrameConnection(usbFileDescriptor: usbFD), service: service)
                     } else if service.isUSBDiscovered {
                         self.isConnected = false
@@ -114,6 +199,10 @@ final class RemoteCameraControlClient {
             return
         }
 
+        if service.isUSBDiscovered {
+            onStateChanged?(.disconnected)
+            return
+        }
         attachAndStart(JSONFrameConnection(endpoint: service.endpoint), service: service)
     }
 
@@ -158,6 +247,7 @@ final class RemoteCameraControlClient {
         connection.onFailed = { [weak self, weak connection] message in
             Task { @MainActor in
                 guard let self, let connection, self.connection === connection else { return }
+                self.preferNetworkOnce = connection.isUSBWired
                 self.isConnected = false
                 self.connection = nil
                 self.onStateChanged?(.disconnected)
@@ -174,6 +264,10 @@ final class RemoteCameraControlClient {
     }
 
     func send(_ command: RemoteCameraCommand) {
+        switch command {
+        case .hello, .pair: break
+        default: guard pairedDeviceID != nil else { return }
+        }
         connection?.send(command) { [weak self] error in
             guard let error else { return }
             Task { @MainActor in
@@ -198,6 +292,10 @@ final class RemoteCameraControlClient {
         connection?.cancel()
         connection = nil
         connectedServiceID = nil
+        activeService = nil
+        pendingDeviceID = nil
+        pairedDeviceID = nil
+        usbDevice = nil
         capabilities = nil
         telemetry = nil
         isConnected = false
@@ -238,6 +336,7 @@ final class RemoteCameraControlClient {
             onStateChanged?(.disconnected)
             report("Remote iPhone connection failed: \(error.localizedDescription)")
         case .cancelled:
+            preferNetworkOnce = connection?.isUSBWired == true
             isConnected = false
             connection = nil
             onStateChanged?(.disconnected)
@@ -250,7 +349,7 @@ final class RemoteCameraControlClient {
     private func handleDecoded(_ decoded: Result<RemoteCameraEvent, Error>) {
         switch decoded {
         case .success(let event):
-            handle(event)
+            if accepts(event) { handle(event) }
         case .failure(let error):
             report("Invalid Remote iPhone event: \(error.localizedDescription)")
         }

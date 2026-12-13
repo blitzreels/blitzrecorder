@@ -305,6 +305,7 @@ struct EditorExportRequest {
 }
 
 struct ProjectExportRequest {
+    var preview: ExportPreviewSampler? = nil
     var outputLayout: CaptureLayout? = nil
     let projectURL: URL
     let outputFormat: OutputVideoFormat

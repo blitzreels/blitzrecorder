@@ -34,6 +34,10 @@ struct ProjectCallNotesSection: View {
                     ))
                     BlitzInlineActions(entries: actions(snapshot))
                 }
+            } else {
+                Text("No call notes or marked moments for this recording.")
+                    .font(BlitzType.body)
+                    .foregroundStyle(BlitzUI.secondaryText)
             }
         }
         .task(id: takeDirectory) { snapshot = await Self.load(takeDirectory) }

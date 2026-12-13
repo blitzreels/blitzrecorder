@@ -9,14 +9,7 @@ struct CameraSourcePickerModel {
 
     private var selectedName: String {
         guard vm.isSourceConfigured(.camera) else { return "No camera" }
-        if vm.isRemoteCameraSelected {
-            return vm.selectedRemoteCameraName ?? "Remote iPhone"
-        }
-        if let selectedCameraID = vm.settings.selectedCameraID,
-           let option = vm.localCameraOptions.first(where: { $0.id == selectedCameraID }) {
-            return option.name
-        }
-        return "Default camera"
+        return vm.selectedCameraDisplayName
     }
 
     /// The main camera is in use: picking it again is a no-op, and ⌘-click can add the others as angles.
@@ -25,7 +18,7 @@ struct CameraSourcePickerModel {
     var model: BlitzSourcePickerModel {
         BlitzSourcePickerModel(
             title: selectedName,
-            subtitle: vm.isRemoteCameraSelected ? "Wireless iPhone camera" : "Camera input",
+            subtitle: vm.isRemoteCameraSelected ? "BlitzRecorder for iPhone" : "Camera input",
             systemImage: vm.isRemoteCameraSelected ? "iphone.gen3" : BlitzSymbols.camera,
             icon: nil,
             sections: cameraSections,
@@ -76,7 +69,7 @@ struct CameraSourcePickerModel {
     }
 
     private var cameraSections: [BlitzSourcePickerSection] {
-        let systemDefault = AVCaptureDevice.default(for: .video).map { CameraOptionName.plain($0.localizedName) }
+        let systemDefault = vm.systemDefaultCameraName
         let defaultItem = BlitzSourcePickerItem(
             id: "camera:default",
             title: "Default camera",
@@ -94,8 +87,8 @@ struct CameraSourcePickerModel {
         let remoteItems = vm.remoteCameraOptions.map { option in
             BlitzSourcePickerItem(
                 id: "camera:\(option.id)",
-                title: option.name,
-                subtitle: "BlitzRecorder Camera · best quality",
+                title: CameraOptionName.companion(option.name),
+                subtitle: "iPhone app · Lens controls · Up to 4K",
                 systemImage: "iphone.gen3",
                 icon: nil,
                 thumbnail: nil,
@@ -106,9 +99,9 @@ struct CameraSourcePickerModel {
             }
         }
         return [
-            BlitzSourcePickerSection(title: "iPhone with BlitzRecorder Camera", items: remoteItems),
+            BlitzSourcePickerSection(title: "BlitzRecorder for iPhone", items: remoteItems),
             BlitzSourcePickerSection(title: "Connected cameras", items: local.map(cameraItem)),
-            BlitzSourcePickerSection(title: "Continuity & Desk View", items: continuity.map(cameraItem)),
+            BlitzSourcePickerSection(title: "Apple Continuity", items: continuity.map(cameraItem)),
             BlitzSourcePickerSection(title: "Automatic", items: [defaultItem])
         ]
     }
@@ -126,7 +119,7 @@ struct CameraSourcePickerModel {
         }
         return BlitzSourcePickerItem(
             id: "camera:\(option.id)",
-            title: CameraOptionName.plain(option.name),
+            title: CameraOptionName.local(option),
             subtitle: subtitle,
             systemImage: kind.systemImage,
             icon: nil,

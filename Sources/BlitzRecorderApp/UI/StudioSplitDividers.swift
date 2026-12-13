@@ -83,10 +83,8 @@ struct SideSplitDividerOverlay: View {
                             dragOrigin = nil
                         }
                     )
-                    .onHover {
-                        isHovering = $0
-                        ($0 ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
-                    }
+                    .blitzCursor(.resizeLeftRight)
+                    .onHover { isHovering = $0 }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Camera and screen divider")
                     .accessibilityValue("\(Int((vm.sideSplitCameraWidth * 100).rounded())) percent camera")
@@ -115,10 +113,7 @@ struct SideSplitDividerOverlay: View {
     private func cancelDrag() {
         dragOrigin = nil
         vm.cancelSideSplitPreview()
-        if isHovering {
-            isHovering = false
-            NSCursor.arrow.set()
-        }
+        isHovering = false
     }
 }
 
@@ -159,10 +154,8 @@ struct SplitDividerOverlay: View {
                             dragOrigin = nil
                         }
                     )
-                    .onHover {
-                        isHovering = $0
-                        ($0 ? NSCursor.resizeUpDown : NSCursor.arrow).set()
-                    }
+                    .blitzCursor(.resizeUpDown)
+                    .onHover { isHovering = $0 }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Screen and camera divider")
                     .accessibilityValue("\(Int((vm.screenSplitHeight * 100).rounded())) percent screen")
@@ -192,10 +185,7 @@ struct SplitDividerOverlay: View {
     private func cancelDrag() {
         dragOrigin = nil
         vm.cancelScreenSplitPreview()
-        if isHovering {
-            isHovering = false
-            NSCursor.arrow.set()
-        }
+        isHovering = false
     }
 }
 

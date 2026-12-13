@@ -31,7 +31,6 @@ extension CaptureLayout {
 enum StudioPanels {
     static let appSidebarHiddenKey = "appSidebarHidden"
     static let sourcesHiddenKey = "recorder.sourcesHidden"
-    static let inspectorHiddenKey = "recorder.inspectorHidden"
 
     static func toggle(key: String) {
         UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: key), forKey: key)

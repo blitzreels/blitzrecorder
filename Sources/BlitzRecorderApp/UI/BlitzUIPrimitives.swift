@@ -85,6 +85,10 @@ struct BlitzScenePresetButtonStyle: ButtonStyle {
                 isSelected ? BlitzUI.selectedFill : (isHovering ? BlitzUI.hoverFill : BlitzUI.quietFill),
                 in: .rect(cornerRadius: BlitzUI.sceneCardRadius)
             )
+            .overlay {
+                RoundedRectangle(cornerRadius: BlitzUI.sceneCardRadius, style: .continuous)
+                    .strokeBorder(isSelected ? BlitzUI.accent : .clear, lineWidth: 1.5)
+            }
             .contentShape(.rect(cornerRadius: BlitzUI.sceneCardRadius))
             .opacity(configuration.isPressed ? 0.8 : 1)
             .onHover { isHovering = $0 }

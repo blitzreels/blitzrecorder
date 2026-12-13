@@ -141,7 +141,8 @@ extension RecorderCaptureRuntime {
                 self?.onExportProgress?(progress)
             },
             timelineEdits: outputProject.edits,
-            playbackRate: request.playbackRate
+            playbackRate: request.playbackRate,
+            preview: request.preview
         ))
 
         try takeFileStore.writeSourceTakeManifest(

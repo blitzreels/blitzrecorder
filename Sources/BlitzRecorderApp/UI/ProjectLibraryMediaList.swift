@@ -11,8 +11,7 @@ extension ProjectLibraryView {
     func projectMedia(
         _ project: RecordingProjectHistory.Entry
     ) -> some View {
-        let captureAssets = mediaAssets.filter { $0.kind != .output }
-        let outputAssets = mediaAssets.filter { $0.kind == .output }
+        let captureAssets = mediaAssetsProjectID == project.id ? mediaAssets.filter { $0.kind != .output } : []
         VStack(alignment: .leading, spacing: 24) {
             BlitzAdaptiveRow() {
                 VStack(alignment: .leading, spacing: 2) {
@@ -46,8 +45,40 @@ extension ProjectLibraryView {
                 mediaAssetList(.init(title: "Original captures", assets: captureAssets))
             }
 
+        }
+    }
+
+    func exportHistory(_ project: RecordingProjectHistory.Entry) -> some View {
+        let records = (project.exports ?? []).sorted { $0.createdAt > $1.createdAt }
+        let knownPaths = Set(records.map { URL(fileURLWithPath: $0.path).standardizedFileURL.path })
+        let outputAssets = mediaAssets.filter {
+            $0.kind == .output && mediaAssetsProjectID == project.id && !knownPaths.contains($0.url.standardizedFileURL.path)
+        }
+        return VStack(alignment: .leading, spacing: 12) {
+            if records.isEmpty && outputAssets.isEmpty {
+                Text("No exports yet. Choose Export to save a video to your Mac.")
+                    .font(BlitzType.body)
+                    .foregroundStyle(BlitzUI.secondaryText)
+            }
+            ForEach(records) { record in
+                let url = URL(fileURLWithPath: record.path)
+                let size = record.fileSizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(url.lastPathComponent).font(BlitzType.label).lineLimit(1).truncationMode(.middle)
+                        Text([record.createdAt.formatted(date: .abbreviated, time: .shortened), record.resolution,
+                              "\(record.framesPerSecond) fps", size].compactMap { $0 }.joined(separator: " · "))
+                            .font(BlitzType.caption)
+                            .foregroundStyle(BlitzUI.secondaryText)
+                    }
+                    Spacer(minLength: 0)
+                    ExportRevealButton(url: url)
+                }
+                .padding(.vertical, 4)
+                Divider()
+            }
             if !outputAssets.isEmpty {
-                mediaAssetList(.init(title: "Exports", assets: outputAssets))
+                mediaAssetList(.init(title: "Exported files", assets: outputAssets))
             }
         }
     }
@@ -209,4 +240,20 @@ extension ProjectLibraryView {
         return "\(baseTitle) \(index + 1)"
     }
 
+}
+
+private struct ExportRevealButton: View {
+    let url: URL
+    @State private var missing = false
+
+    var body: some View {
+        Button(missing ? "File missing" : "Show in Finder", systemImage: BlitzSymbols.folder) {
+            missing = !FileManager.default.fileExists(atPath: url.path)
+            if !missing { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+        .blitzButton(.secondary)
+        .controlSize(.small)
+        .help(url.path)
+        .onChange(of: url) { missing = false }
+    }
 }

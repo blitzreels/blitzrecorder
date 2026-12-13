@@ -124,8 +124,10 @@ struct AppearancePreview: View {
             Capsule().fill(color(BlitzColors.tertiaryText)).frame(width: 96, height: 4)
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(color(configuration.accent.accentPair))
+                    .fill(BlitzUI.finish.fill((color(configuration.accent.accentPair), color(configuration.accent.highlightPair))))
                     .frame(width: 58, height: 18)
+                    .shadow(color: BlitzUI.finish == .glow ? color(configuration.accent.accentPair).opacity(0.28) : .clear,
+                            radius: 3, y: 1)
                     .overlay { Capsule().fill(color(configuration.accent.onAccentPair)).frame(width: 30, height: 3) }
                 RoundedRectangle(cornerRadius: 5, style: .continuous)
                     .fill(color(BlitzColors.raisedFillTop))

@@ -26,6 +26,7 @@ struct CanvasBackgroundChooser: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            section(.init(title: "Folds", styles: CanvasBackgroundStyle.folds))
             customSection
             if !CanvasBackgroundStyle.pickerWallpapers.isEmpty {
                 section(.init(title: "Wallpapers", styles: CanvasBackgroundStyle.pickerWallpapers))
@@ -39,7 +40,7 @@ struct CanvasBackgroundChooser: View {
     }
 
     private var legacySelection: [CanvasBackgroundStyle] {
-        let offered = CanvasBackgroundStyle.pickerWallpapers + Self.darkGradients + Self.brightGradients
+        let offered = CanvasBackgroundStyle.folds + CanvasBackgroundStyle.pickerWallpapers + Self.darkGradients + Self.brightGradients
         guard !selectedBase.isCustom, !offered.contains(selectedBase) else { return [] }
         return [selectedBase]
     }

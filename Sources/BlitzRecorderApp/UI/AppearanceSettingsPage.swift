@@ -1,7 +1,8 @@
 import SwiftUI
 
 struct AppearanceSettingsPage: View {
-    private let theme = BlitzThemeStore.shared
+    @AppStorage(BlitzPreviewPreferences.animatePreviewsKey) private var animatePreviews = true
+    @Bindable private var theme = BlitzThemeStore.shared
     @Environment(\.colorScheme) private var colorScheme
 
     private var isDark: Bool { colorScheme == .dark }
@@ -11,7 +12,7 @@ struct AppearanceSettingsPage: View {
             VStack(alignment: .leading, spacing: 32) {
                 SettingsPageHeader(.init(
                     title: "Appearance",
-                    detail: "Every change shows here first, then across the app.",
+                    detail: "Choose a color and finish. Changes apply immediately.",
                     status: nil
                 ))
 
@@ -19,38 +20,92 @@ struct AppearanceSettingsPage: View {
                     .frame(maxWidth: 560)
                     .shadow(color: BlitzUI.elevationShadow, radius: 8, y: 3)
 
-                group(title: "Mode") {
+                VStack(alignment: .leading, spacing: 22) {
+                    group(title: .accent) {
+                        HStack(spacing: 14) {
+                            ForEach(BlitzAccentTheme.allCases) { option in swatch(option) }
+                            Text(theme.accent.title).font(BlitzType.label).foregroundStyle(BlitzUI.supportingText)
+                        }
+                    }
+
+                    group(title: .finish) {
+                        BlitzSegmentedPicker(configuration: .init(
+                            title: "Finish", options: BlitzFinish.allCases, selection: $theme.finish, label: { $0.title }
+                        ))
+                        .controlSize(.regular)
+                        .fixedSize()
+                        Text(finishDetail)
+                            .font(BlitzType.caption)
+                            .foregroundStyle(BlitzUI.supportingText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: 560, alignment: .leading)
+                .overlay(alignment: .topTrailing) {
+                    Button(action: theme.useSatinSilver) {
+                        Label("Satin Silver", systemImage: theme.usesSatinSilver ? "checkmark" : "circle.lefthalf.filled")
+                    }
+                    .blitzButton(.secondary)
+                    .controlSize(.small)
+                    .accessibilityAddTraits(theme.usesSatinSilver ? [.isSelected] : [])
+                    .help("Graphite accent, satin finish and neutral background")
+                }
+
+                group(title: .mode) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(BlitzAppearanceMode.allCases) { mode in modeCard(mode) }
                     }
                 }
 
-                group(title: "Accent") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 14) {
-                            ForEach(BlitzAccentTheme.allCases) { option in swatch(option) }
-                        }
-                        Text("Used for selection, focus and the main button. Record stays red and warnings stay amber.")
-                            .font(BlitzType.caption)
-                            .foregroundStyle(BlitzUI.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                group(title: "Background") {
+                group(title: .background) {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(BlitzSurfaceTint.allCases) { tint in toneCard(tint) }
                     }
                 }
+                Toggle(isOn: $animatePreviews) {
+                    SettingsRowLabel(.init(title: "Animate setting previews",
+                        detail: "Play previews when hovering over editor tools and library thumbnails."))
+                }
+                .toggleStyle(.blitzSwitch)
+                .settingsRow()
+                .settingsCard()
             }
             .settingsPageContent()
         }
         .background(BlitzUI.projectLibraryBackground)
     }
 
-    private func group<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+    private var finishDetail: String {
+        switch theme.finish {
+        case .matte: "Flat controls and a solid progress bar."
+        case .satin: "A soft highlight along the top of each control."
+        case .glow: "Color gradients and a glow around primary actions."
+        }
+    }
+
+    private enum GroupTitle: String {
+        case finish = "Finish"
+        case mode = "Mode", accent = "Accent", background = "Background"
+    }
+
+    private func group<Content: View>(title: GroupTitle, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(BlitzType.section).foregroundStyle(BlitzUI.primaryText)
+            HStack {
+                Text(title.rawValue).font(BlitzType.section).foregroundStyle(BlitzUI.primaryText)
+                switch title {
+                case .mode:
+                    SettingReset(title: title.rawValue, modified: theme.mode != .dark) {
+                        theme.mode = .dark
+                        theme.applyAppearance()
+                    }
+                case .accent:
+                    SettingReset(title: title.rawValue, modified: theme.accent != .mint) { theme.accent = .mint }
+                case .finish:
+                    SettingReset(title: title.rawValue, modified: theme.finish != .glow) { theme.finish = .glow }
+                case .background:
+                    SettingReset(title: title.rawValue, modified: theme.tint != .neutral) { theme.tint = .neutral }
+                }
+            }
             content()
         }
     }
@@ -136,8 +191,7 @@ struct AppearanceSettingsPage: View {
         let isSelected = theme.accent == option
         return Button { theme.accent = option } label: {
             Circle()
-                .fill(LinearGradient(colors: [option.highlightPair.color, option.accentPair.color],
-                                     startPoint: .top, endPoint: .bottom))
+                .fill(theme.finish.fill((option.accentPair.color, option.highlightPair.color)))
                 .frame(width: 26, height: 26)
                 .overlay {
                     if isSelected {

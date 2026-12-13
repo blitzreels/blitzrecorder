@@ -58,41 +58,43 @@ struct FinishingProgressStatus: View {
     let percent: String
     let startedAt: Date?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text(title)
-                    .font(BlitzType.captionEmphasis)
-                    .foregroundStyle(BlitzUI.supportingText)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                Text(percent)
-                    .font(BlitzType.captionEmphasis.monospaced())
-                    .monospacedDigit()
-                    .foregroundStyle(BlitzUI.primaryText)
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(BlitzUI.accent.opacity(0.10))
+                Circle().strokeBorder(BlitzUI.accent.opacity(0.23))
+                MediaActivityWave().scaleEffect(0.78)
             }
-            if let progress {
-                ProgressView(value: progress)
-                    .progressViewStyle(.linear)
-                    .tint(BlitzUI.accent)
-            }
-            HStack(alignment: .top, spacing: 8) {
-                if let detail {
-                    Text(detail)
-                        .font(BlitzType.footnote)
-                        .foregroundStyle(BlitzUI.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+            .frame(width: 44, height: 44)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Text(title).font(BlitzType.section).foregroundStyle(BlitzUI.primaryText).lineLimit(2)
+                    Spacer(minLength: 0)
+                    Text(percent).font(BlitzType.strong.monospacedDigit())
+                        .foregroundStyle(BlitzUI.accent)
+                        .contentTransition(.numericText())
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: percent)
+                        .fixedSize()
                 }
-                Spacer(minLength: 0)
-                if let startedAt {
-                    TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                        Text("\(max(0, Int(context.date.timeIntervalSince(startedAt))))s")
-                            .font(BlitzType.footnote.monospaced())
-                            .foregroundStyle(BlitzUI.secondaryText)
+                BlitzTransferProgress(fraction: progress, height: 5)
+                    .id(title)
+                HStack(alignment: .top, spacing: 8) {
+                    if let detail {
+                        Text(detail).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if let startedAt {
+                        TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                            Text(ClockDuration.label(max(0, context.date.timeIntervalSince(startedAt))))
+                                .monospacedDigit()
+                        }
                     }
                 }
+                .font(BlitzType.footnote)
+                .foregroundStyle(BlitzUI.secondaryText)
             }
         }
         .padding(.horizontal, 10)

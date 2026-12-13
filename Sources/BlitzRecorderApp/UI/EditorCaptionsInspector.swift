@@ -31,8 +31,6 @@ struct EditorCaptionsInspector: View {
     var body: some View {
         ScrollViewReader { proxy in
             EditorInspectorPane(configuration: .init(
-                title: "Captions",
-                detail: "Turn what you say into captions, made on this Mac.",
                 showsFooter: true,
                 content: {
                     VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {

@@ -16,7 +16,12 @@ final class CameraCompanionStore {
     var recordingPhase: RemoteCameraRecordingPhase = .idle {
         didSet { refreshEnergyPolicy() }
     }
-    var activeSettings = RemoteCameraSettings()
+    var activeSettings = RemoteCameraSettings() {
+        didSet {
+            guard activeSettings != oldValue, let data = try? JSONEncoder().encode(activeSettings) else { return }
+            UserDefaults.standard.set(data, forKey: Key.cameraSettings)
+        }
+    }
     var studioHUD: RemoteCameraStudioHUD?
     var statusMessage = "Waiting for Mac"
     var elapsedSeconds: Int = 0
@@ -67,6 +72,7 @@ final class CameraCompanionStore {
     private var isSceneActive = true
     private var hasStarted = false
     private var lastTelemetrySentAt = Date.distantPast
+    private var verificationWarning: String?
     @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
     private var isAsleep = false
     private var sleepEpoch = 0
@@ -90,10 +96,10 @@ final class CameraCompanionStore {
             self?.cancelActiveTransfer(reason: "Mac connection replaced.")
         }
         session.onConnectionCancelled = { [weak self] in
-            self?.cancelActiveTransfer(reason: "Mac not connected.")
+            self?.cancelActiveTransfer(reason: "Mac not connected.", notifyMac: false)
         }
         session.onControlChannelClosed = { [weak self] in
-            self?.cancelActiveTransfer(reason: "Mac connection closed.")
+            self?.cancelActiveTransfer(reason: "Mac connection closed.", notifyMac: false)
         }
         return session
     }()
@@ -223,10 +229,15 @@ final class CameraCompanionStore {
     }()
 
     private enum Key {
+        static let cameraSettings = "remoteCamera.lastAppliedSettings"
         static let keepsRecordingsAfterMacImport = "remoteCamera.keepsRecordingsAfterMacImport"
     }
 
     init() {
+        if let data = UserDefaults.standard.data(forKey: Key.cameraSettings),
+           let saved = try? JSONDecoder().decode(RemoteCameraSettings.self, from: data) {
+            activeSettings = saved
+        }
         keepsRecordingsAfterMacImport = UserDefaults.standard.bool(forKey: Key.keepsRecordingsAfterMacImport)
     }
 
@@ -393,6 +404,7 @@ final class CameraCompanionStore {
         guard previewHealthTimer == nil else { return }
         previewHealthTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
+                self?.connectionSession.expireSilentMac()
                 self?.monitorPreviewPipeline.refreshHealth()
             }
         }
@@ -536,12 +548,36 @@ final class CameraCompanionStore {
             break
         case .requestCapabilities:
             guard isCommandAllowed() else { return }
-            sendCapabilities()
+            enqueueSettingsApplication {
+                if await self.ensureCameraActiveForMac() {
+                    self.sendCapabilities()
+                } else {
+                    self.send(.failed(takeID: nil, reason: "Camera details not available"))
+                }
+            }
         case .applySettings(let settings):
             guard isCommandAllowed() else { return }
             enqueueSettingsApplication {
                 await self.applyRemoteSettings(settings)
                 self.sendTelemetry()
+            }
+        case .monitorHeartbeat(let recovery):
+            guard let recovery, isPairedWithMac, isSceneActive, activeTransferProgress == nil else { return }
+            monitorPreviewPipeline.reset()
+            camera.resetMonitorPreviewEncoder()
+            camera.requestMonitorPreviewKeyFrame()
+            if recovery == .restartPreview, !isTakeInProgress {
+                enqueueSettingsApplication {
+                    guard self.isPairedWithMac, self.isSceneActive, !self.isTakeInProgress,
+                          self.activeTransferProgress == nil, !self.camera.captureSettingsAreLockedForRecording,
+                          !self.camera.session.isInterrupted else { return }
+                    await self.camera.stopSessionIfIdle()
+                    if await self.ensureCameraActiveForMac() {
+                        await self.verifyCameraSettings()
+                        self.sendCapabilities()
+                    }
+                    self.sendTelemetry()
+                }
             }
         case .updateStudioHUD(let hud):
             guard isCommandAllowed() else { return }
@@ -564,19 +600,25 @@ final class CameraCompanionStore {
         return true
     }
 
-    /// A camera restarted while the Mac was away comes back on its defaults; putting the last settings back first
-    /// keeps what the Mac is told true, so the Mac can skip re-sending settings it already has.
     private func completePairing(status: String) {
         enqueueSettingsApplication {
-            let wasRunning = self.camera.isPreviewRunning && self.camera.capabilities != nil
             if await self.ensureCameraActiveForMac() {
-                if !wasRunning, self.recordingPhase == .idle {
-                    self.activeSettings = await self.camera.apply(settings: self.activeSettings)
-                }
-                self.statusMessage = status
+                await self.verifyCameraSettings()
+                self.statusMessage = self.verificationWarning ?? status
                 self.sendCapabilities()
             }
             self.sendTelemetry()
+        }
+    }
+
+    private func verifyCameraSettings() async {
+        guard !isTakeInProgress, !camera.captureSettingsAreLockedForRecording else { return }
+        verificationWarning = nil
+        if await camera.hardwareMismatch(activeSettings) != nil {
+            guard isPairedWithMac, !isTakeInProgress, !camera.captureSettingsAreLockedForRecording else { return }
+            activeSettings = await camera.apply(settings: activeSettings)
+            verificationWarning = await camera.hardwareMismatch(activeSettings)
+            camera.requestMonitorPreviewKeyFrame()
         }
     }
 
@@ -595,23 +637,16 @@ final class CameraCompanionStore {
         if let capabilities = camera.capabilities {
             availableLenses = capabilities.supportedLenses.isEmpty ? availableLenses : capabilities.supportedLenses
         }
+        await verifyCameraSettings()
         camera.requestMonitorPreviewKeyFrame()
         sendCapabilities()
         sendTelemetry()
-        statusMessage = "Camera updated"
+        statusMessage = verificationWarning ?? "Camera updated"
     }
 
     private func sendCapabilities() {
         if let capabilities = camera.capabilities {
             send(.capabilities(capabilities))
-        } else {
-            Task {
-                if await ensureCameraActiveForMac(), let capabilities = camera.capabilities {
-                    send(.capabilities(capabilities))
-                } else {
-                    send(.failed(takeID: nil, reason: "Camera details not available"))
-                }
-            }
         }
     }
 
@@ -621,10 +656,16 @@ final class CameraCompanionStore {
             refreshAvailableLenses()
             return true
         }
+        guard !camera.captureSettingsAreLockedForRecording else { return false }
         statusMessage = "Getting camera ready"
-        await camera.configure()
+        await camera.configure(lens: activeSettings.lens)
         refreshAvailableLenses()
         if camera.isPreviewRunning, camera.capabilities != nil {
+            activeSettings = await camera.apply(settings: activeSettings)
+            if activeSettings.usesAutomaticRotation {
+                await applyAutomaticRotationIfNeeded(sendTelemetryWhenChanged: false)
+            }
+            camera.requestMonitorPreviewKeyFrame()
             return true
         }
         statusMessage = camera.statusMessage
@@ -649,7 +690,7 @@ final class CameraCompanionStore {
 
     private func scheduleAutomaticRotationUpdate() {
         guard activeSettings.usesAutomaticRotation else { return }
-        guard recordingPhase == .idle || recordingPhase == .preparing else { return }
+        guard recordingPhase == .idle || recordingPhase == .preparing || recordingPhase == .pendingImport else { return }
         enqueueSettingsApplication {
             await self.applyAutomaticRotationIfNeeded(sendTelemetryWhenChanged: true)
         }
@@ -716,7 +757,7 @@ final class CameraCompanionStore {
             activeSettings: activeSettings,
             transferProgress: activeTransferProgress,
             previewHealth: monitorPreviewPipeline.health,
-            captureWarning: currentCaptureWarning
+            captureWarning: verificationWarning ?? currentCaptureWarning
         )))
     }
 

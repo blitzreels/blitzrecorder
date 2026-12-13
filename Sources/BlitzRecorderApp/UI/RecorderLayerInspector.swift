@@ -44,7 +44,6 @@ enum RecorderInspectorTab: CaseIterable, Hashable {
 
 struct RecorderLayerInspector: View {
     @Bindable var vm: RecorderViewModel
-    @State private var scenePictures = ScenePictures()
 
     private var tab: RecorderInspectorTab {
         RecorderInspectorTab(selection: vm.inspectorSelection)
@@ -136,7 +135,7 @@ struct RecorderLayerInspector: View {
         let isVisible = vm.isSourceVisible(source)
         return .init(
             isVisible: isVisible,
-            isEnabled: vm.canEditScene,
+            isEnabled: vm.canEditScene && vm.coordinator.canChangeSourceVisibility,
             toggle: { vm.setSourceVisible(source, visible: !isVisible) }
         )
     }
@@ -227,18 +226,15 @@ struct RecorderLayerInspector: View {
 
     private var backgroundPane: some View {
         Group {
-            EditorInspectorSection(configuration: .init(title: "Background") {
-                SceneBackgroundSwatchRow(vm: vm)
-                if vm.settings.canvasBackgroundStyle.supportsBackgroundAnimation {
-                    Toggle("Gentle motion", isOn: Binding(
-                        get: { vm.settings.canvasBackgroundAnimated },
-                        set: { vm.setCanvasBackgroundAnimated($0) }
+            if vm.selectedScenePreset != .pause {
+                EditorInspectorSection(configuration: .init(title: "Canvas look") {
+                    CanvasLookRow(configuration: .init(
+                        scene: RecordingScene(settings: vm.settings), preview: scenePreview,
+                        scope: "this scene", hover: { _ in }, select: vm.applyCanvasLook
                     ))
-                    .toggleStyle(.blitzSwitch)
-                    .disabled(!vm.canEditScene)
-                    .help("Slowly drift the gradient colors while you record")
-                }
-            })
+                })
+                .disabled(!vm.canEditScene)
+            }
             EditorInspectorSection(configuration: .init(title: "Spacing") {
                 presetRow(.init(
                     title: "Padding",
@@ -251,6 +247,18 @@ struct RecorderLayerInspector: View {
                 ))
             })
             .disabled(!vm.canEditScene)
+            EditorInspectorSection(configuration: .init(title: "Background") {
+                SceneBackgroundSwatchRow(vm: vm)
+                if vm.settings.canvasBackgroundStyle.supportsBackgroundAnimation {
+                    Toggle("Gentle motion", isOn: Binding(
+                        get: { vm.settings.canvasBackgroundAnimated },
+                        set: { vm.setCanvasBackgroundAnimated($0) }
+                    ))
+                    .toggleStyle(.blitzSwitch)
+                    .disabled(!vm.canEditScene)
+                    .help("Slowly drift the gradient colors while you record")
+                }
+            })
         }
     }
 
@@ -275,8 +283,8 @@ struct RecorderLayerInspector: View {
 
     @ViewBuilder
     private func hiddenNotice(for source: CaptureSource) -> some View {
-        if vm.isSourceConfigured(source), !vm.isSourceVisible(source) {
-            Text("Not shown in \(vm.selectedSceneName). It still records on its own track.")
+        if let note = vm.sceneVisibilityNote(source) {
+            Text(note)
                 .font(BlitzType.caption)
                 .foregroundStyle(BlitzUI.supportingText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -364,7 +372,6 @@ struct RecorderLayerInspector: View {
                 preview: scenePreview,
                 select: { vm.setCameraArrangement($0) }
             ))
-            .modifier(ScenePicturesModifier(vm: vm, pictures: $scenePictures))
             switch vm.cameraArrangement {
             case .split where isVertical:
                 SceneLayoutChoiceRow(configuration: .init(
@@ -401,6 +408,7 @@ struct RecorderLayerInspector: View {
                         range: popoutHeadroomRange,
                         step: 0.01,
                         valueLabel: "\(Int((vm.cameraPopoutHeadroom * 100).rounded()))%",
+                        input: .percent,
                         onEditingChanged: { _ in },
                         onReset: { vm.setCameraPopoutHeadroom(Double(CameraPopoutStyle.defaultHeadroom)) }
                     ))
@@ -439,8 +447,8 @@ struct RecorderLayerInspector: View {
 
     private var scenePreview: BlitzScenePreview {
         BlitzScenePreview(
-            screen: scenePictures.screen,
-            camera: scenePictures.camera,
+            screen: vm.scenePictures.screen,
+            camera: vm.scenePictures.camera,
             background: vm.settings.canvasBackgroundStyle
         )
     }
@@ -477,6 +485,7 @@ struct RecorderLayerInspector: View {
                 range: Double(SceneLayout.minimumSideBySideCameraWidth)...Double(SceneLayout.maximumSideBySideCameraWidth),
                 step: 0.005,
                 valueLabel: "\(Int((vm.sideSplitCameraWidth * 100).rounded()))%",
+                input: .percent,
                 onEditingChanged: { if !$0 { vm.commitSideSplitPreview() } },
                 onReset: {
                     vm.setSideSplitCameraWidth(Double(SceneLayout.defaultSideBySideCameraWidth(for: vm.settings.layout)))
@@ -501,6 +510,7 @@ struct RecorderLayerInspector: View {
                 range: Double(SceneLayout.minimumScreenSplitHeight)...Double(SceneLayout.maximumScreenSplitHeight),
                 step: 0.005,
                 valueLabel: "\(Int((vm.screenSplitHeight * 100).rounded()))%",
+                input: .percent,
                 onEditingChanged: { if !$0 { vm.commitScreenSplitPreview() } },
                 onReset: { vm.setScreenSplitHeight(Double(SceneLayout.defaultScreenSplitHeight)) }
             ))

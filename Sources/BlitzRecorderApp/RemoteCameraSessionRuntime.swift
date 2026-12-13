@@ -55,7 +55,17 @@ final class RemoteCameraSessionRuntime {
         self.onMessage = onMessage
     }
 
+    func disconnected() {
+        transferManager.disconnected()
+    }
+
+    func resetRecoveryQueue() {
+        transferManager.resetRecoveryQueue()
+    }
+
     func beginTake(takeID: UUID, serviceID: String?, take: RecordingTake, settings: RecordingSettings) {
+        resetRecoveryQueue()
+        transferManager.pauseBackgroundImports()
         activeTakeID = takeID
         recordingTakeID = takeID
         transferManager.registerPendingImport(
@@ -131,6 +141,7 @@ final class RemoteCameraSessionRuntime {
     }
 
     func resendUnansweredStops(settings: RecordingSettings) {
+        guard recordingTakeID == nil else { return }
         transferManager.resendUnansweredStops(settings: settings)
     }
 

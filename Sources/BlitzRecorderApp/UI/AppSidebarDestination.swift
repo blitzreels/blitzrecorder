@@ -45,10 +45,24 @@ extension RecorderViewModel {
         case .shared: showLibrary(.init(section: .shared, folderScope: nil))
         case .folder(let scope):
             showLibrary(.init(section: .recordings, folderScope: scope))
-        case .editor: openEditor()
+        case .editor:
+            guard canOpenEditorFromSidebar else { return }
+            if canOpenEditor {
+                openEditor()
+            } else if let project = sidebarEditorProject {
+                openProject(project)
+            } else {
+                chooseVideoToImport()
+            }
         case .record: showRecorder()
-        case .settings: showSettings(nil)
+        case .settings:
+            let pane: SettingsPane? = isStudioOnScreen || selectedSettingsPane == .agents ? .recording : nil
+            if let onPresentSettings { onPresentSettings(pane) } else { showSettings(pane) }
         }
+    }
+
+    func showAgentSettings() {
+        if let onPresentSettings { onPresentSettings(.agents) } else { showSettings(.agents) }
     }
 
     private struct LibraryScope {
@@ -85,7 +99,15 @@ extension RecorderViewModel {
         return scope
     }
 
+    var sidebarEditorProject: RecordingProjectHistory.Entry? {
+        let ids = projectLibraryNavigation.selectedProjectIDs
+        if ids.count == 1, let selected = recentProjects.first(where: { ids.contains($0.id) }) {
+            return selected
+        }
+        return recentProjects.first
+    }
+
     var canOpenEditorFromSidebar: Bool {
-        canOpenEditor && canOpenProjectEditor
+        canOpenProjectEditor && (canOpenEditor || sidebarEditorProject != nil || canImportVideos)
     }
 }

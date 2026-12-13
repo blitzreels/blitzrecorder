@@ -25,7 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         AppSession.begin()
         SystemProblemReports.shared.start()
         TitlebarDoubleClick.install()
-        coordinator.recorderUISharing.start(includesRecorderUI: coordinator.settings.includesRecorderUI)
         launchIfNeeded()
         CameraColorLookLibrary.shared.preloadAfterLaunch()
     }
@@ -117,6 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         }
         coordinator.onPostRecordingProject = { [weak self] output in
             self?.windowController?.applyPostRecordingProjectOutput(output)
+            if let recorder = self?.windowController?.viewModel, recorder.studioMode == .record,
+               let saved = recorder.session.savedRecording, let editor = self?.editorWindowController?.viewModel,
+               editor.isEditorVisible, editor.lastExportedProject?.id == saved.projectID {
+                editor.session.savedRecording = saved
+                recorder.session.savedRecording = nil
+            }
             self?.rebuildMenu()
         }
         coordinator.onRecordingRecovery = { [weak self] output in

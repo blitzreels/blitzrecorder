@@ -25,8 +25,9 @@ public struct BlitzSelectedBackground: View {
 
     public var body: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(LinearGradient(colors: [BlitzUI.raisedFillTop, BlitzUI.raisedFillBottom],
-                                 startPoint: .top, endPoint: .bottom))
+            .fill(BlitzUI.finish == .matte ? AnyShapeStyle(BlitzUI.raisedFillTop) :
+                AnyShapeStyle(LinearGradient(colors: [BlitzUI.raisedFillTop, BlitzUI.raisedFillBottom],
+                                             startPoint: .top, endPoint: .bottom)))
             .overlay { BlitzEdgeHighlight(cornerRadius: cornerRadius) }
             .shadow(color: BlitzUI.elevationShadow, radius: 2, y: 1)
     }
@@ -42,8 +43,9 @@ public struct BlitzEdgeHighlight<Rim: InsettableShape>: View {
 
     public var body: some View {
         shape
-            .strokeBorder(LinearGradient(colors: [BlitzUI.edgeHighlight, BlitzUI.separator],
-                                         startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            .strokeBorder(BlitzUI.finish == .matte ? AnyShapeStyle(BlitzUI.panelStroke) :
+                AnyShapeStyle(LinearGradient(colors: [BlitzUI.edgeHighlight, BlitzUI.separator],
+                                             startPoint: .top, endPoint: .bottom)), lineWidth: 1)
             .allowsHitTesting(false)
     }
 }

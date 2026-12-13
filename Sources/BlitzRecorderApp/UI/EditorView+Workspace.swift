@@ -15,6 +15,18 @@ extension EditorView {
                 vm.selectOutputLayout($0)
             },
             exportButton: AnyView(HStack(spacing: 8) {
+                Button {
+                    toggleFocusMode()
+                } label: {
+                    Label(focusMode ? "Exit Focus" : "Focus",
+                          systemImage: focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        .fixedSize()
+                }
+                .blitzButton(focusMode ? .secondary : .quiet)
+                .controlSize(.regular)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(!focusMode && (!playback.isReady || sourceCropDraft != nil || privacy.isDrawing || layoutDraft != nil))
+                .help(focusMode ? "Show the inspector and timeline (Esc)" : "Watch with the editing panels hidden (⇧⌘F)")
                 if let project { copyActions(project).padding(.trailing, 6) }
                 Button { showOutputs(.link) } label: { Label("Share", systemImage: BlitzSymbols.share).lineLimit(1).fixedSize() }
                 .blitzButton(.secondary)
@@ -24,12 +36,19 @@ extension EditorView {
                 Button { showOutputs(.file) } label: {
                     Label("Export", systemImage: BlitzSymbols.export).lineLimit(1).fixedSize()
                 }
-                .blitzButton(inspectorTab == .exports ? .secondary : .accent)
+                .blitzButton(.accent)
                 .controlSize(.large)
                 .disabled(project == nil || vm.state != .idle)
                 .help("Save a video file to your Mac")
             })
         )
+    }
+
+    func toggleFocusMode() {
+        playback.previewCanvasLook(nil)
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+            focusMode.toggle()
+        }
     }
 
     private func copyActions(_ project: RecordingProject) -> some View {
@@ -221,7 +240,14 @@ extension EditorView {
                 shareFile: shareExportedFile,
                 reuseSettings: reuseExportSettings
             ),
-            openBlitzReels: { inspectorTab = .blitzReels }
+            handoff: project.map { project in
+                BlitzReelsHandoffPanel(
+                    project: project, settings: vm.settings,
+                    offer: BlitzReelsPitch.offer(for: EditorTimelineProjection(.init(duration: playback.duration, cuts: project.edits.cuts))),
+                    export: blitzReelsExport
+                )
+            },
+            close: { showsOutputs = false }
         )
     }
 
@@ -257,8 +283,9 @@ extension EditorView {
             let sharing = HostedVideoShareController.shared
             preparesHostedExport = !sharing.isRunning && !sharing.belongsToProject(project?.projectPath)
         }
+        playback.pauseForEditing()
         exportDestination = destination
-        inspectorTab = .exports
+        showsOutputs = true
     }
 
     func reuseExportSettings(_ record: RecordingProject.ExportRecord) {
@@ -281,7 +308,6 @@ extension EditorView {
     }
 
     func exportVideo(to destination: EditorExportDestination) {
-        sendsExportToBlitzReels = false
         let projectPath = project?.projectPath
         runExport(.init(destination: destination) { urls in
             guard destination == .link, let url = urls.first else { return }
@@ -293,25 +319,34 @@ extension EditorView {
         })
     }
 
-    /// Exports with the file settings, then sends the result to BlitzReels without another click.
-    func exportAndSendToBlitzReels() {
-        guard !vm.isExporting, !vm.exports.isExportingVariants, let projectPath = project?.projectPath else { return }
-        sendsExportToBlitzReels = true
-        runExport(.init(destination: .file) { urls in
-            sendsExportToBlitzReels = false
-            guard let url = urls.first, let current = vm.lastExportedProject,
-                  current.projectPath == projectPath else { return }
-            BlitzReelsHandoffController.shared.send(.init(fileURL: url, project: current, settings: vm.settings))
-            inspectorTab = .blitzReels
-        })
+    var blitzReelsExport: BlitzReelsHandoffPanel.Export {
+        let recipe = exportRecipe(for: .blitzReels)
+        return .init(busy: vm.isExporting || vm.exports.isExportingVariants || vm.state != .idle,
+                     estimate: recipe.estimatedSize, start: exportAndSendToBlitzReels)
     }
 
-    var blitzReelsExport: BlitzReelsHandoffPanel.Export {
-        let isExporting = vm.isExporting || vm.exports.isExportingVariants
-        return .init(
-            state: !isExporting ? .idle : sendsExportToBlitzReels ? .exporting(exportFraction) : .busy,
-            start: exportAndSendToBlitzReels
+    private func exportAndSendToBlitzReels() {
+        guard !blitzReelsExport.busy, let project, let projectURL = vm.lastExportedProjectURL,
+              let layout = exportLayouts(for: .blitzReels).first else { return }
+        let profile = exportRecipe(for: .blitzReels).profile
+        let settings = vm.settings
+        let name = ProjectExportFilename.slug(from: project.title) + "-" + ProjectExportFilename.variantSuffix(for: layout)
+        let destination = vm.coordinator.uniqueOutputURL(settings.outputDirectory.appendingPathComponent(name)
+            .appendingPathExtension(OutputVideoFormat.mp4.fileExtension))
+        let request = ProjectExportRequest(
+            outputLayout: layout, projectURL: projectURL, outputFormat: .mp4,
+            performanceProfile: profile, destinationURL: destination, hiddenVideoSources: playback.hiddenKinds,
+            mutedAudioSources: playback.mutedSources, backgroundMusic: backgroundMusic,
+            playbackRate: selectedExportPlaybackRate.value
         )
+        showsExportResult = false
+        shareOutcome = nil
+        vm.exports.exportProgress = 0
+        BlitzReelsHandoffController.shared.exportAndSend(.init(project: project, state: vm.exports) { [coordinator = vm.coordinator] in
+            let result = try await coordinator.exportProjectForAgent(request)
+            let saved = try TakeFileStore().loadRecordingProject(at: projectURL)
+            return BlitzReelsSendRequest(fileURL: result.url, project: saved, settings: settings)
+        })
     }
 
     private struct ExportRun {
@@ -320,9 +355,11 @@ extension EditorView {
     }
 
     private func runExport(_ run: ExportRun) {
-        guard !vm.exports.isExportingVariants else { return }
+        guard let project, !vm.isExporting, vm.state == .idle else { return }
         let destination = run.destination
-        let profile = exportRecipe(for: destination).profile
+        showsOutputs = false
+        let recipe = exportRecipe(for: destination)
+        let profile = recipe.profile
         let request = EditorExportRequest(
             outputFormat: destination == .link ? .mp4 : profile.videoQuality.resolvedOutputFormat(selectedFormat),
             performanceProfile: profile,
@@ -333,17 +370,16 @@ extension EditorView {
         )
         shareOutcome = nil
         showsExportResult = true
+        let local = LocalVideoExport.Details(projectID: project.id, title: project.displayTitle,
+            format: request.outputFormat, resolution: profile.resolution,
+            fps: profile.framesPerSecond, estimatedSize: recipe.estimatedSize)
         vm.exportOutputVariants(.init(
-            export: request, layouts: exportLayouts(for: destination), onCompletion: run.completion
+            local: destination == .file ? local : nil, export: request, layouts: exportLayouts(for: destination), onCompletion: run.completion
         ))
     }
 
     /// How far the running export is, across every format it writes.
-    var exportFraction: Double {
-        guard vm.exports.isExportingVariants else { return vm.exports.exportProgress }
-        return (Double(max(0, vm.exports.variantExportIndex - 1)) + vm.exports.exportProgress)
-            / Double(max(1, vm.exports.variantExportTotal))
-    }
+    var exportFraction: Double { vm.exports.totalProgress }
 
     func applyExportPreset(_ request: EditorExportPresetRequest) {
         let applied = EditorExportRecipe.applyingPreset(
@@ -386,6 +422,7 @@ extension EditorView {
 
     var playerColumn: some View {
         EditorCanvasStage(
+            focusMode: focusMode,
             playback: playback,
             inspectorTab: inspectorTab,
             privacy: privacy,

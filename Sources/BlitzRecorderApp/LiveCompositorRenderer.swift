@@ -32,7 +32,9 @@ final class LiveCompositorRenderer: @unchecked Sendable {
 
     private let ciContext: CIContext
     private let cameraPopoutRenderer: CameraPopoutRenderer
-    private var cachedBackground: (style: CanvasBackgroundStyle, size: CGSize, frameIndex: Int, image: CIImage)?
+    private typealias BackgroundFrame = (style: CanvasBackgroundStyle, size: CGSize, frameIndex: Int, image: CIImage)
+    private var cachedBackground: BackgroundFrame?
+    private var previousBackground: BackgroundFrame?
 
     private struct ShadowKey: Equatable {
         let target: CGRect
@@ -92,20 +94,28 @@ final class LiveCompositorRenderer: @unchecked Sendable {
             in: canvasRect
         )
 
+        for overlay in request.scene.backgroundOverlays {
+            let frame = backgroundImage(style: overlay.style,
+                animationPhase: overlay.animated && overlay.style.supportsBackgroundAnimation ? request.backgroundPhase : nil,
+                in: canvasRect)
+            image = frame.settingOpacity(overlay.opacity).composited(over: image)
+        }
+
         for placement in geometry.activePlacements {
             let opacity = request.scene.sourceOpacity(for: placement.kind.source)
             guard opacity > 0.001 else { continue }
             switch placement.kind {
             case .screen:
                 guard let screenFrame = request.screenFrame else { continue }
-                if request.scene.screenShadowEnabled,
-                   !geometry.isVisibleSourceFullCanvas(
-                       for: .screen,
-                       sourceAspectRatio: sourceAspectRatio(for: screenFrame.image)
-                   ) {
-                    image = cachedShadow(.init(target: placement.targetRect, cornerRadius: placement.cornerRadius))
-                    .settingOpacity(opacity)
-                    .composited(over: image)
+                if request.scene.screenShadowEnabled {
+                    let video = placement.videoPlacement
+                    let bounds = video.visibleBounds(of: video.sourceFrame(
+                        sourceAspectRatio: sourceAspectRatio(for: screenFrame.image)))
+                    if !bounds.contains(canvasRect) {
+                        image = cachedShadow(.init(target: bounds, cornerRadius: placement.cornerRadius))
+                            .settingOpacity(opacity)
+                            .composited(over: image)
+                    }
                 }
                 image = screenImage(.init(image: screenFrame.image, placement: placement))
                 .settingOpacity(opacity)
@@ -176,6 +186,7 @@ final class LiveCompositorRenderer: @unchecked Sendable {
 
     func reset() {
         cachedBackground = nil
+        previousBackground = nil
         bakedShadows = []
         lastShadowKeys = []
         currentShadowKeys = []
@@ -204,6 +215,12 @@ final class LiveCompositorRenderer: @unchecked Sendable {
             return cachedBackground.image
         }
 
+        if let previous = previousBackground, previous.style == style,
+           previous.size == canvasRect.size, previous.frameIndex == frameIndex {
+            swap(&cachedBackground, &previousBackground)
+            return previous.image
+        }
+
         let image: CIImage
         if frameIndex < 0 {
             image = style.appearance.ciImage(in: canvasRect)
@@ -215,6 +232,7 @@ final class LiveCompositorRenderer: @unchecked Sendable {
                 canvasRect: canvasRect
             )
         }
+        previousBackground = cachedBackground
         cachedBackground = (style, canvasRect.size, frameIndex, image)
         return image
     }
@@ -277,7 +295,7 @@ final class LiveCompositorRenderer: @unchecked Sendable {
             .transformed(by: CGAffineTransform(scaleX: frame.width / source.width, y: frame.height / source.height))
             .transformed(by: CGAffineTransform(translationX: frame.minX, y: frame.minY))
             .cropped(to: placement.targetRect)
-            .rounded(to: placement.targetRect, radius: placement.cornerRadius)
+            .rounded(to: video.visibleBounds(of: frame), radius: placement.cornerRadius)
     }
 
     private func fill(_ image: CIImage, into target: CGRect, cornerRadius: CGFloat = 0) -> CIImage {
@@ -305,12 +323,13 @@ final class LiveCompositorRenderer: @unchecked Sendable {
         let scaledHeight = source.height * scale
         let x = target.midX - scaledWidth / 2
         let y = target.midY - scaledHeight / 2
+        let visible = contentMode == .aspectFit ? CGRect(x: x, y: y, width: scaledWidth, height: scaledHeight) : target
         return image
             .transformed(by: CGAffineTransform(translationX: -source.minX, y: -source.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(by: CGAffineTransform(translationX: x, y: y))
             .cropped(to: target)
-            .rounded(to: target, radius: cornerRadius)
+            .rounded(to: visible, radius: cornerRadius)
     }
 
     private func cachedShadow(_ key: ShadowKey) -> CIImage {
@@ -424,7 +443,9 @@ private extension CIImage {
             ]
         )
     }
+}
 
+extension CIImage {
     func rounded(to rect: CGRect, radius: CGFloat) -> CIImage {
         guard radius > 0,
               let filter = CIFilter(name: "CIRoundedRectangleGenerator") else {

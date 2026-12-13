@@ -9,11 +9,10 @@ struct RecorderSceneStrip: View {
     }
 
     static let wellPadding: CGFloat = 3
-    static let tileHeight: CGFloat = BlitzControlMetrics.prominentDockHeight - wellPadding * 2
+    static let tileHeight: CGFloat = 72
 
     @Bindable var vm: RecorderViewModel
     let density: Density
-    @State private var pictures = ScenePictures()
 
     private var isLive: Bool { vm.state == .recording || vm.state == .paused }
 
@@ -38,7 +37,6 @@ struct RecorderSceneStrip: View {
         }
         .padding(Self.wellPadding)
         .background(BlitzUI.insetWell, in: .rect(cornerRadius: BlitzControlMetrics.dockRadius, style: .continuous))
-        .modifier(ScenePicturesModifier(vm: vm, pictures: $pictures))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scenes")
     }
@@ -61,8 +59,8 @@ struct RecorderSceneStrip: View {
         }
 
         func thumbnailSize(showsTitle: Bool) -> CGSize {
-            let height: CGFloat = showsTitle ? 26 : 34
-            return CGSize(width: min(height * scene.layout.aspectRatio, 56), height: height)
+            let height: CGFloat = showsTitle ? 44 : 52
+            return CGSize(width: min(height * scene.layout.aspectRatio, showsTitle ? 80 : 68), height: height)
         }
     }
 
@@ -73,7 +71,6 @@ struct RecorderSceneStrip: View {
         let thumbnailSize = tile.thumbnailSize(showsTitle: density.showsTitle)
         return Button {
             vm.selectScene(scene.id)
-            vm.selectLayoutInspector()
         } label: {
             VStack(spacing: 3) {
                 BlitzSceneLayoutThumbnail(
@@ -81,8 +78,9 @@ struct RecorderSceneStrip: View {
                     sceneLayout: vm.sceneLayout(scene),
                     visibleSources: vm.sceneVisibleSources(scene),
                     preview: BlitzScenePreview(
-                        screen: pictures.screen,
-                        camera: pictures.camera,
+                        screen: vm.scenePictures.screen,
+                        camera: scene.snapshot.cameraFeeds.camera == vm.settings.cameraFeeds.camera
+                            ? vm.scenePictures.camera : nil,
                         background: scene.id == vm.selectedSceneID
                             ? vm.settings.canvasBackgroundStyle : scene.snapshot.canvasBackgroundStyle
                     )
@@ -129,7 +127,7 @@ struct RecorderSceneStrip: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, density.showsTitle ? 9 : 6)
             .frame(minWidth: Self.tileHeight, minHeight: Self.tileHeight, maxHeight: Self.tileHeight)
         }
         .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
@@ -140,6 +138,12 @@ struct RecorderSceneStrip: View {
         .keyboardShortcut(tile.shortcutDigit.map { KeyboardShortcut(KeyEquivalent($0), modifiers: .command) })
         .help(helpText(tile))
         .contextMenu {
+            Button("Edit Layout") {
+                if !isSelected { vm.selectScene(scene.id) }
+                vm.selectLayoutInspector()
+                vm.showsStudioInspector = true
+            }
+            .disabled(!isSelected && !vm.canSwitchScene)
             Button("Reset Scene") {
                 vm.selectScene(scene.id)
                 vm.resetSceneLayout()
@@ -201,7 +205,7 @@ struct RecorderSceneStrip: View {
         let byDesign = scene.snapshot.selectedScenePreset.map(SceneLibrary.presetHiddenVideoSources) ?? []
         let hiddenInScene = scene.id == vm.selectedSceneID ? vm.settings.hiddenSources : scene.snapshot.hiddenVideoSources
         let hidden = Set<CaptureSource>([.screen, .camera])
-            .intersection(vm.settings.enabledSources.union(vm.settings.hiddenSources))
+            .intersection(vm.settings.enabledSources)
             .intersection(hiddenInScene)
             .subtracting(byDesign)
         guard !hidden.isEmpty else { return nil }

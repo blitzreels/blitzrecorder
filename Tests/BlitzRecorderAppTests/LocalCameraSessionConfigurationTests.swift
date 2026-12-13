@@ -4,6 +4,25 @@ import CoreMedia
 import XCTest
 
 final class LocalCameraSessionConfigurationTests: XCTestCase {
+    func testVirtualOutputCannotFeedTheRecorder() throws {
+        let devices = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.external], mediaType: .video, position: .unspecified
+        ).devices
+        guard let output = devices.first(where: { $0.modelID == "BlitzRecorder Camera" }) else {
+            throw XCTSkip("Virtual output is not installed")
+        }
+        XCTAssertFalse(CaptureDeviceCatalog.localCameraOptions().contains { $0.id == output.uniqueID })
+        var settings = RecordingSettings()
+        settings.selectedCameraID = output.uniqueID
+        XCTAssertNotEqual(LocalCameraSessionConfiguration.selectedCamera(settings: settings)?.uniqueID, output.uniqueID)
+    }
+
+    func testSamePhoneHasDistinctProviderLabels() {
+        let local = SourceOption(id: "apple", name: "iPhone (Continuity)", cameraKind: .continuity)
+        XCTAssertEqual(CameraOptionName.local(local), "Continuity · iPhone")
+        XCTAssertEqual(CameraOptionName.companion("iPhone"), "BlitzRecorder · iPhone")
+    }
+
     func testAutomaticCameraUsesMacOSDefaultCamera() throws {
         guard let systemDefault = AVCaptureDevice.default(for: .video) else {
             throw XCTSkip("No macOS default camera is available.")
@@ -13,7 +32,11 @@ final class LocalCameraSessionConfigurationTests: XCTestCase {
             settings: RecordingSettings()
         )
 
-        XCTAssertEqual(selected?.uniqueID, systemDefault.uniqueID)
+        if systemDefault.modelID == "BlitzRecorder Camera" {
+            XCTAssertNotEqual(selected?.uniqueID, systemDefault.uniqueID)
+        } else {
+            XCTAssertEqual(selected?.uniqueID, systemDefault.uniqueID)
+        }
     }
 
     func testFormatSortKeyPrefers30FpsOver60FpsWhenRecordingBelow60Fps() {

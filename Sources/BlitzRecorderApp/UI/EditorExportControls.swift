@@ -48,14 +48,18 @@ struct EditorExportControls: View {
                 }
             ),
             quality: Binding(
-                get: { recipe.profile.videoQuality.resolvedMenuQuality },
-                set: {
-                    guard $0 != recipe.profile.videoQuality.resolvedMenuQuality || selectedExportTargetSize != nil
-                    else { return }
-                    useCustomProfile()
-                    selectedExportQuality = $0
+                get: { selectedExportPreset == .maximum ? .maximum : recipe.profile.videoQuality.resolvedMenuQuality },
+                set: { quality in
+                    if quality == .maximum, let project {
+                        selectedExportPreset = .maximum
+                        selectedResolution = OutputResolution(rawValue: project.settings.outputResolution) ?? .p1080
+                        selectedExportFramesPerSecond = project.settings.framesPerSecond
+                    } else {
+                        useCustomProfile()
+                    }
+                    selectedExportQuality = quality
                     selectedExportTargetSize = nil
-                    selectedFormat = $0.resolvedOutputFormat(selectedFormat)
+                    selectedFormat = quality.resolvedOutputFormat(selectedFormat)
                     persist("Change Export Quality")
                 }
             ),

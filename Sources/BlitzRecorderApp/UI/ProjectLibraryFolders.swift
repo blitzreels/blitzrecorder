@@ -209,3 +209,83 @@ struct FolderRecordTargetChip: View {
         }
     }
 }
+
+extension ProjectLibraryView {
+    var libraryFolders: some View {
+        VStack(spacing: 3) {
+            foldersHeader
+            let roots = vm.folderTree
+            if foldersExpanded && !roots.isEmpty {
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(roots, id: \.id) { node in
+                            folderRow(node)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(3, roots.count)) * (AppSidebarRow.height + 2))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private var foldersHeader: some View {
+        HStack(spacing: 4) {
+            Button {
+                foldersExpanded.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: foldersExpanded ? "chevron.down" : "chevron.right")
+                        .font(BlitzType.symbol(10))
+                        .frame(width: 11)
+                    Text("Folders").font(BlitzType.captionEmphasis)
+                }
+            }
+            .blitzButton(.quiet)
+            .controlSize(.mini)
+            .help(foldersExpanded ? "Collapse folders" : "Expand folders")
+            Spacer(minLength: 0)
+            if vm.projectLibraryNavigation.folderScope != nil {
+                Button("All recordings") { vm.showSidebarDestination(.recordings) }
+                    .blitzButton(.quiet)
+                    .controlSize(.mini)
+            }
+            Button {
+                foldersExpanded = true
+                vm.presentFolderPrompt(.create(parent: nil, moving: []))
+            } label: {
+                Image(systemName: "plus")
+                    .font(BlitzType.symbol(11))
+                    .frame(width: 18, height: 18)
+            }
+            .blitzButton(.quiet)
+            .controlSize(.mini)
+            .disabled(vm.projectTrash.isWorking)
+            .help("New folder")
+            .accessibilityLabel("New folder")
+        }
+        .padding(.leading, 2)
+        .padding(.trailing, 4)
+
+    }
+
+    private func folderRow(_ node: ProjectFolderTree.Node) -> some View {
+        let scope = ProjectFolderScope(path: node.path, module: nil)
+        let dropID = "sidebar-folder-\(node.id)"
+        let isSelected = if case .folder(let selected) = vm.sidebarDestination { selected.path.hasPrefix(node.path) } else { false }
+        return AppSidebarRow(configuration: .init(
+            item: .init(destination: .folder(scope), title: node.path.name,
+                        symbol: BlitzSymbols.folder, detail: nil, trailing: "\(node.allProjects.count)",
+                        enabled: vm.canShowProjects),
+            isSelected: isSelected,
+            isDropTarget: dropTargetID == dropID,
+            action: { vm.showSidebarDestination(.folder(scope)) }
+        ))
+        .projectDropTarget(.init(id: dropID, target: $dropTargetID) { ids in
+            vm.dropProjects(.init(ids: ids, destination: vm.folderDestination(node)))
+        })
+        .contextMenu { ProjectFolderMenu(vm: vm, node: node) }
+        .help("Drop recordings here to move them into \(node.path.displayPath)")
+    }
+}

@@ -90,7 +90,6 @@ public final class JSONFrameConnection: @unchecked Sendable {
     private var usbReadSource: DispatchSourceRead?
     private let usbWriteQueue = DispatchQueue(label: "blitzrecorder.json-frame-usb-write")
     private let usbStateLock = NSLock()
-    private var usbClosed = false
     #endif
     private let queue: DispatchQueue
     private var framer = JSONLineFramer()
@@ -184,7 +183,7 @@ public final class JSONFrameConnection: @unchecked Sendable {
                 completion?(JSONFrameConnectionError.connectionUnavailable)
                 return
             }
-            let fd = self.usbStateLock.withLock { self.usbClosed ? -1 : self.usbFD }
+            let fd = self.usbStateLock.withLock { self.usbFD }
             guard fd >= 0 else {
                 completion?(JSONFrameConnectionError.connectionUnavailable)
                 return
@@ -224,8 +223,10 @@ public final class JSONFrameConnection: @unchecked Sendable {
 
     #if os(macOS)
     private func startUSB() {
-        let fd = usbStateLock.withLock { usbClosed ? -1 : usbFD }
-        guard fd >= 0 else { return }
+        usbStateLock.lock()
+        defer { usbStateLock.unlock() }
+        let fd = usbFD
+        guard fd >= 0, usbReadSource == nil else { return }
 
         var noSigPipe: Int32 = 1
         _ = Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -242,31 +243,20 @@ public final class JSONFrameConnection: @unchecked Sendable {
         source.setEventHandler { [weak self] in
             self?.drainUSBReads(fd: fd)
         }
-        source.setCancelHandler { [weak self] in
-            guard let self else {
-                Darwin.close(fd)
-                return
-            }
-            let shouldClose = self.usbStateLock.withLock { () -> Bool in
-                guard !self.usbClosed, self.usbFD == fd else { return false }
-                self.usbClosed = true
-                self.usbFD = -1
-                return true
-            }
-            if shouldClose {
-                Darwin.close(fd)
-            }
+        source.setCancelHandler { [usbWriteQueue] in
+            usbWriteQueue.async { Darwin.close(fd) }
         }
         usbReadSource = source
         source.resume()
         queue.async { [weak self] in
-            self?.onStateChanged?(.ready)
+            guard let self, self.usbStateLock.withLock({ self.usbFD == fd }) else { return }
+            self.onStateChanged?(.ready)
         }
     }
 
     private func drainUSBReads(fd: Int32) {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        while true {
+        while usbStateLock.withLock({ usbFD == fd }) {
             let count = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return 0 }
                 return Darwin.recv(fd, base, raw.count, 0)
@@ -297,26 +287,20 @@ public final class JSONFrameConnection: @unchecked Sendable {
     }
 
     private func cancelUSB(notifyState: Bool) {
-        let stateHandler = notifyState ? onStateChanged : nil
-        onStateChanged = nil
-        onFrameReceived = nil
-        onFailed = nil
-        if let source = usbReadSource {
+        let closing = usbStateLock.withLock { () -> (fd: Int32, source: DispatchSourceRead?) in
+            let closing = (usbFD, usbReadSource)
+            usbFD = -1
             usbReadSource = nil
+            return closing
+        }
+        guard closing.fd >= 0 else { return }
+        if let source = closing.source {
             source.cancel()
         } else {
-            let fdToClose = usbStateLock.withLock { () -> Int32 in
-                guard !usbClosed, usbFD >= 0 else { return -1 }
-                let fd = usbFD
-                usbFD = -1
-                usbClosed = true
-                return fd
-            }
-            if fdToClose >= 0 {
-                Darwin.close(fdToClose)
-            }
+            let fd = closing.fd
+            usbWriteQueue.async { Darwin.close(fd) }
         }
-        stateHandler?(.cancelled)
+        if notifyState { onStateChanged?(.cancelled) }
     }
 
     deinit {
@@ -348,6 +332,7 @@ public final class JSONFrameConnection: @unchecked Sendable {
             }
 
             if isComplete {
+                self.onStateChanged?(.cancelled)
                 self.cancel()
             } else {
                 self.receiveNextFrame()

@@ -59,6 +59,12 @@ struct VideoRenderPlacement {
         )
     }
 
+    func visibleBounds(of sourceFrame: CGRect) -> CGRect {
+        guard contentMode == .aspectFit else { return targetRect }
+        let visible = targetRect.intersection(sourceFrame)
+        return visible.isEmpty ? targetRect : visible
+    }
+
     func sourceFrame(sourceAspectRatio: CGFloat) -> CGRect {
         if contentMode == .aspectFit {
             let frame = aspectFitSourceFrame(sourceAspectRatio: sourceAspectRatio)

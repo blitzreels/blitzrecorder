@@ -14,7 +14,6 @@ final class RecorderCoordinator {
     let permissionGate: PermissionGate
     let studio: RecorderStudioConfiguration
     let projectLibrary = ProjectLibraryStore()
-    let recorderUISharing = RecorderUIScreenSharing()
     /// One transcription queue for every window, so a recording is never transcribed twice at once.
     let transcription = LocalTranscriptionController()
     lazy var remoteCamera = RemoteIPhoneCameraSession(
@@ -43,6 +42,7 @@ final class RecorderCoordinator {
         get { studio.sceneLibrary }
         set { studio.sceneLibrary = newValue }
     }
+    var activeTakeSettings: RecordingSettings? { capture.recordingSession.activeTakeSettings }
     var lastTake: RecordingTake? { capture.lastTake }
     var screenSourceSelection: ScreenSourceSelection { studio.screenSourceSelection }
     var currentPickedScreenSourceAspectRatio: CGFloat? {
@@ -350,6 +350,8 @@ final class RecorderCoordinator {
     func previewSceneLayout(_ sceneLayout: SceneLayout) {
         capture.previewSceneLayout(sceneLayout)
     }
+
+    var canChangeSourceVisibility: Bool { state == .idle || capture.takeRecording.isUsingLiveCompositor }
 
     func setSource(_ source: CaptureSource, enabled: Bool) { capture.setSource(source, enabled: enabled) }
     func uniqueOutputURL(_ url: URL) -> URL { capture.uniqueOutputURL(url) }

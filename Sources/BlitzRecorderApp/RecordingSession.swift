@@ -21,7 +21,7 @@ final class RecordingSession {
     }
     private(set) var isExporting = false
     private(set) var lastTake: RecordingTake?
-    private var activeTakeSettings: RecordingSettings?
+    private(set) var activeTakeSettings: RecordingSettings?
     private var outputDirectoryAccess: OutputDirectoryAccess?
 
     var onStateChanged: ((RecordingState) -> Void)?

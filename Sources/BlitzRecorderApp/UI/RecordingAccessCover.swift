@@ -2,11 +2,47 @@ import AppKit
 import BlitzRecorderCore
 import SwiftUI
 
-/// Full-window first-run cover that gates the app behind recording permissions.
-/// Hides the main UI entirely until the selected sources are granted, instead of
-/// floating a card over a live, clickable app.
+enum FirstRecordingSetup: String, CaseIterable {
+    case both = "Screen + camera"
+    case screen = "Screen"
+    case camera = "Camera"
+
+    var video: Set<CaptureSource> {
+        switch self {
+        case .both: [.screen, .camera]
+        case .screen: [.screen]
+        case .camera: [.camera]
+        }
+    }
+
+    func preset(for layout: CaptureLayout) -> ScenePreset {
+        switch self {
+        case .both: layout == .vertical ? .screenTop50 : .webcamLeft
+        case .screen: .screenFullscreen
+        case .camera: .webcamFullscreen
+        }
+    }
+
+    static func selected(in sources: Set<CaptureSource>) -> Self? {
+        let video = sources.intersection([.screen, .camera])
+        return allCases.first { $0.video == video }
+    }
+
+    func sources(keepingAudioFrom sources: Set<CaptureSource>) -> Set<CaptureSource> {
+        let audio: Set<CaptureSource> = self == .camera ? [.microphone] : [.microphone, .systemAudio]
+        return video.union(sources.intersection(audio))
+    }
+}
+
 struct RecordingAccessCover: View {
     @Bindable var vm: RecorderViewModel
+
+    @State private var showsOptional = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selection: FirstRecordingSetup? {
+        FirstRecordingSetup.selected(in: vm.settings.enabledSources)
+    }
 
     private var accent: Color { BlitzUI.accent }
 
@@ -19,9 +55,10 @@ struct RecordingAccessCover: View {
     }
 
     private var orderedRows: [PermissionStatusRow] {
-        let inApp = sourceRows.filter { !Self.needsRestart($0.source) }
-        let restart = sourceRows.filter { Self.needsRestart($0.source) }
-        return inApp + [accessibilityRow].compactMap { $0 } + restart
+        let active = activeRows
+        let optional = showsOptional ? [accessibilityRow].compactMap { $0 } : []
+        return active.filter { !Self.needsRestart($0.source) }
+            + active.filter { Self.needsRestart($0.source) } + optional
     }
 
     private static func needsRestart(_ source: CaptureSource?) -> Bool {
@@ -30,7 +67,7 @@ struct RecordingAccessCover: View {
 
     private var restartIsLastStep: Bool {
         vm.screenAccessAwaitingRestart
-            && !isReady
+            && activeRows.contains { Self.needsRestart($0.source) && !$0.isGranted }
             && activeRows.filter { !Self.needsRestart($0.source) }.allSatisfy(\.isGranted)
     }
 
@@ -47,7 +84,7 @@ struct RecordingAccessCover: View {
     }
 
     private var isReady: Bool {
-        Self.canContinue(rows: sourceRows)
+        selection != nil && Self.canContinue(rows: sourceRows)
     }
 
     static func canContinue(rows: [PermissionStatusRow]) -> Bool {
@@ -56,35 +93,29 @@ struct RecordingAccessCover: View {
     }
 
     private var hasAllowable: Bool {
-        sourceRows.contains { coverAction(for: $0) == .allow }
+        activeRows.contains { coverAction(for: $0) == .allow }
     }
 
     var body: some View {
         ZStack {
             background
 
-            VStack(spacing: 0) {
-                Spacer(minLength: 24)
-
-                hero
-                    .padding(.bottom, 26)
-
-                permissionCard
+            GeometryReader { proxy in
+                ScrollView {
+                    VStack(spacing: 16) {
+                        hero
+                        setup
+                        permissionCard
+                        statusLine
+                        footer
+                    }
                     .frame(maxWidth: 520)
-                    .animation(.smooth(duration: 0.15), value: readyCount)
-                    .animation(.smooth(duration: 0.15), value: vm.screenAccessAwaitingRestart)
-
-                statusLine
-                    .padding(.top, 20)
-                    .padding(.bottom, 16)
-
-                footer
-                    .frame(maxWidth: 520)
-
-                Spacer(minLength: 24)
+                    .padding(.horizontal, 32)
+                    .padding(.vertical, 30)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .padding(.horizontal, 40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .transition(.opacity)
@@ -122,23 +153,70 @@ struct RecordingAccessCover: View {
     }
 
     private var hero: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 8) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 60, height: 60)
+                .frame(width: 44, height: 44)
                 .clipShape(RoundedRectangle(cornerRadius: BlitzUI.cardRadius, style: .continuous))
                 .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
 
             VStack(spacing: 6) {
-                Text("Welcome to BlitzRecorder")
+                Text("What do you want to record?")
                     .font(BlitzType.largeTitle)
                     .foregroundStyle(BlitzUI.primaryText)
-                Text("Allow a few permissions and you're ready to record.")
+                Text("Choose your inputs. You’ll see a preview before you record.")
                     .font(BlitzType.callout)
                     .foregroundStyle(BlitzUI.secondaryText)
                     .multilineTextAlignment(.center)
             }
         }
+    }
+
+    private var setup: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(FirstRecordingSetup.allCases, id: \.self) { choice in
+                    let layout = vm.settings.layout
+                    let selected = choice == selection
+                    Button {
+                        vm.configureFirstRecording(choice.sources(keepingAudioFrom: vm.settings.enabledSources))
+                    } label: {
+                        VStack(spacing: 6) {
+                            BlitzSceneLayoutThumbnail(
+                                layout: layout,
+                                sceneLayout: .presetLayout(choice.preset(for: layout), for: layout),
+                                visibleSources: choice.video
+                            )
+                            .frame(height: 60)
+                            .accessibilityHidden(true)
+                            Text(choice.rawValue)
+                                .font(BlitzType.label)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                    }
+                    .buttonStyle(BlitzSelectionButtonStyle(isSelected: selected, variant: .tile))
+                    .accessibilityAddTraits(selected ? [.isSelected] : [])
+                }
+            }
+            HStack(spacing: 24) {
+                Toggle("Microphone", isOn: includes(.microphone))
+                if vm.settings.enabledSources.contains(.screen) {
+                    Toggle("Mac audio", isOn: includes(.systemAudio))
+                }
+            }
+            .font(BlitzType.label)
+            .toggleStyle(.blitzSwitch)
+        }
+        .disabled(vm.isRequestingPermissions || vm.state != .idle)
+    }
+
+    private func includes(_ source: CaptureSource) -> Binding<Bool> {
+        Binding(get: { vm.settings.enabledSources.contains(source) }, set: { enabled in
+            var sources = vm.settings.enabledSources
+            if enabled { sources.insert(source) } else { sources.remove(source) }
+            vm.configureFirstRecording(sources)
+        })
     }
 
     private var permissionCard: some View {
@@ -159,7 +237,7 @@ struct RecordingAccessCover: View {
                 )
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .blitzGlassSurface(cornerRadius: BlitzUI.surfaceRadius)
         .shadow(color: BlitzUI.deepShadow, radius: 14, y: 6)
     }
@@ -167,8 +245,10 @@ struct RecordingAccessCover: View {
     @ViewBuilder
     private var statusLine: some View {
         Group {
-            if isReady {
-                Label("You’re all set. Continue to the recorder.", systemImage: "checkmark.circle.fill")
+            if selection == nil {
+                Text("Choose a screen or camera above.")
+            } else if isReady {
+                Label("Your inputs are ready", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(accent)
             } else if restartIsLastStep {
                 Text("Once Screen Recording is on in Settings, reopen BlitzRecorder to finish.")
@@ -182,48 +262,40 @@ struct RecordingAccessCover: View {
             }
         }
         .font(BlitzType.strong)
-        .animation(.smooth(duration: 0.15), value: readyCount)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.15), value: readyCount)
+    }
+
+    private var nextAction: (title: String, symbol: String, run: () -> Void) {
+        if isReady {
+            let needsScreen = vm.settings.enabledSources.contains(.screen) && !vm.hasActiveScreenPickerSelection
+            return (needsScreen ? "Choose a screen or window" : "Preview scene", "arrow.right", vm.startFromCover)
+        }
+        if restartIsLastStep { return ("Quit & Reopen", "arrow.clockwise", vm.quitAndReopen) }
+        if hasAllowable { return ("Allow selected inputs", "lock.open", vm.allowAllFromCover) }
+        if let row = activeRows.first(where: { coverAction(for: $0) == .openSettings }) {
+            return ("Open Settings for \(row.title)", "gearshape", { performAction(for: row) })
+        }
+        return ("Check access", "arrow.clockwise", { vm.refreshPermissionStatus() })
     }
 
     private var footer: some View {
-        VStack(spacing: 14) {
-            if restartIsLastStep {
-                Button(action: vm.quitAndReopen) {
-                    Label("Quit & Reopen", systemImage: "arrow.clockwise")
-                        .font(BlitzType.headline)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                }
-                .blitzButton(.accent)
-                .tint(accent)
-                .disabled(vm.isRequestingPermissions)
-            } else {
-                Button {
-                    vm.startFromCover()
-                } label: {
-                    Label("Continue to recorder", systemImage: "arrow.right")
-                        .font(BlitzType.headline)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 44)
-                }
-                .blitzButton(.accent)
-                .tint(accent)
-                .disabled(!isReady || vm.isRequestingPermissions)
-                .opacity(isReady ? 1 : 0.45)
+        let next = nextAction
+        return VStack(spacing: 8) {
+            Button(action: next.run) {
+                Label(next.title, systemImage: next.symbol)
+                    .font(BlitzType.headline)
+                    .frame(maxWidth: .infinity, minHeight: 36)
             }
-
-            HStack(spacing: 18) {
-                if hasAllowable {
-                    Button("Allow selected sources", action: vm.allowAllFromCover)
-                        .blitzButton(.quiet)
-                        .controlSize(.small)
-                        .disabled(vm.isRequestingPermissions)
+            .blitzButton(.accent)
+            .disabled(selection == nil || vm.isRequestingPermissions || vm.state != .idle)
+            HStack(spacing: 16) {
+                Button(showsOptional ? "Hide optional access" : "Optional window controls") {
+                    showsOptional.toggle()
                 }
-
                 Button("Set up later", action: vm.dismissFirstRunOnboarding)
-                    .blitzButton(.quiet)
-                    .controlSize(.small)
             }
+            .blitzButton(.quiet)
+            .controlSize(.small)
         }
     }
 
@@ -233,7 +305,6 @@ struct RecordingAccessCover: View {
             return vm.coordinator.permissionGate.hasRequestedAccessibilityAccessThisSession
                 ? .openSettings : .allow
         }
-        if source == .systemAudio && !row.isActive { return .enable }
         if !row.isActive { return .inactive }
         if row.isGranted { return .granted }
         switch source {
@@ -263,8 +334,6 @@ struct RecordingAccessCover: View {
         switch coverAction(for: row) {
         case .granted, .inactive:
             break
-        case .enable:
-            vm.enableSystemAudioFromCover()
         case .allow:
             switch source {
             case .screen, .systemAudio: vm.requestScreenAccessFromCover()
@@ -285,7 +354,6 @@ struct RecordingAccessCover: View {
 
 private enum CoverAction: Equatable {
     case granted
-    case enable
     case allow
     case openSettings
     case quitReopen
@@ -319,7 +387,7 @@ private struct AccessPermissionRow: View {
             trailing
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 9)
     }
 
     private var subtitle: String {
@@ -328,7 +396,6 @@ private struct AccessPermissionRow: View {
         }
         switch action {
         case .inactive: return "Not in current setup"
-        case .enable: return "Optional — record sound from apps"
         case .quitReopen: return "After enabling in Settings, reopen BlitzRecorder"
         default: return source.onboardingPurpose
         }
@@ -348,7 +415,7 @@ private struct AccessPermissionRow: View {
     private var badgeColor: Color {
         switch action {
         case .granted: return accent
-        case .allow, .enable: return BlitzUI.supportingText
+        case .allow: return BlitzUI.supportingText
         case .openSettings, .quitReopen: return BlitzUI.warning
         case .inactive: return BlitzUI.tertiaryText
         }
@@ -367,8 +434,6 @@ private struct AccessPermissionRow: View {
             .transition(.scale(scale: 0.6).combined(with: .opacity))
         case .inactive:
             EmptyView()
-        case .enable:
-            actionButton("Enable", icon: "speaker.wave.2")
         case .allow:
             actionButton("Allow", icon: "lock.open")
         case .openSettings:

@@ -38,9 +38,8 @@ struct HostedVideoProgressView: View {
                         .font(BlitzType.label.monospacedDigit())
                 }
             }
-            ProgressView(value: presentation.fraction)
-                .progressViewStyle(.linear)
-                .tint(BlitzUI.accent)
+            BlitzTransferProgress(fraction: presentation.fraction, height: 7)
+                .id(presentation.stage)
                 .accessibilityLabel(presentation.title)
             Text(presentation.detail)
                 .font(BlitzType.body).foregroundStyle(BlitzUI.supportingText)

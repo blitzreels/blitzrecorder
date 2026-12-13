@@ -219,7 +219,7 @@ struct BlitzUIKitAnimations: View {
                         EditorMotionPreview(configuration: .init(
                             effect: effect.1,
                             source: .init(screen: nil, camera: nil, background: .graphite),
-                            isAnimating: true
+                            cursorStyle: .standard, isAnimating: true
                         ))
                         .frame(width: 150, height: 90)
                     }

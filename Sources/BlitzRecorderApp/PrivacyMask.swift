@@ -28,6 +28,7 @@ struct PrivacyMask: Codable, Equatable, Identifiable, Sendable {
     var start: Double
     var end: Double
     var style: Style
+    var browserPart: ChromePrivacy.Part?
 
     func isVisible(at time: Double) -> Bool {
         time >= start && time < end && frame.width > 0 && frame.height > 0
@@ -74,9 +75,13 @@ enum PrivacyMaskRenderer {
             case .cover:
                 patch = CIImage(color: .black).cropped(to: rect)
             case .blur:
-                patch = request.bake(image.clampedToExtent()
-                    .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(12, bounds.width * 0.025)])
-                    .cropped(to: rect.integral))
+                if let part = mask.browserPart {
+                    patch = request.bake(ChromeToolbarRendering.patch(.init(image: image, rect: rect.integral, part: part)))
+                } else {
+                    patch = request.bake(image.clampedToExtent()
+                        .applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: max(12, bounds.width * 0.025)])
+                        .cropped(to: rect.integral))
+                }
             }
             image = patch.composited(over: image)
         }

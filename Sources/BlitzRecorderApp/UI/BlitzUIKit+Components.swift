@@ -319,7 +319,7 @@ struct BlitzUIKitEditor: View {
                     BlitzIllustratedLabel(configuration: .init(title: "Smooth cursor", detail: "Glide between clicks") { animating in
                         EditorMotionPreview(configuration: .init(effect: .smoothing(true),
                                                                  source: .init(screen: nil, camera: nil, background: .graphite),
-                                                                 isAnimating: animating))
+                                                                 cursorStyle: .standard, isAnimating: animating))
                     })
                     .frame(width: 300)
                 }

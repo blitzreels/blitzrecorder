@@ -35,6 +35,7 @@ extension Merger {
         let edits: TimelineEdits
         let timeMap: TimelineTimeMap
         let cursorTrack: CursorPresentationTrack
+        var preview: ExportPreviewSampler? = nil
     }
 
     static func metalVideoCompositionInstructions(_ request: VideoInstructionsRequest) -> [MetalExportInstruction] {
@@ -60,7 +61,8 @@ extension Merger {
                 sourceDescriptors: sourceDescriptors,
                 edits: request.edits,
                 timeMap: request.timeMap,
-                cursorTrack: request.cursorTrack
+                cursorTrack: request.cursorTrack,
+                preview: request.preview
             ))
         }
     }

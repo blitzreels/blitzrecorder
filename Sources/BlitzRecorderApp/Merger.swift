@@ -11,6 +11,7 @@ struct FinalVideoExportRequest {
     let destinationURL: URL?
     let progressHandler: (@MainActor (Double) -> Void)?
     let timelineEdits: TimelineEdits
+    let preview: ExportPreviewSampler?
     var playbackRate: Double = 1.0
 
     init(
@@ -21,7 +22,8 @@ struct FinalVideoExportRequest {
         destinationURL: URL?,
         progressHandler: (@MainActor (Double) -> Void)?,
         timelineEdits: TimelineEdits = .empty,
-        playbackRate: Double = 1.0
+        playbackRate: Double = 1.0,
+        preview: ExportPreviewSampler? = nil
     ) {
         self.take = take
         self.settings = settings
@@ -31,6 +33,7 @@ struct FinalVideoExportRequest {
         self.progressHandler = progressHandler
         self.timelineEdits = timelineEdits
         self.playbackRate = playbackRate
+        self.preview = preview
     }
 }
 
@@ -188,7 +191,8 @@ enum Merger {
             edits: request.timelineEdits,
             timeMap: exportPlan.timeMap,
             cursorTrack: CursorPresentationTrack.load(.init(
-                directory: take.scratchDirectory, trimOffset: take.timelineTrimOffset.seconds))
+                directory: take.scratchDirectory, trimOffset: take.timelineTrimOffset.seconds)),
+            preview: request.preview
         ))
         videoComposition.customVideoCompositorClass = MetalExportVideoCompositor.self
         videoComposition.renderSize = renderSize

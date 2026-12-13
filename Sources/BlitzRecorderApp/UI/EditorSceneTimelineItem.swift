@@ -39,11 +39,19 @@ struct EditorSceneTimelineItem: View {
             .padding(.vertical, 4)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
-        .background(isHovering ? BlitzUI.hoverFill : isActive ? BlitzUI.trackCamera.opacity(0.12) : BlitzUI.cardFill, in: shape)
+        .background {
+            let tint = isSelected ? BlitzUI.accent : BlitzUI.trackCamera
+            shape.fill(BlitzUI.cardFill)
+                .overlay {
+                    shape.fill(LinearGradient(colors: [tint.opacity(isActive || isSelected ? 0.21 : 0.06),
+                                                       tint.opacity(isActive || isSelected ? 0.08 : 0.015)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                }
+        }
         .overlay {
             shape.strokeBorder(
-                isSelected || isHovering ? BlitzUI.accent : (isActive ? BlitzUI.panelStroke : BlitzUI.separator),
-                lineWidth: isSelected || isHovering ? 2 : 1
+                isSelected ? BlitzUI.accent : (isHovering ? BlitzUI.strongStroke : BlitzUI.panelStroke),
+                lineWidth: isSelected ? 2 : 1
             )
             .allowsHitTesting(false)
         }
@@ -59,6 +67,7 @@ struct EditorSceneTimelineItem: View {
         }
         .clipShape(shape)
         .onHover { isHovering = $0 && isEnabled }
+        .animation(.easeOut(duration: 0.12), value: isHovering)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(EditorSceneTimelineItemPresentation.make(scene: scene).title)
     }

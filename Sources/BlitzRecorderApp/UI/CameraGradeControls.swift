@@ -269,6 +269,7 @@ struct CameraGradeControls: View {
             range: request.range,
             step: 0.01,
             valueLabel: request.label(grade[keyPath: request.path]),
+            input: request.path == \.exposure ? .number : .percent,
             onEditingChanged: { isEditing in
                 if !isEditing, let draft { commit(draft) }
             },

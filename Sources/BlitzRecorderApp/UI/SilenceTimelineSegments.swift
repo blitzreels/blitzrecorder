@@ -261,9 +261,10 @@ struct EditorTimelineSilenceOverlay: View, Equatable {
                 for row in configuration.rows {
                     let rect = CGRect(x: run.x, y: row.lowerBound, width: run.width,
                                       height: row.upperBound - row.lowerBound)
-                    context.fill(Path(rect), with: .color(BlitzUI.recordRed.opacity(0.22)))
+                    context.fill(Path(roundedRect: rect, cornerRadius: min(4, rect.width / 2)),
+                                 with: .color(BlitzUI.recordRed.opacity(0.13)))
                     context.fill(Path(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 2)),
-                                 with: .color(BlitzUI.recordRed.opacity(0.9)))
+                                 with: .color(BlitzUI.recordRed.opacity(0.68)))
                 }
             }
         }

@@ -83,6 +83,19 @@ extension RecorderStudioConfiguration {
         updateRecordingScene?(.cut)
     }
 
+    func applyCanvasLook(_ look: CanvasLook) {
+        guard sceneChangeIsAllowed() else { return }
+        let changesPadding = settings.canvasPadding != look.padding
+        settings.canvasBackgroundStyle = look.background
+        settings.canvasBackgroundAnimated = false
+        settings.canvasPadding = look.padding
+        settings.screenCornerRadius = look.radius
+        settings.screenShadowEnabled = look.shadow
+        persist()
+        updateRecordingScene?(.cut)
+        if changesPadding { autoFitSelectedScreenWindow?() }
+    }
+
     func setCanvasPadding(_ padding: CGFloat) {
         guard sceneChangeIsAllowed() else { return }
         settings.canvasPadding = CaptureValueClamps.canvasPadding(padding)
