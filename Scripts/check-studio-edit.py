@@ -132,3 +132,18 @@ if len(sys.argv) > 3:
         if left[2] < 180 or max(left[:2]) > 60 or difference(first=left,second=right) < 120:
             raise SystemExit(f"Camera angle mismatch on frame {frame}: {tuple(left)} / {tuple(right)}")
     print("Verified title before the cut, the pause card and the swapped cameras after it")
+
+
+if len(sys.argv) > 4:
+    cleaned = array.array("h", subprocess.check_output([
+        "ffmpeg", "-v", "error", "-xerror", "-i", sys.argv[4], "-ac", "1", "-ar", "8000", "-f", "s16le", "-"
+    ]))
+    if not 15500 <= len(cleaned) <= 16500 or max(map(abs, cleaned[5750:8050])) > 80:
+        raise SystemExit("Voice cleanup changed the edit timing or restored a muted region")
+    for start in [1200, 10000]:
+        original = sum(value * value for value in samples[start:start + 3200])
+        processed = sum(value * value for value in cleaned[start:start + 3200])
+        level = (processed / original) ** .5
+        if not .74 < level < .94:
+            raise SystemExit(f"Unexpected Studio voice output at {start / 8000}s ({level:.3f} of the original)")
+    print("Verified processed speech in the export while previewing Before, including the muted range")

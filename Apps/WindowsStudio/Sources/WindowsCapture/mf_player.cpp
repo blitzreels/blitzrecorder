@@ -776,6 +776,15 @@ int playerTick(
     return 0;
 }
 
+bool playerSwitchMicrophone(const std::string& path) {
+    std::lock_guard<std::mutex> lock(gPlayerMu);
+    AudioStream next;
+    if (path.empty() || FAILED(openAudio(path.c_str(), next)) || !next.reader) return false;
+    gPlayer.mic = std::move(next);
+    resetAudio(gPlayer, (std::max)(int64_t{0}, static_cast<int64_t>(gPlayer.screen.lastTime)));
+    return true;
+}
+
 void playerSetRecipe(const StudioExportRecipe& recipe) {
     std::lock_guard<std::mutex> lock(gPlayerMu);
     const bool changed = recipe.musicPath != gPlayer.recipe.musicPath;

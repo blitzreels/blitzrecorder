@@ -64,6 +64,7 @@ function payload() {
 }
 function save() {
   if (audition) endAudition().catch(failure);
+  synchronizeVoice();
   const data = copy(payload());
   const token = opening;
   saved = saved
@@ -392,6 +393,7 @@ function inspector() {
           : "",
       ),
       playback?.hasAudio ? '<div id="audioRegions" class="column"></div>' : "",
+      voicePanel(),
       musicPanel(),
     );
   if (active === "privacy") {
@@ -460,6 +462,7 @@ function inspector() {
   bindChoices();
   bindAngles();
   if ($("audioRegions")) renderAudioRegions();
+  if ($("cleanVoice")) bindVoice();
   if ($("words")) showTranscript($("words"));
   if ($("addTitle")) bindTitles();
   if ($("pauseMessage"))

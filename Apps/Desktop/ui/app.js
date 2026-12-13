@@ -100,6 +100,7 @@ let saved = Promise.resolve();
 const thumbnails = new Map();
 
 window.receiveStudioMessage = (data) => {
+  if (data.event === "voiceProgress") return voiceProgress(data);
   if (data.event === "recordingTime") {
     recordedSeconds = data.seconds;
     updateMicrophone(data.micPeak);
@@ -232,6 +233,8 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  voiceJob = null;
+  voiceBefore = false;
   selectedZoomPoint = -1;
   resetCleanup();
   ++opening;
@@ -289,6 +292,8 @@ async function load(item) {
   playing = false;
   take = item;
   edit = playback = null;
+  voiceJob = null;
+  voiceBefore = false;
   selectedCaption = null;
   visibleCaptions = [];
   ++captionLoad;
@@ -354,6 +359,7 @@ async function load(item) {
     const media = await native({ cmd: "openTakePlayback", ...payload() });
     if (token !== opening) return;
     playback = media;
+    synchronizeVoice();
     duration = media.durationSec;
     await refreshCaptions();
     if (token !== opening) return;

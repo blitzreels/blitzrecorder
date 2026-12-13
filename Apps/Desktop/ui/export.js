@@ -144,9 +144,10 @@ async function exportVideo() {
   $("sheet").oncancel = (e) => e.preventDefault();
   try {
     await saved;
+    const voiceToken = await exportVoice();
     const graphics = await exportTitles();
     const result = await withCaptionImages((captionLayer) =>
-      native({ cmd: "exportTake", ...payload(), graphics, captionLayer }),
+      native({ cmd: "exportTake", ...payload(), voiceToken, graphics, captionLayer }),
     );
     let detail = "";
     try {

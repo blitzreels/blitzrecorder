@@ -1908,7 +1908,12 @@ int composeTakeFilesStyledCaptioned(
 
     VideoSink sink;
     const std::string takeDir = parentUtf8(hasScreen ? screenPath : cameraPath);
-    const std::string mic = br::joinUtf8Path(takeDir, "audio.m4a");
+    const std::string mic = recipe.processedMicrophone.empty()
+        ? br::joinUtf8Path(takeDir, "audio.m4a") : recipe.processedMicrophone;
+    if (!recipe.processedMicrophone.empty() && !br::fileExistsUtf8(mic.c_str())) {
+        br::setLastError("The processed voice file is unavailable.");
+        return 1;
+    }
     const std::string systemAudio = br::joinUtf8Path(takeDir, "system-audio.m4a");
     MusicTrack music;
     const bool wantMusic = recipe.musicVolume > 0 && !recipe.musicPath.empty();

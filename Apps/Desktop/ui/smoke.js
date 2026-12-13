@@ -568,9 +568,47 @@ async function smoke() {
   const musicExport = await exportVideo();
   if (!musicExport?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();
+  document.querySelector('[data-tab="audio"]').click();
+  check(edit.extras.microphoneVolume === 0 && !edit.extras.music.muted);
+  $("muteMusic").click();
+  await saved;
+  document.querySelector('[data-mute="microphone"]').click();
+  await saved;
+  $("cleanVoice").click();
+  await saved;
+  await until(() => !!voiceJob?.token || !!voiceJob?.error);
+  if (voiceJob.error) throw voiceJob.error;
+  check(voiceOptions().isEnabled && voiceOptions().enhancesVoice);
+  document.querySelector('[data-noise="0.9"]').click();
+  await saved;
+  await until(() => !!voiceJob?.token);
+  check(voiceOptions().strength === 0.9);
+  $("undo").click();
+  await saved;
+  await until(() => !!voiceJob?.token);
+  check(voiceOptions().strength === 0.65);
+  await seek(0);
+  await togglePlay();
+  document.querySelector('[data-listen="before"]').click();
+  await until(() => voiceBefore);
+  document.querySelector('[data-listen="after"]').click();
+  await until(() => !voiceBefore);
+  if (playing) await togglePlay();
+  $("voiceStatus").scrollIntoView({ block: "center" });
+  await snapshot("Voice");
+  document.querySelector('[data-listen="before"]').click();
+  await until(() => voiceBefore);
+  const voiceExport = await exportVideo();
+  if (!voiceExport?.outputPath) throw Error($("sheet").textContent);
+  $("sheet").close();
+  document.querySelector('[data-mute="microphone"]').click();
+  await saved;
+  $("muteMusic").click();
+  await saved;
   await showLibrary();
+  check(voiceOptions().isEnabled && voiceOptions().enhancesVoice && !voiceBefore);
   check(
-    metadata.exports.length === 3 &&
+    metadata.exports.length === 4 &&
       metadata.exports.every((item) => item.duration > 1.8 && item.height === 360),
   );
   const original = take.directory;

@@ -11,6 +11,7 @@ cc -O2 -Wall -Wextra -Werror preview.c -o "$stage/preview" -lXcomposite -lXrende
 c++ -std=c++17 -O2 -Wall -Wextra -Werror test-camera-controls.cpp -o "$work/check-controls"
 "$work/check-controls"
 c++ -std=c++17 -O2 -Wall -Wextra -Werror camera-mode.cpp -o "$stage/camera-mode"
+c++ -std=c++17 -O3 -Wall -Wextra -Werror voice.cpp -o "$stage/voice"
 install -m 755 "$1" "$stage/StudioBridgeCLI"
 install -m 755 studio.py BlitzRecorder "$stage/"
 install -m 644 media.py audio_capture.py sources.py library.py portal.py cursor.py README.md ../../Resources/AppIcon.png ../../Resources/BlitzReelsWordmarkWhite.png "$stage/"

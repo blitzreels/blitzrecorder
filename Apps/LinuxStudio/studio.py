@@ -61,6 +61,7 @@ class Studio:
         self.smoke = smoke
         self.capture = self.stream = self.take = None
         self.style = {}
+        self.voice = None
         self.inputs = {}
         self.preview_source = None
         self.window_id = None
@@ -202,6 +203,19 @@ class Studio:
             raise ValueError("Invalid playback settings.")
         self.speed, self.monitor = speed, volume
 
+    def prepare_voice(self, request):
+        voice = self.voice
+        if not voice or voice.directory != request.get("directory"):
+            raise ValueError("Open a recording with a microphone first.")
+
+        def progress(value):
+            if voice is not self.voice:
+                return False
+            self.send(dict(event="voiceProgress", job=request.get("job"), value=value))
+            return True
+
+        return voice.prepare(request=request, progress=progress)
+
     def show(self):
         if (
             self.playing
@@ -219,7 +233,9 @@ class Studio:
             if not self.have_speakers:
                 self.send(dict(event="notice", text="No sound output available. Playing video only."))
         args = render_args(
-            take=self.take,
+            take=self.voice.use(take=self.take, token=self.voice.preview)
+            if self.voice and self.playing
+            else self.take,
             style=self.style,
             timeline=self.timeline,
             preview=True,
@@ -514,12 +530,14 @@ class Studio:
                 self.close_portal()
             self.playing = False
             self.take = None
+            self.voice = None
         elif cmd == "openTakePlayback":
             self.stop_stream()
             self.take = None
             self.position, self.playing = 0, False
             self.have_speakers = None
             self.reload(request["directory"])
+            self.voice = library.VoiceFiles(self.take) if self.take.get("microphonePath") else None
             self.inputs = library.describe(self.take)
             self.cursor_points = cursor.samples(self.take["directory"])
             self.cursor_settings = None
@@ -540,6 +558,17 @@ class Studio:
             self.take["directory"]
         ):
             raise ValueError("Open a recording first")
+        elif cmd == "prepareVoice":
+            return self.prepare_voice(request)
+        elif cmd == "monitorVoice":
+            if not self.voice:
+                raise ValueError("This recording has no microphone.")
+            token = request.get("token", "")
+            self.voice.use(take=self.take, token=token)
+            if self.voice.preview != token:
+                self.voice.preview = token
+                if self.playing:
+                    self.show()
         elif cmd == "importMusic":
             return library.import_music(directory=Path(self.take["directory"]), source=Path(request["source"]))
         elif cmd == "setMonitor":
@@ -574,9 +603,14 @@ class Studio:
             self.reload(request["directory"])
             style = self.compose(request, exporting=True)
             style["captionLayer"] = request.get("captionLayer")
+            token = request.get("voiceToken")
+            if token and not self.voice:
+                raise ValueError("The microphone is unavailable.")
+            if request.get("extras", {}).get("voiceCleanup", {}).get("isEnabled") and self.voice and not token:
+                raise ValueError("Finish cleaning the microphone before exporting.")
             return export(
                 graphics=request.get("graphics", []),
-                take=self.take,
+                take=self.voice.use(take=self.take, token=token) if token else self.take,
                 style=style,
                 timeline=self.timeline,
                 progress=lambda value: self.send(dict(event="progress", value=value)),
@@ -632,6 +666,7 @@ def main():
     thumbnails = ThreadPoolExecutor(max_workers=1)
     audio_analysis = ThreadPoolExecutor(max_workers=1)
     speech = ThreadPoolExecutor(max_workers=1)
+    voice_worker = ThreadPoolExecutor(max_workers=1)
     ready = False
 
     def deliver(data):
@@ -766,6 +801,7 @@ def main():
                 "Shared",
                 "Cleanup",
                 "Angles",
+                "Voice",
                 "Guides",
                 "Layout",
                 "Audio",
@@ -816,9 +852,12 @@ def main():
         if cmd == "startRecording" and request.get("minimize") and not options.smoke:
             window.iconify()
 
-        executor = {"thumbnail": thumbnails, "transcribeTake": speech, "audioLevels": audio_analysis}.get(
-            cmd, worker
-        )
+        executor = {
+            "prepareVoice": voice_worker,
+            "thumbnail": thumbnails,
+            "transcribeTake": speech,
+            "audioLevels": audio_analysis,
+        }.get(cmd, worker)
         executor.submit(respond, request)
 
     manager.connect("script-message-received::studio", message)
@@ -831,6 +870,8 @@ def main():
     if options.smoke:
         GLib.timeout_add_seconds(220, Gtk.main_quit)
     Gtk.main()
+    studio.voice = None
+    voice_worker.shutdown(wait=True, cancel_futures=True)
     speech.shutdown(wait=True, cancel_futures=True)
     worker.shutdown(wait=True, cancel_futures=True)
     thumbnails.shutdown(wait=True, cancel_futures=True)
@@ -846,7 +887,7 @@ def main():
                     shutil.copytree(project.parent, destination / project.parent.name)
             with (fixture / "export.mp4").open("rb") as source, Path("studio-edit.mp4").open("xb") as output:
                 shutil.copyfileobj(source, output)
-            for index, name in [(2, "effects"), (3, "music")]:
+            for index, name in [(2, "effects"), (3, "music"), (4, "voice")]:
                 with (
                     (fixture / f"export-{index}.mp4").open("rb") as source,
                     Path(f"studio-{name}.mp4").open("xb") as output,

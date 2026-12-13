@@ -89,10 +89,11 @@ try {
     if ($env:RUNNER_TEMP) {
         Copy-Item $export (Join-Path $env:RUNNER_TEMP "studio-edit.mp4") -Force
         Copy-Item (Join-Path $fixture "export-2.mp4") (Join-Path $env:RUNNER_TEMP "studio-effects.mp4") -Force
+        Copy-Item (Join-Path $fixture "export-4.mp4") (Join-Path $env:RUNNER_TEMP "studio-voice.mp4") -Force
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides")
+        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice")
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force

@@ -53,6 +53,7 @@ int playerTick(
     int* ended
 );
 struct StudioExportRecipe;
+bool playerSwitchMicrophone(const std::string& path);
 void playerSetRecipe(const StudioExportRecipe& recipe);
 int playerSetStyle(const br_scene_style* style);
 int playerSetRanges(const br_kept_range* ranges, int rangeCount);

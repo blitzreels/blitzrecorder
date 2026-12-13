@@ -7,6 +7,7 @@
 #include "monitor_list.h"
 #include "mf_player.h"
 #include "mf_camera.h"
+#include "voice_files.h"
 #include "capture_session.h"
 #include "wasapi_capture.h"
 #include "studio_dialogs.h"
@@ -123,6 +124,8 @@ struct WebViewStudioState {
     std::string activeScreenPath;
     std::string activeCameraPath;
     std::string activeMicPath;
+    std::shared_ptr<VoiceFiles> voice;
+    std::string currentVoice;
     std::string activeSysPath;
     br_scene_style style{};
     StudioExportRecipe recipe;
@@ -850,10 +853,21 @@ bool openTakeIntoPlayer(const std::string& dir, unsigned int& outW, unsigned int
     std::vector<br_kept_range> ranges;
     br::readKeptRangesHNS(dir.c_str(), ranges);
 
+    if (gWv.activeTakeDir != dir || gWv.activeMicPath != mic) {
+        if (gWv.voice) gWv.voice->cancel();
+        gWv.voice.reset();
+        gWv.currentVoice.clear();
+    }
+    if (!mic.empty() && !gWv.voice) gWv.voice = std::make_shared<VoiceFiles>(mic);
+    const auto monitored = gWv.voice ? gWv.voice->path(gWv.currentVoice) : mic;
+    if (!mic.empty() && monitored.empty()) {
+        br::setLastError("Could not load the processed voice.");
+        return false;
+    }
     const int rc = br_player_open_take(
         screen.c_str(),
         cam.empty() ? nullptr : cam.c_str(),
-        mic.empty() ? nullptr : mic.c_str(),
+        monitored.empty() ? nullptr : monitored.c_str(),
         sys.empty() ? nullptr : sys.c_str(),
         ranges.empty() ? nullptr : ranges.data(),
         static_cast<int>(ranges.size()),
@@ -1142,7 +1156,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio" && name != "Angles" && name != "Guides" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1518,6 +1532,49 @@ void handleWebMessage(const std::string& msg) {
             }
             return answer(reqId);
         }
+        if (nativeCmd == "prepareVoice" || nativeCmd == "monitorVoice") {
+            const auto root = JsonObject::Parse(winrt::to_hstring(msg));
+            const auto dir = winrt::to_string(root.GetNamedString(L"directory", L""));
+            if (dir != gWv.activeTakeDir || !gWv.playbackOpen || !gWv.voice)
+                return reject(reqId, "Open a recording with a microphone first.");
+            const auto voice = gWv.voice;
+            if (nativeCmd == "monitorVoice") {
+                const auto token = winrt::to_string(root.GetNamedString(L"token", L""));
+                if (token == gWv.currentVoice) return answer(reqId);
+                const auto path = voice->path(token);
+                if (path.empty() || !playerSwitchMicrophone(path))
+                    return reject(reqId, "Could not load the processed voice. Reopen this recording and try again.");
+                gWv.currentVoice = token;
+                return answer(reqId);
+            }
+            const auto job = winrt::to_string(root.GetNamedString(L"job", L""));
+            const desktop_voice::Options options{root.GetNamedNumber(L"strength", -1.0),
+                root.GetNamedBoolean(L"normalizesSpeech", true), root.GetNamedBoolean(L"enhancesVoice", false)};
+            const auto hwnd = gWv.hwnd;
+            std::thread([voice, options, reqId, job, hwnd] {
+                auto post = [hwnd](std::string value) {
+                    auto data = std::make_unique<std::string>(std::move(value));
+                    if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(data.get()))) data.release();
+                };
+                std::string token;
+                try {
+                    int last = -1;
+                    token = voice->prepare(options, [&](double value) {
+                        const int percent = static_cast<int>(value * 100);
+                        if (percent == last) return;
+                        last = percent;
+                        post("{\"event\":\"voiceProgress\",\"job\":\"" + jsonEscape(job) +
+                             "\",\"value\":" + std::to_string(value) + "}");
+                    });
+                } catch (const std::exception&) {
+                    token.clear();
+                }
+                std::string reply = "{\"requestId\":\"" + jsonEscape(reqId) + "\"";
+                if (token.empty()) post(reply + ",\"ok\":false,\"error\":\"Could not process the microphone. Check free disk space.\"}");
+                else post(reply + ",\"ok\":true,\"payload\":{\"token\":\"" + jsonEscape(token) + "\"}}");
+            }).detach();
+            return;
+        }
         if (nativeCmd == "playPause") {
             if (!gWv.playbackOpen && !gWv.activeTakeDir.empty()) {
                 unsigned int w = 0, h = 0;
@@ -1549,6 +1606,9 @@ void handleWebMessage(const std::string& msg) {
             gWv.playbackOpen = false;
             gWv.playbackEnded = false;
             br_player_close();
+            if (gWv.voice) gWv.voice->cancel();
+            gWv.voice.reset();
+            gWv.currentVoice.clear();
             updateFrameTimer();
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"closed\":true}}");
             return;
@@ -1896,6 +1956,15 @@ void handleWebMessage(const std::string& msg) {
             const auto root = JsonObject::Parse(winrt::to_hstring(msg));
             const auto exportStyle = readStyle(root, defaultStudioStyle());
             auto recipe = readRecipe(root);
+            const auto voiceToken = winrt::to_string(root.GetNamedString(L"voiceToken", L""));
+            const auto voice = gWv.voice;
+            if (!voiceToken.empty() || root.GetNamedBoolean(L"needsVoice", false)) {
+                if (dir != gWv.activeTakeDir || !voice || voiceToken.empty() ||
+                    (recipe.processedMicrophone = voice->path(voiceToken)).empty()) {
+                    gWv.exporting.store(false);
+                    return reject(reqId, "Reopen this recording to finish cleaning the microphone.");
+                }
+            }
             if (!loadTitles(root, recipe.titles) || !loadCaptionLayer(root, dir, recipe.captions)) {
                 gWv.exporting.store(false);
                 return reject(reqId, "Could not render the overlay text. Check the text or export resolution.");
@@ -1904,7 +1973,7 @@ void handleWebMessage(const std::string& msg) {
                 PostMessageW(gWv.hwnd, kWmExportProgress, static_cast<WPARAM>(percent), 0);
             };
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, exportStyle, recipe = std::move(recipe), reqId, targetHwnd]() {
+            std::thread([dir, exportStyle, recipe = std::move(recipe), reqId, targetHwnd, voice]() {
                 std::string screen = br::joinUtf8Path(dir, "screen.mp4");
                 if (!br::fileExistsUtf8(screen.c_str())) {
                     std::string mov = br::joinUtf8Path(dir, "screen.mov");

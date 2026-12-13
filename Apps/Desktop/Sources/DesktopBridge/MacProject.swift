@@ -105,6 +105,7 @@ struct MacProject {
         if let frames = zoom["keyframes"] as? [Fields], !frames.isEmpty {
             extras["zoomKeyframes"] = frames
         }
+        extras["voiceCleanup"] = try DesktopScene.voiceCleanup(timeline)
         if let regions = levels["regions"] {
             extras["audioRegions"] = try DesktopScene.audioRegions(["audioRegions": regions])
         }

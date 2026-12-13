@@ -140,6 +140,7 @@ struct StudioExportRecipe {
     std::vector<VolumeRegion> microphoneRegions;
     std::vector<VolumeRegion> systemRegions;
     double microphoneVolume = 1;
+    std::string processedMicrophone;
     double systemVolume = 1;
     std::string musicPath;
     double musicVolume = 0;

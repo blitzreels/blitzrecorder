@@ -2,6 +2,23 @@ import BlitzRecorderDomain
 import Foundation
 
 enum DesktopScene {
+    static func voiceCleanup(_ extras: Fields) throws -> Fields? {
+        guard extras["voiceCleanup"] != nil else { return nil }
+        guard var settings = extras["voiceCleanup"] as? Fields,
+              let strength = settings["strength"] as? Double, (0...1).contains(strength),
+              settings["isEnabled"] is Bool, settings["normalizesSpeech"] is Bool,
+              settings["ducksMusic"] is Bool else {
+            throw DesktopError.invalid("Check the microphone cleanup settings.")
+        }
+        let method = settings["method"] as? String ?? "noiseFilter"
+        guard ["noiseFilter", "voiceIsolation"].contains(method) else {
+            throw DesktopError.invalid("This microphone cleanup method is unavailable.")
+        }
+        settings["method"] = method
+        settings["enhancesVoice"] = settings["enhancesVoice"] as? Bool ?? false
+        return settings
+    }
+
     static func audioRegions(_ extras: Fields) throws -> [Fields] {
         guard extras["audioRegions"] != nil else { return [] }
         guard let input = extras["audioRegions"] as? [Fields] else {
@@ -182,6 +199,7 @@ enum DesktopScene {
         if let track = extras["music"] as? Fields {
             style.merge(try DesktopMusic.render(request, track: track)) { _, value in value }
         }
+        style["voiceCleanup"] = try voiceCleanup(extras)
         style["audioRegions"] = try audioRegions(extras)
         style["cursor"] = extras["cursor"] as? Fields ?? [:]
         for key in ["microphoneVolume", "systemAudioVolume"] {

@@ -3,6 +3,84 @@ import XCTest
 @testable import BlitzRecorderApp
 
 final class DesktopTransferTests: XCTestCase {
+    func testMicrophoneProcessingMatchesMac() throws {
+        guard let executable = ProcessInfo.processInfo.environment["BR_VOICE_CLI"] else {
+            throw XCTSkip("Set BR_VOICE_CLI to the desktop voice processor.")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Desktop audio \(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("microphone.wav")
+        let frames = 48_000 * 3 + 73
+        var data = Data("RIFF".utf8)
+        func integer(_ number: Int) {
+            var word = UInt32(number).littleEndian
+            withUnsafeBytes(of: &word) { data.append(contentsOf: $0) }
+        }
+        integer(frames * 4 + 36)
+        data.append(Data("WAVEfmt ".utf8))
+        integer(16)
+        integer(0x00020001)
+        integer(48_000)
+        integer(192_000)
+        integer(0x00100004)
+        data.append(Data("data".utf8))
+        integer(frames * 4)
+        for i in 0..<frames {
+            let time = Double(i) / 48_000
+            let phase = time * 2 * Double.pi
+            let noise = 0.008 * sin(phase * 136)
+            let voice = 0.07 * sin(phase * 220) + 0.06 * sin(phase * 2770)
+            let breath = 0.025 * sin(phase * 6700)
+            let volume = time < 0.7 ? 0 : (time < 1.8 ? 0.35 : 1.2)
+            let left = noise + volume * (voice + breath)
+            let right = noise + volume * (voice - breath * 0.2)
+            for value in [left, right] {
+                var sample = Int16(value * 32767).littleEndian
+                withUnsafeBytes(of: &sample) { data.append(contentsOf: $0) }
+            }
+        }
+        try data.write(to: path)
+        func samples(_ url: URL) throws -> [Float] {
+            let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames)))
+            try file.read(into: buffer)
+            XCTAssertEqual(Int(buffer.frameLength), frames)
+            let channels = try XCTUnwrap(buffer.floatChannelData)
+            return (0..<2).flatMap { Array(UnsafeBufferPointer(start: channels[$0], count: frames)) }
+        }
+        for (index, level) in [VoiceCleanupLevel.light, .medium, .strong].enumerated() {
+            var settings = level.applied(to: .disabled)
+            settings.isEnabled = true
+            settings.normalizesSpeech = index != 0
+            settings.enhancesVoice = index == 2
+            let clean = root.appendingPathComponent("clean\(index).caf")
+            let enhanced = root.appendingPathComponent("studio\(index).caf")
+            try VoiceCleanupProcessor.processPCM(.init(source: path, destination: clean, settings: settings, progress: { _ in }))
+            if settings.enhancesVoice {
+                try VoiceEnhancer.process(.init(source: clean, destination: enhanced, progress: { _ in }))
+            }
+            let expected = try samples(settings.enhancesVoice ? enhanced : clean)
+            let output = root.appendingPathComponent("desktop\(index).wav")
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: executable)
+            task.arguments = [path.path, output.path, String(settings.strength),
+                              settings.normalizesSpeech ? "1" : "0", settings.enhancesVoice ? "1" : "0"]
+            task.standardOutput = FileHandle.nullDevice
+            try task.run()
+            task.waitUntilExit()
+            XCTAssertEqual(task.terminationStatus, 0)
+            let actual = try samples(output)
+            let squaredError = zip(expected, actual).reduce(0.0) { total, pair in
+                let delta = Double(pair.0 - pair.1)
+                return total + delta * delta
+            }
+            let rms = sqrt(squaredError / Double(expected.count))
+            print("Desktop \(level.title) RMS difference from native Mac audio \(rms)")
+            XCTAssertLessThan(rms, 0.0001)
+        }
+    }
+
     func testPortableOrientationNameAndRelativeSources() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -79,7 +157,10 @@ final class DesktopTransferTests: XCTestCase {
             XCTAssertEqual(saved.editorState.backgroundMusicVolume, 0.6)
             let musicPath = try XCTUnwrap(saved.editorState.backgroundMusicPath)
             XCTAssertTrue(FileManager.default.fileExists(atPath: musicPath))
-            XCTAssertEqual(saved.exports.count, 3)
+            XCTAssertEqual(saved.exports.count, 4)
+            XCTAssertTrue(saved.timelineEdits.voiceCleanup.isEnabled)
+            XCTAssertTrue(saved.timelineEdits.voiceCleanup.enhancesVoice)
+            XCTAssertEqual(saved.timelineEdits.voiceCleanup.strength, 0.65)
             XCTAssertTrue(saved.exports.allSatisfy { $0.width == 640 && $0.height == 360 })
             let data = try TakeJSON.encode(saved)
             let roundTrip = try TakeFileStore.projectDecoder().decode(RecordingProject.self, from: data)

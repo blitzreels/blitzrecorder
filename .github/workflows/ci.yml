@@ -67,7 +67,7 @@ jobs:
           ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
           xvfb-run -a env BR_XVFB_TEST=1 dbus-run-session -- ./BlitzRecorder --smoke "$RUNNER_TEMP/Windows Take"
-          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Scripts/check-studio-edit.py" studio-edit.mp4 studio-effects.mp4 studio-music.mp4 studio-voice.mp4
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -120,6 +120,8 @@ jobs:
               break
             fi
           done
+          export BR_VOICE_CLI="$RUNNER_TEMP/desktop-voice"
+          c++ -std=c++17 -Wall -Wextra -Werror -O3 Apps/LinuxStudio/voice.cpp -o "$BR_VOICE_CLI"
           swift test --filter 'DesktopTransferTests|testLoadRecordingProjectImportsWindowsPortableJSON'
           swift build --package-path Apps/LinuxStudio --product StudioBridgeCLI
           tools_dir="$(swift build --package-path Apps/LinuxStudio --show-bin-path)"
@@ -150,7 +152,7 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg
-          python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4 studio-music.mp4
+          python3 Scripts/check-studio-edit.py studio-edit.mp4 studio-effects.mp4 studio-music.mp4 studio-voice.mp4
           python3 Apps/Desktop/Tests/compare-screens.py windows-interface linux-interface
 
   test:

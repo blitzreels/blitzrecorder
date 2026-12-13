@@ -1,6 +1,7 @@
 import base64
 import datetime
 import json
+import subprocess
 import tempfile
 import uuid
 from fractions import Fraction
@@ -24,38 +25,114 @@ def project(directory):
     return Path(directory) / "project.blitzrecorder.json"
 
 
+def decode_audio(*, source, target):
+    run(
+        FFMPEG
+        + [
+            "-i",
+            source,
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-map_metadata",
+            "-1",
+            "-fflags",
+            "+bitexact",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            target,
+        ]
+    )
+    size = target.stat().st_size
+    with target.open("rb") as audio:
+        header = audio.read(44)
+    if size <= 44 or header[36:40] != b"data" or int.from_bytes(header[40:44], "little") != size - 44:
+        raise ValueError("Could not decode this audio track.")
+
+
+class VoiceFiles:
+    def __init__(self, take):
+        self.directory = take["directory"]
+        self.source = Path(take["microphonePath"])
+        self.cache = tempfile.TemporaryDirectory(prefix="blitzrecorder-voice-", dir="/tmp")
+        self.tracks = {}
+        self.preview = ""
+
+    def fingerprint(self):
+        info = self.source.stat()
+        return (info.st_size, info.st_mtime_ns)
+
+    def use(self, *, take, token):
+        if not token:
+            return take
+        match = self.tracks.get(token)
+        if (
+            not match
+            or take["directory"] != self.directory
+            or match[1] != self.fingerprint()
+            or not match[0].is_file()
+        ):
+            raise ValueError("The processed voice is unavailable. Reopen this recording and try again.")
+        return dict(take, microphonePath=str(match[0]))
+
+    def prepare(self, *, request, progress):
+        strength = request["strength"]
+        normalize = request["normalizesSpeech"]
+        enhance = request["enhancesVoice"]
+        if (
+            not isinstance(strength, (float, int))
+            or not 0 <= strength <= 1
+            or not all(isinstance(item, bool) for item in (normalize, enhance))
+        ):
+            raise ValueError("Invalid voice settings.")
+        fingerprint = self.fingerprint()
+        profile = (strength, normalize, enhance)
+        for token, (path, stamp, options) in self.tracks.items():
+            if stamp == fingerprint and profile == options and path.is_file():
+                return dict(token=token)
+        token = str(uuid.uuid4())
+        target = Path(self.cache.name) / f"{token}.wav"
+        with tempfile.TemporaryDirectory(dir=self.cache.name) as temp:
+            raw = Path(temp) / "microphone.wav"
+            result = Path(temp) / "voice.wav"
+            decode_audio(source=self.source, target=raw)
+            command = [
+                Path(__file__).with_name("voice"),
+                raw,
+                result,
+                str(strength),
+                str(int(normalize)),
+                str(int(enhance)),
+            ]
+            with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
+                try:
+                    for line in process.stdout:
+                        if not progress(float(line)):
+                            raise ValueError("Voice processing cancelled.")
+                except Exception:
+                    if process.poll() is None:
+                        process.terminate()
+                    raise
+                if process.wait() or not result.is_file() or result.stat().st_size != raw.stat().st_size:
+                    raise ValueError("Could not process the microphone. Check free disk space.")
+            if fingerprint != self.fingerprint():
+                raise ValueError("The microphone recording changed during cleanup.")
+            result.replace(target)
+        self.tracks[token] = (target, fingerprint, profile)
+        return dict(token=token)
+
+
 def import_music(*, directory, source):
     if not source.is_file():
         raise ValueError("Choose an audio file.")
     name = f"music-{uuid.uuid4()}.wav"
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         target = Path(tmp) / name
-        run(
-            FFMPEG
-            + [
-                "-i",
-                source,
-                "-map",
-                "0:a:0",
-                "-vn",
-                "-map_metadata",
-                "-1",
-                "-fflags",
-                "+bitexact",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                target,
-            ]
-        )
-        size = target.stat().st_size
-        with target.open("rb") as audio:
-            header = audio.read(44)
-        if size <= 44 or header[36:40] != b"data" or int.from_bytes(header[40:44], "little") != size - 44:
-            raise ValueError("Could not import this music track.")
+        decode_audio(source=source, target=target)
         target.rename(directory / name)
     return dict(file=name, title=source.stem, volume=0.18, muted=False)
 

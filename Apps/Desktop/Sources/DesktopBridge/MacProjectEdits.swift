@@ -174,6 +174,7 @@ extension MacProject {
         }
         next["zoom"] = updatedZoom(edit)
         next["cameraFollowsZoom"] = extras["smartCamera"]
+        if let voice = try DesktopScene.voiceCleanup(extras) { next["voiceCleanup"] = voice }
         let recordedTimes = Set(events.compactMap { $0["time"] as? Double })
         let originalSplits = Set(timeline["videoSplits"] as? [Double] ?? [])
         next["videoSplits"] = (extras["segments"] as? [Fields] ?? []).compactMap { $0["time"] as? Double }
