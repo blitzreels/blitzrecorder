@@ -62,6 +62,7 @@ constexpr UINT kWmTranscribeDone = WM_APP + 43;
 constexpr UINT kWmImportDone = WM_APP + 44;
 constexpr UINT kWmHostingDone = WM_APP + 45;
 constexpr UINT kWmMediaDone = WM_APP + 46;
+constexpr UINT kWmRestoreEditor = WM_APP + 47;
 constexpr size_t kMaxFrameBytes = 7680ull * 4320ull * 4ull;
 
 using CreateCoreWebView2EnvironmentWithOptionsFn = HRESULT(STDAPICALLTYPE*)(
@@ -109,6 +110,7 @@ struct WebViewStudioState {
     bool compact = false;
     LONG_PTR windowStyle = 0;
     WINDOWPLACEMENT savedPlacement{};
+    RECT editorBounds{};
     bool recording = false;
     bool previewActive = false;
     ULONGLONG previewDeadline = 0;
@@ -137,6 +139,7 @@ struct WebViewStudioState {
 WebViewStudioState gWv;
 
 void resizeWebView();
+void traceStudioCheck(const std::string& stage);
 
 void restoreRecordingWindow() {
     auto hwnd = gWv.hwnd;
@@ -144,9 +147,12 @@ void restoreRecordingWindow() {
     if (!gWv.compact) return;
     gWv.compact = false;
     SetWindowLongPtrW(hwnd, GWL_STYLE, gWv.windowStyle);
-    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    SetWindowPlacement(hwnd, &gWv.savedPlacement);
+    const auto& bounds = gWv.editorBounds;
+    SetWindowPos(hwnd, HWND_NOTOPMOST, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    if (gWv.savedPlacement.showCmd == SW_SHOWMAXIMIZED) SetWindowPlacement(hwnd, &gWv.savedPlacement);
     resizeWebView();
+    PostMessageW(hwnd, kWmRestoreEditor, 0, 0);
 }
 
 bool floatRecordingWindow(bool large) {
@@ -170,6 +176,7 @@ bool floatRecordingWindow(bool large) {
         gWv.savedPlacement.length = sizeof(WINDOWPLACEMENT);
         if (!GetWindowPlacement(hwnd, &gWv.savedPlacement)) return false;
         if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        if (!GetWindowRect(hwnd, &gWv.editorBounds)) return false;
         gWv.windowStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
         gWv.compact = true;
         SetWindowLongPtrW(hwnd, GWL_STYLE, (gWv.windowStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
@@ -1096,7 +1103,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio" && name != "Recording" && name != "Scenes") {
+        name != "Layout" && name != "Audio" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1911,7 +1918,9 @@ void resizeWebView() {
     RECT bounds{};
     GetClientRect(gWv.hwnd, &bounds);
     if (gWv.smoke && !gWv.compact) bounds = RECT{0, 0, 1380, 860};
-    gWv.controller->put_Bounds(bounds);
+    const auto hr = gWv.controller->put_Bounds(bounds);
+    if (gWv.smoke) traceStudioCheck("WebView bounds " + std::to_string(bounds.right) + "x" + std::to_string(bounds.bottom)
+                                   + " status " + std::to_string(hr));
 }
 
 LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -1925,6 +1934,13 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             limits->ptMinTrackSize = {minimum.right - minimum.left, minimum.bottom - minimum.top};
             return 0;
         }
+        case kWmRestoreEditor:
+            if (gWv.controller && !gWv.compact) {
+                gWv.controller->NotifyParentWindowPositionChanged();
+                resizeWebView();
+                gWv.controller->put_IsVisible(TRUE);
+            }
+            return 0;
         case WM_SIZE:
             resizeWebView();
             return 0;

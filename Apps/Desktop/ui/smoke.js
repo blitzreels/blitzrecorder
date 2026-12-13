@@ -624,10 +624,15 @@ async function smoke() {
     await until(
       () => !$("frame").hidden && $("frame").complete && $("frame").naturalHeight > $("frame").naturalWidth,
     );
+    await snapshot("Returned");
     await until(
       () =>
         !document.body.dataset.hud && innerWidth === previousWindow[0] && innerHeight === previousWindow[1],
-    );
+    ).catch(() => {
+      throw Error(
+        `Expected ${previousWindow.join("x")} editor after recording, received ${innerWidth}x${innerHeight} in ${document.body.dataset.hud || page()}`,
+      );
+    });
     check(edit.scene.canvasHeight === 1920 && duration > 1);
     check(playback.inputs.screen.width === 320 && playback.inputs.screen.height === 180);
     document.querySelector('[data-tab="motion"]').click();
