@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
+uint32_t br_library_drives(void);
 int br_live_session_marker(const char* path);
 int br_save_project_file(const char* scratch, const char* path, const void* data, uint32_t length);
 int br_link_project_source(const char* original, const char* snapshot);

@@ -6,6 +6,18 @@
 #include <wchar.h>
 #include <stdlib.h>
 
+uint32_t br_library_drives(void) {
+    DWORD available = GetLogicalDrives(), selected = 0;
+    for (unsigned index = 2; index < 26; index++) {
+        if (!(available & (1u << index))) continue;
+        wchar_t drive[] = L"C:\\";
+        drive[0] = (wchar_t)(L'A' + index);
+        UINT kind = GetDriveTypeW(drive);
+        if (kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE) selected |= 1u << index;
+    }
+    return selected;
+}
+
 static int full_path(const char* input, wchar_t* output) {
     wchar_t* path = malloc(32768 * sizeof(wchar_t));
     if (!path) return 0;

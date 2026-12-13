@@ -129,10 +129,16 @@ async function showLibrary() {
   clearTimeout(searchTimer);
   await leave();
   const ticket = opening;
+  const locations = await locationRequest({ action: "review", brief: true }).catch((error) => {
+    notify(error.message);
+    return null;
+  });
+  if (ticket !== opening) return;
   const result = await engine({ command: "desktopLibrary", root: init.outputRoot });
   if (ticket !== opening) return;
   library = result.items;
   setPage("library");
+  if (locations) showLocationNotice(locations);
   renderFolders();
   $("toolbar").innerHTML =
     `<h2 class="grow ellipsis">${esc(activeFolder ? components(activeFolder).join(" › ") : "Library")}</h2>
@@ -146,7 +152,7 @@ async function showLibrary() {
     ],
   })}
     ${removedBatch().length ? `<button id="undoTrash" title="Undo move to Trash (Ctrl+Z)">${icon("undo")}Undo</button>` : ""}
-    <button id="import">${icon("import")}Import video…</button>${tool({ id: "libraryTrash", glyph: "trash", label: "BlitzRecorder Trash" })}${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
+    <button id="import">${icon("import")}Import video…</button>${tool({ id: "libraryLocations", glyph: "drive", label: "Library folders" })}${tool({ id: "libraryTrash", glyph: "trash", label: "BlitzRecorder Trash" })}${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
   $("left").innerHTML =
     `<div class="row find"><label class="row grow">${icon("search")}<input type="search" id="search"
     placeholder="Search titles and spoken words" aria-label="Search titles and spoken words" value="${esc(filter)}"></label>
@@ -205,6 +211,7 @@ async function showLibrary() {
   if ($("unpinFolder")) click({ id: "unpinFolder", run: unpinFolder });
   click({ id: "refresh", run: showLibrary });
   click({ id: "libraryTrash", run: openTrash });
+  click({ id: "libraryLocations", run: reviewLocations });
   if ($("undoTrash")) click({ id: "undoTrash", run: undoRemoval });
   click({ id: "import", run: importVideo });
   listClips();

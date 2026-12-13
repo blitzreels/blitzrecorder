@@ -135,6 +135,17 @@ struct LibraryTrash {
         return ["id": id.uuidString, "directory": destination.path, "title": record.title]
     }
 
+    func includes(_ value: String, restoring: Bool) -> Bool {
+        if restoring {
+            guard let id = UUID(uuidString: value) else { return false }
+            return (try? read(id)) != nil
+        }
+        let parent = URL(fileURLWithPath: value, isDirectory: true).deletingLastPathComponent()
+            .standardizedFileURL.resolvingSymlinksInPath()
+        let nested = root.appendingPathComponent(nestedName, isDirectory: true)
+        return parent.path == root.path || parent.path == nested.path
+    }
+
     func handle(_ request: Fields) throws -> Fields {
         let action = request["action"] as? String
         if action == "list" { return ["items": try list()] }

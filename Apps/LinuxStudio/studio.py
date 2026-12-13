@@ -60,6 +60,7 @@ class Studio:
     def __init__(self, *, root, send, smoke=False):
         root.mkdir(parents=True, exist_ok=True)
         self.root = root.resolve()
+        self.additional_roots = ()
         self.export_folder = None
         self.last_export = None
         self.agent_render = is_agent_render(self.root)
@@ -94,9 +95,17 @@ class Studio:
 
     def directory(self, path):
         target = Path(path).resolve()
-        if not target.is_relative_to(self.root) or not target.is_dir():
+        libraries = (self.root, *self.additional_roots)
+        if not target.is_dir() or not any(target.is_relative_to(root) for root in libraries):
             raise ValueError("Choose a recording in the recording library.")
         return target
+
+    def locations(self, request):
+        result = self.engine(command="desktopLocations", root=str(self.root), **request)
+        self.additional_roots = tuple(
+            Path(item["folder"]) for item in result["locations"] if item["connected"] and not item["primary"]
+        )
+        return result
 
     def copy_export(self, request):
         folder = self.export_folder
@@ -448,6 +457,20 @@ class Studio:
         if "directory" in request:
             request["directory"] = str(self.directory(request["directory"]))
         if not cmd:
+            if request["command"] == "desktopLocations":
+                if (
+                    self.capture
+                    or self.agent_render
+                    or request.get("action") not in ("review", "include", "remove")
+                ):
+                    raise ValueError("Choose a library folder from Settings.")
+                return self.locations(
+                    dict(
+                        action=request["action"],
+                        folder=request.get("folder", ""),
+                        brief=bool(request.get("brief")),
+                    )
+                )
             if request["command"] == "libraryTrash" and self.capture:
                 raise ValueError("Stop recording before changing the library.")
             if request["command"] in ("listTakes", "desktopLibrary", "libraryTrash"):
@@ -998,13 +1021,21 @@ def main():
                     raise ValueError("Choose a folder you can write to.")
                 studio.export_folder = folder
                 payload = dict(folder=str(folder))
+            elif request.get("nativeCommand") == "addLibraryFolder":
+                if studio.capture or studio.agent_render:
+                    raise ValueError("Stop recording before changing folders.")
+                payload = studio.locations(dict(action="add", folder=str(Path(request["source"]).resolve())))
             elif request.get("nativeCommand") == "chooseFolder":
                 root = Path(request["source"]).resolve()
                 if not root.is_dir() or not os.access(root, os.W_OK):
                     raise ValueError("Choose a folder you can write to.")
                 preferences.parent.mkdir(parents=True, exist_ok=True)
+                previous = studio.root
+                if root != previous:
+                    studio.locations(dict(action="add", folder=str(previous), brief=True))
                 library.update(preferences, folder=str(root))
                 studio.root = root
+                studio.locations(dict(action="review", brief=True))
                 payload = dict(folder=str(root))
             elif request.get("nativeCommand") == "transcribeTake":
                 payload = studio.transcribe(request=request, worker=worker)
@@ -1130,12 +1161,16 @@ def main():
             request["source"] = str(fixture / "audio.m4a")
         elif cmd == "chooseExportFolder" and options.smoke:
             request["source"] = str(studio.root / "checks/portrait/exports/Copies")
-        elif cmd in ("importVideo", "importMusic", "chooseFolder", "chooseExportFolder"):
-            folder = cmd in ("chooseFolder", "chooseExportFolder")
+        elif cmd == "addLibraryFolder" and options.smoke:
+            request["source"] = str(studio.root / "checks/portrait")
+        elif cmd in ("importVideo", "importMusic", "chooseFolder", "chooseExportFolder", "addLibraryFolder"):
+            folder = cmd in ("chooseFolder", "chooseExportFolder", "addLibraryFolder")
             music = cmd == "importMusic"
             dialog = Gtk.FileChooserDialog(
                 title="Export folder"
                 if cmd == "chooseExportFolder"
+                else "Add library folder"
+                if cmd == "addLibraryFolder"
                 else "Recordings folder"
                 if folder
                 else "Add music"

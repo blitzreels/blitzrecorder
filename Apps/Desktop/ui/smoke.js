@@ -1607,6 +1607,7 @@ async function smoke(recovered) {
   if (init.portraitTest) {
     await portraitSmoke({ snapshot, check, until });
     await exportSmoke({ snapshot, check, until });
+    await locationsSmoke({ check, until });
   }
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
@@ -1682,6 +1683,32 @@ async function windowSmoke({ snapshot, check, until }) {
   check(green(16)[1] > 120 && green(16)[0] < 70);
   check(blue(16)[2] > 150 && blue(16)[1] < 90 && blue(1)[2] < 100);
   console.log("Switched between two live windows with different sizes and decoded both sources");
+}
+
+async function locationsSmoke({ check, until }) {
+  const root = init.outputRoot;
+  const isExample = (item) => folderName(item.directory) === "exports";
+  await showLibrary();
+  const original = library.length;
+  check(!library.some(isExample));
+  $("libraryLocations").click();
+  await until(() => $("addLibraryFolder"));
+  const button = $("addLibraryFolder");
+  button.click();
+  await until(() => button !== $("addLibraryFolder") && all("[data-location]").length === 2);
+  check(library.length > original && library.some(isExample));
+  check(init.outputRoot === root);
+  $("sheet").close();
+  await openEditor(library.find(isExample));
+  await until(() => playback && isExample(take));
+  check(metadata.exports.length === 4);
+  await showLibrary();
+  $("libraryLocations").click();
+  await until(() => $("sheet").open && document.querySelector('[data-location-action="remove"]'));
+  document.querySelector('[data-location-action="remove"]').click();
+  await until(() => all("[data-location]").length === 1);
+  check(library.length === original && !library.some(isExample) && init.outputRoot === root);
+  $("sheet").close();
 }
 
 async function exportSmoke({ snapshot, check, until }) {

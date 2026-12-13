@@ -138,6 +138,7 @@ if (-not $NativeOnly) {
         "../Desktop/ui/smoke.js",
         "../Desktop/ui/folders.js",
         "../Desktop/ui/settings.js",
+        "../Desktop/ui/library-locations.js",
         "../Desktop/ui/library.js",
         "../Desktop/ui/library-selection.js",
         "../Desktop/ui/sharing.js",

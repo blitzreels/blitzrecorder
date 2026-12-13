@@ -34,11 +34,16 @@ if (-not (Test-Path $exe) -or -not (Test-Path $uninstaller)) {
 
 $python = if ($env:GITHUB_ACTIONS -eq "true") { Get-Command python.exe -CommandType Application | Select-Object -First 1 -ExpandProperty Source } else { "" }
 $originalPath = $env:PATH
+$originalOpenSSL = $env:BR_CHECK_OPENSSL
 try {
+    if ($env:GITHUB_ACTIONS -eq "true") {
+        $env:BR_CHECK_OPENSSL = Get-Command openssl.exe -CommandType Application | Select-Object -First 1 -ExpandProperty Source
+    }
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     & (Join-Path $PSScriptRoot "assert-studio-launches.ps1") -StageDir $installDir -PythonPath $python
 } finally {
     $env:PATH = $originalPath
+    $env:BR_CHECK_OPENSSL = $originalOpenSSL
 }
 
 $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @(

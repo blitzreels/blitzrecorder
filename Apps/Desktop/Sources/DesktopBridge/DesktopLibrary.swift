@@ -48,14 +48,19 @@ enum DesktopLibrary {
         }
     }
 
-    static func list(_ request: Fields) throws -> Fields {
-        guard let folder = request["root"] as? String, !folder.isEmpty else {
-            throw DesktopError.invalid("Choose a recordings folder.")
+    static func recordings(in root: URL) -> [StudioTakeSummary] {
+        StudioBridge.scanTakes(in: root).filter { summary in
+            let directory = URL(fileURLWithPath: summary.directory, isDirectory: true)
+            guard !hasRecordingLock(directory) else { return false }
+            let parent = directory.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL
+            return parent.path == root.path || parent.path == root.appendingPathComponent("BlitzRecorder Source Takes").path
         }
-        let root = URL(fileURLWithPath: folder, isDirectory: true)
-        let takes = StudioBridge.scanTakes(in: root).filter {
-            !hasRecordingLock(URL(fileURLWithPath: $0.directory, isDirectory: true))
-        }
+    }
+
+    static func list(_ request: Fields, locations: DesktopLocations = .shared) throws -> Fields {
+        var seen = Set<String>()
+        let takes = try locations.roots(request).flatMap { recordings(in: $0) }
+            .filter { seen.insert($0.directory).inserted }
         if let paths = request["selection"] as? [String] {
             let selected = Set(paths)
             return ["items": takes.compactMap { result -> Fields? in

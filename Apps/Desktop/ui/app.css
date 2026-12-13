@@ -1189,3 +1189,18 @@ body[data-hud=large] .liveRow:has(#chooseWindow) #moveControls { gap:5px }
 #reelsFiles .line { gap:14px }
 #reelsFiles small { flex-shrink:0 }
 #reelsProgress { min-height:150px }
+
+#locationNotice { flex:none; height:50px; padding:0 20px; border-bottom:1px solid var(--line); gap:10px; font-size:12px }
+#locationNotice svg, .location > svg { color:var(--sub); flex:none }
+#locationNotice strong { font-weight:550 }
+dialog:has(#locations) { width:min(530px,94vw) }
+#locations { gap:14px }
+.locationList { max-height:50vh; overflow-y:auto; border-radius:11px; background:var(--inset) }
+.locationList h3 { font-size:12px; color:var(--sub); padding:14px 14px 3px }
+.location { gap:14px; padding:14px }
+.location + .location { border-top:1px solid var(--line) }
+.location > .column { min-width:0; gap:4px }
+.location > .column .row { gap:10px }
+.location button { flex:none }
+.locationPath { overflow-wrap:anywhere; user-select:text }
+.saveLocation { font-size:11px; font-weight:550; color:var(--accent); flex:none }

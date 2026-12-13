@@ -296,6 +296,11 @@ function showPane(tab) {
             link({ id: "openFolder", title: "Show folder", glyph: "folder" }) +
             '<button id="chooseFolder">Change…</button>',
         }),
+        settingRow({
+          title: "Library folders",
+          detail: "Browse recordings from other folders and drives.",
+          body: link({ id: "reviewFolders", title: "Review folders", glyph: "drive" }),
+        }),
       ) +
       heading("Quality") +
       group(
@@ -626,6 +631,7 @@ function showPane(tab) {
   );
   bind({ id: "quality", run: () => showPane("Files & Quality") });
   bind({ id: "openFolder", run: folder });
+  bind({ id: "reviewFolders", run: reviewLocations });
   bind({
     id: "chooseFolder",
     run: async () => {

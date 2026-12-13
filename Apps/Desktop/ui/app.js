@@ -24,7 +24,11 @@ function request(payload) {
 }
 const native = ({ cmd, ...args }) =>
   windowsHost ? windowsCommand({ cmd, args }) : request({ nativeCommand: cmd, ...args });
-const engine = (args) => request(args.command === "listTakes" ? { ...args, root: init.outputRoot } : args);
+const engine = (args) => {
+  if (args.command === "desktopLibrary" || args.command === "libraryTrash")
+    return request({ ...args, root: init.outputRoot, useLibraries: true });
+  return request(args.command === "listTakes" ? { ...args, root: init.outputRoot } : args);
+};
 const folderName = (path) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 const pathKey = (path) =>
   windowsHost && path
@@ -239,6 +243,7 @@ function setPage(next) {
   stopSpeakerSample();
   resetSelection();
   document.body.dataset.page = next;
+  $("locationNotice").hidden = true;
   selectPlacement(null);
   focusMode = false;
   for (const id of ["left", "heading", "dock", "detail", "inspector", "tools", "timeline", "toolbar"])

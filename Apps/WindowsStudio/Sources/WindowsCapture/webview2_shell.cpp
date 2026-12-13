@@ -1587,10 +1587,26 @@ void handleWebMessage(const std::string& msg) {
             }
             return copyDesktopExport(reqId, layout);
         }
+        if (nativeCmd == "addLibraryFolder") {
+            if (gWv.agentRender || gWv.recording || gWv.importing || gWv.exporting.load()) {
+                return reject(reqId, "Stop recording before changing folders.");
+            }
+            std::string selected;
+            if (gWv.smoke) selected = br::joinUtf8Path(gWv.outputRoot, "checks\\portrait");
+            else if (!pickTakeDirectory(gWv.hwnd, selected, gWv.outputRoot.c_str())) return answer(reqId);
+            const auto body = "{\"command\":\"desktopLocations\",\"action\":\"add\",\"root\":\"" + jsonEscape(gWv.outputRoot) +
+                "\",\"folder\":\"" + jsonEscape(selected) + "\"}";
+            return postJsonToUi(bridgeReply(body, reqId));
+        }
         if (nativeCmd == "chooseFolder") {
             if (gWv.recording) return reject(reqId, "Stop recording before changing folders.");
             std::string selected;
             if (!pickTakeDirectory(gWv.hwnd, selected, gWv.outputRoot.c_str())) return answer(reqId);
+            if (gWv.outputRoot != selected) {
+                const auto previous = jsonEscape(gWv.outputRoot);
+                bridgeReply("{\"command\":\"desktopLocations\",\"action\":\"add\",\"brief\":true,\"root\":\"" +
+                    previous + "\",\"folder\":\"" + previous + "\"}", {});
+            }
             gWv.outputRoot = selected;
             const std::string request = "{\"command\":\"setRecordingsFolder\",\"folder\":\"" + jsonEscape(selected) + "\"}";
             bridgeReply(request, {});
@@ -2403,6 +2419,21 @@ void handleWebMessage(const std::string& msg) {
         const HWND hwnd = gWv.hwnd;
         std::thread([hwnd, msg, reqId] {
             auto reply = std::make_unique<std::string>(bridgeReply(msg, reqId));
+            if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+        }).detach();
+        return;
+    }
+    if (operation == "desktopLocations") {
+        const auto action = extractJsonStringField(msg, "action");
+        if (gWv.agentRender || gWv.recording || (action != "review" && action != "include" && action != "remove")) {
+            return reject(reqId, "Choose a library folder from Settings.");
+        }
+        auto command = JsonObject::Parse(winrt::to_hstring(msg));
+        command.SetNamedValue(L"root", winrt::Windows::Data::Json::JsonValue::CreateStringValue(winrt::to_hstring(gWv.outputRoot)));
+        const auto input = winrt::to_string(command.Stringify());
+        const HWND hwnd = gWv.hwnd;
+        std::thread([hwnd, input, reqId] {
+            auto reply = std::make_unique<std::string>(bridgeReply(input, reqId));
             if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
         }).detach();
         return;

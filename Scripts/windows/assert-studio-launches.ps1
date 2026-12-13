@@ -120,7 +120,7 @@ try {
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
         $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Timeline", "Transcript", "Transcription", "Text", "Formats", "Crop", "Color", "Privacy", "Background")
-        if ($env:GITHUB_ACTIONS -eq "true") { $screens += @("Popout", "Cutout", "Speakers") }
+        if ($env:GITHUB_ACTIONS -eq "true") { $screens += @("Popout", "Cutout", "Speakers", "Advanced", "BlitzReels") }
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "LiveNotes", "CallNotes", "Returned", "Windows") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force

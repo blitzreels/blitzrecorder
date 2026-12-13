@@ -58,7 +58,9 @@ public enum DesktopBridge {
             case "hosting":
                 payload = try DesktopHosting.shared.handle(request)
             case "libraryTrash":
-                payload = try LibraryTrash(request).handle(request)
+                payload = try DesktopLocations.shared.trash(request)
+            case "desktopLocations":
+                payload = try DesktopLocations.shared.handle(request)
             case "desktopLibrary":
                 payload = try DesktopLibrary.list(request)
             case "musicDucking":

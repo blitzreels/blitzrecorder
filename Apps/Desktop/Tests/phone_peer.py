@@ -207,7 +207,7 @@ class Companion:
         (self.root / "signature").write_bytes(signature)
         subprocess.run(
             [
-                "openssl",
+                os.environ.get("BR_CHECK_OPENSSL", "openssl"),
                 "pkeyutl",
                 "-verify",
                 "-pubin",
