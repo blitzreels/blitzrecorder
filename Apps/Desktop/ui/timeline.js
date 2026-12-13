@@ -7,6 +7,7 @@ let markIn = null,
   zoom = 1,
   activeScene = 0;
 function clearRange() {
+  pickedRanges = null;
   placedChoice = null;
   markIn = markOut = null;
   selectedTrack = "";
@@ -17,11 +18,22 @@ function showRange() {
   const start = valid ? Math.min(markIn, markOut) : 0;
   const end = valid ? Math.max(markIn, markOut) : 0;
   const visible = railTime.output(end) - railTime.output(start);
+  const extras = !valid && pickedRanges ? mergeSelection(pickedRanges.ranges) : [];
+  const total = extras.reduce((sum, row) => sum + railTime.output(row.end) - railTime.output(row.start), 0);
   const hasRange = visible >= 1 / 600 - 1e-8;
+  refreshSpokenSelection();
+  const prior = $("rangeSet");
+  if (prior) prior.remove();
+  if (extras.length) {
+    const group = document.createElement("i");
+    group.id = "rangeSet";
+    group.innerHTML = extras.map((row) => `<i style="${railTime.style(row)}"></i>`).join("");
+    $("range").before(group);
+  }
   if ($("audioRegions")) renderAudioRegions();
   $("range").hidden = !hasRange;
   const placed = selectedPlaced();
-  $("delete").disabled = !hasRange && !selectedTrack && !placed;
+  $("delete").disabled = !hasRange && !selectedTrack && !placed && total < 1 / 600 - 1e-8;
   for (const node of all('[data-placed][aria-pressed="true"]')) {
     if (node.dataset.id !== placed?.item.id) node.setAttribute("aria-pressed", "false");
   }
@@ -29,17 +41,19 @@ function showRange() {
     document
       .querySelector(`[data-placed="${placed.kind}"][data-id="${CSS.escape(placed.item.id)}"]`)
       ?.setAttribute("aria-pressed", "true");
-  $("rangeStatus").textContent = hasRange
-    ? `Selected ${precise(railTime.output(start))} – ${precise(railTime.output(end))} · ${precise(visible)}`
-    : placed
-      ? `Selected ${itemNames[placed.kind]} · Drag to move or trim · S to split · Delete to remove`
-      : selectedTrack
-        ? "M or H to toggle selected track · Esc to clear"
-        : markIn !== null && !valid
-          ? `In ${precise(railTime.output(markIn))} · Press O to mark the end.`
-          : markOut !== null && !valid
-            ? `Out ${precise(railTime.output(markOut))} · Press I to mark the start.`
-            : "Drag to select, edges stick to clips · Ctrl drag for a free range · Enter to delete";
+  $("rangeStatus").textContent = extras.length
+    ? `${extras.length} ranges · ${precise(total)} · Enter to delete · Esc to clear`
+    : hasRange
+      ? `Selected ${precise(railTime.output(start))} – ${precise(railTime.output(end))} · ${precise(visible)}`
+      : placed
+        ? `Selected ${itemNames[placed.kind]} · Drag to move or trim · S to split · Delete to remove`
+        : selectedTrack
+          ? "M or H to toggle selected track · Esc to clear"
+          : markIn !== null && !valid
+            ? `In ${precise(railTime.output(markIn))} · Press O to mark the end.`
+            : markOut !== null && !valid
+              ? `Out ${precise(railTime.output(markOut))} · Press I to mark the start.`
+              : "Drag to select, edges stick to clips · Ctrl drag for a free range · Enter to delete";
   if (hasRange) {
     $("range").style.left = railTime.left(start);
     $("range").style.width = railTime.percent(visible);
@@ -85,10 +99,7 @@ function updatePosition() {
   }
   updateTitles();
   updateCaption();
-  all("[data-word]").forEach((button) => {
-    const word = transcript?.words?.[Number(button.dataset.word)];
-    button.classList.toggle("hot", !!word && word.startTime <= position && position < word.endTime);
-  });
+  updateSpokenWord();
   const sceneIndex = edit.extras.segments.filter((section) => section.time <= position).length;
   if (sceneIndex !== activeScene && page() === "editor" && playback && tab === "layout") inspector();
   activeScene = sceneIndex;
@@ -175,7 +186,7 @@ function timeline() {
         .join(""),
     })}
     ${lane({ name: "Video", glyph: "library", kind: "media composite", body: videoTiles("") })}
-    ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : playback.hasAudio ? '<button id="generate">Generate transcript</button>' : "No audio to transcribe" })}
+    ${lane({ name: "Transcript", glyph: "text", short: true, kind: "transcriptLane", body: transcriptLane() })}
     ${placedLanes(lane)}
     ${lane({
       name: "Zoom",
@@ -257,6 +268,7 @@ function timeline() {
   };
   populateTiles();
   bindRailSelection();
+  bindSpeechStrip();
   showRange();
   updatePosition();
 }
@@ -419,6 +431,7 @@ document.addEventListener("keydown", (event) => {
     ["delete", "backspace"].includes(key) &&
     !selectedTrack &&
     !selectedPlaced() &&
+    !pickedRanges &&
     markIn === null &&
     markOut === null &&
     tab === "motion" &&

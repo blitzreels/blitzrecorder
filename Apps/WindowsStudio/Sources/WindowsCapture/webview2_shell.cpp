@@ -1212,7 +1212,8 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" &&
+        name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");

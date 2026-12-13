@@ -62,7 +62,9 @@ function shortcuts() {
     ["Split at playhead", "Ctrl B or S"],
     ["Cut to a camera at the playhead", "1 – 9"],
     ["Add zoom point", "Shift K"],
-    ["Delete selected range", "Enter / Delete"],
+    ["Extend word or clip selection", "Shift click"],
+    ["Add or remove a word or clip", "Ctrl click"],
+    ["Delete selected ranges", "Enter / Delete"],
     ["Restore removed footage", "Shift Delete"],
     ["Trim or restore a clip", "Drag either edge"],
     ["Snap range to clips", "Drag a track"],
@@ -136,6 +138,7 @@ function bindTransport() {
       const row = selectedPlaced();
       if (row) return deletePlaced(row);
       if (selectedTrack) return toggleSource(selectedTrack);
+      if (pickedRanges) return trimRanges({ ranges: pickedRanges.ranges, restore: false });
       cutRange({ a: markIn, b: markOut });
     },
   });

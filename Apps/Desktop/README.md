@@ -37,6 +37,10 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
 - S or Ctrl B splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
 - Click a source label and press M or H to mute or hide it. With several cameras, number keys cut to a shot as you play.
+- Select words or clips in the timeline. Shift click extends the selection. Ctrl click adds or removes individual items.
+  Delete removes the selected intervals together. Ctrl Z brings them back in one step.
+- Drag a title, caption or hidden area to move it. Drag the edges to change when it appears.
+  Select an item and press S to split it at the playhead. Press Esc to clear the selection.
 - Drag either video edge to trim or restore footage. Use Show removed to see the originals and Shift Delete to restore.
 - J goes back three seconds, K pauses and L plays or speeds up. Use the up and down arrows to jump between clips.
 - Select a clip after a split and choose Cut, Quick, Smooth or Glide in Layout. Replay starts just before that clip.

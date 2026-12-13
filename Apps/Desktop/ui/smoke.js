@@ -279,6 +279,38 @@ async function smoke(recovered) {
     check(transcript.words?.length && /country/i.test(transcript.text) && edit.captions.cues.length);
     await openEditor(take);
     check(/country/i.test(transcript.text) && edit.captions.cues.length > 0);
+    document.querySelector('[data-tab="text"]').click();
+    await until(() => $("speechStrip")?.width > 300 && !$("frame").hidden && $("frame").naturalWidth > 0);
+    const spoken = speechStrip.layout.runs.filter((run) => run.item.kind === "word");
+    check(spoken.length >= 4);
+    const selectWord = ({ run, ctrlKey = false, shiftKey = false }) => {
+      const strip = $("speechStrip").getBoundingClientRect();
+      const bounds = $("markers").getBoundingClientRect();
+      for (const type of ["pointerdown", "pointerup"])
+        $("markers").dispatchEvent(
+          new PointerEvent(type, {
+            bubbles: true,
+            pointerId: 51,
+            ctrlKey,
+            shiftKey,
+            clientX: bounds.left + (bounds.width * (run.left + run.right) * 0.5) / railTime.length,
+            clientY: strip.top + strip.height * 0.5,
+          }),
+        );
+    };
+    selectWord({ run: spoken[0] });
+    selectWord({ run: spoken[2], shiftKey: true });
+    check(pickedRanges?.ranges.length === 3 && !edit.cuts.length);
+    const middle = document.querySelector(`[data-word="${spoken[1].item.index}"]`);
+    middle.dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
+    check(pickedRanges?.ranges.length === 2 && $("rangeSet")?.childElementCount === 2);
+    await snapshot("Transcript");
+    $("delete").click();
+    await saved;
+    check(edit.cuts.length === 2 && Math.abs(edit.cuts[1].start - spoken[2].left) < 0.02);
+    undo();
+    await saved;
+    check(!edit.cuts.length);
     document.querySelector('[data-tab="audio"]').click();
     document.querySelector('[data-mute="systemAudio"]').click();
     await saved;

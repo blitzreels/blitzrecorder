@@ -63,12 +63,24 @@ function populateTiles() {
 }
 
 function trimClip({ start, end, restore }) {
-  if (end - start < 1 / 600 - 1e-8) return;
+  return trimRanges({ ranges: [{ start, end }], restore });
+}
+
+function trimRanges({ ranges, restore }) {
+  const selection = mergeSelection(ranges).filter((part) => part.end - part.start >= 1 / 600 - 1e-8);
+  if (!selection.length) return;
   const cuts = restore
-    ? restoreFootage({ cuts: edit.cuts, start, end })
+    ? selection.reduce((previous, range) => restoreFootage({ cuts: previous, ...range }), edit.cuts)
     : [
         ...edit.cuts,
-        { id: crypto.randomUUID(), start, end, kind: "manual", source: "user", isEnabled: true },
+        ...selection.map(({ start, end }) => ({
+          id: crypto.randomUUID(),
+          start,
+          end,
+          kind: "manual",
+          source: "user",
+          isEnabled: true,
+        })),
       ];
   if (restore && cuts.length === edit.cuts.length && cuts.every((cut, i) => cut === edit.cuts[i]))
     return notify("Select removed footage to restore it.");
@@ -79,6 +91,7 @@ function trimClip({ start, end, restore }) {
 }
 
 function restoreSelected() {
+  if (pickedRanges) return trimRanges({ ranges: pickedRanges.ranges, restore: true });
   if (markIn !== null && markOut !== null) {
     return trimClip({ start: Math.min(markIn, markOut), end: Math.max(markIn, markOut), restore: true });
   }
@@ -178,13 +191,14 @@ function bindRailSelection() {
       return result;
     };
     const start = snap(event);
-    clearRange();
-    showRange();
-    target.setPointerCapture(event.pointerId);
+    if (event.isTrusted) target.setPointerCapture(event.pointerId);
     let dragged = false;
     const select = (e) => {
-      dragged = Math.abs(e.clientX - event.clientX) > 3;
-      if (!dragged) return;
+      if (!dragged) {
+        if (Math.abs(e.clientX - event.clientX) <= 3) return;
+        dragged = true;
+        clearRange();
+      }
       const end = snap(e);
       markIn = railTime.source({ time: Math.min(start, end) });
       markOut = railTime.source({ time: Math.max(start, end), ending: end !== start });
@@ -197,10 +211,20 @@ function bindRailSelection() {
     target.onpointerup = (e) => {
       select(e);
       const time = railTime.source({ time: at(e) });
+      const word = !dragged && speechAt({ event: e, time: at(e) });
+      if (word) return selectSpoken({ event: e, target: word });
       const video = document.querySelector(".composite").getBoundingClientRect();
       if (!dragged && e.clientY >= video.top && e.clientY < video.bottom) {
         const part = videoClips.find((clip) => clip.start <= time && time < clip.end);
-        if (part && (videoClips.length > 1 || e.detail > 1)) setSelection(part);
+        if (part && (videoClips.length > 1 || e.detail > 1 || e.shiftKey || e.ctrlKey || e.metaKey)) {
+          pickTimelineItems({ event: e, target: part, items: videoClips });
+          if (!e.shiftKey && !e.ctrlKey && !e.metaKey) seek(time).catch(failure);
+          return;
+        }
+      }
+      if (!dragged) {
+        clearRange();
+        showRange();
       }
       seek(time).catch(failure);
     };

@@ -338,7 +338,7 @@ function maskShortcut(key) {
     return true;
   }
   if (privacyDrag || drawStyle) return true;
-  if (selectedPlaced() || selectedTrack || markIn !== null || markOut !== null) return false;
+  if (selectedPlaced() || pickedRanges || selectedTrack || markIn !== null || markOut !== null) return false;
   if ((key === "delete" || key === "backspace") && activeMask()) {
     removeMask(activeMask());
     return true;

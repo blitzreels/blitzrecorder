@@ -335,7 +335,12 @@ progress { width: 100%; accent-color: var(--accent) }
 #fineTune .stack, #pauseList .line { margin-top: 12px }
 #inspector progress { accent-color: var(--accent); width: 100% }
 #markers .cut { top: 33px; background: repeating-linear-gradient(130deg,#141414da 0 5px,#3e2727de 5px 7px); border-inline: 1px solid #ff665b }
-#range { background: #26fcaf33; border-inline: 2px solid var(--accent) }
+#range, #rangeSet > i { background: color-mix(in srgb,var(--accent) 18%,transparent); border-inline: 2px solid var(--accent) }
+#rangeSet { left:0; right:0 }
+#rangeSet > i { position:absolute; top:0; bottom:0 }
+#lanes .transcriptLane:has(#speechStrip) { background: var(--panel) }
+#speechStrip { position:absolute; inset-block:0; pointer-events:none }
+.words button.picked { box-shadow:inset 0 -2px var(--accent); background:var(--selected) }
 #playhead { width: 2px; background: var(--text); z-index: 2 }
 #playhead:before { content:""; position: absolute; left: -4px; width: 10px; height: 10px; background: inherit; border-radius: 3px 3px 6px 6px }
 .splitAt { border-left: 2px solid #f8f8f8a6; top: 24px !important }

@@ -772,28 +772,23 @@ function showTranscript(target) {
       ? words
           .map(
             (word, i) =>
-              `<button data-word="${i}" class="${edit.cuts.some((c) => word.startTime >= c.start && word.startTime < c.end) ? "cut" : ""}">${esc(word.text)}</button>`,
+              `<button data-word="${i}" class="${edit.cuts.some((c) => c.isEnabled !== false && word.startTime >= c.start && word.startTime < c.end) ? "cut" : ""}">${esc(word.text)}</button>`,
           )
           .join(" ")
       : esc(transcript?.text || "No transcript yet.")
   }</div>
   <div class="row"><button id="transcribe" ${!speechJob && (take.microphonePath || take.systemAudioPath) ? "" : "disabled"}>${speechJob === take.directory ? "Transcribing…" : (transcript ? "Regenerate" : "Generate") + " transcript"}</button></div>`;
-  let anchor = null;
-  all("[data-word]").forEach(
-    (button) =>
-      (button.onclick = (event) => {
-        const word = words[Number(button.dataset.word)];
-        if (event.shiftKey && anchor && page() === "editor") {
-          cutRange({
-            a: Math.min(anchor.startTime, word.startTime),
-            b: Math.max(anchor.endTime, word.endTime),
-          });
-          anchor = null;
-        } else {
-          anchor = word;
-          seek(word.startTime);
-        }
-      }),
-  );
+  const container = target.querySelector(".words");
+  container.onclick = (event) => {
+    const button = event.target.closest("[data-word]");
+    if (!button) return;
+    const index = Number(button.dataset.word);
+    const item = speechStrip?.items.find((entry) => entry.kind === "word" && entry.index === index);
+    if (page() === "editor" && item && railTime.output(item.start) < railTime.output(item.end))
+      selectSpoken({ event, target: item });
+    else seek(words[index].startTime).catch(failure);
+  };
+  if (page() === "editor") refreshSpokenSelection();
+  updateSpokenWord();
   click({ id: "transcribe", run: transcribe });
 }
