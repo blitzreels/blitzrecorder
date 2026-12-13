@@ -29,10 +29,10 @@ function updatePaneWidth() {
   const isCapture = page() === "capture";
   const id = isCapture ? "captureWidth" : "inspectorWidth";
   const host = $("workspace").clientWidth;
-  const minimum = isCapture ? 336 : 372;
-  const maximum = Math.max(210, Math.min(isCapture ? 524 : 700, host - (isCapture ? 610 : 430)));
+  const minimum = isCapture ? 336 : 309;
+  const maximum = Math.max(210, Math.min(isCapture ? 524 : 637, host - (isCapture ? 620 : 429)));
   const width = clamp({
-    value: prefs[id] || (isCapture ? 384 : 420),
+    value: prefs[id] || (isCapture ? 384 : 357),
     min: Math.min(minimum, maximum),
     max: maximum,
   });
@@ -42,8 +42,8 @@ function updatePaneWidth() {
   divider.setAttribute("aria-valuemin", Math.min(minimum, maximum));
   divider.setAttribute("aria-valuemax", maximum);
   const height = clamp({
-    value: prefs.timelineHeight || (prefs.collapsedTracks ? 300 : Math.min(430, innerHeight * 0.425)),
-    min: 170,
+    value: prefs[timelineHeightKey()] || Math.min(sourceTracksHidden() ? 380 : 430, innerHeight * 0.49),
+    min: 180,
     max: Math.min(600, innerHeight - 256),
   });
   document.body.style.setProperty("--track-height", height + "px");
@@ -446,6 +446,7 @@ function showPane(tab) {
         "inspectorWidth",
         "captureWidth",
         "timelineHeight",
+        "compactTimelineHeight",
         "collapsedTracks",
         "sidebarHidden",
       ])

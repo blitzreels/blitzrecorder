@@ -7,7 +7,7 @@ const monitorOptions = () => ({
 });
 function rangeMenu() {
   return `<details id="rangeMenu">
-    <summary>${icon("range")}Range${icon("down")}</summary>
+    <summary aria-label="Select range" title="Select range">${icon("range")}${icon("down")}</summary>
     <div class="column">
       <button id="start">Mark in <kbd>I</kbd></button>
       <button id="end">Mark out <kbd>O</kbd></button>
@@ -20,13 +20,13 @@ function rangeMenu() {
 function transport() {
   const { speed, monitor } = monitorOptions();
   return `<div class="bar" id="transport">
-    <div class="row"><button id="split" title="Split at playhead (S)">${icon("edit")}Split</button>
-      <button id="delete" title="Cut selected range (Delete)">${icon("trash")}Delete</button>
+    <div class="row"><button id="split" aria-label="Split" title="Split at playhead (S)">${icon("edit")}</button>
+      <button id="delete" aria-label="Delete" title="Cut selected range (Delete)">${icon("trash")}</button>
       ${rangeMenu()}</div>
     <div class="row">
       <div class="row shuttle">${tool({ id: "prev", glyph: "prev", label: "Previous frame" })}
       <button id="play" aria-label="Play or pause"></button>${tool({ id: "next", glyph: "next", label: "Next frame" })}</div>
-      <strong id="clock"></strong><small title="Source duration">/ ${precise(duration)}</small>
+      <strong id="clock"></strong><small title="Source duration">/ ${timecode(duration)}</small>
       ${picker({ id: "speed", label: "Playback speed", values: speeds.map((id) => ({ id, label: id + "×" })), value: speed })}
     </div>
     <div class="row adjustments">
@@ -38,7 +38,7 @@ function transport() {
       </div>
       <label class="row zoom">${icon("zoomOut")}<input type="range" min="1" max="8" step=".25" id="zoom"
         value="${zoom}" style="--pct:${((zoom - 1) / 7) * 100}%" aria-label="Timeline zoom">${icon("zoom")}</label>
-      <button id="fit" title="Fit full timeline">${icon("fit")}Fit</button>
+      <button id="fit" title="Fit full timeline" aria-label="Fit full timeline">${icon("fit")}</button>
       ${tool({ id: "shortcuts", glyph: "keys", label: "Keyboard shortcuts (?)" })}
     </div></div>`;
 }
@@ -100,6 +100,7 @@ function monitorUpdate({ speed, monitor }) {
   return native({ cmd: "setMonitor", ...project(), speed, monitor });
 }
 function bindTransport() {
+  $("monitorMute").disabled = $("monitor").disabled = !playback.hasAudio && !edit.extras.music;
   click({ id: "play", run: togglePlay });
   click({ id: "prev", run: () => stepFrame(-1) });
   click({ id: "next", run: () => stepFrame(1) });

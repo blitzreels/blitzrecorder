@@ -1,5 +1,7 @@
 "use strict";
 
+const sourceTracksHidden = () => prefs.collapsedTracks !== false;
+const timelineHeightKey = () => (sourceTracksHidden() ? "compactTimelineHeight" : "timelineHeight");
 let markIn = null,
   markOut = null,
   zoom = 1,
@@ -116,7 +118,7 @@ $("pip").onpointerdown = (event) => {
 function updatePosition() {
   if (!edit || page() === "capture") return;
   if ($("play")) $("play").innerHTML = icon(playing ? "pause" : "play");
-  if ($("clock")) $("clock").textContent = precise(position);
+  if ($("clock")) $("clock").textContent = timecode(position);
   if ($("scrub") && document.activeElement !== $("scrub")) {
     $("scrub").value = position;
     $("scrub").style.setProperty("--pct", (100 * position) / duration + "%");
@@ -126,7 +128,8 @@ function updatePosition() {
     if (playing && zoom > 1) {
       const area = $("scroll");
       const x = $("playhead").getBoundingClientRect().left - area.getBoundingClientRect().left;
-      if (x > area.clientWidth - 18 || x < 146) area.scrollLeft += x - 158;
+      const label = $("markers").offsetLeft;
+      if (x > area.clientWidth - 18 || x < label) area.scrollLeft += x - label - 12;
     }
   }
   updateTitles();
@@ -164,8 +167,15 @@ function timeline() {
   if (!playback || page() !== "editor") return;
   const scroll = $("scroll")?.scrollLeft || 0;
   const top = $("scroll")?.scrollTop || 0;
-  const numTicks = Math.max(3, Math.floor(((document.body.clientWidth - 380) * zoom) / 100));
-  const ticks = Array.from({ length: numTicks }, (_, i) => i);
+  const pitch = (duration * 90) / Math.max(1, $("timeline").clientWidth * zoom - 254);
+  const interval =
+    [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400].find(
+      (n) => n >= pitch,
+    ) || 28800;
+  const ticks = Array.from(
+    { length: Math.ceil(duration / interval - 0.00001) },
+    (_, index) => index * interval,
+  );
   const fraction = (time) => (100 * time) / duration + "%";
   function lane({ name, glyph, kind = "", body = "", short = false, track }) {
     const visible = track && currentScene()[track + "Enabled"];
@@ -176,18 +186,18 @@ function timeline() {
   $("timeline").innerHTML = `<div id="resize"></div>${transport()}
     <div id="scroll"><div id="lanes" style="width:${zoom * 100}%">
     ${lane({
-      name: `<button id="toggleTracks" class="quiet" aria-expanded="${!prefs.collapsedTracks}">${icon(prefs.collapsedTracks ? "arrow" : "down")}Source tracks</button>`,
+      name: `<button id="toggleTracks" class="quiet" aria-expanded="${!sourceTracksHidden()}">${icon(sourceTracksHidden() ? "arrow" : "down")}Source tracks</button>`,
       glyph: "library",
       short: true,
       body: ticks
         .map(
           (i) => `<span class="tick"
-      style="left:${(100 * i) / ticks.length}%">${precise((duration * i) / ticks.length)}</span>`,
+      style="left:${fraction(i)}">${interval < 1 ? precise(i) : timecode(i)}</span>`,
         )
         .join(""),
     })}
     ${lane({ name: "Video", glyph: "library", kind: "media composite" })}
-    ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : `No transcript ${playback.peaks.length ? '<button id="generate">Generate transcript</button>' : ""}` })}
+    ${lane({ name: "Transcript", glyph: "text", short: true, body: transcript?.text ? esc(transcript.text) : playback.hasAudio ? '<button id="generate">Generate transcript</button>' : "No audio to transcribe" })}
     ${lane({
       name: "Zoom",
       glyph: "zoom",
@@ -215,8 +225,8 @@ function timeline() {
           })
         : ""
     }
-    ${has("screen") && !prefs.collapsedTracks ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
-    ${has("camera") && !prefs.collapsedTracks ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
+    ${has("screen") && !sourceTracksHidden() ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
+    ${has("camera") && !sourceTracksHidden() ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
     ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
     ${edit.extras.music ? lane({ name: "Music", glyph: "music", kind: "music" + (edit.extras.music.muted ? " muted" : ""), body: esc(edit.extras.music.title) + (edit.extras.music.missing ? " · Missing" : edit.extras.music.muted ? " · Muted" : " · " + Math.round(100 * edit.extras.music.volume) + "%") }) : ""}
     <div id="markers">${edit.extras.segments.map((s) => `<i class="splitAt" style="left:${fraction(s.time)}"></i>`).join("")}
@@ -251,7 +261,7 @@ function timeline() {
         el.style.backgroundImage = `url("${result.image}")`;
       });
     });
-    if (prefs.collapsedTracks) continue;
+    if (sourceTracksHidden()) continue;
     click({
       id: "toggle" + key,
       run: () => {
@@ -290,14 +300,14 @@ function timeline() {
   click({
     id: "toggleTracks",
     run: () => {
-      prefs.collapsedTracks = !prefs.collapsedTracks;
+      prefs.collapsedTracks = !sourceTracksHidden();
       storePrefs();
       updatePaneWidth();
       timeline();
     },
   });
   $("resize").ondblclick = () => {
-    delete prefs.timelineHeight;
+    delete prefs[timelineHeightKey()];
     storePrefs();
     updatePaneWidth();
   };
@@ -305,9 +315,9 @@ function timeline() {
     const target = e.target;
     target.setPointerCapture(e.pointerId);
     target.onpointermove = (event) => {
-      prefs.timelineHeight = clamp({
+      prefs[timelineHeightKey()] = clamp({
         value: innerHeight - event.clientY,
-        min: 170,
+        min: 180,
         max: Math.min(600, innerHeight - 256),
       });
       updatePaneWidth();

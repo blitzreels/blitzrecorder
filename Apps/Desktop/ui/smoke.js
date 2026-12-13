@@ -128,12 +128,12 @@ async function smoke() {
   check(page() === "library" && take.cameraPath && take.microphonePath && duration > 2.8);
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
-  $("toggleTracks").click();
   check(
     !$("togglescreen") && !$("togglecamera") && $("toggleTracks").getAttribute("aria-expanded") === "false",
   );
   $("toggleTracks").click();
   check($("togglescreen") && $("togglecamera"));
+  $("toggleTracks").click();
   await snapshot("Editor");
   document.querySelector('[data-tab="cleanup"]').click();
   await until(() => $("autoLevel") && cleanup.status === "ready");
@@ -490,7 +490,8 @@ async function smoke() {
       field.dispatchEvent(new Event("change"));
     }
     $("useRegion").click();
-    await until(() => !pickingArea && $("resetRegion") && !$("frame").hidden && $("frame").complete);
+    check(!pickingArea && !$("sheet").open && $("resetRegion"));
+    await until(() => !$("frame").hidden && $("frame").complete);
     check(capture.region?.width === 320 && capture.region?.height === 180);
     $("layers").click();
     $("canvasSize").value = "YouTube 16:9";

@@ -23,24 +23,33 @@ function chooseRecordingArea() {
     </div>
     <div class="line areaFields">${["X", "Y", "Width", "Height"].map((label) => `<label class="column grow">${label}<input type="number" step="2" id="area${label}" disabled></label>`).join("")}</div>
     </div><div class="actions"><button data-close>Cancel</button><button class="accent" id="useRegion" disabled>Use area</button></div>`);
-  sheet.addEventListener(
-    "close",
-    () => {
-      if (!pickingArea) return;
-      pickingArea = false;
-      if (token === opening && page() === "capture") {
-        $("frame").hidden = true;
-        captureChrome();
-        preview();
-      }
-    },
-    { once: true },
-  );
+  function finishArea() {
+    if (!pickingArea) return;
+    pickingArea = false;
+    sheet.removeEventListener("close", onClose);
+    sheet.removeEventListener("cancel", cancelArea);
+    if (sheet.open) sheet.close();
+    if (token === opening && page() === "capture") {
+      $("frame").hidden = true;
+      captureChrome();
+      preview();
+    }
+  }
+  function onClose() {
+    if (!sheet.open) finishArea();
+  }
+  function cancelArea(event) {
+    event.preventDefault();
+    finishArea();
+  }
+  sheet.addEventListener("close", onClose);
+  sheet.addEventListener("cancel", cancelArea);
+  sheet.querySelector("[data-close]").onclick = finishArea;
   click({
     id: "wholeScreen",
     run: () => {
       delete capture.region;
-      sheet.close();
+      finishArea();
     },
   });
   const help = $("areaHelp");
@@ -143,7 +152,7 @@ function chooseRecordingArea() {
     };
     paint();
     frame.onload = () => {
-      if (frame.isConnected && $("useRegion")) {
+      if (pickingArea && frame.isConnected && sheet.open && $("useRegion")) {
         $("useRegion").disabled = false;
         native({ cmd: "stopPreview", keepSource: screen.id === "portal" }).catch(failure);
       }
@@ -153,7 +162,7 @@ function chooseRecordingArea() {
       run: () => {
         if (region.width === w && region.height === h) delete capture.region;
         else capture.region = region;
-        sheet.close();
+        finishArea();
       },
     });
     await native({

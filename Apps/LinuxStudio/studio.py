@@ -505,6 +505,7 @@ class Studio:
             return dict(
                 durationSec=self.timeline["takeDuration"],
                 peaks=peaks,
+                hasAudio=bool(self.audio),
                 inputs=self.inputs,
                 hasCamera=bool(self.take.get("cameraPath")),
                 hasPointer=any(p["rendered"] for p in self.cursor_points),

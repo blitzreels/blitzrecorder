@@ -438,7 +438,8 @@ function inspector() {
       `<h3>Transcript</h3><div id="words" class="column"></div>`,
     );
   }
-  target.innerHTML = (isCapture ? layerList() : "") + `<h2>${names[active]}</h2>` + markup;
+  target.innerHTML =
+    (isCapture ? layerList() : "") + (active === "cleanup" ? "" : `<h2>${names[active]}</h2>`) + markup;
   bindChoices();
   if ($("words")) showTranscript($("words"));
   if ($("addTitle")) bindTitles();

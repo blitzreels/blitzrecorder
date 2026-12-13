@@ -44,7 +44,7 @@ function startCleanup() {
     include: new Set(Object.keys(mistakeNames)),
     pauses: [],
     ignored: new Set(),
-    status: playback.peaks.length ? "pending" : "empty",
+    status: playback.hasAudio ? "pending" : "empty",
     scan: 0,
   };
 }
@@ -124,7 +124,10 @@ async function scanPauses() {
 function silencePanel() {
   const { status, settings, ignored } = cleanup;
   if (status === "empty")
-    return sections("<h3>No audio to scan</h3><p>This recording has no microphone or system audio.</p>");
+    return sections(`<div class="cleanupEmpty">
+      <small class="row">${icon("warning")}No audio to scan</small>
+      <h2>Nothing to scan</h2><p>No readable audio was found. Select a take with a microphone or audio track.</p>
+    </div>`);
   if (status === "error")
     return sections(
       `<h3>Scan interrupted</h3><p>${esc(cleanup.error)}</p><button id="retryScan">Try again</button>`,
@@ -163,7 +166,7 @@ function silencePanel() {
 function mistakePanel() {
   if (!transcript)
     return sections(`<h3>Find mistakes</h3><p>Generate a transcript to find retakes, sounds and filler words.</p>
-    <button id="transcribe" ${playback.peaks.length && !speechJob ? "" : "disabled"}>${speechJob === take.directory ? "Transcribing…" : "Generate transcript"}</button>`);
+    <button id="transcribe" ${playback.hasAudio && !speechJob ? "" : "disabled"}>${speechJob === take.directory ? "Transcribing…" : "Generate transcript"}</button>`);
   const candidates = cleanupCandidates();
   if (!candidates.length)
     return sections("<h3>No mistakes found</h3><p>No more retakes, sounds or filler words to review.</p>");
@@ -191,16 +194,14 @@ function mistakePanel() {
 function cleanupPanel() {
   startCleanup();
   return (
-    sections(
-      segment({
-        key: "cleanup",
-        values: [
-          { id: "silence", label: "Silence" },
-          { id: "mistakes", label: "Mistakes" },
-        ],
-        value: cleanup.mode,
-      }),
-    ) +
+    `<div class="row cleanupTabs">${segment({
+      key: "cleanup",
+      values: [
+        { id: "silence", label: "Silence", icon: "cleanup" },
+        { id: "mistakes", label: "Mistakes", icon: "text" },
+      ],
+      value: cleanup.mode,
+    })}${tool({ id: "cleanupHelp", glyph: "info", label: "About Cleanup" })}</div>` +
     (cleanup.mode === "silence" ? silencePanel() : mistakePanel()) +
     (edit.cuts.length
       ? sections(
@@ -269,6 +270,14 @@ async function applyCleanup({ items, preview }) {
   }
 }
 function bindCleanup() {
+  click({
+    id: "cleanupHelp",
+    run: () =>
+      modal(`<div class="stack"><h2>Cleanup</h2>
+  <p>Silence finds pauses in your microphone track, or system audio when there’s no microphone. Transcribed words stay protected.</p>
+  <p>Mistakes finds retakes and filler words in the transcript. You can listen before applying a cut and restore it from Removed ranges.</p></div>
+  <div class="actions"><button data-close>Done</button></div>`),
+  });
   if (cleanup.status === "pending") scanPauses();
   const updateSettings = (next) => {
     endAudition().catch(failure);
