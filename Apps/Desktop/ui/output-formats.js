@@ -243,24 +243,29 @@ function outputRatios() {
   return { screenAspect: ratio("screen"), cameraAspect: ratio("camera") };
 }
 
+function formatForOutput({ state, from, to }) {
+  if (from === to) return state;
+  const original =
+    state.extras.outputFormats?.versions.find(
+      (version) => version.layout === state.extras.outputFormats.original,
+    )?.scene || state.scene;
+  const edge = Math.min(original.canvasWidth, original.canvasHeight);
+  return formatsAfterSwitch({
+    state,
+    from,
+    to,
+    size: canvasSize({ edge, layout: to }),
+    ratios: outputRatios(),
+  });
+}
+
 function selectOutput(layout) {
   const from = layoutName();
   if (layout === from || busy || recording) return;
   if (page() === "capture") return chooseScene({ id: sceneId(), layout }).catch(failure);
   if (page() !== "editor" || !playback) return;
-  const original =
-    edit.extras.outputFormats?.versions.find(
-      (version) => version.layout === edit.extras.outputFormats.original,
-    )?.scene || edit.scene;
-  const edge = Math.min(original.canvasWidth, original.canvasHeight);
   try {
-    const next = formatsAfterSwitch({
-      state: edit,
-      from,
-      to: layout,
-      size: canvasSize({ edge, layout }),
-      ratios: outputRatios(),
-    });
+    const next = formatForOutput({ state: edit, from, to: layout });
     clearRange();
     selectedMask = currentTitle = null;
     change(() => {

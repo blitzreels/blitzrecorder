@@ -60,6 +60,8 @@ class Studio:
     def __init__(self, *, root, send, smoke=False):
         root.mkdir(parents=True, exist_ok=True)
         self.root = root.resolve()
+        self.export_folder = None
+        self.last_export = None
         self.agent_render = is_agent_render(self.root)
         self.send = send
         self.smoke = smoke
@@ -95,6 +97,38 @@ class Studio:
         if not target.is_relative_to(self.root) or not target.is_dir():
             raise ValueError("Choose a recording in the recording library.")
         return target
+
+    def copy_export(self, request):
+        folder = self.export_folder
+        source = self.last_export
+        layout = request["layout"]
+        if not folder or Path(request["folder"]) != folder or folder.resolve() != folder:
+            raise ValueError("Choose the export folder again.")
+        if (
+            layout not in ("Landscape", "Vertical", "Square")
+            or not source
+            or source.is_symlink()
+            or not source.is_file()
+        ):
+            raise ValueError("Export a video before saving a copy.")
+        name = f"BlitzRecorder - {layout}"
+        for index in range(1, 10001):
+            suffix = "" if index == 1 else f" ({index})"
+            destination = folder / f"{name}{suffix}{source.suffix}"
+            try:
+                with destination.open("xb") as target:
+                    try:
+                        with source.open("rb") as stream:
+                            shutil.copyfileobj(stream, target, 1024 * 1024)
+                        target.flush()
+                        os.fsync(target.fileno())
+                    except OSError:
+                        destination.unlink(missing_ok=True)
+                        raise
+                return dict(path=str(destination))
+            except FileExistsError:
+                continue
+        raise ValueError("Choose another folder to save this video.")
 
     def speech_input(self, request):
         path = self.directory(request["directory"])
@@ -733,8 +767,12 @@ class Studio:
                 hasPointer=any(p["rendered"] for p in self.cursor_points),
                 hasClicks=any(p["click"] for p in self.cursor_points),
             )
+        elif cmd == "copyExport":
+            return self.copy_export(request)
         elif cmd == "revealInExplorer":
-            folder = self.directory(request["path"])
+            folder = Path(request["path"])
+            if folder != self.export_folder or folder.resolve() != folder:
+                folder = self.directory(request["path"])
             if name := request.get("file"):
                 asset = folder / name
                 if Path(name).name != name or asset.is_symlink() or not asset.is_file():
@@ -814,13 +852,15 @@ class Studio:
                 raise ValueError("The microphone is unavailable.")
             if request.get("extras", {}).get("voiceCleanup", {}).get("isEnabled") and self.voice and not token:
                 raise ValueError("Finish cleaning the microphone before exporting.")
-            return export(
+            result = export(
                 graphics=request.get("graphics", []),
                 take=self.voice.use(take=self.take, token=token) if token else self.take,
                 style=style,
                 timeline=self.timeline,
                 progress=lambda value: self.send(dict(event="progress", value=value)),
             )
+            self.last_export = Path(result["outputPath"])
+            return result
         else:
             raise ValueError("Unknown command")
         return {}
@@ -952,7 +992,13 @@ def main():
 
     def respond(request):
         try:
-            if request.get("nativeCommand") == "chooseFolder":
+            if request.get("nativeCommand") == "chooseExportFolder":
+                folder = Path(request["source"]).resolve()
+                if not folder.is_dir() or not os.access(folder, os.W_OK):
+                    raise ValueError("Choose a folder you can write to.")
+                studio.export_folder = folder
+                payload = dict(folder=str(folder))
+            elif request.get("nativeCommand") == "chooseFolder":
                 root = Path(request["source"]).resolve()
                 if not root.is_dir() or not os.access(root, os.W_OK):
                     raise ValueError("Choose a folder you can write to.")
@@ -1031,6 +1077,7 @@ def main():
                 "Editor",
                 "Motion",
                 "Export",
+                "Advanced",
                 "Capture",
                 "Settings",
                 "Shared",
@@ -1080,11 +1127,19 @@ def main():
             request["source"] = str(fixture / "export.mp4")
         elif options.smoke and cmd == "importMusic":
             request["source"] = str(fixture / "audio.m4a")
-        elif cmd in ("importVideo", "importMusic", "chooseFolder"):
-            folder = cmd == "chooseFolder"
+        elif cmd == "chooseExportFolder" and options.smoke:
+            request["source"] = str(studio.root / "checks/portrait/exports/Copies")
+        elif cmd in ("importVideo", "importMusic", "chooseFolder", "chooseExportFolder"):
+            folder = cmd in ("chooseFolder", "chooseExportFolder")
             music = cmd == "importMusic"
             dialog = Gtk.FileChooserDialog(
-                title="Recordings folder" if folder else "Add music" if music else "Import video",
+                title="Export folder"
+                if cmd == "chooseExportFolder"
+                else "Recordings folder"
+                if folder
+                else "Add music"
+                if music
+                else "Import video",
                 transient_for=window,
                 action=Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN,
             )
@@ -1092,7 +1147,9 @@ def main():
                 "Cancel", Gtk.ResponseType.CANCEL, "Choose" if folder else "Import", Gtk.ResponseType.OK
             )
             if folder:
-                dialog.set_current_folder(str(studio.root))
+                dialog.set_current_folder(
+                    str(studio.export_folder or studio.root) if cmd == "chooseExportFolder" else str(studio.root)
+                )
             else:
                 file_filter = Gtk.FileFilter()
                 file_filter.set_name("Music" if music else "Videos")
@@ -1124,7 +1181,7 @@ def main():
     if x11() and isinstance(window.get_window(), GdkX11.X11Window):
         studio.window_id = window.get_window().get_xid()
     if options.smoke:
-        GLib.timeout_add_seconds(220, Gtk.main_quit)
+        GLib.timeout_add_seconds(330, Gtk.main_quit)
     Gtk.main()
     studio.voice = None
     voice_worker.shutdown(wait=True, cancel_futures=True)

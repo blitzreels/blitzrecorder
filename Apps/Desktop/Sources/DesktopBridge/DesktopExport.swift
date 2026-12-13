@@ -150,6 +150,9 @@ extension DesktopProject {
             throw DesktopError.invalid("The video does not match the requested export format.")
         }
         var record = profile.recipe
+        if let rendered = request["renderedRevision"] as? Int, rendered == revision {
+            record["editRevision"] = rendered
+        }
         record["audioBitrate"] = profile.audioBitrate
         record["videoCodec"] = profile.codec
         record["path"] = asset.url.path

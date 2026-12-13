@@ -54,6 +54,7 @@ def compare(*, windows, linux):
         "Editor": 11,
         "Motion": 11,
         "Export": 8,
+        "Advanced": 8,
         "Settings": 8,
         "Shared": 7,
         "Cleanup": 11,

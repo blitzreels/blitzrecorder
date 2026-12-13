@@ -40,6 +40,26 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(limited.bitrate, 7_688_000)
     }
 
+    func testBatchSizeReflectsLayoutSpeedAudioAndEncoder() throws {
+        let options: Fields = ["width": 1920, "height": 1080, "fps": 30,
+                               "settings": ["quality": "compact", "playbackRate": 1.5]]
+        var square = options
+        square["width"] = 1080
+        square["settings"] = ["quality": "proRes", "format": "mp4"]
+        let args: Fields = ["choices": [options, square], "duration": 12.0, "hasAudio": false]
+        let result = try DesktopExport.estimates(args)
+        let profiles = try XCTUnwrap(result["profiles"] as? [Fields])
+        XCTAssertEqual(profiles[0]["bytes"] as? Int64, 2_500_000)
+        XCTAssertEqual(profiles[0]["duration"] as? Double, 8)
+        XCTAssertEqual(profiles[1]["outputFormat"] as? String, "mov")
+        XCTAssertEqual(profiles[1]["bytes"] as? Int64, 124_031_250)
+        var withAudio = args
+        withAudio["hasAudio"] = true
+        let populated = try XCTUnwrap(DesktopExport.estimates(withAudio)["profiles"] as? [Fields])
+        XCTAssertEqual(populated[0]["bytes"] as? Int64, 2_596_000)
+        XCTAssertThrowsError(try DesktopExport.estimates(["duration": 12.0, "choices": [[String: Any]()] ]))
+    }
+
     func testRecordingExportsIsIdempotentAndPreservesCaptureMetadata() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("Export \(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -47,7 +67,7 @@ final class ExportTests: XCTestCase {
         let file = directory.appendingPathComponent("project.blitzrecorder.json")
         let original: Fields = ["createdAt": "2026-03-19T13:12:34Z", "settings": ["framesPerSecond": 30], "exports": [["path": "unrelated.mov"]]]
         try JSONSerialization.data(withJSONObject: original).write(to: file)
-        var args: Fields = ["directory": directory.path, "width": 640, "height": 360, "framesPerSecond": 24, "duration": 8.0,
+        var args: Fields = ["directory": directory.path, "renderedRevision": 0, "width": 640, "height": 360, "framesPerSecond": 24, "duration": 8.0,
                             "settings": ["quality": "web"]]
         for name in ["export.mp4", "export-2.mp4", "export-2026-12-11-211020-67ac.mp4"] {
             args["name"] = name
@@ -63,6 +83,7 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(metadata["created"] as? String, "2026-03-19T13:12:34Z")
         let variants = try XCTUnwrap(metadata["exports"] as? [Fields])
         XCTAssertEqual(variants.count, 3)
+        XCTAssertTrue(variants.allSatisfy { $0["editRevision"] as? Int == 0 })
         XCTAssertTrue(variants.allSatisfy { $0["framesPerSecond"] as? Int == 24 && $0["quality"] as? String == "web" })
         args["name"] = "screen.mp4"
         XCTAssertThrowsError(try saved.recordExport(args))

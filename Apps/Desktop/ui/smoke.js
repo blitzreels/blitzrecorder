@@ -621,9 +621,14 @@ async function smoke(recovered) {
   await seek(0);
   $("export").click();
   await until(() => $("saveVideo"));
-  $("profile").value = "fast";
-  $("profile").dispatchEvent(new Event("change"));
-  await until(() => $("height")?.value === "1080" && exportPreferences().quality === "web");
+  let initialButton = $("saveVideo");
+  document.querySelector('#sheet [data-resolution="1080"]').click();
+  await until(() => $("saveVideo") !== initialButton && config().exportHeight === 1080);
+  $("exportAdvanced").open = true;
+  initialButton = $("saveVideo");
+  document.querySelector('#sheet [data-quality="web"]').click();
+  await until(() => $("saveVideo") !== initialButton && exportPreferences().quality === "web");
+  $("exportAdvanced").open = false;
   await saved;
   check(config().exportFps <= 30);
   await customizeExport({ quality: "web", height: 0, fps: 24 });
@@ -1026,6 +1031,7 @@ async function smoke(recovered) {
   await until(() => voiceBefore);
   const saveVariant = async ({ format, audioQuality }) => {
     await exportSheet();
+    $("exportAdvanced").open = true;
     for (const [key, value] of [
       ["container", format],
       ["sound", audioQuality],
@@ -1591,7 +1597,10 @@ async function smoke(recovered) {
     console.log("Recorded and reopened a vertical desktop take through the capture controls");
     if (windowsHost || init.windowPair) await windowSmoke({ snapshot, check, until });
   }
-  if (init.portraitTest) await portraitSmoke({ snapshot, check, until });
+  if (init.portraitTest) {
+    await portraitSmoke({ snapshot, check, until });
+    await exportSmoke({ snapshot, check, until });
+  }
   if (screenshotErrors.length) throw Error(screenshotErrors.join(", "));
   send({ nativeCommand: "studioReady", result: "ready" });
 }
@@ -1666,6 +1675,113 @@ async function windowSmoke({ snapshot, check, until }) {
   check(green(16)[1] > 120 && green(16)[0] < 70);
   check(blue(16)[2] > 150 && blue(16)[1] < 90 && blue(1)[2] < 100);
   console.log("Switched between two live windows with different sizes and decoded both sources");
+}
+
+async function exportSmoke({ snapshot, check, until }) {
+  const root = init.outputRoot;
+  const item = { directory: [root, "checks", "portrait", "exports"].join(windowsHost ? "\\" : "/") };
+  await openEditor(item);
+  await until(() => playback && take.microphonePath && folderName(take.directory) === "exports");
+  await chooseScene({ id: "screen", layout: wideLayout });
+  change(() => {
+    Object.assign(edit.scene, {
+      screenFrame: { x: 0, y: 0, width: 1, height: 1 },
+      canvasWidth: 512,
+      canvasHeight: 288,
+      screenContentMode: "fill",
+      canvasPadding: 0,
+      screenCornerRadius: 0,
+      renderSettings: { ...defaults, exportFps: 24 },
+    });
+    edit.extras.microphoneVolume = 1;
+    edit.extras.exportRecipe = { quality: "high", format: "mp4", playbackRate: 1 };
+  });
+  await saved;
+  selectOutput(portraitLayout);
+  await saved;
+  change(() =>
+    edit.extras.textOverlays.push({
+      id: crypto.randomUUID(),
+      start: 0,
+      end: 1,
+      text: "Only here",
+      style: { ...defaultStyle("title"), color: "#ff00f5" },
+      frame: textFrame("title"),
+      fadeSeconds: 0,
+    }),
+  );
+  await saved;
+  selectOutput(wideLayout);
+  await saved;
+  check(!edit.extras.textOverlays.length);
+  await exportSheet();
+  const adjust = async (run) => {
+    const button = $("saveVideo");
+    run();
+    await until(() => $("saveVideo") && button !== $("saveVideo"));
+    await saved;
+  };
+  const submit = async () => {
+    $("saveVideo").click();
+    await until(() => $("retry") || $("revealExport"));
+    if ($("retry")) throw Error($("sheet").textContent);
+  };
+  document.querySelector('#sheet [data-destination="link"]').click();
+  await until(() => $("credential"));
+  document.querySelector('#sheet [data-destination="file"]').click();
+  await until(() => $("saveVideo"));
+  await adjust(() => document.querySelector('[data-hero="maximum"]').click());
+  check(config().exportHeight === 0 && config().exportFps === 24);
+  await adjust(() => document.querySelector('[data-hero="compact"]').click());
+  $("exportAdvanced").open = true;
+  await adjust(() => {
+    $("exportSpeed").value = 1.5;
+    $("exportSpeed").dispatchEvent(new Event("change"));
+  });
+  check(exportPreferences().playbackRate === 1.5);
+  for (const layout of [portraitLayout, "Square 1:1"]) {
+    await adjust(() =>
+      all("[data-extra-output]")
+        .find((input) => input.dataset.extraOutput === layout)
+        .click(),
+    );
+  }
+  await adjust(() => $("changeExportFolder").click());
+  check(
+    init.outputRoot === root &&
+      folderName(exportPage.folder) === "Copies" &&
+      $("saveVideo").textContent.includes("3 videos"),
+  );
+  $("outputBody").scrollTop = $("outputBody").scrollHeight;
+  await snapshot("Advanced");
+  await submit();
+  check(
+    all(".completedExport").length === 3 && layoutName() === wideLayout && !edit.extras.textOverlays.length,
+  );
+  $("sheet").close();
+  await exportSheet();
+  check(!exportPage.folder && exportPage.additional.size === 0 && all("[data-reuse-output]").length === 3);
+  $("exportAdvanced").open = true;
+  await adjust(() => document.querySelector('#sheet [data-quality="proRes"]').click());
+  check(exportPreferences().format === "mov" && !document.querySelector('#sheet [data-container="mp4"]'));
+  await submit();
+  check(all(".completedExport").length === 1 && $("sheet").textContent.includes("export.mov"));
+  $("sheet").close();
+  await openEditor(item);
+  check(
+    metadata.exports.length === 4 &&
+      exportPreferences().quality === "proRes" &&
+      exportPreferences().playbackRate === 1.5,
+  );
+  await exportSheet();
+  $("exportHistory").open = true;
+  await adjust(() =>
+    all("[data-reuse-output]")
+      .find((button) => metadata.exports[button.dataset.reuseOutput].quality === "compact")
+      .click(),
+  );
+  check(exportPreferences().quality === "compact" && exportPreferences().format === "mp4");
+  $("sheet").close();
 }
 
 async function portraitSmoke({ snapshot, check, until }) {

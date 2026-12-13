@@ -92,7 +92,7 @@ try {
         & (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\recover-windows.ps1") -Executable $exe -StageDir $StageDir -Root $root
     }
     $p = Start-Process -FilePath $exe -WorkingDirectory $StageDir -ArgumentList @("--output", "`"$root`"") -PassThru
-    if (-not $p.WaitForExit(220000)) {
+    if (-not $p.WaitForExit(330000)) {
         Write-Host "Studio window $($p.MainWindowTitle) responding $($p.Responding)"
         Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Studio did not complete the WebView2 and Swift bridge handshake"

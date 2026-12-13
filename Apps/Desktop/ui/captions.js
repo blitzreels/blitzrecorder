@@ -3,11 +3,11 @@
 let selectedCaption = null;
 let visibleCaptions = [];
 let captionLoad = 0;
-async function captionTimeline() {
+async function captionTimeline(state = edit) {
   const { cues } = await engine({
     command: "desktopCaptionTimeline",
-    captions: edit.captions,
-    cuts: edit.cuts,
+    captions: state.captions,
+    cuts: state.cuts,
   });
   return cues;
 }
@@ -140,13 +140,13 @@ function updateCaption() {
   });
   canvas.dataset.key = key;
 }
-async function withCaptionImages(render) {
-  const track = edit.captions;
+async function withCaptionImages({ state, render }) {
+  const track = state.captions;
   if (!track.isEnabled || !track.cues.length) return render(null);
-  const cues = await captionTimeline();
+  const cues = await captionTimeline(state);
   if (!cues.length) return render(null);
   await document.fonts.ready;
-  const { width, height } = exportDimensions();
+  const { width, height } = exportDimensions(state.scene);
   const { x, y } = captionBox({ track, width, height });
   const command = "desktopCaptionImages";
   const { folder } = await engine({ command, action: "begin", ...project() });

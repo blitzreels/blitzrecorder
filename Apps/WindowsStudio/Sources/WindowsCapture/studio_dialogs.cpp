@@ -74,6 +74,10 @@ bool pickTakeDirectory(void* ownerHwnd, std::string& outUtf8, const char* startD
     return pickPath(ownerHwnd, outUtf8, startDir, L"Choose a recordings folder", nullptr);
 }
 
+bool pickExportDirectory(void* ownerHwnd, std::string& outUtf8, const char* startDir) {
+    return pickPath(ownerHwnd, outUtf8, startDir, L"Choose an export folder", nullptr);
+}
+
 bool pickMusicFile(void* ownerHwnd, std::string& path) {
     const COMDLG_FILTERSPEC types{L"Music", L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma"};
     return pickPath(ownerHwnd, path, nullptr, L"Add music", &types);

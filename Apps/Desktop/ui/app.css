@@ -479,16 +479,41 @@ body[data-page=capture] #stage { border-radius:11px }
   #transport button { padding: 0 5px; gap: 3px }
 }
 
-.exportOptions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 12px }
-.exportOptions > :not(.field) { grid-column: 1/-1 }
-.exportOptions .field { min-width: 0 }
-.exportOptions .seg button { padding-inline: 5px }
-dialog:has(.exportOptions) { width: min(558px, 94vw) }
-.exportOptions .seg button, .seg button[data-transition] { flex: 1 }
-.seg button[data-transition] { padding-inline: 5px }
-.exportSummary { padding-top: 13px; border-top: 1px solid var(--line) }
-.exportSummary p { font-size: 12px }
-#targetSize { width: 120px }
+dialog:has(.outputPanel) { padding:0; width:min(496px,94vw); overflow:hidden; background:var(--panel) }
+.outputPanel { display:flex; flex-direction:column; height:min(492px,89vh) }
+.outputPanel.withHistory { height:min(532px,89vh) }
+.outputsHeader { padding:22px; gap:16px }
+.outputsHeader .column { gap:4px; color:var(--sub) }
+.outputsHeader h1 { color:var(--text); line-height:1.15 }
+.outputsHeader .seg button { font-size:12px }
+.outputsHeader .line { align-items:flex-start }
+#outputBody { gap:18px; padding:0 22px 20px; overflow-y:auto; overscroll-behavior:contain; flex:1 }
+#outputBody > *, #outputBody .field { flex:none }
+#outputBody small { font-size:12px }
+#outputBody .field > span, .exportAdvanced label { color:var(--sub); font-size:12px; font-weight:550 }
+.qualityButtons { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.qualityButtons button { height:46px; gap:1px; border-radius:9px; color:var(--sub) }
+.qualityButtons button[aria-pressed=true] { border-color:var(--accent); color:var(--text); background:color-mix(in srgb,var(--accent) 10%,var(--fill)) }
+#outputBody summary { display:flex; gap:7px; align-items:center; font-size:12px; font-weight:600; cursor:pointer; padding:3px 0 }
+#outputBody summary::-webkit-details-marker { display:none }
+#outputBody summary svg { color:var(--sub); width:13px }
+#outputBody summary small { margin-left:auto }
+#outputBody details:not([open]) summary svg { transform:rotate(-90deg) }
+#outputBody:has(#exportAdvanced:not([open])) [data-resolution="1440"]:not(.active) { display:none }
+.exportAdvanced { gap:14px; padding-top:12px }
+.otherFormats { gap:18px }
+.otherFormats label, .otherFormats input { cursor:pointer }
+.otherFormats input[type=checkbox] { -webkit-appearance:checkbox; appearance:auto; accent-color:var(--accent); width:15px; min-height:15px; height:15px; padding:0 }
+.outputAction { padding:12px 22px 16px; border-top:1px solid var(--line); gap:10px }
+.outputAction .row { font-size:12px; color:var(--sub) }
+#outputBody .outputItem { margin:12px 0; font-size:12px; gap:5px }
+.outputItem .column { flex:1; gap:1px }
+#outputBody .outputItem small { font-size:11px }
+.outputPanel .actions { margin-top:12px }
+.outputPanel form { display:flex; flex-direction:column; flex:1 }
+.outputPanel form .actions { margin-top:auto; padding-top:18px }
+.exportOptions .seg button, .seg button[data-transition] { flex:1; padding-inline:5px }
+#targetSize { width:92px; min-height:25px; padding:3px 5px; font-size:12px }
 dialog { overflow-y: auto }
 
 #preferences { display: flex; flex: 1; min-height: 0; background: var(--page) }

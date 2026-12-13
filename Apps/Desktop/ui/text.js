@@ -23,13 +23,13 @@ function openTextPane(pane) {
   inspector();
 }
 const pauseTitle = "Be right back";
-function pauseCards() {
+function pauseCards(state = edit) {
   const starts = [
-    { time: 0, message: edit.extras.pauseMessage },
-    ...edit.extras.segments.map((item, index) => {
+    { time: 0, message: state.extras.pauseMessage },
+    ...state.extras.segments.map((item, index) => {
       const elapsed =
         (item.transition?.duration || 0) * (item.transition?.curve === "quick" ? 0.385727568 : 0.5);
-      const next = edit.extras.segments[index + 1]?.time ?? duration;
+      const next = state.extras.segments[index + 1]?.time ?? duration;
       return { time: Math.min(next, item.time + elapsed), message: item.layout.pauseMessage };
     }),
   ];
@@ -54,8 +54,8 @@ function activePause() {
   const section = edit.extras.segments.filter((section) => section.time <= position).at(-1);
   return section ? section.layout.pauseMessage : edit.extras.pauseMessage;
 }
-function titleItems() {
-  return [...pauseCards(), ...edit.extras.textOverlays].filter((item) => item.text?.trim());
+function titleItems(state = edit) {
+  return [...pauseCards(state), ...state.extras.textOverlays].filter((item) => item.text?.trim());
 }
 function wrapLines({ text, max, ctx }) {
   const lines = [];
@@ -176,18 +176,18 @@ function updateTitles() {
     canvas.style.opacity = spriteOpacity({ item, time });
   }
 }
-function exportDimensions() {
-  const m = edit.scene;
-  const scale = config().exportHeight ? config().exportHeight / Math.min(m.canvasWidth, m.canvasHeight) : 1;
+function exportDimensions(m) {
+  const { exportHeight } = m.renderSettings;
+  const scale = exportHeight ? exportHeight / Math.min(m.canvasWidth, m.canvasHeight) : 1;
   const width = Math.round((m.canvasWidth * scale) / 2) * 2;
   const height = Math.round((m.canvasHeight * scale) / 2) * 2;
   return { width, height };
 }
-async function exportTitles() {
-  const items = titleItems();
+async function exportTitles(state) {
+  const items = titleItems(state);
   if (!items.length) return [];
   await document.fonts.ready;
-  const { width, height } = exportDimensions();
+  const { width, height } = exportDimensions(state.scene);
   const graphics = [];
   let bytes = 0;
   for (const item of items) {

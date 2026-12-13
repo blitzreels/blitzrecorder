@@ -238,7 +238,7 @@ struct DesktopProject {
                     .map { abs($0.timeIntervalSince(date)) < 1.1 } ?? false)
             }) {
                 for key in ["quality", "width", "height", "framesPerSecond", "duration", "videoBitrate", "format",
-                            "audioQuality", "audioBitrate", "videoCodec", "playbackRate", "targetFileSize", "preset", "layout"] {
+                            "audioQuality", "audioBitrate", "videoCodec", "playbackRate", "targetFileSize", "preset", "layout", "editRevision"] {
                     asset[key] = record[key]
                 }
             }

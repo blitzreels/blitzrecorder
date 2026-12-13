@@ -1,168 +1,90 @@
 "use strict";
 
-const exportPreferences = () => ({
-  preset: "custom",
-  quality: "high",
-  format: "mp4",
-  audioQuality: "standard",
-  ...edit.extras.exportRecipe,
-});
-const exportChoices = [
-  { id: "fast", label: "Sharing" },
-  { id: "balanced", label: "Recommended" },
-  { id: "maximum", label: "Archive" },
-  { id: "custom", label: "Custom" },
-];
-function automaticRate() {
-  const fps = (playback.inputs.screen || playback.inputs.camera).fps;
-  return [24, 30, 60].reduce(
-    (best, value) => (Math.abs(fps - value) < Math.abs(fps - best) ? value : best),
-    30,
-  );
-}
-function customizeExport({
-  preset = "custom",
-  quality = exportPreferences().quality,
-  height = config().exportHeight,
-  fps = config().exportFps,
-  targetMB = null,
-  format = exportPreferences().format,
-  audioQuality = exportPreferences().audioQuality,
-}) {
-  change(() => {
-    edit.extras.exportRecipe = { preset, quality, format, audioQuality, changed: true };
-    if (targetMB) edit.extras.exportRecipe.targetMB = targetMB;
-    config().exportHeight = height;
-    config().exportFps = fps;
-  });
-  return exportSheet();
-}
-function chooseExportPreset(preset) {
-  const fps = automaticRate();
-  if (preset === "fast")
-    return customizeExport({
-      preset,
-      quality: "web",
-      format: "mp4",
-      audioQuality: "standard",
-      height: 1080,
-      fps: Math.min(fps, 30),
-    });
-  if (preset === "balanced") return customizeExport({ preset, quality: "high", height: 1080, fps });
-  if (preset === "maximum") {
-    const video = playback.inputs.screen || playback.inputs.camera;
-    const edge = Math.min(video.width, video.height);
-    return customizeExport({
-      preset,
-      quality: "high",
-      height: [720, 1080, 1440, 2160].find((size) => size >= edge) || 2160,
-      fps,
-    });
-  }
-  return customizeExport({ preset });
-}
-async function setExportFile(options) {
-  change(() => {
-    edit.extras.exportRecipe = { ...exportPreferences(), ...options, preset: "custom", changed: true };
-  });
-  await exportSheet();
-}
 async function exportSheet() {
+  if (!playback || !take || busy) return;
+  if (page() === "library") await openEditor(take);
+  if (!playback || page() !== "editor") return;
   if (audition) {
     await endAudition();
     refreshCleanup();
   }
   if (playing) await togglePlay();
-  const recipe = config();
-  const options = exportPreferences();
-  const settings = await engine({
-    command: "resolveDesktopScene",
-    ...payload(),
-    inputs: playback.inputs,
-    exporting: true,
-    editedDuration: map.editedDuration,
-  });
-  if (!playback || !edit || page() !== "editor") return;
-  const hasAudio =
+  exportPage.additional.clear();
+  exportPage.folder = null;
+  await refreshExport();
+}
+async function refreshExport() {
+  const revision = ++exportPage.revision;
+  const token = opening;
+  const settings = exportPreferences();
+  const hasAudio = !!(
     (take.microphonePath && edit.extras.microphoneVolume) ||
     (take.systemAudioPath && edit.extras.systemAudioVolume) ||
-    (edit.extras.music?.file && !edit.extras.music.muted && edit.extras.music.volume);
-  const estimate =
-    ((settings.videoBitrate + (hasAudio ? settings.audioBitrate : 0)) * map.editedDuration) / 8000000;
-  modal(`<div class="stack exportOptions">
-    <div class="line"><h1>Export video</h1><small>${precise(map.editedDuration)}</small></div>
-    <div class="column"><strong class="ellipsis">${esc(recordingLabel(take.title))}</strong><small>${sourceInfo()}</small></div>
-    <div class="field"><label for="profile">Preset</label>${picker({ id: "profile", label: "Export preset", value: options.preset, values: exportChoices })}</div>
-    <div class="field"><span>Format</span>${segment({ key: "container", value: options.format, values: videoFormats })}</div>
-    <div class="field"><label for="height">Resolution</label>${picker({
-      id: "height",
-      label: "Resolution",
-      value: recipe.exportHeight,
-      values: [0, 720, 1080, 1440, 2160].map((id) => ({
-        id,
-        label: id
-          ? id === 2160
-            ? "4K"
-            : id + "p"
-          : "Canvas · " + edit.scene.canvasWidth + " × " + edit.scene.canvasHeight,
-      })),
-    })}</div>
-    <div class="field"><span>Export FPS</span>${segment({ key: "rate", value: recipe.exportFps, values: [24, 30, 60].map((id) => ({ id, label: id + " fps" })) })}</div>
-    <div class="field"><span>Quality</span>${segment({
-      key: "quality",
-      value: options.targetMB ? "size" : options.quality,
-      values: [
-        { id: "web", label: "Web" },
-        { id: "high", label: "High" },
-        { id: "size", label: "File size" },
-      ],
-    })}</div>
-    ${options.targetMB ? `<label class="line">Target size (MB)<input id="targetSize" type="number" min="0.1" max="100000" step="0.1" value="${options.targetMB}"></label>` : ""}
-    ${hasAudio ? `<div class="field"><span>Audio quality</span>${segment({ key: "sound", value: options.audioQuality, values: audioQualities })}</div>` : ""}
-    <div class="column exportSummary">
-      <div class="line"><strong>${settings.canvasWidth} × ${settings.canvasHeight} · ${recipe.exportFps} fps</strong>
-        <span>~${estimate.toFixed(1)} MB</span></div>
-      <small>H.264 · ${(settings.videoBitrate / 1000000).toFixed(1)} Mbps · ${hasAudio ? "AAC " + settings.audioBitrate / 1000 + " kbps" : "Silent video"}</small>
-      <p>Each export saves a new file in the recording folder.</p>
-    </div></div>
-    <div class="actions"><button data-close>Close</button><button id="saveVideo" class="accent big">${icon("export")}Export video</button></div>`);
-  for (const [key, property] of [
-    ["container", "format"],
-    ["sound", "audioQuality"],
-  ])
-    all("#sheet [data-" + key + "]").forEach((button) => {
-      button.onclick = () => setExportFile({ [property]: button.dataset[key] }).catch(failure);
+    (edit.extras.music?.file && !edit.extras.music.muted && edit.extras.music.volume)
+  );
+  const current = selectedOutputs().map(({ state }) => exportProfile({ scene: state.scene, settings }));
+  const tiles = ["compact", "high", "maximum"].map((quality) => {
+    const scene =
+      quality === "maximum"
+        ? { ...edit.scene, renderSettings: { exportHeight: 0, exportFps: exportSourceRate() } }
+        : edit.scene;
+    return exportProfile({
+      scene,
+      settings: { quality, playbackRate: settings.playbackRate, audioQuality: settings.audioQuality },
     });
-  $("profile").onchange = (event) => chooseExportPreset(event.target.value).catch(failure);
-  $("height").onchange = (event) => customizeExport({ height: Number(event.target.value) }).catch(failure);
-  all("[data-rate]").forEach(
-    (button) => (button.onclick = () => customizeExport({ fps: Number(button.dataset.rate) }).catch(failure)),
-  );
-  all("[data-quality]").forEach(
-    (button) =>
-      (button.onclick = () => {
-        const quality = button.dataset.quality;
-        const settings =
-          quality === "size" ? { targetMB: Math.max(0.1, Number(estimate.toFixed(1))) } : { quality };
-        customizeExport(settings).catch(failure);
-      }),
-  );
-  if ($("targetSize")) {
-    const input = $("targetSize");
-    input.onchange = () => {
-      if (!input.reportValidity() || !input.value) return;
-      customizeExport({ targetMB: input.valueAsNumber }).catch(failure);
-    };
-  }
-  click({ id: "saveVideo", run: exportVideo });
+  });
+  const { profiles } = await engine({
+    command: "desktopExportEstimates",
+    choices: [...current, ...tiles],
+    duration: map.editedDuration,
+    hasAudio,
+  });
+  if (revision !== exportPage.revision || opening !== token || busy || page() !== "editor" || !playback)
+    return;
+  const profile = profiles[0],
+    count = current.length,
+    batch = count > 1;
+  const bytes = profiles.slice(0, count).reduce((sum, item) => sum + item.bytes, 0);
+  const title = batch ? count + " videos" : outputName(layoutName());
+  const summary =
+    title +
+    " · " +
+    exportResolution(Math.min(profile.width, profile.height)) +
+    " · " +
+    config().exportFps +
+    " fps";
+  const advanced = $("exportAdvanced")?.open;
+  const history = $("exportHistory")?.open;
+  const scroll = $("outputBody")?.scrollTop || 0;
+  const active = $("sheet").contains(document.activeElement) ? document.activeElement.id : null;
+  const folder = exportPage.folder || take.directory;
+  modal(`<div class="outputPanel exportOptions ${metadata.exports.length ? "withHistory" : ""}">
+    ${outputsHeader({ destination: "file", summary })}
+    <div id="outputBody" class="column">
+      ${qualityButtons({ profile, tiles: profiles.slice(count), settings })}
+      ${advancedOutput({ profile, settings, hasAudio, batch })}
+      ${exportHistory()}
+    </div>
+    <div class="column outputAction"><div class="row">${icon("folder")}
+      <span class="ellipsis grow" title="${esc(folder)}">${esc(folderName(folder))}</span>
+      ${exportPage.folder ? '<button class="bare" id="defaultExportFolder">Reset</button>' : ""}
+      <button id="changeExportFolder" class="quiet" aria-label="Change export folder">Change…</button></div>
+      <button id="saveVideo" class="accent big">${icon("export")}Export ${batch ? title : "video"} · ≈ ${fileSize(bytes)}</button>
+    </div></div>`);
+  $("exportAdvanced").open = !!advanced;
+  if ($("exportHistory")) $("exportHistory").open = !!history;
+  $("outputBody").scrollTop = scroll;
+  if (active && $(active)) $(active).focus({ preventScroll: true });
+  bindOutputControls();
 }
 function exportDescription(file) {
   return [
     file.format?.toUpperCase(),
     file.width && file.height ? file.width + " × " + file.height : "",
     file.framesPerSecond ? file.framesPerSecond + " fps" : "",
-    file.quality ? (file.quality === "web" ? "Web" : "High") : "",
-    (file.bytes / 1e6).toFixed(2) + " MB",
+    exportQualities[file.quality]?.name,
+    file.playbackRate > 1 ? file.playbackRate + "×" : "",
+    fileSize(file.bytes),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -175,57 +97,114 @@ async function renderForAgent() {
   if (!playback || metadata.missingBackgrounds?.length || edit.extras.music?.missing)
     throw new Error("Open the editor and relink missing sources.");
   await document.fonts.ready;
-  const { result } = await renderVideo({ forceMP4: true });
+  const { result } = await renderVideo({ forceMP4: true, state: edit });
   if (folderName(result.outputPath) !== "export.mp4") throw new Error("Unexpected output file.");
   send({ nativeCommand: "agentRenderFinished", result: "ready" });
 }
-async function renderVideo({ forceMP4 }) {
+async function renderVideo({ forceMP4, state }) {
   await saved;
   const voiceToken = await exportVoice();
   const ducking = await musicDucking(voiceToken);
-  const graphics = await exportTitles();
+  const graphics = await exportTitles(state);
   const settings = exportPreferences();
-  if (forceMP4) settings.format = "mp4";
-  const data = payload();
-  data.extras = { ...data.extras, exportRecipe: settings };
-  const result = await withCaptionImages((captionLayer) =>
-    native({ cmd: "exportTake", ...data, voiceToken, musicDucking: ducking, graphics, captionLayer }),
-  );
+  if (forceMP4) {
+    settings.format = "mp4";
+    if (["proRes", "compact"].includes(settings.quality)) {
+      settings.quality = "high";
+      delete settings.targetMB;
+    }
+  }
+  const data = {
+    ...project(),
+    ...state,
+    zoomEvents: zoomEvents(),
+    extras: { ...state.extras, exportRecipe: settings },
+  };
+  const result = await withCaptionImages({
+    state,
+    render: (captionLayer) =>
+      native({ cmd: "exportTake", ...data, voiceToken, musicDucking: ducking, graphics, captionLayer }),
+  });
   return { result, settings };
 }
-async function exportVideo({ forSharing = false } = {}) {
+async function saveExportDetails({ result, settings }) {
+  const name = folderName(result.outputPath);
+  try {
+    const record = await engine({
+      command: "recordDesktopExport",
+      renderedRevision: metadata.editRevision,
+      ...project(),
+      ...result,
+      name,
+      settings,
+    });
+    const file = { ...record, bytes: record.fileSizeBytes, created: Date.parse(record.createdAt) / 1000 };
+    metadata.exports = [file, ...metadata.exports.filter((old) => old.name !== name)];
+    return exportDescription(file);
+  } catch (error) {
+    return "Video saved. Couldn’t save export details. " + error.message;
+  }
+}
+function exportComplete({ completed, folder }) {
+  const single = completed.length === 1;
+  const { settings, result } = completed[0];
+  const shareReady = settings.format === "mp4" && !["proRes", "compact"].includes(settings.quality);
+  const showFile = (item) =>
+    native({ cmd: "revealInExplorer", path: folder || take.directory, file: folderName(item.path) });
+  modal(`<div class="stack"><h2>${single ? "Video exported" : completed.length + " videos exported"}</h2>
+    ${completed
+      .map(
+        (item, i) => `<div class="column completedExport">
+      <div class="line"><strong>${outputName(item.layout)}</strong>${single ? "" : `<button data-locate-output="${i}" class="icon" aria-label="Show ${outputName(item.layout)} in folder">${icon("folder")}</button>`}</div>
+      <p>${esc(item.path)}</p><small>${esc(item.detail)}</small></div>`,
+      )
+      .join("")}</div>
+    <div class="actions"><button data-close>Done</button>
+    <button id="shareExport">${icon("link")}${shareReady ? (single ? "Share" : "Share " + outputName(completed[0].layout)) : "Share as MP4"}</button>
+    <button class="accent" id="revealExport">Show in folder</button></div>`);
+  click({ id: "shareExport", run: () => shareSheet({ file: shareReady ? result.outputPath : null }) });
+  click({ id: "revealExport", run: () => showFile(completed[0]) });
+  all("[data-locate-output]").forEach(
+    (button) => (button.onclick = () => showFile(completed[button.dataset.locateOutput]).catch(failure)),
+  );
+}
+async function exportVideo({
+  forSharing = false,
+  outputs = [{ state: edit, layout: layoutName() }],
+  folder = null,
+} = {}) {
+  if (busy) return;
   busy = true;
+  const completed = [];
   modal(
-    '<div class="stack"><div class="line"><h2>Exporting video…</h2><strong id="percent">0%</strong></div><progress id="progress" max="1"></progress></div>',
+    '<div class="stack"><div class="line"><h2 id="exportStatus">Exporting video…</h2><strong id="percent">0%</strong></div><progress id="progress" max="1"></progress></div>',
   );
   $("sheet").oncancel = (e) => e.preventDefault();
   try {
-    const { result, settings } = await renderVideo({ forceMP4: forSharing });
-    let detail = "";
-    try {
-      const record = await engine({
-        command: "recordDesktopExport",
-        ...project(),
-        ...result,
-        name: folderName(result.outputPath),
-        settings,
-      });
-      detail = exportDescription({ ...record, bytes: record.fileSizeBytes });
-    } catch (error) {
-      detail = "Video saved. Couldn’t save export details. " + error.message;
+    for (const { state, layout } of outputs) {
+      if (outputs.length > 1) {
+        $("exportStatus").textContent =
+          `Exporting ${outputName(layout)} · ${completed.length + 1} of ${outputs.length}`;
+        $("percent").textContent = "0%";
+        $("progress").value = 0;
+      }
+      const { result, settings } = await renderVideo({ forceMP4: forSharing, state });
+      const detail = await saveExportDetails({ result, settings });
+      const item = { result, settings, detail, layout, path: result.outputPath };
+      completed.push(item);
+      if (folder && pathKey(folder) !== pathKey(take.directory)) {
+        const response = await native({ cmd: "copyExport", folder, layout: outputName(layout) });
+        item.path = response.path;
+      }
     }
-    modal(`<div class="stack"><h2>Video exported</h2><p>${esc(result.outputPath)}</p><small>${esc(detail)}</small></div>
-      <div class="actions"><button data-close>Done</button><button id="shareExport">${icon("link")}${settings.format === "mp4" ? "Share" : "Share as MP4"}</button><button class="accent" id="revealExport">Show in folder</button></div>`);
-    click({
-      id: "shareExport",
-      run: () => shareSheet({ file: settings.format === "mp4" ? result.outputPath : null }),
-    });
-    click({ id: "revealExport", run: () => revealFile(folderName(result.outputPath)) });
-    return result;
+    exportComplete({ completed, folder });
+    return completed[0].result;
   } catch (error) {
-    modal(`<div class="stack"><h2>Export failed</h2><p>${esc(error.message)}</p></div>
+    const savedPaths = completed.map((item) => item.path).join("\n");
+    modal(`<div class="stack"><h2>${completed.length ? "Export interrupted" : "Export failed"}</h2><p>${esc(error.message)}</p>
+      ${savedPaths ? `<strong>Already saved</strong><p>${esc(savedPaths)}</p>` : ""}</div>
       <div class="actions"><button data-close>Close</button><button id="retry">Retry</button></div>`);
-    click({ id: "retry", run: exportSheet });
+    click({ id: "retry", run: refreshExport });
   } finally {
     busy = false;
     $("sheet").oncancel = null;

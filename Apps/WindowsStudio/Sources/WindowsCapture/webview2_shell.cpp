@@ -100,6 +100,7 @@ struct TranscribeResult {
 
 struct WebViewStudioState {
     std::string outputRoot;
+    std::string exportFolder;
     std::wstring uiSource;
     int monitor = 0;
     br_prepare_take_fn prepare = nullptr;
@@ -1277,7 +1278,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" && name != "Windows" &&
+        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" && name != "Advanced" && name != "Windows" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "LiveNotes" && name != "CallNotes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
@@ -1374,6 +1375,45 @@ std::string bridgeReply(const std::string& msg, const std::string& id) {
     }
     if (!id.empty()) value.insert(1, "\"requestId\":\"" + jsonEscape(id) + "\",");
     return value;
+}
+
+void copyDesktopExport(const std::string& id, const std::string& layout) {
+    ExportResult result;
+    {
+        std::lock_guard<std::mutex> lock(gWv.exportMu);
+        result = gWv.lastExport;
+    }
+    const auto folder = gWv.exportFolder;
+    std::thread([id, result, folder, layout, hwnd = gWv.hwnd] {
+        auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+        try {
+            namespace fs = std::filesystem;
+            const fs::path source(br::utf8ToWide(result.outputPath));
+            const fs::path target(br::utf8ToWide(folder));
+            fs::path saved;
+            if (result.ok && fs::is_regular_file(fs::symlink_status(source)) && fs::is_directory(target)) {
+                const auto name = L"BlitzRecorder - " + br::utf8ToWide(layout);
+                for (int i = 1; i <= 10000; ++i) {
+                    const auto suffix = i == 1 ? L"" : L" (" + std::to_wstring(i) + L")";
+                    const auto file = target / (name + suffix + source.extension().wstring());
+                    if (CopyFileW(source.c_str(), file.c_str(), TRUE)) {
+                        saved = file;
+                        break;
+                    }
+                    const auto error = GetLastError();
+                    if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) break;
+                }
+            }
+            if (saved.empty()) {
+                *reply += ",\"ok\":false,\"error\":\"Couldn’t save a copy. Check the export folder and available space.\"}";
+            } else {
+                *reply += ",\"ok\":true,\"payload\":{\"path\":\"" + jsonEscape(br::wideToUtf8(saved.c_str())) + "\"}}";
+            }
+        } catch (...) {
+            *reply += ",\"ok\":false,\"error\":\"Couldn’t save a copy. Choose an export folder again.\"}";
+        }
+        if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+    }).detach();
 }
 
 void recoverRecordings(const std::string& id) {
@@ -1526,6 +1566,25 @@ void handleWebMessage(const std::string& msg) {
             if (gWv.smoke || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open",
                 url, nullptr, nullptr, SW_SHOWNORMAL)) > 32) return answer(reqId);
             return reject(reqId, "Couldn’t open the link in your browser.");
+        }
+        if (nativeCmd == "chooseExportFolder") {
+            std::string selected;
+            if (gWv.smoke) {
+                selected = br::joinUtf8Path(gWv.outputRoot, "checks\\portrait\\exports\\Copies");
+            } else if (!pickExportDirectory(gWv.hwnd, selected,
+                gWv.exportFolder.empty() ? gWv.outputRoot.c_str() : gWv.exportFolder.c_str())) {
+                return answer(reqId);
+            }
+            gWv.exportFolder = selected;
+            return answer(reqId, "{\"folder\":\"" + jsonEscape(selected) + "\"}");
+        }
+        if (nativeCmd == "copyExport") {
+            const auto layout = extractJsonStringField(msg, "layout");
+            if (gWv.exportFolder.empty() || extractJsonStringField(msg, "folder") != gWv.exportFolder
+                || (layout != "Vertical" && layout != "Landscape" && layout != "Square")) {
+                return reject(reqId, "Choose an export folder again.");
+            }
+            return copyDesktopExport(reqId, layout);
         }
         if (nativeCmd == "chooseFolder") {
             if (gWv.recording) return reject(reqId, "Stop recording before changing folders.");

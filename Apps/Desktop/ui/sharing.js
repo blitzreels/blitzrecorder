@@ -5,9 +5,9 @@ async function copyText({ text, label }) {
   await native({ cmd: "copyText", text });
   notify(label);
 }
-function connectToHosting({ next, email = "" }) {
+function connectToHosting({ next, email = "", exporting = false }) {
   const challenge = !!email;
-  modal(`<form id="connect"><div class="stack">
+  const form = `<form id="connect"><div class="stack">
     <h2>${challenge ? "Check your email" : "Share with BlitzRecorder"}</h2>
     <p>${challenge ? "Enter the code sent to " + esc(email) + "." : "Sign in to create and manage watch links. Recordings stay on your computer until you choose to upload an export."}</p>
     <label class="column">${challenge ? "Sign-in code" : "Email"}
@@ -15,9 +15,11 @@ function connectToHosting({ next, email = "" }) {
     ${challenge ? 'inputmode="numeric"' : ""} maxlength="${challenge ? 12 : 254}"></label>
     <p id="accountError" role="alert" hidden></p>
   </div><div class="actions">
-    <button type="button" data-close>Cancel</button>
+    ${exporting ? "" : '<button type="button" data-close>Cancel</button>'}
     <button class="accent" type="submit" id="connectSubmit">${challenge ? "Sign in" : "Send code"}</button>
-  </div></form>`);
+  </div></form>`;
+  if (exporting) linkOutputsPanel(form);
+  else modal(form);
   $("credential").focus();
   $("connect").onsubmit = async (event) => {
     event.preventDefault();
@@ -33,7 +35,7 @@ function connectToHosting({ next, email = "" }) {
         await next(session);
       } else {
         const sent = await hosting({ action: "requestCode", email: input });
-        if (submit.isConnected && $("sheet").open) connectToHosting({ next, email: sent.email });
+        if (submit.isConnected && $("sheet").open) connectToHosting({ next, email: sent.email, exporting });
       }
     } catch (error) {
       if (!submit.isConnected || !$("sheet").open) return failure(error);
@@ -197,22 +199,35 @@ async function showShared() {
     click({ id: "retryShared", run: showShared });
   }
 }
+function linkOutputsPanel(content) {
+  const size = exportDimensions(edit.scene);
+  const summary =
+    outputName(layoutName()) +
+    " · " +
+    exportResolution(Math.min(size.width, size.height)) +
+    " · " +
+    config().exportFps +
+    " fps";
+  modal(`<div class="outputPanel">${outputsHeader({ destination: "link", summary })}
+    <div id="outputBody" class="column">${content}</div></div>`);
+  bindDestinations();
+}
 async function shareSheet({ file = null } = {}) {
   if (busy || !take) return;
   if (playing) await togglePlay();
   const account = await hosting({ action: "session" });
-  if (!account.signedIn) return connectToHosting({ next: () => shareSheet({ file }) });
+  if (!account.signedIn) return connectToHosting({ next: () => shareSheet({ file }), exporting: !!playback });
   if (!account.active) {
     modal(`<div class="stack"><h2>Sharing unavailable</h2>
     <p>Managed hosting is inactive for ${esc(account.email)}. You can still export your video to this computer.</p>
     <button data-close>Done</button></div>`);
     return;
   }
-  modal(`<div class="stack"><h2>Share a watch link</h2>
+  (playback ? linkOutputsPanel : modal)(`<div class="stack"><h2>Share a watch link</h2>
     <label class="column">Video title<input id="shareTitle" value="${esc(recordingLabel(take.title))}" maxlength="160"></label>
     <p>${file ? esc(folderName(file)) + " will be uploaded" : "Your current edit will be exported as MP4 and uploaded"} to BlitzRecorder as ${esc(account.email)}.
     Anyone with the link can watch it.</p><small>The source tracks stay on this computer.</small>
-    </div><div class="actions"><button data-close>Cancel</button>
+    </div><div class="actions">${playback ? "" : "<button data-close>Cancel</button>"}
     <button class="accent" id="startSharing">${file ? "Upload video" : "Export and upload"}</button></div>`);
   click({
     id: "startSharing",
