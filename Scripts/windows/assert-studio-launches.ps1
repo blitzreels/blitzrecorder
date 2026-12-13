@@ -90,7 +90,9 @@ try {
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        foreach ($name in @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio")) {
+        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio")
+        if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes") }
+        foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force
         }
     }

@@ -7,6 +7,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from library import import_video
 from media import FFMPEG, Capture, probe, run
@@ -35,6 +36,51 @@ class StudioTest(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail(f"Only {self.seconds:.2f} seconds recorded, expected {seconds}")
             time.sleep(0.05)
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_recording_shortcuts_toggle_without_losing_stop(self):
+        from queue import Queue
+
+        from Xlib import XK, X, display
+        from Xlib.ext import xtest
+
+        from sources import RecordingShortcuts
+
+        events = Queue()
+        connection = display.Display()
+        self.addCleanup(connection.close)
+        shortcut = RecordingShortcuts(events.put)
+        self.addCleanup(shortcut.close)
+        self.assertTrue(shortcut.ready.wait(3))
+        for keys, expected in [(("Alt_L", "h"), "toggleControls"), (("Shift_L", "r"), "stopShortcut")]:
+            codes = [connection.keysym_to_keycode(XK.string_to_keysym(k)) for k in ("Control_L", *keys)]
+            for code in codes:
+                xtest.fake_input(connection, X.KeyPress, code)
+            for code in reversed(codes):
+                xtest.fake_input(connection, X.KeyRelease, code)
+            connection.sync()
+            self.assertEqual(events.get(timeout=3)["event"], expected)
+
+    def test_microphone_meter_follows_recorded_samples(self):
+        sources = {
+            "screen.mp4": ["-re", "-f", "lavfi", "-i", "color=size=128x72:rate=15"],
+            "audio.m4a": ["-re", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1,apad"],
+        }
+        samples = []
+        with patch("media.source_args", return_value=sources):
+            capture = Capture(
+                root=self.root, request=dict(screen="", fps=15, mic=True), portal=None, send=samples.append
+            )
+            try:
+                limit = time.monotonic() + 8
+                while capture.elapsed() < 1.8 and time.monotonic() < limit:
+                    time.sleep(0.05)
+            finally:
+                capture.finish()
+        self.assertGreaterEqual(capture.completed, 1.7)
+        self.assertAlmostEqual(max(point["micPeak"] for point in samples), 0.125, delta=0.005)
+        self.assertEqual(samples[-1]["micPeak"], 0)
+        self.assertGreater(float(probe(capture.directory / "audio.m4a")["format"]["duration"]), 1.6)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_record_and_reopen(self):

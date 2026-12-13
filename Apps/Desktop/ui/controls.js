@@ -73,6 +73,8 @@ const paths = {
   close: "M5 5l14 14 M19 5 5 19",
   trash: "M4 6h16 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7",
   check: "M3 13l6 6L21 5",
+  shrink: "M3 9h6V3 M15 3v6h6 M21 15h-6v6 M9 21v-6H3",
+  hideControls: "M5 13h14",
   focus: "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6",
   landscape: "M2 5h20v14H2z",
   vertical: "M6 2h12v20H6z",

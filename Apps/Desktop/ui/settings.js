@@ -158,12 +158,6 @@ function showPane(tab) {
       heading("Before recording") +
       group(
         preferenceToggle({
-          id: "minimize",
-          title: "Minimize when recording starts",
-          detail: "Hide the controls while recording your screen.",
-          checked: prefs.minimize !== false,
-        }),
-        preferenceToggle({
           id: "preview",
           title: "Live preview",
           detail: "Preview camera and screen before you start recording.",
@@ -198,6 +192,18 @@ function showPane(tab) {
       group(
         settingRow({
           title: "Recording controls",
+          detail: init.floatingControls
+            ? "Float the timer and controls over your work or hide them."
+            : "Minimize the window or keep the controls in BlitzRecorder.",
+          body: picker({
+            id: "recordingControls",
+            label: "Recording controls",
+            value: preferredControls(),
+            values: recordingModes(),
+          }),
+        }),
+        settingRow({
+          title: "Shortcuts",
           detail: init.canStopGlobally
             ? "Ctrl Shift R stops recording from any window."
             : "Return to BlitzRecorder to pause or stop.",
@@ -375,14 +381,14 @@ function showPane(tab) {
       };
     });
   }
-  for (const id of ["speechLanguage", "speechSource"]) {
+  for (const id of ["speechLanguage", "speechSource", "recordingControls"]) {
     if ($(id))
       $(id).onchange = () => {
         prefs[id] = $(id).value;
         storePrefs();
       };
   }
-  for (const id of ["preview", "minimize", "hideToolbar", "includeCursor"])
+  for (const id of ["preview", "hideToolbar", "includeCursor"])
     bind({
       id,
       run: () => {
@@ -470,6 +476,7 @@ function showPane(tab) {
           "devices",
           "preview",
           "minimize",
+          "recordingControls",
           "delay",
           "includeCursor",
           "hideToolbar",
@@ -504,6 +511,7 @@ function showPane(tab) {
           "devices",
           "preview",
           "minimize",
+          "recordingControls",
           "delay",
           "includeCursor",
           "hideToolbar",

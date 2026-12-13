@@ -29,6 +29,7 @@ int startDesktopCapture(const char* directory, int monitor, int systemAudio, int
                         int x, int y, int width, int height, const CaptureOptions& options);
 bool toggleCapturePause();
 double captureSeconds();
+double takeCaptureMicPeak();
 
 class CaptureSession {
 public:
@@ -52,6 +53,7 @@ public:
     int stop();
     bool togglePause();
     double seconds();
+    double takeMicPeak() { return micPeak_.exchange(0) / 32768.0; }
     bool hasScreen() const { return options_.screen; }
     int copyPreview(unsigned char* bgra, unsigned int maxBytes, unsigned int* width, unsigned int* height);
     bool videoLooping() const { return videoLooping_.load(); }
@@ -69,6 +71,7 @@ private:
     std::int64_t startHns_ = 0;
     std::int64_t pausedHns_ = 0;
     std::int64_t sampleTime();
+    std::atomic<int> micPeak_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> videoLooping_{false};
     std::thread videoThread_;

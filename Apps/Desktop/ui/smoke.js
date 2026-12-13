@@ -46,8 +46,13 @@ async function smoke() {
     await document.fonts.ready;
     check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
     await new Promise((resolve) => setTimeout(resolve, 220));
-    const view =
-      page() === "settings" ? $("preferences") : page() === "shared" ? $("sharedLibrary") : $("viewport");
+    const view = document.body.dataset.hud
+      ? $("dock")
+      : page() === "settings"
+        ? $("preferences")
+        : page() === "shared"
+          ? $("sharedLibrary")
+          : $("viewport");
     const repaint = windowsHost
       ? setInterval(() => {
           view.style.opacity = view.style.opacity === "0.999" ? "1" : "0.999";
@@ -346,7 +351,7 @@ async function smoke() {
   await saved;
   check(edit.extras.audioRegions.length === 1 && edit.extras.audioRegions[0].volume === 0);
   await until(() => !$("frame").hidden && $("frame").complete && $("frame").naturalWidth === 640);
-  $("audioRegions").scrollIntoView({block:"start"});
+  $("audioRegions").scrollIntoView({ block: "start" });
   await snapshot("Audio");
   setSelection({ start: 1.7, end: 1.9 });
   $("rangeGainmicrophone").value = "40";
@@ -559,7 +564,7 @@ async function smoke() {
     Object.assign(prefs, {
       delay: 0,
       preview: true,
-      minimize: false,
+      recordingControls: "discreet",
       devices: { screen: target, camera: "", mic: "", systemAudio: "" },
     });
     $("new").click();
@@ -584,15 +589,31 @@ async function smoke() {
     $("canvasSize").dispatchEvent(new Event("change"));
     await until(() => $("frame").naturalHeight > $("frame").naturalWidth);
     check(!$("left").hidden && !$("inspector").hidden && $("stage").clientHeight > $("stage").clientWidth);
+    const previousWindow = [innerWidth, innerHeight];
+    check(init.floatingControls && preferredControls() === "discreet");
     $("record").click();
     await until(() => $("stop"));
-    await until(() => recordedSeconds >= 0.65);
+    await until(
+      () =>
+        recordedSeconds >= 0.65 &&
+        document.body.dataset.hud === "discreet" &&
+        innerWidth === 352 &&
+        innerHeight === 50,
+    );
+    check(!$("scenes").clientHeight && $("stop").getBoundingClientRect().right <= innerWidth);
+    await snapshot("Recording");
     $("pause").click();
     await until(() => paused && !$("pause").disabled);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const pausedAt = recordedSeconds;
     await new Promise((resolve) => setTimeout(resolve, 350));
     check(Math.abs(recordedSeconds - pausedAt) < 0.1);
+    $("toggleControls").click();
+    await until(() => document.body.dataset.hud === "large" && innerWidth === 386 && innerHeight === 128);
+    check($("scenes").clientHeight && $("scenes").getBoundingClientRect().bottom <= innerHeight);
+    await snapshot("Scenes");
+    $("toggleControls").click();
+    await until(() => document.body.dataset.hud === "discreet" && innerHeight === 50);
     $("pause").click();
     await until(() => !paused && !$("pause").disabled);
     await until(
@@ -602,6 +623,10 @@ async function smoke() {
     await until(() => page() === "editor" && $("split") && take.id !== "take-sample");
     await until(
       () => !$("frame").hidden && $("frame").complete && $("frame").naturalHeight > $("frame").naturalWidth,
+    );
+    await until(
+      () =>
+        !document.body.dataset.hud && innerWidth === previousWindow[0] && innerHeight === previousWindow[1],
     );
     check(edit.scene.canvasHeight === 1920 && duration > 1);
     check(playback.inputs.screen.width === 320 && playback.inputs.screen.height === 180);

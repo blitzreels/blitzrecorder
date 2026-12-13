@@ -698,3 +698,32 @@ body[data-page=capture] #dock { container-type:inline-size }
 .areaActions { margin-top:-1px }
 .areaActions button { gap:6px; height:24px; min-height:24px; font-size:11px; color:var(--sub); padding:0 4px }
 .areaActions svg { width:13px }
+
+.recordingPanel { background:#232326; border:1px solid #ffffff24; border-radius:17px; color:#f6f6f7; width:min(386px,100%); padding:4px; display:flex; flex-direction:column; gap:4px; --text:#fafafa; --sub:#bebec1; --fill:#ffffff14; --selected:#ffffff26; --pressed:#ffffff4d }
+.liveRow { height:40px; padding:0 2px; gap:4px; flex:none }
+#moveControls { height:100%; padding:0 9px; gap:8px; border-radius:24px }
+.grip { width:10px; height:15px; background:radial-gradient(circle at 2px 2px,#ffffff8c 1.4px,transparent 1.6px) 0 0/6px 6px; flex:none }
+.liveDot { width:8px; height:8px; background:#ff524c; border-radius:50%; flex:none; box-shadow:0 0 0 3px #ff524c22 }
+.paused .liveDot { background:linear-gradient(to right,#ffb23e 33%,transparent 33% 66%,#ffb23e 66%); box-shadow:none; border-radius:0 }
+.paused strong, .skippedAudio { color:#ffb23e }
+#elapsed { font-size:13px; font-weight:640; flex:none }
+.skippedAudio svg { width:14px; height:14px }
+#meter { width:42px; height:12px; background:#ffffff20; mask:repeating-linear-gradient(90deg,black 0 2px,transparent 2px 4px); -webkit-mask:repeating-linear-gradient(90deg,black 0 2px,transparent 2px 4px) }
+#meter i { width:0; height:100%; display:block; transition:width 80ms linear; background:linear-gradient(90deg,#35ea94 68%,#ffc658 84%,#ff6a63) 0 / 42px 100% }
+.liveRow .icon { width:31px; height:31px; padding:0; min-height:0; border-radius:50%; background:#ffffff12 }
+.liveRow .icon:hover { background:#ffffff25 }
+.liveRow .icon svg { width:15px; height:15px }
+.liveRow .record { height:32px; border-radius:20px; font-size:12px; gap:6px; border:0 }
+.liveRow .record i { width:10px; height:10px }
+.recordingPanel #scenes { padding:5px 0 1px; border-top:1px solid #ffffff1c; justify-content:space-evenly }
+.recordingPanel #scenes .choice { flex:1; min-height:66px; padding:3px; border-radius:11px }
+.recordingPanel #scenes .sceneLabel { display:block }
+.recordingPanel .miniScene { height:32px }
+body:not([data-hud]) .grip, body[data-hud=discreet] #scenes { display:none }
+body[data-hud] #nav, body[data-hud] header, body[data-hud] #workspace > :not(#center), body[data-hud] #center > :not(#dock) { display:none }
+body[data-hud] #toast { bottom:0; right:0; left:0; font-size:11px; pointer-events:none; padding:2px 6px; border-radius:0; max-height:18px; overflow:hidden; background:#702322; color:white }
+body[data-hud][data-page=capture] #center, body[data-hud][data-page=capture] #dock { padding:0; margin:0; width:100%; height:100%; background:#232326 }
+body[data-hud] .recordingPanel { width:100%; height:100%; border-radius:0; border:0; padding:5px }
+body[data-hud] #moveControls { cursor:grab }
+body[data-hud] #moveControls:hover { background:#ffffff0b }
+body[data-hud] #moveControls:active { cursor:grabbing }

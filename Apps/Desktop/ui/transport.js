@@ -48,6 +48,8 @@ function shortcuts() {
     ["Recordings", "Ctrl 1"],
     ["Shared", "Ctrl 2"],
     ["Record or stop in capture", "Ctrl R"],
+    ...(init.canStopGlobally ? [["Stop from any window", "Ctrl Shift R"]] : []),
+    ...(init.floatingControls ? [["Show or hide recording controls", "Ctrl Alt H"]] : []),
     ["Play or pause", "Space"],
     ["Step one frame", "← / →"],
     ["Jump five seconds", "Shift ← / →"],

@@ -236,13 +236,14 @@ class CursorTrack:
             (directory / "cursor-track.json").write_text(json.dumps(dict(version=2, samples=self.samples)))
 
 
-class StopShortcut:
-    def __init__(self, callback):
+class RecordingShortcuts:
+    def __init__(self, send):
+        self.ready = threading.Event()
         self.done = threading.Event()
-        self.thread = threading.Thread(target=self.listen, args=(callback,), daemon=True)
+        self.thread = threading.Thread(target=self.listen, args=(send,), daemon=True)
         self.thread.start()
 
-    def listen(self, callback):
+    def listen(self, send):
         from select import select
 
         try:
@@ -253,15 +254,29 @@ class StopShortcut:
             return
         try:
             root = connection.screen().root
-            code = connection.keysym_to_keycode(XK.string_to_keysym("r"))
-            for extra in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask):
-                root.grab_key(code, X.ControlMask | X.ShiftMask | extra, False, X.GrabModeAsync, X.GrabModeAsync)
+            actions = {}
+            for key, modifier, action in (("r", X.ShiftMask, "stopShortcut"), ("h", X.Mod1Mask, "toggleControls")):
+                code = connection.keysym_to_keycode(XK.string_to_keysym(key))
+                if not code:
+                    continue
+                actions[code] = action
+                for extra in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask):
+                    root.grab_key(code, X.ControlMask | modifier | extra, False, X.GrabModeAsync, X.GrabModeAsync)
             connection.sync()
+            self.ready.set()
+            last = 0
             while not self.done.is_set():
                 if not connection.pending_events() and not select([connection], [], [], 0.25)[0]:
                     continue
-                if connection.next_event().type == X.KeyPress:
-                    callback()
+                event = connection.next_event()
+                if event.type != X.KeyPress or event.detail not in actions:
+                    continue
+                action = actions[event.detail]
+                now = time.monotonic()
+                if action == "stopShortcut" or now - last > 0.3:
+                    send(dict(event=action))
+                last = now
+                if action == "stopShortcut":
                     return
         finally:
             connection.close()

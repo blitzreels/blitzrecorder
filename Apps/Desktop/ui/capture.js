@@ -540,7 +540,7 @@ async function record() {
     }
     $("dock").textContent = "Starting recording…";
     recordedSeconds = 0;
-    await native({ cmd: "startRecording", ...capturePayload(), minimize: prefs.minimize !== false });
+    await native({ cmd: "startRecording", ...capturePayload(), minimize: preferredControls() === "hidden" });
     recording = true;
     paused = false;
     placeholder({
@@ -554,9 +554,8 @@ async function record() {
       }),
     });
     $("placement").hidden = true;
-    $("dock").innerHTML =
-      `<div class="capsule row"><div id="scenes">${sceneChoices(true)}</div><button id="pause">${icon("pause")}Pause</button>
-      <strong id="elapsed">${timecode(recordedSeconds)}</strong><button class="record stop" id="stop"><i></i>Stop</button></div>`;
+    $("dock").innerHTML = recordingDock();
+    bindRecordingControls();
     all("#scenes [data-scene]").forEach(
       (button) =>
         (button.onclick = async () => {
@@ -581,7 +580,7 @@ async function record() {
         const reply = await native({ cmd: "pauseRecording" }).finally(() => (control.disabled = false));
         if (!$("pause")) return;
         paused = reply.paused;
-        $("pause").innerHTML = paused ? icon("play") + "Resume" : icon("pause") + "Pause";
+        showPauseState();
         placeholder({
           glyph: paused ? "pause" : "record",
           title: paused ? "Paused" : "Recording",
@@ -589,7 +588,6 @@ async function record() {
         });
       },
     });
-    $("pause").title = "Pause all recording inputs";
     click({ id: "stop", run: stopRecording });
   } catch (error) {
     captureChrome();
@@ -607,6 +605,7 @@ async function stopRecording() {
   try {
     const { takeDir } = await native({ cmd: "stopRecording" });
     recording = busy = false;
+    showControlsInPage("window");
     lockCapture(false);
     filter = "";
     await assignFolder(takeDir).catch(failure);
@@ -614,6 +613,7 @@ async function stopRecording() {
     await openEditor({ directory: takeDir });
   } catch (error) {
     recording = busy = false;
+    showControlsInPage("window");
     lockCapture(false);
     captureChrome();
     preview();

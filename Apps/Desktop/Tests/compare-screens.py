@@ -5,10 +5,11 @@ from pathlib import Path
 
 
 def read_screen(path):
+    width, height = {"Recording": (352, 50), "Scenes": (386, 128)}.get(path.stem, (1380, 860))
     with path.open("rb") as png:
         header = png.read(24)
-        if not header.startswith(b"\x89PNG\r\n\x1a\n") or struct.unpack(">II", header[16:]) != (1380, 860):
-            raise ValueError(f"{path} is missing the 1380 by 860 viewport.")
+        if not header.startswith(b"\x89PNG\r\n\x1a\n") or struct.unpack(">II", header[16:]) != (width, height):
+            raise ValueError(f"{path} is missing the {width} by {height} viewport.")
     return subprocess.check_output(
         [
             "ffmpeg",
@@ -28,7 +29,7 @@ def read_screen(path):
 
 
 def compare(*, windows, linux):
-    limits = {"Recordings": 9, "Capture": 6, "Editor": 11, "Motion": 11, "Export": 8, "Settings": 8, "Shared": 7, "Cleanup": 11, "Layout": 11, "Audio": 9}
+    limits = {"Recordings": 9, "Capture": 6, "Editor": 11, "Motion": 11, "Export": 8, "Settings": 8, "Shared": 7, "Cleanup": 11, "Layout": 11, "Audio": 9, "Recording": 10, "Scenes": 10}
     for screen, limit in limits.items():
         first, second = [read_screen(path / f"{screen}.png") for path in (windows, linux)]
         if len(first) != 345 * 215 * 3 or len(second) != len(first):

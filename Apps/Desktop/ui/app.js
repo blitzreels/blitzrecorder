@@ -103,7 +103,12 @@ const thumbnails = new Map();
 window.receiveStudioMessage = (data) => {
   if (data.event === "recordingTime") {
     recordedSeconds = data.seconds;
+    updateMicrophone(data.micPeak);
     if ($("elapsed")) $("elapsed").textContent = timecode(recordedSeconds);
+    return;
+  }
+  if (data.event === "toggleControls") {
+    toggleHiddenControls().catch(failure);
     return;
   }
   if (data.event === "stopShortcut" || data.event === "captureStopped") {

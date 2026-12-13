@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from fractions import Fraction
+from functools import cache
 from pathlib import Path
 
 from sources import CursorTrack, composite_source, portal_crop, source_args
@@ -45,8 +46,8 @@ class Capture:
         self.directory = self.part.directory
         self.parts = [self.directory]
 
-    def report(self, seconds):
-        self.send(dict(event="recordingTime", seconds=self.completed + seconds))
+    def report(self, *, seconds, peak):
+        self.send(dict(event="recordingTime", seconds=self.completed + seconds, micPeak=peak))
 
     def elapsed(self):
         return self.completed + (self.part.elapsed if self.part else 0)
@@ -97,6 +98,12 @@ class Capture:
             part.rmdir()
 
 
+@cache
+def supports_input_queue_size():
+    help_text = run(["ffmpeg", "-hide_banner", "-h", "full"])
+    return any(b"demuxer" in line for line in help_text.splitlines() if line.startswith(b"-thread_queue_size"))
+
+
 class CapturePart:
     def __init__(self, *, root, request, portal, on_time):
         crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
@@ -127,7 +134,9 @@ class CapturePart:
         self.files = [self.directory / name for name in inputs]
         args = FFMPEG[:-1] + ["-stdin", "-progress", "pipe:1", "-stats_period", "0.2"]
         for name, source in inputs.items():
-            args += ["-thread_queue_size", "4" if name.endswith(".mp4") else "128", *source]
+            if supports_input_queue_size():
+                args += ["-thread_queue_size", "4" if name.endswith(".mp4") else "128"]
+            args += source
         for index, file in enumerate(self.files):
             args += ["-map", f"{index}:0"]
             if file.suffix == ".mp4":
@@ -148,6 +157,12 @@ class CapturePart:
                     "yuv420p",
                 ]
             else:
+                if file.name == "audio.m4a":
+                    args += [
+                        "-af",
+                        "astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,"
+                        "ametadata=mode=print:key=lavfi.astats.Overall.Peak_level:file=-:direct=1",
+                    ]
                 args += ["-c:a", "aac", "-ar", "48000", "-b:a", "192k"]
             args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
         self.errors = tempfile.TemporaryFile()
@@ -167,10 +182,17 @@ class CapturePart:
         self.elapsed = 0
 
         def progress():
+            peak = 0.0
             for line in self.process.stdout:
+                if line.startswith(b"lavfi.astats.Overall.Peak_level="):
+                    try:
+                        peak = max(peak, 10 ** (min(0.0, float(line.partition(b"=")[2])) / 20))
+                    except ValueError:
+                        continue
                 if line.startswith(b"out_time_us=") and line.strip().split(b"=")[1].isdigit():
                     self.elapsed = int(line.split(b"=")[1]) / 1e6
-                    on_time(self.elapsed)
+                    on_time(seconds=self.elapsed, peak=peak)
+                    peak = 0.0
                 if line.startswith(b"frame=") and int(line.split(b"=")[1]) > 0:
                     self.has_video = True
                     ready.set()

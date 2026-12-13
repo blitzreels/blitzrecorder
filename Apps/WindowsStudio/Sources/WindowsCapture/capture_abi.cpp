@@ -196,6 +196,11 @@ bool toggleCapturePause() {
     return gSession && gSession->togglePause();
 }
 
+double takeCaptureMicPeak() {
+    std::lock_guard<std::mutex> lock(gSessionMu);
+    return gSession ? gSession->takeMicPeak() : 0;
+}
+
 double captureSeconds() {
     std::lock_guard<std::mutex> lock(gSessionMu);
     return gSession ? gSession->seconds() : 0;

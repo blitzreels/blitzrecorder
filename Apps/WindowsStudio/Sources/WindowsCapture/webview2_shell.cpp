@@ -55,6 +55,7 @@ using Microsoft::WRL::ComPtr;
 constexpr UINT_PTR kFrameTimerId = 101;
 constexpr UINT kFrameIntervalMs = 33;
 constexpr int kHotkeyRecordId = 9001;
+constexpr int kHotkeyControlsId = 9002;
 constexpr UINT kWmExportProgress = WM_APP + 41;
 constexpr UINT kWmExportDone = WM_APP + 42;
 constexpr UINT kWmTranscribeDone = WM_APP + 43;
@@ -104,6 +105,10 @@ struct WebViewStudioState {
     bool importing = false;
     bool hosting = false;
     bool globalShortcut = false;
+    bool floatingControls = false;
+    bool compact = false;
+    LONG_PTR windowStyle = 0;
+    WINDOWPLACEMENT savedPlacement{};
     bool recording = false;
     bool previewActive = false;
     ULONGLONG previewDeadline = 0;
@@ -130,6 +135,54 @@ struct WebViewStudioState {
 };
 
 WebViewStudioState gWv;
+
+void resizeWebView();
+
+void restoreRecordingWindow() {
+    auto hwnd = gWv.hwnd;
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    if (!gWv.compact) return;
+    gWv.compact = false;
+    SetWindowLongPtrW(hwnd, GWL_STYLE, gWv.windowStyle);
+    SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPlacement(hwnd, &gWv.savedPlacement);
+    resizeWebView();
+}
+
+bool floatRecordingWindow(bool large) {
+    auto hwnd = gWv.hwnd;
+    MONITORINFO area{};
+    area.cbSize = sizeof(area);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &area)) return false;
+    const auto& work = area.rcWork;
+    const auto dpi = GetDpiForWindow(hwnd);
+    const int width = MulDiv(large ? 386 : 352, dpi, 96);
+    const int height = MulDiv(large ? 128 : 50, dpi, 96);
+    if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+    LONG x = (work.left + work.right - width) / 2;
+    LONG y = work.bottom - height - MulDiv(40, dpi, 96);
+    if (gWv.compact) {
+        RECT current{};
+        GetWindowRect(hwnd, &current);
+        x = (current.left + current.right - width) / 2;
+        y = current.bottom - height;
+    } else {
+        gWv.savedPlacement.length = sizeof(WINDOWPLACEMENT);
+        if (!GetWindowPlacement(hwnd, &gWv.savedPlacement)) return false;
+        if (IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+        gWv.windowStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        gWv.compact = true;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, (gWv.windowStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW)) | WS_POPUP);
+    }
+    x = (std::max)(work.left, (std::min)(work.right - width, x));
+    y = (std::max)(work.top, (std::min)(work.bottom - height, y));
+    if (!SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+        restoreRecordingWindow();
+        return false;
+    }
+    resizeWebView();
+    return true;
+}
 
 void traceStudioCheck(const std::string& stage) {
     if (!gWv.smoke) return;
@@ -661,7 +714,8 @@ void pumpLiveOrPlaybackFrame() {
             postJsonToUi("{\"event\":\"captureStopped\"}");
             return;
         }
-        postJsonToUi("{\"event\":\"recordingTime\",\"seconds\":" + std::to_string(captureSeconds()) + "}");
+        postJsonToUi("{\"event\":\"recordingTime\",\"seconds\":" + std::to_string(captureSeconds())
+                     + ",\"micPeak\":" + std::to_string(takeCaptureMicPeak()) + "}");
         return;
     }
 
@@ -1042,7 +1096,7 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio") {
+        name != "Layout" && name != "Audio" && name != "Recording" && name != "Scenes") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1231,6 +1285,7 @@ void handleWebMessage(const std::string& msg) {
                 + "\",\"agentExecutable\":\"" + jsonEscape(br::wideToUtf8(executable))
                 + "\",\"smoke\":" + (gWv.smoke ? "true" : "false")
                 + ",\"privateDisplay\":" + (gWv.captureTestPid ? "true" : "false")
+                + ",\"floatingControls\":" + (gWv.floatingControls ? "true" : "false")
                 + ",\"canStopGlobally\":" + (gWv.globalShortcut ? "true" : "false")
                 + ",\"recording\":" + (gWv.recording ? "true" : "false")
                 + ",\"lastTake\":\"" + jsonEscape(gWv.lastTake)
@@ -1533,9 +1588,30 @@ void handleWebMessage(const std::string& msg) {
             gWv.recording = true;
             gWv.lastTake = takeDir;
             updateFrameTimer();
-            if (gWv.globalShortcut && extractJsonBoolField(msg, "minimize", true)) ShowWindow(gWv.hwnd, SW_MINIMIZE);
+            if (gWv.floatingControls)
+                RegisterHotKey(gWv.hwnd, kHotkeyControlsId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'H');
+            if (extractJsonBoolField(msg, "minimize", true)) ShowWindow(gWv.hwnd, SW_MINIMIZE);
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":true,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
             return;
+        }
+        if (nativeCmd == "recordingControls" || nativeCmd == "dragRecordingControls") {
+            if (!gWv.recording) return reject(reqId, "No recording in progress.");
+            if (nativeCmd == "dragRecordingControls") {
+                if (gWv.compact) {
+                    ReleaseCapture();
+                    PostMessageW(gWv.hwnd, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
+                }
+            } else {
+                const auto mode = extractJsonStringField(msg, "mode");
+                if (mode == "hidden" || mode == "window") {
+                    restoreRecordingWindow();
+                    if (mode == "hidden") ShowWindow(gWv.hwnd, SW_MINIMIZE);
+                } else if ((mode != "large" && mode != "discreet") || !gWv.floatingControls ||
+                           !floatRecordingWindow(mode == "large")) {
+                    return reject(reqId, "Floating controls are unavailable for this display.");
+                }
+            }
+            return answer(reqId, "{}");
         }
         if (nativeCmd == "pauseRecording" || nativeCmd == "recordingPosition") {
             if (!gWv.recording) return reject(reqId, "No recording in progress.");
@@ -1545,8 +1621,9 @@ void handleWebMessage(const std::string& msg) {
             return answer(reqId, "{\"time\":" + std::to_string(captureSeconds()) + "}");
         }
         if (nativeCmd == "stopRecording") {
-            if (IsIconic(gWv.hwnd)) ShowWindow(gWv.hwnd, SW_RESTORE);
+            UnregisterHotKey(gWv.hwnd, kHotkeyControlsId);
             int rc = br_capture_stop();
+            restoreRecordingWindow();
             gWv.recording = false;
             updateFrameTimer();
             if (rc != 0) {
@@ -1833,13 +1910,14 @@ void resizeWebView() {
     if (!gWv.controller || !gWv.hwnd) return;
     RECT bounds{};
     GetClientRect(gWv.hwnd, &bounds);
-    if (gWv.smoke) bounds = RECT{0, 0, 1380, 860};
+    if (gWv.smoke && !gWv.compact) bounds = RECT{0, 0, 1380, 860};
     gWv.controller->put_Bounds(bounds);
 }
 
 LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_GETMINMAXINFO: {
+            if (gWv.compact) return DefWindowProcW(hwnd, msg, wp, lp);
             auto* limits = reinterpret_cast<MINMAXINFO*>(lp);
             const auto dpi = GetDpiForWindow(hwnd);
             RECT minimum{0, 0, MulDiv(850, dpi, 96), MulDiv(540, dpi, 96)};
@@ -1851,6 +1929,10 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             resizeWebView();
             return 0;
         case WM_HOTKEY:
+            if (static_cast<int>(wp) == kHotkeyControlsId) {
+                if (gWv.recording) postJsonToUi("{\"event\":\"toggleControls\"}");
+                return 0;
+            }
             if (static_cast<int>(wp) == kHotkeyRecordId) {
                 if (gWv.recording) postJsonToUi("{\"event\":\"stopShortcut\"}");
                 return 0;
@@ -1924,6 +2006,7 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
             UnregisterHotKey(hwnd, kHotkeyRecordId);
+            UnregisterHotKey(hwnd, kHotkeyControlsId);
             KillTimer(hwnd, kFrameTimerId);
             if (gWv.previewActive) {
                 br_preview_stop();
@@ -2086,6 +2169,8 @@ int runWebView2Studio(
     BOOL darkMode = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &darkMode, sizeof(darkMode));
     br::excludeWindowFromCapture(hwnd);
+    DWORD affinity = 0;
+    gWv.floatingControls = gWv.captureTestPid != 0 || (GetWindowDisplayAffinity(hwnd, &affinity) && affinity == 0x11);
     gWv.globalShortcut = RegisterHotKey(hwnd, kHotkeyRecordId, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, 'R');
 
     bool envReady = false;

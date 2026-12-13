@@ -826,6 +826,15 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
             }
             const std::int64_t now = sampleTime();
             if (now < 0) continue;
+            if (!loopback) {
+                int peak = 0;
+                for (auto sample : pcm) {
+                    const int value = static_cast<int>(sample);
+                    peak = (std::max)(peak, value < 0 ? -value : value);
+                }
+                int previous = micPeak_.load();
+                while (previous < peak && !micPeak_.compare_exchange_weak(previous, peak)) {}
+            }
             sink.writePCM16(pcm.data(), frames, now);
             if (!gotPcm) {
                 gotPcm = true;

@@ -14,7 +14,7 @@ import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
 from portal import ScreenCast
-from sources import StopShortcut, composite_source, devices, portal_crop, selected_area, source_args, x11
+from sources import RecordingShortcuts, composite_source, devices, portal_crop, selected_area, source_args, x11
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
@@ -320,6 +320,7 @@ class Studio:
                 outputRoot=str(self.root),
                 agentExecutable=str(BRIDGE.resolve()),
                 devices=devices(),
+                floatingControls=bool(self.window_id),
                 canStopGlobally=bool(os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")),
                 smoke=self.smoke,
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
@@ -466,7 +467,7 @@ class Studio:
                 self.close_portal()
                 raise
             if x11() and self.window_id:
-                self.shortcut = StopShortcut(lambda: self.send(dict(event="stopShortcut")))
+                self.shortcut = RecordingShortcuts(self.send)
             return {"takeDir": str(self.capture.directory)}
         elif cmd == "stopRecording":
             return self.finish()
@@ -605,6 +606,53 @@ def main():
 
     studio = Studio(root=options.output, send=lambda data: GLib.idle_add(deliver, data), smoke=bool(options.smoke))
 
+    restored = None
+
+    def restore_window():
+        nonlocal restored
+        if restored:
+            size, position, maximized = restored
+            restored = None
+            window.set_keep_above(False)
+            window.set_decorated(True)
+            window.set_size_request(850, 540)
+            window.resize(*size)
+            window.move(*position)
+            if maximized:
+                window.maximize()
+        window.present()
+        return False
+
+    def recording_controls(mode):
+        nonlocal restored
+        if mode in ("window", "hidden"):
+            restore_window()
+            if mode == "hidden":
+                window.iconify()
+            return
+        if not studio.window_id or mode not in ("large", "discreet"):
+            raise ValueError("Floating controls are unavailable for this display.")
+        area = window.get_display().get_monitor_at_window(window.get_window()).get_workarea()
+        width, height = (386, 128) if mode == "large" else (352, 50)
+        x, y = window.get_position()
+        size = window.get_size()
+        if restored:
+            x += (size.width - width) // 2
+            y += size.height - height
+        else:
+            restored = (size, (x, y), window.is_maximized())
+            x = area.x + (area.width - width) // 2
+            y = area.y + area.height - height - 40
+            window.unmaximize()
+            window.set_decorated(False)
+            window.set_size_request(1, 1)
+            window.set_keep_above(True)
+        window.resize(width, height)
+        window.move(
+            max(area.x, min(x, area.x + area.width - width)), max(area.y, min(y, area.y + area.height - height))
+        )
+        window.present()
+
     def respond(request):
         try:
             if request.get("nativeCommand") == "chooseFolder":
@@ -624,11 +672,11 @@ def main():
             reply = dict(ok=True, payload=payload)
         except Exception as exc:
             if request.get("nativeCommand") == "startRecording":
-                GLib.idle_add(window.present)
+                GLib.idle_add(restore_window)
             reply = dict(ok=False, error=str(exc))
             print(exc, file=sys.stderr)
         if request.get("nativeCommand") == "stopRecording":
-            GLib.idle_add(window.present)
+            GLib.idle_add(restore_window)
         studio.send(dict(requestId=request["requestId"], **reply))
 
     def message(manager, result):
@@ -642,6 +690,20 @@ def main():
             Gtk.main_quit()
             return
         cmd = request.get("nativeCommand")
+        if cmd in ("recordingControls", "dragRecordingControls"):
+            try:
+                if not studio.capture:
+                    raise ValueError("No recording in progress.")
+                if cmd == "recordingControls":
+                    recording_controls(request["mode"])
+                elif restored:
+                    pointer = window.get_display().get_default_seat().get_pointer()
+                    _, x, y = pointer.get_position()
+                    window.begin_move_drag(1, x, y, Gtk.get_current_event_time())
+                studio.send(dict(requestId=request["requestId"], ok=True, payload={}))
+            except Exception as exc:
+                studio.send(dict(requestId=request["requestId"], ok=False, error=str(exc)))
+            return
         if cmd in ("copyText", "openBlitzReels"):
             try:
                 if not options.smoke:
@@ -668,6 +730,8 @@ def main():
                 "Cleanup",
                 "Layout",
                 "Audio",
+                "Recording",
+                "Scenes",
             ):
                 return
 
