@@ -59,6 +59,7 @@ const baseExtras = {
   segments: [],
   masks: [],
   manualZoom: [],
+  audioRegions: [],
   textOverlays: [],
   pauseMessage: "",
   microphoneVolume: 1,

@@ -118,6 +118,16 @@ struct CaptionLayer {
     std::vector<CaptionSpan> spans;
 };
 
+struct VolumeRegion {
+    std::int64_t startFrame;
+    std::int64_t endFrame;
+    double gain;
+
+    bool operator==(const VolumeRegion& other) const {
+        return startFrame == other.startFrame && endFrame == other.endFrame && gain == other.gain;
+    }
+};
+
 struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
@@ -127,6 +137,8 @@ struct StudioExportRecipe {
     std::vector<CanvasMask> masks;
     std::vector<TitleImage> titles;
     CaptionLayer captions;
+    std::vector<VolumeRegion> microphoneRegions;
+    std::vector<VolumeRegion> systemRegions;
     double microphoneVolume = 1;
     double systemVolume = 1;
     std::string musicPath;
@@ -318,4 +330,18 @@ struct ProtectedFrame {
 
 inline std::int16_t scaledAudio(int sample, double gain) {
     return static_cast<std::int16_t>(std::clamp(std::lround(sample * gain), -32768L, 32767L));
+}
+
+inline void applyVolumeRegions(std::int16_t* samples, std::int64_t startFrame, std::int64_t frames,
+                               const std::vector<VolumeRegion>& regions) {
+    if (!samples || frames <= 0 || regions.empty()) return;
+    auto it = std::partition_point(regions.begin(), regions.end(),
+        [startFrame](const VolumeRegion& region) { return region.endFrame <= startFrame; });
+    for (; it != regions.end() && it->startFrame < startFrame + frames; ++it) {
+        const auto first = (std::max)(startFrame, it->startFrame) - startFrame;
+        const auto end = (std::min)(startFrame + frames, it->endFrame) - startFrame;
+        for (auto sample = first * 2; sample < end * 2; ++sample) {
+            samples[sample] = scaledAudio(samples[sample], it->gain);
+        }
+    }
 }

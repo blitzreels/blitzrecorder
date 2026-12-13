@@ -188,6 +188,43 @@ class RenderTest(unittest.TestCase):
         self.assertGreater(min(at(frame=18, x=96)), 240)
         self.assertLess(max(at(frame=23, x=18)), 10)
 
+    def test_range_volume_uses_original_samples_across_cuts_and_seeks(self):
+        track = self.root / "stereo.wav"
+        subprocess.run(FFMPEG + ["-f", "lavfi", "-i", "aevalsrc=0.25|-0.25:s=48000:d=1", str(track)], check=True)
+        self.style["audioRegions"] = [
+            dict(source="System Audio", start=0, end=1, volume=0),
+            dict(source="Microphone", start=0.125, end=0.625, volume=0),
+            dict(source="Microphone", start=0.625, end=0.755, volume=0.25),
+        ]
+        self.timeline.update(removedRanges=[dict(start=0.2, end=0.5)], editedDuration=0.7)
+
+        def samples(start):
+            args = render_args(
+                take=dict(screenPath=str(self.video), microphonePath=str(track)),
+                style=self.style,
+                timeline=self.timeline,
+                start=start,
+            )
+            test = args[: args.index("[video]") + 1] + [
+                "-f",
+                "null",
+                "-",
+                "-map",
+                "[audio]",
+                "-ac",
+                "2",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ]
+            return memoryview(subprocess.check_output(test)).cast("h")
+
+        pcm = samples(0)
+        self.assertEqual(len(pcm), 2 * 33600)
+        for index, value in [(5999, 8192), (6000, 0), (15599, 0), (15600, 2048), (21839, 2048), (21840, 8192)]:
+            self.assertEqual(list(pcm[index * 2 : index * 2 + 2]), [value, -value])
+        self.assertEqual(samples(0.6).tobytes(), pcm[14400 * 2 :].tobytes())
+
     def test_monitor_speed_and_volume_are_preview_only(self):
         audio = self.root / "mic.wav"
         subprocess.run(

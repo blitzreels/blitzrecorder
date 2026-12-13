@@ -412,6 +412,16 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
     recipe.videoBitrate = static_cast<int>(std::clamp(root.GetNamedNumber(L"videoBitrate", 8000000), 400000.0, 80000000.0));
     recipe.microphoneVolume = root.GetNamedNumber(L"microphoneVolume", 1.0);
     recipe.systemVolume = root.GetNamedNumber(L"systemAudioVolume", 1.0);
+    if (root.HasKey(L"audioRegions")) {
+        for (auto value : root.GetNamedArray(L"audioRegions")) {
+            const auto part = value.GetObject();
+            auto& target = part.GetNamedString(L"source") == L"Microphone"
+                ? recipe.microphoneRegions : recipe.systemRegions;
+            target.push_back({std::llround(part.GetNamedNumber(L"start") * 48000.0),
+                              std::llround(part.GetNamedNumber(L"end") * 48000.0),
+                              std::clamp(part.GetNamedNumber(L"volume"), 0.0, 1.0)});
+        }
+    }
     recipe.musicPath = br::wideToUtf8(root.GetNamedString(L"musicPath", L"").c_str());
     recipe.musicVolume = std::clamp(root.GetNamedNumber(L"musicVolume", 0.0), 0.0, 1.0);
     recipe.smartCamera = root.GetNamedBoolean(L"smartCamera", false);

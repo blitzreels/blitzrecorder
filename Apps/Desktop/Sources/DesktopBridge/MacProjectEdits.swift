@@ -180,6 +180,7 @@ extension MacProject {
             muted.removeAll { $0 == name }
             if volume == 0 { muted.append(name) } else { levels[key] = volume }
         }
+        if extras["audioRegions"] != nil { levels["regions"] = try DesktopScene.audioRegions(extras) }
         state["audioLevels"] = levels
         state["mutedAudioSources"] = muted
         state["hiddenVideoSources"] = (state["hiddenVideoSources"] as? [String] ?? []).filter { !sourceNames.contains($0) }

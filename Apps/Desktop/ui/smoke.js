@@ -312,6 +312,22 @@ async function smoke() {
     Math.abs(map.editedDuration - 2) > 0.06
   )
     throw Error("Reopen mismatch " + JSON.stringify({ cuts: edit.cuts, config: config(), map }));
+  document.querySelector('[data-tab="audio"]').click();
+  setSelection({ start: 1.6, end: 2.1 });
+  $("muteRangemicrophone").click();
+  await saved;
+  check(edit.extras.audioRegions.length === 1 && edit.extras.audioRegions[0].volume === 0);
+  setSelection({ start: 1.7, end: 1.9 });
+  $("rangeGainmicrophone").value = "40";
+  $("rangeGainmicrophone").dispatchEvent(new Event("change"));
+  await saved;
+  check(edit.extras.audioRegions.length === 3 && edit.extras.audioRegions[1].volume === 0.4);
+  $("undo").click();
+  await saved;
+  check(edit.extras.audioRegions.length === 1);
+  setSelection({ start: null, end: null });
+  await openEditor(take);
+  check(edit.extras.audioRegions[0].start === 1.6 && edit.extras.audioRegions[0].end === 2.1);
   await monitorUpdate({ speed: 1.5, monitor: 0 });
   await seek(0.3);
   await playAcrossCut();

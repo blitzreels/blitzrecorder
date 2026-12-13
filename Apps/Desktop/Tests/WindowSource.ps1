@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+param([Parameter(Mandatory)][string]$Ready)\n\n$ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $form = [System.Windows.Forms.Form]::new()
@@ -16,6 +16,10 @@ $form.Controls.Add($tile)
 $timer = [System.Windows.Forms.Timer]::new()
 $timer.Interval = 35
 $timer.Add_Tick({ $tile.Left = ($tile.Left + 9) % 540 })
+$form.Add_Shown({
+    $form.Refresh()
+    [IO.File]::WriteAllText($Ready, [string]$form.Handle)
+})
 $timer.Start()
 try {
     [System.Windows.Forms.Application]::Run($form)

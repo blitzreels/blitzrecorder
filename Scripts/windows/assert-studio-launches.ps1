@@ -55,16 +55,18 @@ try {
     if ($env:GITHUB_ACTIONS -eq "true") {
         Copy-Item "$env:RUNNER_TEMP\system-audio.m4a" $fixture
         $script = (Resolve-Path (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\WindowSource.ps1")).Path
-        $testWindow = Start-Process -FilePath (Join-Path $PSHOME "pwsh.exe") -PassThru -ArgumentList @(
-            "-NoProfile", "-STA", "-File", "`"$script`""
+        $ready = Join-Path $root "capture-window.ready"
+        $errors = Join-Path $root "capture-window.log"
+        $testWindow = Start-Process -FilePath (Join-Path $PSHOME "pwsh.exe") -PassThru -RedirectStandardError $errors -ArgumentList @(
+            "-NoProfile", "-STA", "-File", "`"$script`"", "-Ready", "`"$ready`""
         )
-        $deadline = [DateTime]::UtcNow.AddSeconds(15)
-        while ($testWindow.MainWindowTitle -ne "BlitzRecorder capture check") {
+        $deadline = [DateTime]::UtcNow.AddSeconds(45)
+        while (-not (Test-Path -LiteralPath $ready)) {
             if ($testWindow.HasExited -or [DateTime]::UtcNow -gt $deadline) {
-                throw "The isolated test window could not open."
+                Get-Content -LiteralPath $errors -ErrorAction SilentlyContinue
+                throw "The isolated test window did not appear (exit $($testWindow.ExitCode))."
             }
             Start-Sleep -Milliseconds 150
-            $testWindow.Refresh()
         }
         $env:BR_CAPTURE_CHECK_PID = [string]$testWindow.Id
     }

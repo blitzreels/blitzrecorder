@@ -2,6 +2,25 @@ import BlitzRecorderDomain
 import Foundation
 
 enum DesktopScene {
+    static func audioRegions(_ extras: Fields) throws -> [Fields] {
+        guard extras["audioRegions"] != nil else { return [] }
+        guard let input = extras["audioRegions"] as? [Fields] else {
+            throw DesktopError.invalid("Could not read the audio volume changes.")
+        }
+        let ordered = input.sorted { ($0["start"] as? Double ?? 0) < ($1["start"] as? Double ?? 0) }
+        var ends: [String: Double] = [:]
+        for region in ordered {
+            guard let source = region["source"] as? String, ["Microphone", "System Audio"].contains(source),
+                  let start = region["start"] as? Double, start.isFinite, start >= (ends[source] ?? 0) - 0.000001,
+                  let end = region["end"] as? Double, end > start, end <= 864000,
+                  let volume = region["volume"] as? Double, (0...1).contains(volume) else {
+                throw DesktopError.invalid("Check the range and level of each audio volume change.")
+            }
+            ends[source] = end
+        }
+        return ordered
+    }
+
     static func privacyMasks(_ extras: Fields) throws -> [Fields] {
         guard extras["masks"] != nil else { return [] }
         guard let masks = extras["masks"] as? [Fields] else {
@@ -150,6 +169,7 @@ enum DesktopScene {
         if let track = extras["music"] as? Fields {
             style.merge(try DesktopMusic.render(request, track: track)) { _, value in value }
         }
+        style["audioRegions"] = try audioRegions(extras)
         style["cursor"] = extras["cursor"] as? Fields ?? [:]
         for key in ["microphoneVolume", "systemAudioVolume"] {
             style[key] = min(2, max(0, extras[key] as? Double ?? 1))

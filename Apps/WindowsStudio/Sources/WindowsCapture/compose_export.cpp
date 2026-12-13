@@ -1493,9 +1493,10 @@ void loadMixedTakePcm(
     const char* systemPath,
     const std::vector<br_kept_range>& ranges,
     std::vector<std::int16_t>& mixed,
-    double micGain = 1.0,
-    double systemGain = 1.0
+    const StudioExportRecipe& recipe = {}
 ) {
+    const auto micGain = recipe.microphoneVolume;
+    const auto systemGain = recipe.systemVolume;
     mixed.clear();
     Microsoft::WRL::ComPtr<IMFSourceReader> mic;
     Microsoft::WRL::ComPtr<IMFSourceReader> systemAudio;
@@ -1504,6 +1505,8 @@ void loadMixedTakePcm(
     std::vector<std::int16_t> extra;
     if (micGain > 0) decodePcm16(mic.Get(), mixed);
     if (systemGain > 0) decodePcm16(systemAudio.Get(), extra);
+    applyVolumeRegions(mixed.data(), 0, static_cast<int64_t>(mixed.size() / 2), recipe.microphoneRegions);
+    applyVolumeRegions(extra.data(), 0, static_cast<int64_t>(extra.size() / 2), recipe.systemRegions);
     const auto divisor = !mixed.empty() && !extra.empty() ? 2.0 : 1.0;
     for (auto& sample : mixed) sample = scaledAudio(sample, micGain / divisor);
     for (auto& sample : extra) sample = scaledAudio(sample, systemGain / divisor);
@@ -1886,7 +1889,7 @@ int composeTakeFilesStyledCaptioned(
 
     std::vector<std::int16_t> mixed;
     if (sink.hasAudio()) {
-        loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed, recipe.microphoneVolume, recipe.systemVolume);
+        loadMixedTakePcm(mic.c_str(), systemAudio.c_str(), ranges, mixed, recipe);
     }
     size_t pcmOffset = 0;
     if (wantAudio && mixed.empty() && !wantMusic) {

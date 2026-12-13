@@ -283,6 +283,14 @@ progress { width: 100%; accent-color: var(--accent) }
 .track .strip { flex: 1; height: 100%; position: relative; border-radius: 5px; overflow: hidden; margin-right: 12px }
 .strip.media { background-size: auto 100%; background-repeat: repeat-x; border: 1px solid #25c9ff55; background-color: #102730 }
 .strip.audio { background: #66e4bf15 }
+.regionVolume { display:flex; position:absolute; align-items:center; justify-content:center; height:50%; overflow:hidden; background:#0b241fee; border:1px solid #67e1b5b3; color:#87ecb4; font:600 10px Inter,sans-serif; border-radius:3px; pointer-events:none }
+.regionVolume svg { width:13px; height:13px }
+.gainRow { display:flex; gap:10px; align-items:center }
+.gainRow label { flex:1; min-width:0 }
+.gainRow button { min-width:66px }
+.audioList { margin-top:4px; padding-top:6px; border-top:1px solid var(--line) }
+.audioList button[data-audio-part] { flex:1; height:auto; flex-direction:column; align-items:flex-start; gap:2px }
+.audioList small { font-variant-numeric:tabular-nums }
 .strip.music { background: #aa7bff26; border: 1px solid #c193ff40; color: #d3baff; display: flex; align-items: center; padding-inline: 9px; font-size: 11px }
 .strip.music.muted { opacity: .5 }
 .strip canvas { width: 100%; height: 100% }

@@ -349,6 +349,25 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual((reopened["cuts"] as? [Fields])?.first?["id"] as? String, cut["id"] as? String)
     }
 
+    func testAudioSelectionSurvivesMacTransferAndRejectsBadRanges() throws {
+        let scene = try preset("Camera Inset")
+        let microphone: Fields = ["start": 2.0, "end": 3.5, "volume": 0.0, "source": "Microphone"]
+        let system: Fields = ["start": 1.0, "end": 2.5, "volume": 0.35, "source": "System Audio"]
+        let extras: Fields = ["audioRegions": [microphone, system]]
+        let render = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras])
+        let regions = try XCTUnwrap(render["audioRegions"] as? [Fields])
+        XCTAssertEqual(regions.compactMap { $0["volume"] as? Double }, [0.35, 0])
+        let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+        let mac = try XCTUnwrap(MacProject(transfer))
+        let imported = try XCTUnwrap(try mac.imported()["extras"] as? Fields)
+        XCTAssertTrue((try DesktopScene.audioRegions(imported) as NSArray).isEqual(to: regions))
+        for changes: Fields in [["source": "Camera"], ["end": 1], ["volume": 1.3]] {
+            let bad = microphone.merging(changes) { _, value in value }
+            XCTAssertThrowsError(try DesktopScene.audioRegions(["audioRegions": [bad]]))
+        }
+        XCTAssertThrowsError(try DesktopScene.audioRegions(["audioRegions": [microphone, microphone]]))
+    }
+
     func testInvalidPrivacyDataFailsClosed() throws {
         let scene = try preset("Screen Fullscreen")
         let request: Fields = ["command": "resolveDesktopScene", "scene": scene,

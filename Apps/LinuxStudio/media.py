@@ -444,6 +444,65 @@ def title_images(*, graphics, folder):
     return images
 
 
+def audio_edits(*, graph, inputs, removed, start):
+    mixer = f"{''.join(inputs)}amix=inputs={len(inputs)}:duration=longest,aresample=48000"
+    offset = round(48000 * start)
+    cuts = []
+    for item in removed:
+        first = max(0, round(48000 * item["start"]) - offset)
+        last = round(48000 * item["end"]) - offset
+        if last <= first:
+            continue
+        if cuts and first <= cuts[-1][1]:
+            cuts[-1] = (cuts[-1][0], max(last, cuts[-1][1]))
+        else:
+            cuts.append((first, last))
+    if not cuts:
+        graph.append(f"{mixer},asetpts=N/SR/TB[recorded]")
+        return
+    times = "|".join(str(n) for cut in cuts for n in cut if n > 0)
+    chunks = [f"[slice{n}]" for n in range(len(cuts) * 2 + 1) if n or cuts[0][0]]
+    graph.append(f"{mixer},asegment=samples={times}{''.join(chunks)}")
+    kept = []
+    for n, segment in enumerate(chunks, start=int(cuts[0][0] == 0)):
+        if n % 2:
+            graph.append(f"{segment}anullsink")
+        else:
+            kept.append(f"[kept{n}]")
+            graph.append(f"{segment}asetpts=N/SR/TB{kept[-1]}")
+    graph.append(f"{''.join(kept)}concat=n={len(kept)}:v=0:a=1,asetpts=N/SR/TB[recorded]")
+
+
+def audio_gain(*, style, key, start):
+    gain = min(2, max(0, float(style.get(key + "Volume", 1))))
+    source = "Microphone" if key == "microphone" else "System Audio"
+    regions = []
+    offset = round(48000 * start)
+    for region in style.get("audioRegions", []):
+        if region["source"] != source or region["end"] <= start:
+            continue
+        first = max(0, round(48000 * region["start"]) - offset)
+        last = round(48000 * region["end"]) - offset
+        level = float(region["volume"])
+        if not (0 <= level <= 1) or (regions and first < regions[-1][1]):
+            raise ValueError("Invalid audio range")
+        if first < last:
+            regions.append((first, last, level))
+    if not regions:
+        return f"volume={gain}"
+
+    def expression(items):
+        if not items:
+            return "1"
+        middle = len(items) // 2
+        first, last, level = items[middle]
+        before = expression(items[:middle])
+        after = expression(items[middle + 1 :])
+        return f"if(lt(n,{first}),{before},if(lt(n,{last}),{level},{after}))"
+
+    return f"aresample=48000,aeval='val(ch)*{gain}*{expression(regions)}':c=same"
+
+
 def render_args(
     *, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1, graphics=()
 ):
@@ -570,14 +629,11 @@ def render_args(
     audio = []
     for key in ("microphone", "systemAudio"):
         if key in inputs:
-            gain = min(2, max(0, float(style.get(key + "Volume", 1))))
-            graph.append(f"[{inputs[key]}:a]volume={gain}[{key}]")
+            gain = audio_gain(style=style, key=key, start=start)
+            graph.append(f"[{inputs[key]}:a]{gain}[{key}]")
             audio.append(f"[{key}]")
     if audio:
-        graph.append(
-            f"{''.join(audio)}amix=inputs={len(audio)}:duration=longest,aresample=48000,"
-            f"asetnsamples=n=480:p=0,aselect='{selection}',asetpts=N/SR/TB[recorded]"
-        )
+        audio_edits(graph=graph, inputs=audio, removed=timeline["removedRanges"], start=start)
         audio = ["[recorded]"]
     if not still and monitor and style.get("musicPath") and style["musicVolume"] > 0:
         music_source = len(inputs)

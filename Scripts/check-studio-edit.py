@@ -21,6 +21,8 @@ for stream in (video, audio):
         raise SystemExit(f"Incorrect cut duration for {stream['codec_type']} {stream['duration']}")
 decode = ["ffmpeg", "-v", "error", "-xerror", "-i", path]
 samples = array.array("h", subprocess.check_output(decode + ["-ac", "1", "-ar", "8000", "-f", "s16le", "-"]))
+if max(map(abs, samples[5750:8050]), default=1000) > 80:
+    raise SystemExit("Muted microphone selection plays after the cut")
 for offset in (800, 8800):
     if max(map(abs, samples[offset:offset+6400]), default=0) < 500:
         raise SystemExit("Silent edit")

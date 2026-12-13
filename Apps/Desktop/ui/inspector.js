@@ -381,6 +381,7 @@ function inspector() {
       <button data-mute="${key}">${extras[key + "Volume"] ? "Mute" : "Unmute"}</button>`
           : "",
       ),
+      playback?.hasAudio ? '<div id="audioRegions" class="column"></div>' : "",
       musicPanel(),
     );
   if (active === "privacy") {
@@ -447,6 +448,7 @@ function inspector() {
   target.innerHTML =
     (isCapture ? layerList() : "") + (active === "cleanup" ? "" : `<h2>${names[active]}</h2>`) + markup;
   bindChoices();
+  if ($("audioRegions")) renderAudioRegions();
   if ($("words")) showTranscript($("words"));
   if ($("addTitle")) bindTitles();
   if ($("pauseMessage"))

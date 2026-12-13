@@ -98,6 +98,9 @@ struct MacProject {
         if let frames = zoom["keyframes"] as? [Fields], !frames.isEmpty {
             extras["zoomKeyframes"] = frames
         }
+        if let regions = levels["regions"] {
+            extras["audioRegions"] = try DesktopScene.audioRegions(["audioRegions": regions])
+        }
         if let path = editor["backgroundMusicPath"] as? String, !path.isEmpty {
             let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? "Music"
             var track: Fields = ["title": name, "volume": editor["backgroundMusicVolume"] as? Double ?? 0.18]

@@ -168,6 +168,12 @@ int main() {
     auto blurred = frame.render(raw, 4, 4, recipe, 1, MaskTarget::camera);
     assert(blurred[4 * 3] == blurred[4 * 2] && blurred[4 * 3] > 0 && blurred[4 * 3] < 255);
     assert(blurred[0] == 255 && raw[4 * 3] == 0);
+    std::vector<std::int16_t> audioBlock(20, 12000);
+    const std::vector<VolumeRegion> volumeChanges = {{5, 10, .1}, {16, 22, .25}, {22, 24, 0}, {27, 38, .5}};
+    applyVolumeRegions(audioBlock.data(), 20, 10, volumeChanges);
+    for (int i = 0; i < 20; ++i) {
+        assert(audioBlock[i] == (i < 4 ? 3000 : i < 8 ? 0 : i < 14 ? 12000 : 6000));
+    }
     assert(scaledAudio(-21000, 2) == -32768 && scaledAudio(21000, 2) == 32767);
     assert(scaledAudio(21000, 0) == 0 && scaledAudio(12000, .25) == 3000);
 }

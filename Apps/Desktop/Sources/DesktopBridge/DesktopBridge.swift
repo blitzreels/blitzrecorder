@@ -218,6 +218,7 @@ struct DesktopProject {
         root["scene"] = try DesktopBridge.object(scene.portableLayout)
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)
+        _ = try DesktopScene.audioRegions(extras)
         _ = try DesktopScene.privacyMasks(extras)
         _ = try DesktopScene.zoomKeyframes(extras)
         var local = extras

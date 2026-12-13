@@ -296,7 +296,8 @@ int64_t wallTimeHns() {
     return duration_cast<duration<int64_t, std::ratio<1, 10000000>>>(steady_clock::now().time_since_epoch()).count();
 }
 
-void prepareAudio(AudioStream& stream, int frames, double rate, int64_t end) {
+void prepareAudio(AudioStream& stream, int frames, double rate, int64_t end,
+                  const std::vector<VolumeRegion>& regions) {
     if (!stream.reader || stream.ended) return;
     while (stream.tempo.ready() < frames) {
         Microsoft::WRL::ComPtr<IMFSample> sample;
@@ -318,8 +319,10 @@ void prepareAudio(AudioStream& stream, int frames, double rate, int64_t end) {
         const auto first = boundary(stream.start);
         const auto last = end > 0 ? boundary(end) : count;
         if (first < last) {
-            const auto* samples = reinterpret_cast<const std::int16_t*>(data);
-            stream.tempo.append(samples + first * kChannels, static_cast<int>(last - first), rate);
+            auto* samples = reinterpret_cast<std::int16_t*>(data) + first * kChannels;
+            applyVolumeRegions(samples, std::llround(timestamp * (48000.0 / 10000000.0)) + first,
+                               last - first, regions);
+            stream.tempo.append(samples, static_cast<int>(last - first), rate);
         }
         buffer->Unlock();
         if (last < count) break;
@@ -338,8 +341,8 @@ void pumpAudio(Player& player) {
     if (available < 48) return;
     const int64_t end = player.rangeIndex < player.ranges.size()
         ? player.ranges[player.rangeIndex].take_end_hns : player.durationHns;
-    prepareAudio(player.mic, available, player.clock.rate, end);
-    prepareAudio(player.systemAudio, available, player.clock.rate, end);
+    prepareAudio(player.mic, available, player.clock.rate, end, player.recipe.microphoneRegions);
+    prepareAudio(player.systemAudio, available, player.clock.rate, end, player.recipe.systemRegions);
     while (player.music.active() && player.musicQueue.ready() < available) {
         std::array<std::int16_t, 4096> block{};
         const int received = player.music.read(block.data(), 2048, 1);
@@ -713,12 +716,16 @@ int playerTick(
 void playerSetRecipe(const StudioExportRecipe& recipe) {
     std::lock_guard<std::mutex> lock(gPlayerMu);
     const bool changed = recipe.musicPath != gPlayer.recipe.musicPath;
+    const bool levelsChanged = recipe.microphoneRegions != gPlayer.recipe.microphoneRegions ||
+                               recipe.systemRegions != gPlayer.recipe.systemRegions;
     gPlayer.recipe = recipe;
     if (changed) {
         gPlayer.music = {};
         if (!recipe.musicPath.empty() && !gPlayer.music.open(std::filesystem::path(br::utf8ToWide(recipe.musicPath.c_str())))) {
             br::setLastError("Could not load background music");
         }
+    }
+    if (changed || levelsChanged) {
         resetAudio(gPlayer, (std::max)(int64_t{0}, static_cast<int64_t>(gPlayer.screen.lastTime)));
     }
 }
