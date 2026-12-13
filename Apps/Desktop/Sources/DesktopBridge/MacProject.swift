@@ -27,10 +27,12 @@ struct MacProject {
     }
 
     var dimensions: (width: Int, height: Int) {
+        let edge = ["720p": 720, "1080p": 1080, "1440p": 1440, "4K": 2160][settings["outputResolution"] as? String ?? ""] ?? 1080
+        let wide = edge * 16 / 9
         switch settings["layout"] as? String {
-        case "Shorts 9:16": return (1080, 1920)
-        case "Square 1:1": return (1080, 1080)
-        default: return (1920, 1080)
+        case "Shorts 9:16": return (edge, wide)
+        case "Square 1:1": return (edge, edge)
+        default: return (wide, edge)
         }
     }
 

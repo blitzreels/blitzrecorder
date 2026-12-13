@@ -541,7 +541,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         const UINT outW = cropW >= 16 ? static_cast<UINT>(cropW) : width;
         const UINT outH = cropH >= 16 ? static_cast<UINT>(cropH) : height;
         if (!sinkOpen) {
-            const HRESULT openHr = sink.open(br::joinPath(directory, L"screen.mp4"), outW, outH, options_.fps);
+            const HRESULT openHr = sink.open(br::joinPath(directory, L"screen.mp4"), outW, outH, options_.fps, false, options_.screenBitrate);
             if (FAILED(openHr)) {
                 signalVideo(openHr);
                 break;
@@ -721,7 +721,8 @@ void CaptureSession::cameraMain(std::wstring directory, std::size_t index) {
             continue;
         }
         if (!sinkOpen) {
-            const auto bitrate = desktop_camera::Mode{width, height, double(options_.fps)}.bitrate(options_.fps);
+            const auto mode = desktop_camera::Mode{width, height, double(options_.fps)};
+            const auto bitrate = mode.bitrate(options_.fps, options_.cameraFloor, options_.cameraScale);
             hr = sink.open(path, width, height, options_.fps, false, bitrate);
             if (FAILED(hr)) {
                 signal(hr);

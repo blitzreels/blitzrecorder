@@ -73,6 +73,23 @@ async function smoke() {
   await settings();
   check(page() === "settings" && $("includeCursor") && $("paneContent"));
   await snapshot("Settings");
+  if (init.floatingControls) {
+    $("includesRecorderUI").click();
+    check(prefs.includesRecorderUI);
+    $("includesRecorderUI").click();
+  }
+  $("quality").click();
+  document.querySelector('[data-resolution="2160"]').click();
+  document.querySelector('[data-fps="60"]').click();
+  check(recordingQuality().label === "4K" && recordingQuality().cameraFloor === 18000000);
+  document.querySelector('[data-bitrate="custom"]').click();
+  $("videoMbps").value = "21";
+  $("videoMbps").dispatchEvent(new Event("change"));
+  check(recordingQuality().videoBitrate === 21000000);
+  document.querySelector('[data-bitrate="automatic"]').click();
+  document.querySelector('[data-fps="30"]').click();
+  document.querySelector('[data-resolution="1080"]').click();
+  document.querySelector('[data-pane="Recording"]').click();
   $("includeCursor").click();
   check(!prefs.includeCursor);
   $("includeCursor").click();
@@ -582,6 +599,18 @@ async function smoke() {
       layoutName() === "Shorts 9:16",
   );
   await snapshot("Capture");
+  const setResolution = (edge) => {
+    $("resolution").value = String(edge);
+    $("resolution").dispatchEvent(new Event("change"));
+  };
+  setResolution(2160);
+  check(edit.scene.canvasWidth === 2160 && edit.scene.canvasHeight === 3840);
+  check(capturePayload().screenBitrate === 21600000);
+  await chooseScene({ id: "screen", layout: "YouTube 16:9" });
+  check(edit.scene.canvasWidth === 3840 && edit.scene.canvasHeight === 2160);
+  await chooseScene({ id: "stack", layout: "Shorts 9:16" });
+  setResolution(1080);
+  check(edit.scene.canvasWidth === 1080 && edit.scene.canvasHeight === 1920);
   const cameras = init.devices.camera;
   init.devices.camera = ["Front", "Side"].map((label) => ({ id: label, label }));
   capture.camera = "Front";

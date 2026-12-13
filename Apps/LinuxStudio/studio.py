@@ -491,7 +491,9 @@ class Studio:
             if request.get("screen") != "portal":
                 self.close_portal()
             try:
-                request["excludeWindow"] = self.window_id if x11() else None
+                request["excludeWindow"] = (
+                    self.window_id if x11() and not request.get("includesRecorderUI") else None
+                )
                 self.capture = Capture(root=self.root, request=request, portal=self.portal, send=self.send)
             except Exception:
                 self.close_portal()

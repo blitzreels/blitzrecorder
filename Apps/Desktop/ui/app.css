@@ -733,3 +733,18 @@ body[data-hud] #moveControls:active { cursor:grabbing }
 .angle .picker { flex:1; min-width:0; max-width:76% }
 .angle .picker select { text-overflow:ellipsis }
 .angle label { color:var(--sub) }
+
+.captureConfig #resolution { font-weight:650; color:var(--text); padding-right:24px }
+.spaceEstimate { display:flex; gap:5px; align-items:center; margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums }
+.summary { flex-wrap:wrap }
+.preferenceRow > .seg { flex-shrink:0 }
+@media (max-width:970px) { .preferenceRow:has(> .seg) { flex-wrap:wrap } }
+
+.privacyExample { display:grid; width:68px; height:42px; flex:none; border-radius:7px; color:var(--text); background:linear-gradient(130deg,var(--fill),var(--pressed)); border:1px solid var(--line); overflow:hidden }
+.privacyExample svg { width:100%; height:100% }
+.privacyExample.address { grid-template-columns:repeat(3,1fr); grid-template-rows:6px 6px; align-content:start; gap:3px; padding:4px; background:var(--pressed) }
+.privacyExample.address i, .privacyExample.address b { background:var(--sub); opacity:.7; border-radius:2px; filter:blur(.6px) }
+.privacyExample.address b { grid-column:1 / -1; opacity:.5 }
+:root[data-accent=Graphite] .switch.on { background:#707177 }
+:root[data-accent=Graphite] .switch.on:before { background:white }
+@media (max-width:980px) { .privacyExample { display:none } }

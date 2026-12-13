@@ -28,10 +28,11 @@ struct Mode {
         return std::make_tuple(tooBig, tooSlow, aspectError, 10'000'000u - area, error);
     }
 
-    unsigned bitrate(unsigned requested) const {
+    unsigned bitrate(unsigned requested, unsigned floor = 0, double factor = 1) const {
         const auto pixels = std::uint64_t{width} * height * requested;
         const unsigned minimum = requested > 30 ? 8'000'000 : 6'000'000;
         const auto target = pixels * (requested > 30 ? 7 : 10) / 100;
+        if (floor) return (std::max)(floor, static_cast<unsigned>(factor * (std::min<std::uint64_t>)(target, 60'000'000)));
         return static_cast<unsigned>(std::clamp<std::uint64_t>(target, minimum, 60'000'000));
     }
 };

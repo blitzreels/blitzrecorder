@@ -16,6 +16,7 @@ function applyAppearance() {
   const root = document.documentElement;
   root.dataset.mode = light ? "light" : "dark";
   root.dataset.tint = prefs.tint || "Neutral";
+  root.dataset.accent = prefs.accent || "Mint";
   root.dataset.finish = prefs.finish || "Glow";
   root.style.setProperty("--accent", theme[Number(light)]);
   root.style.setProperty(
@@ -92,15 +93,70 @@ const panes = [
   ["Accounts", "link", "Share videos and sign in"],
   ["Integrations", "terminal", "Connect AI clients and BlitzReels"],
 ];
+const resolutions = [720, 1080, 1440, 2160].map((id) => ({ id, label: id === 2160 ? "4K" : id + "p" }));
+function recordingQuality() {
+  const edge = resolutions.find((item) => item.id === prefs.resolution)?.id || 1080;
+  const fps = prefs.fps || 30;
+  const index = resolutions.findIndex((item) => item.id === edge);
+  const automatic = (fps > 30 ? [7.5, 12, 20, 35] : [5, 8, 14, 24])[index];
+  const camera = (fps > 30 ? [5, 8, 12, 18] : [4, 6, 9, 14])[index];
+  const target = prefs.videoMbps ? clamp({ value: prefs.videoMbps, min: 2, max: 80 }) : automatic;
+  const factor = clamp({ value: target / automatic, min: 0.5, max: 2.5 });
+  const label = resolutions[index].label;
+  const vertical = (prefs.layout || layouts[0].id) === layouts[0].id;
+  return {
+    edge,
+    fps,
+    automatic,
+    label,
+    videoBitrate: Math.round(target * 1e6),
+    screenBitrate: Math.round(automatic * 1e6 * factor * (vertical ? 0.9 : 1)),
+    cameraFloor: Math.round(camera * 1e6 * factor),
+    cameraScale: factor,
+  };
+}
+function canvasSize({ edge, layout }) {
+  const wide = 2 * Math.round((edge * 8) / 9);
+  return {
+    canvasWidth: layout === layouts[1].id ? wide : edge,
+    canvasHeight: layout === layouts[0].id ? wide : edge,
+  };
+}
+function recordingEstimate({ quality, keys }) {
+  const video =
+    (keys.includes("screen") ? quality.screenBitrate : 0) +
+    (keys.includes("camera") ? quality.cameraFloor * (1 + (prefs.extraDevices?.camera?.length || 0)) : 0);
+  const sound =
+    (keys.includes("mic") ? 1 + (prefs.extraDevices?.mic?.length || 0) : 0) +
+    Number(keys.includes("systemAudio"));
+  const bytes = ((video + sound * 192000) * 60) / 8;
+  return bytes
+    ? `<span class="spaceEstimate">${icon("folder")} ≈ ${(bytes / 1e6).toFixed(1)} MB/min</span>`
+    : "";
+}
 let preferencesTab = "Recording";
 function settingRow({ title, detail = "", body }) {
   return `<div class="line preferenceRow"><div class="column grow"><b>${esc(title)}</b>${detail ? `<small>${esc(detail)}</small>` : ""}</div>${body}</div>`;
 }
+function switchButton({ id, title, checked }) {
+  return `<button class="switch ${checked ? "on" : ""}" role="switch" id="${id}" aria-checked="${checked}" aria-label="${esc(title)}"></button>`;
+}
+function privacyExample(id) {
+  if (id === "includeCursor")
+    return `<span class="privacyExample" aria-hidden="true"><svg viewBox="0 0 68 42"><path d="M8 32 Q45 14 56 13" fill="none" stroke="currentColor" stroke-width="1.8"/>
+    <path d="M40 11l1 14 3-4 4 6 3-2-4-6 5-1Z" stroke="#fff" fill="#121216" stroke-width="1.1"/></svg></span>`;
+  if (id === "hideToolbar")
+    return '<span class="privacyExample address" aria-hidden="true"><i></i><i></i><i></i><b></b></span>';
+  return "";
+}
 function preferenceToggle({ id, title, detail, checked }) {
+  const example = privacyExample(id);
+  if (example)
+    return `<div class="line preferenceRow">${example}<div class="column grow"><b>${esc(title)}</b><small>${esc(detail)}</small></div>${switchButton({ id, title, checked })}</div>`;
   return settingRow({
     title,
     detail,
-    body: `<button class="switch ${checked ? "on" : ""}" role="switch" id="${id}" aria-checked="${checked}" aria-label="${esc(title)}"></button>`,
+    body: switchButton({ id, title, checked }),
   });
 }
 function choicePref({ key, values, fallback }) {
@@ -119,7 +175,8 @@ function showPane(tab) {
   const heading = (title) => `<h3>${title}</h3>`;
   const link = ({ id, title, glyph }) => `<button id="${id}">${icon(glyph)}${title}</button>`;
   const aspect = layouts.find(({ id }) => id === prefs.layout) || layouts[0];
-  const fps = prefs.fps || 30;
+  const quality = recordingQuality();
+  const fps = quality.fps;
   let markup = "";
   if (tab === "Recording") {
     const keys = ["screen", "camera", "mic", "systemAudio"].filter((key) => prefs.devices?.[key]);
@@ -134,14 +191,14 @@ function showPane(tab) {
       group(
         `<div class="line"><strong>Your next recording</strong>${link({ id: "quality", glyph: "tune", title: "Files &amp; Quality" })}</div>
       <div class="metrics">${[
-        ["Resolution", "Source"],
+        ["Resolution", quality.label],
         ["Frame rate", fps + " fps"],
         ["Format", "MP4"],
         ["Aspect ratio", aspect.id.split(" ").at(-1)],
       ]
         .map(([label, value]) => `<div class="column"><small>${label}</small><strong>${value}</strong></div>`)
         .join("")}</div>
-      <div class="row summary">${summary || "Choose inputs in Studio"}</div>`,
+      <div class="row summary">${summary || "Choose inputs in Studio"}${recordingEstimate({ quality, keys })}</div>`,
         settingRow({
           title: "Recording profiles",
           detail: "Reuse this setup with your current devices and folder.",
@@ -157,6 +214,14 @@ function showPane(tab) {
       ) +
       heading("Before recording") +
       group(
+        init.floatingControls
+          ? preferenceToggle({
+              id: "includesRecorderUI",
+              title: "Record BlitzRecorder UI",
+              detail: "Include the app and recording controls in display recordings.",
+              checked: prefs.includesRecorderUI === true,
+            })
+          : "",
         preferenceToggle({
           id: "preview",
           title: "Live preview",
@@ -178,13 +243,13 @@ function showPane(tab) {
         preferenceToggle({
           id: "includeCursor",
           title: "Include cursor",
-          detail: "Show the pointer when the screen source records it separately.",
+          detail: "Keep pointer movement visible in the editor.",
           checked: prefs.includeCursor !== false,
         }),
         preferenceToggle({
           id: "hideToolbar",
-          title: "Blur browser toolbar",
-          detail: "Blur the top of the screen track in previews and exports.",
+          title: "Blur browser tabs and address bar",
+          detail: "Hide the top of your screen in previews and exports.",
           checked: !!prefs.hideToolbar,
         }),
       ) +
@@ -222,8 +287,13 @@ function showPane(tab) {
             '<button id="chooseFolder">Change…</button>',
         }),
       ) +
-      heading("Capture") +
+      heading("Quality") +
       group(
+        settingRow({
+          title: "Resolution",
+          detail: "Canvas and default export size. Source tracks keep their original detail.",
+          body: segment({ key: "resolution", value: quality.edge, values: resolutions }),
+        }),
         settingRow({
           title: "Frame rate",
           detail: "Requested rate for new recordings.",
@@ -239,9 +309,31 @@ function showPane(tab) {
           body: segment({ key: "defaultlayout", value: aspect.id, values: layouts }),
         }),
         settingRow({
+          title: "Video bitrate",
+          detail: quality.videoBitrate / 1e6 + " Mbps · for new recordings",
+          body: segment({
+            key: "bitrate",
+            value: prefs.videoMbps ? "custom" : "automatic",
+            values: [
+              { id: "automatic", label: "Auto" },
+              { id: "custom", label: "Custom" },
+            ],
+          }),
+        }),
+        prefs.videoMbps
+          ? slider({
+              id: "videoMbps",
+              label: "Custom bitrate",
+              min: 2,
+              max: 80,
+              step: 0.5,
+              value: prefs.videoMbps,
+              unit: " Mbps",
+            })
+          : "",
+        settingRow({
           title: "Source files",
-          detail:
-            "Keep screen, camera, microphone and system audio on separate tracks. Set output resolution and quality at export.",
+          detail: "Screen, cameras, microphones and system audio are saved on separate tracks.",
           body: "",
         }),
       );
@@ -388,7 +480,7 @@ function showPane(tab) {
         storePrefs();
       };
   }
-  for (const id of ["preview", "hideToolbar", "includeCursor"])
+  for (const id of ["preview", "hideToolbar", "includeCursor", "includesRecorderUI"])
     bind({
       id,
       run: () => {
@@ -396,7 +488,26 @@ function showPane(tab) {
         refresh();
       },
     });
-  for (const key of ["delay", "fps"])
+  all("[data-bitrate]").forEach(
+    (button) =>
+      (button.onclick = () => {
+        if (button.dataset.bitrate === "custom") prefs.videoMbps = quality.videoBitrate / 1e6;
+        else delete prefs.videoMbps;
+        refresh();
+      }),
+  );
+  if ($("videoMbps")) {
+    const bitrate = $("videoMbps");
+    bitrate.oninput = () => {
+      bitrate.style.setProperty("--pct", ((Number(bitrate.value) - 2) * 100) / 78 + "%");
+      bitrate.parentElement.querySelector("output").textContent = bitrate.value + " Mbps";
+    };
+    bitrate.onchange = () => {
+      prefs.videoMbps = Number(bitrate.value);
+      refresh();
+    };
+  }
+  for (const key of ["delay", "fps", "resolution"])
     all("[data-" + key + "]").forEach(
       (el) =>
         (el.onclick = () => {
@@ -475,6 +586,10 @@ function showPane(tab) {
         for (const key of [
           "devices",
           "extraDevices",
+          "cameraAngles",
+          "resolution",
+          "videoMbps",
+          "includesRecorderUI",
           "preview",
           "minimize",
           "recordingControls",
@@ -511,6 +626,10 @@ function showPane(tab) {
         for (const key of [
           "devices",
           "extraDevices",
+          "cameraAngles",
+          "resolution",
+          "videoMbps",
+          "includesRecorderUI",
           "preview",
           "minimize",
           "recordingControls",

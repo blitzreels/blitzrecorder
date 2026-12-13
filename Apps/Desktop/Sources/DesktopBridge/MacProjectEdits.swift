@@ -191,6 +191,10 @@ extension MacProject {
         state["mutedAudioSources"] = muted
         state["hiddenVideoSources"] = (state["hiddenVideoSources"] as? [String] ?? []).filter { !sourceNames.contains($0) }
         var updatedSettings = settings
+        if let quality = extras["recordingQuality"] as? Fields,
+           let edge = quality["edge"] as? Int, [720, 1080, 1440, 2160].contains(edge) {
+            updatedSettings["outputResolution"] = edge == 2160 ? "4K" : "\(edge)p"
+        }
         let width = edit.scene["canvasWidth"] as? Int ?? dimensions.width
         let height = edit.scene["canvasHeight"] as? Int ?? dimensions.height
         if let options = extras["exportRecipe"] as? Fields, options["changed"] as? Bool == true,

@@ -727,6 +727,7 @@ void updateFrameTimer() {
 void pumpLiveOrPlaybackFrame() {
     if (gWv.recording) {
         if (!br_capture_alive()) {
+            br::excludeWindowFromCapture(gWv.hwnd);
             gWv.recording = false;
             updateFrameTimer();
             postJsonToUi("{\"event\":\"captureStopped\"}");
@@ -1157,6 +1158,9 @@ CaptureOptions captureOptions(const std::string& msg) {
     options.screen = extractJsonIntField(msg, "targetIndex", -1) >= 0;
     const auto fps = extractJsonIntField(msg, "fps", 30);
     options.fps = fps == 24 || fps == 60 ? fps : 30;
+    options.screenBitrate = std::clamp(extractJsonIntField(msg, "screenBitrate", 0), 0, 90'000'000);
+    options.cameraFloor = std::clamp(extractJsonIntField(msg, "cameraFloor", 0), 0, 45'000'000);
+    options.cameraScale = std::clamp(extractJsonDoubleField(msg, "cameraScale", 1.0), 0.5, 2.5);
     if (extractJsonBoolField(msg, "useRegion", false)) {
         options.region = {
             extractJsonIntField(msg, "regionX", -1), extractJsonIntField(msg, "regionY", -1),
@@ -1600,6 +1604,9 @@ void handleWebMessage(const std::string& msg) {
                 return;
             }
 
+            const bool showUI = extractJsonBoolField(msg, "includesRecorderUI", false);
+            if (showUI && !SetWindowDisplayAffinity(gWv.hwnd, WDA_NONE))
+                return reject(reqId, "Windows could not include the recorder controls in this recording.");
             int rc = startDesktopCapture(
                 takeDir,
                 monitorIdx,
@@ -1614,6 +1621,7 @@ void handleWebMessage(const std::string& msg) {
                 recordingOptions
             );
             if (rc != 0) {
+                br::excludeWindowFromCapture(gWv.hwnd);
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
                 return;
             }
@@ -1660,6 +1668,7 @@ void handleWebMessage(const std::string& msg) {
         if (nativeCmd == "stopRecording") {
             UnregisterHotKey(gWv.hwnd, kHotkeyControlsId);
             int rc = br_capture_stop();
+            br::excludeWindowFromCapture(gWv.hwnd);
             restoreRecordingWindow();
             gWv.recording = false;
             updateFrameTimer();

@@ -340,6 +340,24 @@ class StudioTest(unittest.TestCase):
         self.assertGreater(data[1], 160)
         self.assertGreater(data[-1], 160)
         self.assertLess(max(data[0::3]), 85)
+        self.studio.handle(
+            dict(
+                nativeCommand="startRecording",
+                screen="desktop",
+                camera=False,
+                mic=False,
+                systemAudio=False,
+                fps=30,
+                includesRecorderUI=True,
+                screenBitrate=7_200_000,
+                region=dict(x=0, y=0, width=320, height=180, sourceWidth=640, sourceHeight=480),
+            )
+        )
+        self.wait_for_media(0.5)
+        path = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"]) / "screen.mp4"
+        included = run(FFMPEG + ["-i", path, "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+        self.assertGreater(min(included[0::3]), 165)
+        self.assertLess(max(included[1::3]), 85)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_region_limits_the_raw_video_and_rejects_stale_coordinates(self):

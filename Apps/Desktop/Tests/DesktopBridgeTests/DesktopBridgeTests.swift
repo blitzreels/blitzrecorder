@@ -166,6 +166,22 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertNil(DesktopBackground.code("image:other.jpg"))
     }
 
+    func testCameraResolutionAndCustomBitrateSurviveTransfer() throws {
+        for edge in [720, 1080, 1440, 2160] {
+            var scene = try preset("Camera Inset")
+            scene["canvasWidth"] = edge
+            scene["canvasHeight"] = edge * 16 / 9
+            let extras: Fields = ["recordingQuality": ["edge": edge], "exportRecipe": ["videoBitrate": 31_500_000]]
+            let result = try call(["command": "resolveDesktopScene", "scene": scene, "extras": extras, "exporting": true])
+            XCTAssertEqual(result["videoBitrate"] as? Int, 31_500_000)
+            let transfer = try MacProject.transfer(.init(scene: scene, extras: extras, cuts: [], captions: nil, zoomEvents: []))
+            let mac = try XCTUnwrap(MacProject(transfer))
+            XCTAssertEqual(mac.settings["outputResolution"] as? String, edge == 2160 ? "4K" : "\(edge)p")
+            XCTAssertEqual(mac.dimensions.width, edge)
+            XCTAssertEqual(mac.dimensions.height, edge * 16 / 9)
+        }
+    }
+
     func testPortableImportCarriesVerticalScenesAndFlagsCanvasMasks() throws {
         var scene = try preset("Camera Inset")
         scene["canvasWidth"] = 1080

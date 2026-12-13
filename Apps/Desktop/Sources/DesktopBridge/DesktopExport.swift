@@ -7,6 +7,7 @@ struct DesktopExport {
     let preset: String
     let quality: String
     let targetMB: Double?
+    let configuredBitrate: Int?
     let duration: Double
 
     init(width: Int, height: Int, fps: Int, settings: Fields, duration: Double) {
@@ -17,6 +18,11 @@ struct DesktopExport {
         let preset = settings["preset"] as? String ?? "custom"
         self.preset = ["fast", "balanced", "maximum"].contains(preset) ? preset : "custom"
         quality = settings["quality"] as? String == "web" ? "web" : "high"
+        if let value = settings["videoBitrate"] as? Int, (2_000_000...80_000_000).contains(value) {
+            configuredBitrate = value
+        } else {
+            configuredBitrate = nil
+        }
         if let value = settings["targetMB"] as? Double, (0.1...100_000).contains(value) {
             targetMB = value
         } else {
@@ -39,6 +45,7 @@ struct DesktopExport {
             let video = targetMB * 8_000_000 * 0.985 / duration - 192_000
             return Int(min(80_000_000, max(400_000, video)))
         }
+        if let configuredBitrate { return configuredBitrate }
         let base: Int
         switch min(width, height) {
         case ...719:

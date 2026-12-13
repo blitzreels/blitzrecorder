@@ -208,7 +208,19 @@ class CapturePart:
             ]
             if file.name.startswith("camera"):
                 camera = cameras.get(file.name)
-                args += ["-b:v", str(camera["bitrate"])] if camera else ["-crf", "16"]
+                scale = min(2.5, max(0.5, float(request.get("cameraScale", 1))))
+                floor = min(45000000, max(0, int(request.get("cameraFloor", 0))))
+                if camera and floor:
+                    pixels = camera["width"] * camera["height"]
+                    rate = request.get("fps", 30)
+                    estimate = min(60000000, pixels * rate * (0.07 if rate > 30 else 0.1))
+                    bitrate = max(floor, int(estimate * scale))
+                else:
+                    bitrate = camera["bitrate"] if camera else floor
+                args += ["-b:v", str(bitrate)] if bitrate else ["-crf", "16"]
+            elif request.get("screenBitrate"):
+                bitrate = min(90000000, max(400000, int(request["screenBitrate"])))
+                args += ["-b:v", str(bitrate)]
             args += ["-movflags", "+frag_keyframe+empty_moov+default_base_moof", file]
         self.errors = tempfile.TemporaryFile()
         self.audio = audio

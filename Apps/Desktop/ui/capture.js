@@ -144,8 +144,8 @@ async function chooseScene({ id, layout = layoutName() }) {
   }
   change(() => {
     if (layout !== layoutName()) {
-      edit.scene.canvasWidth = next.canvasWidth;
-      edit.scene.canvasHeight = next.canvasHeight;
+      const edge = Math.min(edit.scene.canvasWidth, edit.scene.canvasHeight);
+      Object.assign(edit.scene, canvasSize({ edge, layout }));
     }
     const target =
       edit.extras.segments.filter((section) => section.time <= position).at(-1)?.layout || edit.scene;
@@ -168,9 +168,21 @@ function bindChoices() {
 function formatOptions() {
   return segment({ key: "format", values: layouts, value: layoutName() });
 }
+function applyCaptureQuality() {
+  const quality = recordingQuality();
+  Object.assign(edit.scene, canvasSize({ edge: quality.edge, layout: layoutName() }));
+  capture.fps = config().exportFps = quality.fps;
+  config().exportHeight = 0;
+  edit.extras.recordingQuality = quality;
+  edit.extras.exportRecipe = { preset: "custom", quality: "high", videoBitrate: quality.videoBitrate };
+}
 function capturePayload() {
   return {
     ...capture,
+    includesRecorderUI: prefs.includesRecorderUI === true,
+    screenBitrate: recordingQuality().screenBitrate,
+    cameraFloor: recordingQuality().cameraFloor,
+    cameraScale: recordingQuality().cameraScale,
     extraMicrophoneIds: secondaryInputs("mic"),
     extraCameraIds: secondaryInputs("camera"),
     scene: edit.scene,
@@ -215,6 +227,7 @@ async function newRecording() {
     for (const id of ["microphoneVolume", "systemAudioVolume"]) edit.extras[id] = prefs[id] ?? 1;
     edit.extras.backdrop = prefs.backdrop || "black";
     edit.scene.renderSettings = { ...defaults, ...scene.renderSettings, exportFps: capture.fps };
+    applyCaptureQuality();
     position = 0;
     layer = "layout";
     setPage("capture");
@@ -308,8 +321,9 @@ function inputs() {
           <div class="row">${extraInputButton(id)}<button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
           title="${audio ? title : visible ? "Hide in this scene without turning off capture" : "Show in this scene"}" aria-label="${title} ${label.toLowerCase()}">${title}</button>
           ${audio || !enabled ? "" : tool({ id: "configure" + id, glyph: "tune", label: label + " settings" })}</div></div>
-          <div class="devicePicker"><span>${icon(audio && id !== "mic" ? "audio" : id)}</span>
+          <div class="devicePicker" ${id === "systemAudio" && !enabled ? "hidden" : ""}><span>${icon(audio && id !== "mic" ? "audio" : id)}</span>
           ${picker({ id, label, values, value: capture[id] })}</div>
+          ${id === "systemAudio" && !enabled ? `<small>${available ? "Muted · app sound isn’t recorded" : "No audio output available"}</small>` : ""}
           ${
             id === "screen" && enabled
               ? `<div class="line areaActions"><button class="quiet" id="setRegion">${icon("crop")}${capture.region ? capture.region.width + " × " + capture.region.height : "Select area…"}</button>
@@ -406,6 +420,7 @@ function inputs() {
         if (!init.devices[key].some((item) => item.id === capture[key])) capture[key] = "";
       }
       if (!capture.screen) delete capture.region;
+      normalizeAngles();
       await syncScene();
       captureChrome();
       preview();
@@ -420,7 +435,7 @@ function captureChrome() {
     `<div class="row"><h3>Studio</h3>${tool({ id: "back", glyph: "back", label: "Back" })}</div>
     <div class="captureConfig row"><div class="formatPicker">${icon(layout.icon)}
       ${picker({ id: "canvasSize", label: "Canvas aspect ratio", value: layout.id, values: layouts.map(({ id }) => ({ id, label: id.split(" ").at(-1) })) })}</div>
-      <span class="divider"></span><strong>${Math.min(edit.scene.canvasWidth, edit.scene.canvasHeight)}p</strong>${picker(
+      <span class="divider"></span>${picker({ id: "resolution", label: "Recording resolution", value: recordingQuality().edge, values: resolutions })}${picker(
         {
           id: "fps",
           label: "Recording frame rate",
@@ -443,10 +458,13 @@ function captureChrome() {
     : !init.canStopGlobally
       ? "Record"
       : "Record · Ctrl Shift R to stop from any window";
-  $("fps").onchange = () => {
-    prefs.fps = capture.fps = config().exportFps = Number($("fps").value);
-    storePrefs();
-  };
+  for (const key of ["fps", "resolution"])
+    $(key).onchange = () => {
+      prefs[key] = Number($(key).value);
+      applyCaptureQuality();
+      storePrefs();
+      preview();
+    };
   click({ id: "destination", run: folder });
   click({
     id: "captureSettings",
