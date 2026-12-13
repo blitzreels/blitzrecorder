@@ -50,7 +50,9 @@ function transcriptLane() {
     return '<canvas id="speechStrip" role="img" aria-label="Timed transcript. Select words on the timeline or in the Text inspector."></canvas>';
   }
   if (transcript?.text) return esc(transcript.text);
-  return playback.hasAudio ? '<button id="generate">Generate transcript</button>' : "No audio to transcribe";
+  return playback.hasAudio
+    ? `<button id="generate" ${speechJob ? "disabled" : ""}>${speechJob === take.directory ? "Transcribing…" : "Generate transcript"}</button>`
+    : "No audio to transcribe";
 }
 
 function speechAt({ event, time }) {
@@ -155,7 +157,7 @@ function refreshSpokenSelection() {
   const words = $("inspector").querySelector(".words");
   if (!words) return;
   for (const node of words.querySelectorAll(".picked")) node.classList.remove("picked");
-  for (const index of picked) words.children[index]?.classList.add("picked");
+  for (const index of picked) words.querySelector(`[data-word="${index}"]`)?.classList.add("picked");
 }
 
 function updateSpokenWord() {
@@ -176,7 +178,8 @@ function updateSpokenWord() {
     Number(lastSpokenButton.dataset.word) === i
   )
     return;
-  const node = i >= 0 && position < words[i].endTime ? document.querySelector(".words")?.children[i] : null;
+  const node =
+    i >= 0 && position < words[i].endTime ? document.querySelector(`.words [data-word="${i}"]`) : null;
   if (lastSpokenButton !== node) {
     lastSpokenButton?.classList.remove("hot");
     node?.classList.add("hot");

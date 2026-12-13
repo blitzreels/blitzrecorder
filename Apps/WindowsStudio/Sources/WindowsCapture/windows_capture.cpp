@@ -366,7 +366,7 @@ void br_studio_set_bridge_handler(br_bridge_fn handler, void* ctx) {
     gBridgeCtx = ctx;
 }
 
-int br_studio_invoke_bridge(const char* request_json, char* out_json, int out_cap) {
+int br_studio_invoke_bridge(const char* request_json, br_json_reply_fn reply, void* receiver) {
     br_bridge_fn handler = nullptr;
     void* ctx = nullptr;
     {
@@ -374,12 +374,6 @@ int br_studio_invoke_bridge(const char* request_json, char* out_json, int out_ca
         handler = gBridgeHandler;
         ctx = gBridgeCtx;
     }
-    if (!handler || !request_json || !out_json || out_cap <= 1) {
-        if (out_json && out_cap > 0) {
-            std::strncpy(out_json, "{\"ok\":false,\"error\":\"Swift StudioBridge not registered\"}", static_cast<size_t>(out_cap - 1));
-            out_json[out_cap - 1] = '\0';
-        }
-        return 1;
-    }
-    return handler(request_json, out_json, out_cap, ctx);
+    if (!handler || !request_json || !reply) return 1;
+    return handler(request_json, reply, receiver, ctx);
 }

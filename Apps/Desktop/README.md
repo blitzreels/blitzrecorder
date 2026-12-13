@@ -65,6 +65,12 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
   Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.
+- Transcription runs locally after recording by default. Change it in Settings → Transcription.
+  Automatic reads the microphone and system audio separately. Select either to limit it to that source.
+  [Silero VAD](https://huggingface.co/ggml-org/whisper-vad) skips non-speech sections.
+  Add comma-separated vocabulary hints for names and technical terms. The opening words suggest a title.
+  Click a speaker name to rename or merge voices in this recording. Selecting a time jumps to the speaker.
+  Generating a transcript keeps manual captions. Regenerate captions separately when you want to replace them.
 - In Text, type a draft and choose Title, Caption or Lower third to preview it on the video.
   Add at playhead places it on the timeline. Change its timing, size, position, style or fade in Edit text.
   Open Captions to generate a transcript locally, edit captions and import or export subtitle files.

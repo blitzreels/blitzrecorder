@@ -980,3 +980,13 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 .lookStrength:has(:disabled) { opacity:.5 }
 #lookCredit { padding:0; min-height:0; color:var(--accent); font-size:inherit; display:inline }
 #gradeCamera, #gradeProfile { width:100% }
+#speechVocabulary { margin-top: 8px; width: 100%; line-height: 1.5; resize: vertical; min-height: 64px }
+.words .speakerTurn { display: flex; align-items: center; gap: 5px; margin: 14px 0 3px }
+.words .speakerTurn:first-child { margin-top: 0 }
+.words .speakerTurn button { display: inline-flex; gap: 5px; align-items: center; font-size: 11px; color: var(--sub); min-width: 0; white-space: nowrap }
+.words .speakerTurn button:hover { color: var(--text); background: var(--fill) }
+.words .speakerTurn [data-speaker] { flex: 1 1 0; justify-content: flex-start; overflow: hidden }
+.words .speakerTurn strong { min-width: 0; flex: 0 1 auto; font-weight: 600; color: var(--text) }
+.words .speakerTurn i { flex: 0 0 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+.words .speakerTurn svg { width: 12px; height: 12px; opacity: .7 }
+.words .speakerTurn [data-jump-speech] { font-variant-numeric: tabular-nums; flex: 0 0 auto }

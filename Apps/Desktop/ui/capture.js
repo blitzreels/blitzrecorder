@@ -710,6 +710,7 @@ async function stopRecording() {
     await assignFolder(takeDir).catch(failure);
     library = (await engine({ command: "desktopLibrary", root: init.outputRoot })).items;
     await openEditor({ directory: takeDir });
+    if (pathKey(take?.directory) === pathKey(takeDir)) enqueueAutomaticSpeech();
   } catch (error) {
     recording = busy = false;
     showControlsInPage("window");

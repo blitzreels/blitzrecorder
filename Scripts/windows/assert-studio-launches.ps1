@@ -111,7 +111,7 @@ try {
         Copy-Item (Join-Path $fixture "export-3.mp4") (Join-Path $env:RUNNER_TEMP "studio-music.mp4") -Force
         $images = Join-Path $env:RUNNER_TEMP "windows-interface"
         New-Item -ItemType Directory -Force -Path $images | Out-Null
-        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Timeline", "Transcript", "Text", "Formats", "Crop", "Color", "Privacy", "Background")
+        $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Timeline", "Transcript", "Transcription", "Text", "Formats", "Crop", "Color", "Privacy", "Background")
         if ($env:GITHUB_ACTIONS -eq "true") { $screens += @("Popout", "Cutout") }
         if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
         foreach ($name in $screens) {

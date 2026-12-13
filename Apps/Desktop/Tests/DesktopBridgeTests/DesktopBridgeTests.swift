@@ -169,6 +169,48 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), original)
     }
 
+    func testSpeechCombinesBothSourcesAndSupportsRenamingMergingAndReopening() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("screen.mp4"))
+        let mic = root.appendingPathComponent("mic.json")
+        let system = root.appendingPathComponent("system.json")
+        try Data(#"{"transcription":[{"text":" I am presenting our design","offsets":{"from":100,"to":1900}}]}"#.utf8)
+            .write(to: mic)
+        try Data(#"{"transcription":[{"text":" Looks good from here","offsets":{"from":2200,"to":3900}}]}"#.utf8)
+            .write(to: system)
+        let tracks = [["audioSource": "systemAudio", "whisperJsonPath": system.path],
+                      ["audioSource": "microphone", "whisperJsonPath": mic.path]]
+        let request: Fields = ["command": "importWhisperJson", "directory": root.path, "duration": 4,
+                               "whisperSources": tracks]
+        let payload = try call(request)
+        let transcript = try XCTUnwrap(payload["transcript"] as? Fields)
+        let words = try XCTUnwrap(transcript["words"] as? [Fields])
+        XCTAssertEqual(words.first?["source"] as? String, "microphone")
+        XCTAssertEqual(words.last?["source"] as? String, "systemAudio")
+        let who = try XCTUnwrap(words.last?["speakerID"] as? String)
+        let presenter = try XCTUnwrap(words.first?["speakerID"] as? String)
+        XCTAssertNotEqual(who, presenter)
+        XCTAssertEqual(transcript["suggestedTitle"] as? String, "I am presenting our design Looks good from here")
+        let identifier = try XCTUnwrap(transcript["id"] as? String)
+        var change: Fields = ["command": "editTranscriptSpeaker", "transcriptID": identifier, "directory": root.path,
+                              "speakerID": who, "name": "Sofia"]
+        _ = try call(change)
+        let stored = try XCTUnwrap(try call(["command": "openTake", "directory": root.path])["transcript"] as? Fields)
+        XCTAssertEqual((stored["speakers"] as? [Fields])?.first { $0["id"] as? String == who }?["name"] as? String, "Sofia")
+        change["mergeInto"] = presenter
+        let merged = try XCTUnwrap(try call(change)["transcript"] as? Fields)
+        XCTAssertEqual((merged["speakers"] as? [Fields])?.count, 1)
+        XCTAssertTrue(try XCTUnwrap(merged["words"] as? [Fields]).allSatisfy { $0["speakerID"] as? String == presenter })
+        XCTAssertThrowsError(try call(change))
+        _ = try call(request)
+        XCTAssertThrowsError(try call(change))
+        let hints = try call(["command": "desktopSpeechPlan", "vocabulary": "BlitzRecorder,  Noah\nNOAH",
+                              "speakerNames": ["Noah", "Sofia"]])
+        XCTAssertEqual(hints["prompt"] as? String, "BlitzRecorder, Noah, Sofia")
+    }
+
     func testSpeechImportPreservesManualCaptionsAndPriorTranscriptOnSilence() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

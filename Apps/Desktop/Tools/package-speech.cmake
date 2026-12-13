@@ -9,6 +9,7 @@ set(archive "${work}/whisper-${version}.tar.gz")
 set(source "${work}/whisper.cpp-${version}")
 set(build "${work}/compiled-${version}")
 set(model "${work}/ggml-base.bin")
+set(speech_detector "${work}/ggml-silero-v6.2.0.bin")
 file(MAKE_DIRECTORY "${work}" "${STAGE}/whisper" "${STAGE}/models")
 file(DOWNLOAD
   "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v${version}.tar.gz" "${archive}"
@@ -18,8 +19,27 @@ file(DOWNLOAD
   "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" "${model}"
   EXPECTED_HASH SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
   TLS_VERIFY ON TIMEOUT 600)
+file(DOWNLOAD
+  "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin" "${speech_detector}"
+  EXPECTED_HASH SHA256=2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987
+  TLS_VERIFY ON TIMEOUT 120)
 if(NOT EXISTS "${source}/CMakeLists.txt")
   file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${work}")
+endif()
+set(cli_source "${source}/examples/cli/cli.cpp")
+file(READ "${cli_source}" cli_code)
+if(NOT cli_code MATCHES "tok.t0 = whisper_full_get_token_t0")
+  string(REPLACE
+    "merged_token m{ whisper_token_to_str(ctx, tok.id), tok, tok.t1 };"
+    "if (tok.t0 >= 0) tok.t0 = whisper_full_get_token_t0(ctx, i, j);
+                            if (tok.t1 >= 0) tok.t1 = whisper_full_get_token_t1(ctx, i, j);
+                            merged_token m{ whisper_token_to_str(ctx, tok.id), tok, tok.t1 };"
+    cli_code "${cli_code}")
+  string(REPLACE "m.t1 = tok_next.t1;" "m.t1 = whisper_full_get_token_t1(ctx, i, j);" cli_code "${cli_code}")
+  if(NOT cli_code MATCHES "tok.t0 = whisper_full_get_token_t0" OR NOT cli_code MATCHES "m.t1 = whisper_full_get_token_t1")
+    message(FATAL_ERROR "The speech CLI cannot map word timestamps to the original audio.")
+  endif()
+  file(WRITE "${cli_source}" "${cli_code}")
 endif()
 set(generator "")
 set(program whisper-cli)
@@ -56,14 +76,14 @@ cmake_host_system_information(RESULT platform QUERY OS_PLATFORM)
 if(NOT SPEECH_PORTABLE_ONLY AND (CMAKE_HOST_WIN32 OR platform MATCHES "^(x86_64|AMD64|amd64)$"))
   build_speech(ON)
 endif()
-file(COPY "${model}" DESTINATION "${STAGE}/models")
+file(COPY "${model}" "${speech_detector}" "${CMAKE_CURRENT_LIST_DIR}/Silero-VAD-LICENSE.txt" DESTINATION "${STAGE}/models")
 file(COPY "${source}/LICENSE" DESTINATION "${STAGE}/whisper")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/OpenAI-Whisper-LICENSE.txt" DESTINATION "${STAGE}/models")
 if(DEFINED ENV{GITHUB_ACTIONS} OR TEST_SPEECH)
   file(COPY "${source}/samples/jfk.wav" DESTINATION "${work}")
   file(REMOVE "${work}/sample.json")
   execute_process(COMMAND "${STAGE}/whisper/${program}" -m "${STAGE}/models/ggml-base.bin"
-    -f "${source}/samples/jfk.wav" -l en -t 2 -ojf -of "${work}/sample" -np
+    -f "${source}/samples/jfk.wav" -l en -t 2 --vad -vm "${speech_detector}" -ojf -of "${work}/sample" -np
     TIMEOUT 120 COMMAND_ERROR_IS_FATAL ANY)
   file(READ "${work}/sample.json" transcript)
   string(TOLOWER "${transcript}" transcript)

@@ -35,6 +35,7 @@ def compare(*, windows, linux):
         "Selection": 9,
         "Timeline": 10,
         "Transcript": 12,
+        "Transcription": 7,
         "Text": 12,
         "Formats": 11,
         "Crop": 12,

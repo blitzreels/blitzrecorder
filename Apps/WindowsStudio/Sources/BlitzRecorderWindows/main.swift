@@ -488,21 +488,12 @@ func prepareTake(
 
 func studioBridgeHandler(
     _ requestJSON: UnsafePointer<CChar>?,
-    _ outJSON: UnsafeMutablePointer<CChar>?,
-    _ outCap: Int32,
+    _ receive: br_json_reply_fn?,
+    _ receiver: UnsafeMutableRawPointer?,
     _ ctx: UnsafeMutableRawPointer?
 ) -> Int32 {
-    _ = ctx
-    guard let requestJSON, let outJSON, outCap > 1 else { return 1 }
-    let request = String(cString: requestJSON)
-    let reply = DesktopBridge.handleJSON(request)
-    let bytes = Array(reply.utf8CString)
-    guard bytes.count <= Int(outCap) else {
-        outJSON[0] = 0
-        return 1
-    }
-    for index in bytes.indices {
-        outJSON[index] = bytes[index]
-    }
+    guard let requestJSON, let receive else { return 1 }
+    let reply = DesktopBridge.handleJSON(String(cString: requestJSON))
+    reply.withCString { receive($0, receiver) }
     return 0
 }

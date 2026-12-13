@@ -415,6 +415,12 @@ function showPane(tab) {
       `<div class="row">${link({ id: "refreshDevices", title: "Refresh devices", glyph: "refresh" })}</div>`;
   } else if (tab === "Transcription") {
     markup = group(
+      preferenceToggle({
+        id: "automaticSpeech",
+        title: "Transcribe automatically",
+        detail: "Create a transcript and title after each recording. Audio stays on this device.",
+        checked: hasAutomaticSpeech(),
+      }),
       settingRow({
         title: "Whisper Base",
         detail: "Transcribe and time captions on this computer. Your audio stays on this device.",
@@ -422,7 +428,8 @@ function showPane(tab) {
       }),
       settingRow({
         title: "Audio source",
-        detail: "Automatic uses the microphone when available, otherwise system audio.",
+        detail:
+          "Automatic transcribes the microphone and system audio separately, then combines them in time order.",
         body: picker({
           id: "speechSource",
           label: "Audio source",
@@ -444,6 +451,9 @@ function showPane(tab) {
           values: speechLanguages,
         }),
       }),
+      `<div class="column preferenceRow"><label for="speechVocabulary"><b>Names and vocabulary</b></label>
+       <small>Whisper uses these spellings as hints. Separate terms with commas.</small>
+       <textarea id="speechVocabulary" rows="3" maxlength="3200" placeholder="BlitzRecorder, Montréal">${esc(prefs.speechVocabulary)}</textarea></div>`,
     );
   } else if (tab === "Accounts") {
     markup = group(
@@ -501,7 +511,12 @@ function showPane(tab) {
         storePrefs();
       };
   }
-  for (const id of ["preview", "hideToolbar", "includeCursor", "includesRecorderUI"])
+  if ($("speechVocabulary"))
+    $("speechVocabulary").oninput = () => {
+      prefs.speechVocabulary = $("speechVocabulary").value;
+      storePrefs();
+    };
+  for (const id of ["preview", "hideToolbar", "includeCursor", "includesRecorderUI", "automaticSpeech"])
     bind({
       id,
       run: () => {

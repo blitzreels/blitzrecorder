@@ -5,6 +5,36 @@ import sys
 from pathlib import Path
 
 
+def long_call(folder):
+    sample = folder / "long"
+    sample.mkdir(exist_ok=True)
+    shutil.copyfile(folder / "screen.mp4", sample / "screen.mp4")
+    words = [
+        dict(
+            text=f"example-{index}",
+            startTime=index * 0.4,
+            endTime=index * 0.4 + 0.39,
+            confidence=0.98,
+            source="systemAudio",
+            speakerID="Guest",
+        )
+        for index in range(18000)
+    ]
+    content = {
+        "id": "AACD74F9-E300-4364-A056-BA5CB33244E1",
+        "version": 3,
+        "duration": 7200,
+        "mediaPath": "screen.mp4",
+        "generatedAt": "2026-01-02T03:04:05Z",
+        "confidence": 0.98,
+        "text": " ".join(word["text"] for word in words),
+        "speakers": [{"id": "Guest", "name": "", "context": "System audio"}],
+        "segments": [],
+        "words": words,
+    }
+    (sample / "transcript.json").write_text(json.dumps(content), encoding="utf-8")
+
+
 def prepare(*, folder, ffmpeg):
     folder.mkdir(parents=True, exist_ok=True)
     still = Path(__file__).parent.parent / "ui/looks/original.jpg"
@@ -36,6 +66,7 @@ def prepare(*, folder, ffmpeg):
         "sources": [{"role": role, "path": f"{role}.mp4"} for role in ["camera", "screen"]],
     }
     (folder / "project.blitzrecorder.json").write_text(json.dumps(project), encoding="utf-8")
+    long_call(folder)
 
 
 def verify(*, folder, ffmpeg):

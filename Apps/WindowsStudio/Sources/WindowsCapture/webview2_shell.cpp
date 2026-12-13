@@ -3,6 +3,7 @@
 #include "webview2_shell.h"
 #include "desktop_background.h"
 #include "desktop_color.h"
+#include "desktop_speech.h"
 #include "recording_recovery.h"
 
 #include "capture_common.h"
@@ -1239,7 +1240,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "Popout" && name != "Cutout" &&
+        name != "Popout" && name != "Cutout" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -1315,9 +1316,15 @@ CaptureOptions captureOptions(const std::string& msg) {
 }
 
 std::string bridgeReply(const std::string& msg, const std::string& id) {
-    std::vector<char> buffer(2 * 1024 * 1024, '\0');
-    int rc = br_studio_invoke_bridge(msg.c_str(), buffer.data(), static_cast<int>(buffer.size()));
-    std::string value(buffer.data());
+    std::string value;
+    int rc = br_studio_invoke_bridge(msg.c_str(), [](const char* result, void* receiver) noexcept {
+        if (!result || !receiver) return;
+        try {
+            static_cast<std::string*>(receiver)->assign(result);
+        } catch (...) {
+            static_cast<std::string*>(receiver)->clear();
+        }
+    }, &value);
     if (rc != 0 || value.empty() || value.front() != '{' || value.back() != '}') {
         return "{\"requestId\":\"" + jsonEscape(id) + "\",\"ok\":false,\"error\":\"Couldn’t read this project response.\"}";
     }
@@ -1480,9 +1487,8 @@ void handleWebMessage(const std::string& msg) {
             std::string selected;
             if (!pickTakeDirectory(gWv.hwnd, selected, gWv.outputRoot.c_str())) return answer(reqId);
             gWv.outputRoot = selected;
-            char ack[512]{};
             const std::string request = "{\"command\":\"setRecordingsFolder\",\"folder\":\"" + jsonEscape(selected) + "\"}";
-            br_studio_invoke_bridge(request.c_str(), ack, sizeof(ack));
+            bridgeReply(request, {});
             return answer(reqId, "{\"folder\":\"" + jsonEscape(selected) + "\"}");
         }
         if (nativeCmd == "recoverRecordings") return recoverRecordings(reqId);
@@ -1986,20 +1992,51 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(reason) + "\"}");
             };
             const auto dir = extractJsonStringField(msg, "directory");
-            if (!gWv.playbackOpen || dir.empty() || dir != gWv.activeTakeDir) {
-                reject("Select the recording to transcribe.");
-                return;
+            const bool active = gWv.playbackOpen && !dir.empty() && dir == gWv.activeTakeDir;
+            std::string microphone = gWv.activeMicPath;
+            std::string system = gWv.activeSysPath;
+            if (!active) {
+                std::error_code error;
+                const auto folder = std::filesystem::path(br::utf8ToWide(dir));
+                const auto attributes = GetFileAttributesW(folder.c_str());
+                if (!extractJsonBoolField(msg, "automatic", false) || attributes == INVALID_FILE_ATTRIBUTES ||
+                    (attributes & FILE_ATTRIBUTE_REPARSE_POINT) || folder.filename().wstring().rfind(L"take-", 0) != 0 ||
+                    !std::filesystem::equivalent(folder.parent_path(), std::filesystem::path(br::utf8ToWide(gWv.outputRoot)), error)) {
+                    reject("Select the recording to transcribe.");
+                    return;
+                }
+                microphone = br::joinUtf8Path(dir, "audio.m4a");
+                system = br::joinUtf8Path(dir, "system-audio.m4a");
             }
             const auto source = extractJsonStringField(msg, "audioSource");
-            const auto audioSrc = source == "systemAudio" || (source != "microphone" && gWv.activeMicPath.empty())
-                ? gWv.activeSysPath : gWv.activeMicPath;
-            if (audioSrc.empty() || !br::fileExistsUtf8(audioSrc.c_str())) {
+            const auto prompt = JsonObject::Parse(winrt::to_hstring(msg)).GetNamedString(L"prompt", L"");
+            if (prompt.size() > 8000) {
+                reject("Shorten the vocabulary in Settings.");
+                return;
+            }
+            std::vector<desktop_speech::Track> tracks;
+            if ((source.empty() || source == "auto" || source == "microphone") && br::fileExistsUtf8(microphone.c_str())) {
+                tracks.push_back({"microphone", microphone});
+            }
+            if ((source.empty() || source == "auto" || source == "systemAudio") && br::fileExistsUtf8(system.c_str())) {
+                tracks.push_back({"systemAudio", system});
+            }
+            if (tracks.empty()) {
                 reject("This recording has no audio for the selected source. Change the source in Settings.");
                 return;
             }
+            for (const auto& track : tracks) {
+                const auto attrs = GetFileAttributesW(br::utf8ToWide(track.path).c_str());
+                if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                    reject("Keep the audio inside the original recording.");
+                    return;
+                }
+            }
             const auto whisperExe = findWhisperExe();
             const auto modelPath = findWhisperModel();
-            if (whisperExe.empty() || modelPath.empty()) {
+            const auto detector = std::filesystem::path(modelPath).parent_path() / L"ggml-silero-v6.2.0.bin";
+            std::error_code detectorError;
+            if (whisperExe.empty() || modelPath.empty() || !std::filesystem::is_regular_file(detector, detectorError)) {
                 reject("Local transcription files are missing. Reinstall BlitzRecorder to restore them.");
                 return;
             }
@@ -2011,9 +2048,16 @@ void handleWebMessage(const std::string& msg) {
                 return;
             }
             if (modelPath.find(L".en.bin") != std::wstring::npos) language = "en";
-            const double durSec = static_cast<double>(br_player_duration_hns()) / 10000000.0;
+            const double durSec = active ? static_cast<double>(br_player_duration_hns()) / 10000000.0
+                : extractJsonDoubleField(msg, "duration", 0);
+            if (!std::isfinite(durSec) || durSec <= 0) {
+                reject("Open the recording before generating a transcript.");
+                return;
+            }
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, audioSrc, language, whisperExe, modelPath, durSec, reqId, targetHwnd]() {
+            const desktop_speech::Options options{whisperExe, modelPath, detector.wstring(), br::utf8ToWide(language),
+                                                  std::wstring(prompt.c_str(), prompt.size()), durSec};
+            std::thread([dir, tracks, options, reqId, targetHwnd]() {
                 auto finishWith = [&](const std::string& json) {
                     {
                         std::lock_guard<std::mutex> lock(gWv.transcribeMu);
@@ -2026,74 +2070,20 @@ void handleWebMessage(const std::string& msg) {
                     }
                 };
 
-                std::error_code error;
-                const auto folder = std::filesystem::temp_directory_path(error);
-                GUID guid{};
-                wchar_t id[40]{};
-                if (error || FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid, id, 40)) {
-                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Cannot create temporary files for transcription.\"}");
-                    return;
-                }
-                const auto prefix = (folder / (std::wstring(L"BlitzRecorder-") + id)).wstring();
-                const std::string wavPath = br::wideToUtf8((prefix + L".wav").c_str());
-                const std::string outJson = br::wideToUtf8((prefix + L".json").c_str());
-                struct TemporaryAudio {
-                    std::wstring prefix;
-                    ~TemporaryAudio() {
-                        DeleteFileW((prefix + L".wav").c_str());
-                        DeleteFileW((prefix + L".json").c_str());
+                desktop_speech::Session session;
+                std::string results;
+                for (const auto& track : tracks) {
+                    const auto error = session.transcribe({options, track});
+                    if (!error.empty()) {
+                        finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(error) + "\"}");
+                        return;
                     }
-                } temporary{prefix};
-                if (br_export_wav_16k(audioSrc.c_str(), wavPath.c_str()) != 0) {
-                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");
-                    return;
+                    if (!results.empty()) results += ",";
+                    results += "{\"audioSource\":\"" + track.source + "\",\"audioPath\":\"" + jsonEscape(session.wavPath)
+                        + "\",\"whisperJsonPath\":\"" + jsonEscape(session.outJson) + "\"}";
                 }
-
-                std::wstring cmd = L"\"" + whisperExe + L"\" -m \"" + modelPath
-                    + L"\" -f \"" + br::utf8ToWide(wavPath)
-                    + L"\" -ojf -np -l " + br::utf8ToWide(language) + L" -of \"" + prefix + L"\"";
-                std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-                cmdBuf.push_back(L'\0');
-
-                STARTUPINFOW si{};
-                si.cb = sizeof(si);
-                PROCESS_INFORMATION pi{};
-                BOOL ok = CreateProcessW(
-                    whisperExe.c_str(),
-                    cmdBuf.data(),
-                    nullptr,
-                    nullptr,
-                    FALSE,
-                    CREATE_NO_WINDOW,
-                    nullptr,
-                    nullptr,
-                    &si,
-                    &pi
-                );
-                if (!ok) {
-                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Failed to launch whisper-cli.exe\"}");
-                    return;
-                }
-                const auto timeout = static_cast<DWORD>(std::clamp(durSec * 4000, 600000.0, 86400000.0));
-                DWORD exitCode = 1;
-                if (WaitForSingleObject(pi.hProcess, timeout) == WAIT_OBJECT_0) {
-                    GetExitCodeProcess(pi.hProcess, &exitCode);
-                } else {
-                    TerminateProcess(pi.hProcess, 1);
-                    WaitForSingleObject(pi.hProcess, 5000);
-                }
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-                if (exitCode != 0 || !br::fileExistsUtf8(outJson.c_str())) {
-                    finishWith("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"whisper-cli.exe failed to produce transcript JSON\"}");
-                    return;
-                }
-
-                char durStr[32];
-                std::snprintf(durStr, sizeof(durStr), "%.3f", durSec);
                 std::string bridgeReq = "{\"command\":\"importWhisperJson\",\"directory\":\"" + jsonEscape(dir)
-                    + "\",\"whisperJsonPath\":\"" + jsonEscape(outJson)
-                    + "\",\"duration\":" + durStr + "}";
+                    + "\",\"whisperSources\":[" + results + "],\"duration\":" + std::to_string(options.duration) + "}";
                 finishWith(bridgeReply(bridgeReq, reqId));
             }).detach();
             return;

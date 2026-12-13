@@ -226,15 +226,16 @@ typedef int (*br_prepare_take_fn)(
 );
 
 /* In-process JSON-RPC callback implemented in Swift (`StudioBridge.handleJSON`). */
+typedef void (*br_json_reply_fn)(const char* json, void* receiver);
 typedef int (*br_bridge_fn)(
     const char* request_json,
-    char* out_json,
-    int out_cap,
+    br_json_reply_fn reply,
+    void* receiver,
     void* ctx
 );
 
 void br_studio_set_bridge_handler(br_bridge_fn handler, void* ctx);
-int br_studio_invoke_bridge(const char* request_json, char* out_json, int out_cap);
+int br_studio_invoke_bridge(const char* request_json, br_json_reply_fn reply, void* receiver);
 
 /* Blocking Win32 studio window. Returns 0 after WM_QUIT, non-zero if the window could not be created. */
 int br_studio_run(

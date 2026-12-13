@@ -156,11 +156,21 @@ async function smoke(recovered) {
   check(!prefs.includeCursor);
   $("includeCursor").click();
   document.querySelector('[data-pane="Transcription"]').click();
+  check(hasAutomaticSpeech());
+  $("automaticSpeech").click();
+  check(!hasAutomaticSpeech());
+  $("automaticSpeech").click();
+  $("speechVocabulary").value = "Country, America, country";
+  $("speechVocabulary").dispatchEvent(new Event("input"));
+  check(prefs.speechVocabulary.includes("America"));
   $("speechLanguage").value = "en";
   $("speechLanguage").dispatchEvent(new Event("change"));
   $("speechSource").value = "systemAudio";
   $("speechSource").dispatchEvent(new Event("change"));
   check(prefs.speechSource === "systemAudio" && prefs.speechLanguage === "en");
+  $("speechSource").value = "auto";
+  $("speechSource").dispatchEvent(new Event("change"));
+  await snapshot("Transcription");
   document.querySelector('[data-pane="Appearance"]').click();
   $("silver").click();
   check(prefs.accent === "Graphite" && document.documentElement.dataset.finish === "Satin");
@@ -278,7 +288,16 @@ async function smoke(recovered) {
     document.querySelector('[data-text-pane="captions"]').click();
     await transcribe();
     check(transcript.words?.length && /country/i.test(transcript.text) && edit.captions.cues.length);
+    check(
+      transcript.words.every((word) => word.source === "systemAudio") && transcript.words[0].startTime > 0.45,
+    );
+    check(transcript.speakers.length === 1 && transcript.speakers[0].context === "System audio");
+    document.querySelector("[data-speaker]").click();
+    $("speakerName").value = "Guest";
+    $("speakerEdit").requestSubmit();
+    await until(() => !$("sheet").open);
     await openEditor(take);
+    check(transcript.speakers[0].name === "Guest");
     check(/country/i.test(transcript.text) && edit.captions.cues.length > 0);
     document.querySelector('[data-tab="text"]').click();
     document.querySelector('[data-text-pane="captions"]').click();
@@ -307,6 +326,8 @@ async function smoke(recovered) {
     const middle = document.querySelector(`[data-word="${spoken[1].item.index}"]`);
     middle.dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
     check(pickedRanges?.ranges.length === 2 && $("rangeSet")?.childElementCount === 2);
+    const speakerLabel = document.querySelector("[data-speaker] strong");
+    check(speakerLabel?.textContent === "Guest" && speakerLabel.scrollWidth <= speakerLabel.clientWidth + 2);
     await snapshot("Transcript");
     $("delete").click();
     await saved;
@@ -1527,6 +1548,11 @@ async function smoke(recovered) {
 async function portraitSmoke({ snapshot, check, until }) {
   const slash = windowsHost ? "\\" : "/";
   const item = { directory: [init.outputRoot, "checks", "portrait"].join(slash) };
+  const longCall = await engine({ command: "openTake", directory: item.directory + slash + "long" });
+  check(
+    longCall.transcript.words.length === 18000 && longCall.transcript.words.at(-1).text === "example-17999",
+  );
+  check(JSON.stringify(longCall.transcript).length > 2 * 1024 * 1024);
   await openEditor(item);
   await until(() => take?.directory && folderName(take.directory) === "portrait" && playback && $("split"));
   await chooseScene({ id: "popout", layout: wideLayout });

@@ -96,20 +96,33 @@ class Studio:
 
     def speech_input(self, request):
         path = self.directory(request["directory"])
-        if not self.take or not path.samefile(self.take["directory"]):
+        if self.take and path.samefile(self.take["directory"]):
+            take = self.take
+            duration = self.timeline["takeDuration"]
+        elif request.get("automatic") and path.parent == self.root.resolve() and path.name.startswith("take-"):
+            take = self.engine(command="openTake", directory=str(path))["take"]
+            duration = float(request["duration"])
+        else:
             raise ValueError("Select the recording to transcribe.")
-        microphone = self.take.get("microphonePath")
-        system = self.take.get("systemAudioPath")
+        microphone = take.get("microphonePath")
+        system = take.get("systemAudioPath")
         source = request.get("audioSource", "auto")
-        audio = {"microphone": microphone, "systemAudio": system, "auto": microphone or system}.get(source)
-        if not audio:
+        tracks = {
+            key: value
+            for key, value in (("microphone", microphone), ("systemAudio", system))
+            if value and source in ("auto", key)
+        }
+        if not tracks:
             raise ValueError("This recording has no audio for the selected source. Change the source in Settings.")
-        return dict(directory=str(path), duration=self.timeline["takeDuration"], audio=audio)
+        if any(Path(track).resolve().parent != path or Path(track).is_symlink() for track in tracks.values()):
+            raise ValueError("Keep the audio inside the original recording.")
+        return dict(directory=str(path), duration=duration, tracks=tracks)
 
     def transcribe(self, *, request, worker):
         model = Path(os.environ.get("WHISPER_MODEL") or HERE / "models/ggml-base.bin")
+        detector = HERE / "models/ggml-silero-v6.2.0.bin"
         cli = whisper_binary()
-        if not cli or not model.is_file():
+        if not cli or not model.is_file() or not detector.is_file():
             raise ValueError("Local transcription files are missing. Reinstall BlitzRecorder to restore them.")
         language = request.get("language", "auto")
         if language != "auto" and not (
@@ -119,18 +132,43 @@ class Studio:
         if model.name.endswith(".en.bin"):
             language = "en"
         source = worker.submit(self.speech_input, request).result()
+        prompt = request.get("prompt", "")
+        if not isinstance(prompt, str) or len(prompt) > 4000:
+            raise ValueError("Shorten the vocabulary in Settings.")
         with tempfile.TemporaryDirectory() as tmp:
-            wav = str(Path(tmp) / "audio.wav")
-            run(FFMPEG + ["-i", source["audio"], "-ar", "16000", "-ac", "1", wav])
-            run(
-                [cli, "-m", model, "-f", wav, "-l", language, "-ojf", "-of", wav, "-np"],
-                timeout=max(600, source["duration"] * 4),
-            )
+            results = []
+            for key, path in source["tracks"].items():
+                wav = str(Path(tmp) / (key + ".wav"))
+                run(FFMPEG + ["-i", path, "-ar", "16000", "-ac", "1", wav])
+                args = [
+                    cli,
+                    "-m",
+                    model,
+                    "-f",
+                    wav,
+                    "-l",
+                    language,
+                    "-ojf",
+                    "-of",
+                    wav,
+                    "-np",
+                    "--vad",
+                    "-vm",
+                    detector,
+                    "-vt",
+                    "0.35",
+                    "-vp",
+                    "180",
+                ]
+                if prompt:
+                    args.extend(["--prompt", prompt])
+                run(args, timeout=max(600, source["duration"] * 4))
+                results.append(dict(audioSource=key, whisperJsonPath=wav + ".json", audioPath=wav))
             return worker.submit(
                 self.engine,
                 command="importWhisperJson",
                 directory=source["directory"],
-                whisperJsonPath=wav + ".json",
+                whisperSources=results,
                 duration=source["duration"],
             ).result()
 
@@ -923,6 +961,7 @@ def main():
                 "Recording",
                 "Scenes",
                 "Returned",
+                "Transcription",
                 "Popout",
                 "Cutout",
             ):

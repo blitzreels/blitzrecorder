@@ -54,6 +54,10 @@ public enum DesktopBridge {
                     return key
                 }
                 payload = ["presets": choices, "motion": motion, "aliases": DesktopBackground.aliases]
+            case "desktopSpeechPlan":
+                payload = ["prompt": DesktopSpeech.prompt(request)]
+            case "editTranscriptSpeaker":
+                payload = try DesktopProject(request: request).editSpeaker(request)
             case "importWhisperJson", "desktopCaptionCues":
                 let project = try DesktopProject(request: request)
                 if command == "importWhisperJson" {
@@ -168,33 +172,6 @@ struct DesktopProject {
         return ["saved": true, "editRevision": data["editRevision"] as? Int ?? 0]
     }
 
-    func importSpeech(_ request: Fields) throws -> Fields {
-        guard let source = request["whisperJsonPath"] as? String,
-              let duration = request["duration"] as? Double, duration > 0 else {
-            throw DesktopError.invalid("Incomplete speech recognition data.")
-        }
-        let name = ["screen.mp4", "screen.mov", "camera.mp4", "camera.mov"].first {
-            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
-        }
-        guard let name else { throw DesktopError.invalid("The recording is unavailable.") }
-        let transcript = try WhisperTranscriptImporter.parse(
-            jsonData: Data(contentsOf: URL(fileURLWithPath: source)),
-            mediaPath: name,
-            fallbackDuration: duration
-        )
-        let cues = CaptionGenerator.cues(transcript)
-        guard !cues.isEmpty else {
-            throw DesktopError.invalid("No speech found. Check the audio source and language in Settings.")
-        }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(transcript).write(to: directory.appendingPathComponent(TakeFolderLayout.transcriptName), options: .atomic)
-        let mistakes = MistakeDetection.find(.init(transcript: transcript)).mistakes.map(StudioMistakeSummary.init)
-        return ["transcript": try DesktopBridge.object(transcript), "mistakes": try DesktopBridge.object(mistakes),
-                "cues": try DesktopBridge.object(cues)]
-    }
-
     func metadata() throws -> Fields {
         let manager = FileManager.default
         let manifest = directory.appendingPathComponent(TakeFolderLayout.takeManifestName)
@@ -259,6 +236,10 @@ struct DesktopProject {
     func rename(_ request: Fields) throws -> Fields {
         guard let title = (request["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { throw DesktopError.invalid("Enter a recording name.") }
+        if let expected = request["previousTitle"] as? String {
+            let existing = (try? StudioBridge.loadTakeSummary(at: directory))?.title
+            guard existing == expected else { return ["saved": false] }
+        }
         var root = state
         root["title"] = title
         return try write(root)
