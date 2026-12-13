@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from library import import_music, thumbnail
-from media import FFMPEG, levels, render_args
+from media import FFMPEG, levels, music_gain, render_args
 
 
 class RenderTest(unittest.TestCase):
@@ -28,6 +28,30 @@ class RenderTest(unittest.TestCase):
             screenH=1,
         )
         self.timeline = dict(takeDuration=1.0, editedDuration=1.0, removedRanges=[])
+
+    def test_music_under_speech_has_attack_and_release_on_exact_samples(self):
+        filters = music_gain(
+            dict(musicVolume=0.5, musicDucking=[dict(start=0.125, end=0.625), dict(start=0.90, end=0.94)])
+        )
+        raw = subprocess.check_output(
+            FFMPEG + ["-f", "lavfi", "-i", "aevalsrc=0.5|0.25:s=48000:d=1", "-af", filters, "-f", "s16le", "-"]
+        )
+        samples = array.array("h", raw)
+        self.assertEqual(len(samples), 96000)
+        for seconds, gain in [
+            (0, 1),
+            (0.125, 1),
+            (0.165, 0.625),
+            (0.205, 0.25),
+            (0.375, 0.25),
+            (0.5, 0.625),
+            (0.625, 1),
+            (0.92, 0.625),
+            (0.96, 1),
+        ]:
+            i = round(seconds * 48000) * 2
+            self.assertAlmostEqual(samples[i], round(gain * 8192), delta=1)
+            self.assertAlmostEqual(samples[i + 1], round(gain * 4096), delta=1)
 
     def test_waveform_levels_and_long_timeline_thumbnails(self):
         track = self.root / "chapters.mp4"

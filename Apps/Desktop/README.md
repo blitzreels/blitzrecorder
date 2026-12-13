@@ -1,0 +1,58 @@
+# BlitzRecorder desktop ports
+
+The Windows and Linux builds share the interface in `ui`, the Swift project bridge and the native audio processing code.
+Studio is the recording workspace in BlitzRecorder.
+The Mac app uses SwiftUI and AppKit.
+Its layout and behavior are the reference for these ports.
+
+## Start a recording
+
+1. Open Studio. Pick a screen or window, a camera or both. Add microphones and switch on system audio if needed.
+2. Select an aspect ratio, resolution and frame rate. Try the framing guide or the vertical safe zones under Guides.
+3. Save a profile to reuse these settings. Choose a scene and press Record.
+4. Switch scenes with 1 to 4. With a second camera connected, use 5 for both cameras and A to change angles.
+5. Pause or resume from the recording controls. Stop opens the editor.
+
+On Windows and X11, Ctrl Shift R stops a recording and Ctrl Alt H hides or restores the recording controls.
+The app reports when a global shortcut is unavailable.
+On Wayland, bring BlitzRecorder back to the foreground to stop recording.
+The host desktop controls screen selection, capture permissions and which windows appear in the video.
+
+## Edit, export and share
+
+- Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
+- S splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
+- Use the framing handles to move or resize layers. Alt bypasses snapping. K adds a zoom point.
+- Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
+- Audio includes range volume changes, microphone cleanup, Studio voice and background music.
+  Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.
+- Generate a transcript locally, edit captions, import or export subtitle files and add timed text overlays.
+- The editor saves changes locally. Export creates a new file and adds it to the recording's export history.
+- Share sends the chosen exported video to the hosting service after sign-in. Editing and local export work offline.
+- Agents shows the configuration for the local read-only MCP tools. Access is limited to the configured library.
+
+## Move a project
+
+Copy the whole recording folder, including its JSON files, audio, video, pointer track and imported music.
+Keep a backup before editing on another platform.
+Mac and the ports exchange scene changes, both camera angles, trim points, zoom, titles, audio edits and captions.
+External music can require relinking.
+A whole-canvas privacy mask blocks opening the portable project on Mac. A source mask can follow a layer across platforms.
+Privacy effects apply to rendered video. The original source tracks still contain the covered material.
+Share the rendered file when you need the edits to protect the underlying recording.
+
+## Differences and checks
+
+Device permissions, screen pickers and window frames follow the host system.
+The Mac iPhone camera connection, Apple voice isolation and other platform-specific effects do not run in these builds.
+To edit a project with Voice only on another platform, select a noise filter or turn cleanup off before export.
+An extended Mac effect can require the Mac editor to reproduce the original output.
+The desktop ports currently export H.264 MP4 with AAC audio.
+
+The desktop CI run builds the Windows executable, installer and Linux packages.
+It checks both Windows installations, exercises the Linux package under X11 and compares the two interfaces.
+It decodes edited videos and opens the generated projects in the Mac app's native project loader and renderer.
+It also compares the portable voice processor with the Mac implementation on the same input samples.
+The Windows test can request a test window's pixels with PrintWindow on runners without an interactive capture surface.
+That fallback is restricted to the test process. Physical cameras, audio hardware, graphics drivers and desktop portals
+still need testing on target systems.

@@ -394,7 +394,11 @@ function inspector() {
       ),
       playback?.hasAudio ? '<div id="audioRegions" class="column"></div>' : "",
       voicePanel(),
-      musicPanel(),
+      musicPanel() +
+        (extras.music && (take.microphonePath || take.systemAudioPath)
+          ? toggle({ id: "ducksMusic", label: "Lower music while you talk", on: voiceOptions().ducksMusic }) +
+            "<small>Music fades under speech in your export.</small>"
+          : ""),
     );
   if (active === "privacy") {
     const sources = [
@@ -462,7 +466,20 @@ function inspector() {
   bindChoices();
   bindAngles();
   if ($("audioRegions")) renderAudioRegions();
-  if ($("cleanVoice")) bindVoice();
+  if ($("cleanVoice")) {
+    synchronizeVoice();
+    bindVoice();
+  }
+  if ($("ducksMusic"))
+    click({
+      id: "ducksMusic",
+      run: () => {
+        change(() => {
+          extras.voiceCleanup = { ...voiceOptions(), ducksMusic: !voiceOptions().ducksMusic };
+        });
+        inspector();
+      },
+    });
   if ($("words")) showTranscript($("words"));
   if ($("addTitle")) bindTitles();
   if ($("pauseMessage"))

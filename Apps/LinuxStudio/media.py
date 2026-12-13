@@ -618,6 +618,37 @@ def audio_gain(*, style, key, start):
     return f"aresample=48000,aeval='val(ch)*{gain}*{expression(regions)}':c=same"
 
 
+def music_gain(style):
+    ranges = []
+    volume = float(style["musicVolume"])
+    if not 0 <= volume <= 1:
+        raise ValueError("Invalid music volume")
+    for item in style.get("musicDucking", []):
+        start, end = [round(48000 * float(item[key])) for key in ("start", "end")]
+        if not 0 <= start < end <= 86400 * 48000 or (ranges and start < ranges[-1][1]):
+            raise ValueError("Invalid music fade")
+        ranges.append((start, end))
+    if not ranges:
+        return f"volume={volume}"
+
+    def envelope(items):
+        if not items:
+            return "1"
+        middle = len(items) // 2
+        start, end = items[middle]
+        release = max(min(start + 3840, end), end - 12000)
+        attack = max(48, min(3840, end - start))
+        duration = max(48, end - release)
+        ramp = f"1-0.75*min(1,min((n-{start})/{attack},({end}-n)/{duration}))"
+        if release == end:
+            ramp = f"1-0.75*(n-{start})/{attack}"
+        return (
+            f"if(lt(n,{start}),{envelope(items[:middle])},if(lt(n,{end}),{ramp},{envelope(items[middle + 1 :])}))"
+        )
+
+    return f"aeval='val(ch)*{volume}*({envelope(ranges)})':c=same"
+
+
 def render_args(
     *, take, style, timeline, preview=False, start=0, still=False, live=None, speed=1, monitor=1, graphics=()
 ):
@@ -787,7 +818,7 @@ def render_args(
         graph.append(
             f"[{music_source}:a]atrim=duration={remaining},asetpts=N/SR/TB+{offset}/TB,"
             f"afade=t=out:st={max(0, total - 0.75)}:d={min(0.75, total)},"
-            f"volume={style['musicVolume']},asetpts=N/SR/TB[music]"
+            f"{music_gain(style)},asetpts=N/SR/TB[music]"
         )
         audio.append("[music]")
     if audio:

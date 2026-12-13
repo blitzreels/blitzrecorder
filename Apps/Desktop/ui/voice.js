@@ -163,3 +163,20 @@ function bindVoice() {
   );
   bindVoiceStatus();
 }
+
+async function musicDucking(voiceToken) {
+  const song = edit.extras.music;
+  if (!voiceOptions().ducksMusic || !song || song.muted || !song.volume) return [];
+  let source;
+  if (take.microphonePath && edit.extras.microphoneVolume) source = "microphone";
+  else if (take.systemAudioPath && edit.extras.systemAudioVolume) source = "systemAudio";
+  else return [];
+  const { rmsDb } = await native({
+    cmd: "audioLevels",
+    ...project(),
+    source,
+    voiceToken: source === "microphone" ? voiceToken : "",
+  });
+  const result = await engine({ command: "musicDucking", rmsDb, cuts: edit.cuts, duration });
+  return result.ranges;
+}

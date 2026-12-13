@@ -119,6 +119,7 @@ if (Test-Path $ico) {
     Copy-Item $ico (Join-Path $StageDir "BlitzRecorder.ico") -Force
 }
 
+Copy-Item (Join-Path $PackageRoot "..\Desktop\README.md") (Join-Path $StageDir "Desktop.md") -Force
 $uiDir = Join-Path $PackageRoot "..\Desktop\ui"
 $stagedUi = Join-Path $StageDir "ui"
 New-Item -ItemType Directory -Force -Path $stagedUi | Out-Null

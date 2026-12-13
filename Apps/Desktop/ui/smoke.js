@@ -598,6 +598,17 @@ async function smoke() {
   await snapshot("Voice");
   document.querySelector('[data-listen="before"]').click();
   await until(() => voiceBefore);
+  $("muteMusic").click();
+  await saved;
+  $("ducksMusic").click();
+  await saved;
+  const dips = await musicDucking(await exportVoice());
+  check(dips.length === 1 && dips[0].start === 0 && dips[0].end > 1.95);
+  $("ducksMusic").click();
+  await saved;
+  $("muteMusic").click();
+  await saved;
+  check(!voiceOptions().ducksMusic && edit.extras.music.muted && voiceBefore);
   const voiceExport = await exportVideo();
   if (!voiceExport?.outputPath) throw Error($("sheet").textContent);
   $("sheet").close();

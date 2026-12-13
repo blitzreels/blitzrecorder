@@ -65,6 +65,7 @@ async function windowsCommand({ cmd, args }) {
       const style = await winStyle({ ...args, inputs: playback.inputs, exporting: true });
       style.graphics = args.graphics;
       style.voiceToken = args.voiceToken;
+      style.musicDucking = args.musicDucking;
       style.needsVoice = !!(take.microphonePath && extras.voiceCleanup?.isEnabled);
       if (args.captionLayer) style.captionLayer = args.captionLayer;
       return win({ cmd, directory, editedDuration: map.editedDuration, ...style });

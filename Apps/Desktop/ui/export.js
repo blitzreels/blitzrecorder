@@ -145,9 +145,10 @@ async function exportVideo() {
   try {
     await saved;
     const voiceToken = await exportVoice();
+    const ducking = await musicDucking(voiceToken);
     const graphics = await exportTitles();
     const result = await withCaptionImages((captionLayer) =>
-      native({ cmd: "exportTake", ...payload(), voiceToken, graphics, captionLayer }),
+      native({ cmd: "exportTake", ...payload(), voiceToken, musicDucking: ducking, graphics, captionLayer }),
     );
     let detail = "";
     try {

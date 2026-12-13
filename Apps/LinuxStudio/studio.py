@@ -371,6 +371,14 @@ class Studio:
                 ),
                 None,
             )
+            if request.get("source") == "systemAudio":
+                selected = directory / "system-audio.m4a"
+                audio = selected if selected.is_file() and selected.resolve().is_relative_to(directory) else None
+            elif token := request.get("voiceToken"):
+                voice, take = self.voice, self.take
+                if not voice or not take or voice.directory != str(directory):
+                    raise ValueError("Reopen the recording to analyze the processed microphone.")
+                audio = Path(voice.use(take=take, token=token)["microphonePath"])
             return dict(rmsDb=levels(audio))
         if cmd == "thumbnail":
             directory = Path(request["directory"])
@@ -603,6 +611,7 @@ class Studio:
             self.reload(request["directory"])
             style = self.compose(request, exporting=True)
             style["captionLayer"] = request.get("captionLayer")
+            style["musicDucking"] = request.get("musicDucking", [])
             token = request.get("voiceToken")
             if token and not self.voice:
                 raise ValueError("The microphone is unavailable.")

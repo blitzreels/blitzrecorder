@@ -34,6 +34,8 @@ class MusicTrack {
     int64_t end = 0;
     int64_t total = 0;
     std::vector<std::int16_t> buffer;
+    std::vector<DuckRange> ducking;
+    std::size_t duckIndex = 0;
 
 public:
     bool open(const std::filesystem::path& path) {
@@ -50,7 +52,13 @@ public:
         return true;
     }
 
+    void setDucking(const std::vector<DuckRange>& ranges) {
+        ducking = ranges;
+        duckIndex = 0;
+    }
+
     void seek(int64_t frame, int64_t limit, int64_t duration) {
+        duckIndex = 0;
         next = frame;
         end = limit;
         total = duration;
@@ -76,7 +84,10 @@ public:
         }
         const int64_t fadeFrames = std::clamp(total, int64_t{1}, int64_t{36000});
         for (int i = 0; i < count; ++i) {
-            const double level = gain * std::clamp(static_cast<double>(total - next - i) / fadeFrames, 0.0, 1.0);
+            const double time = static_cast<double>(next + i) / 48000;
+            while (duckIndex < ducking.size() && time >= ducking[duckIndex].end) ++duckIndex;
+            const double volume = duckIndex < ducking.size() ? gain * ducking[duckIndex].gain(time) : gain;
+            const double level = volume * std::clamp(static_cast<double>(total - next - i) / fadeFrames, 0.0, 1.0);
             for (int j = 2 * i; j < 2 * i + 2; ++j) {
                 const int sum = output[j] + scaledAudio(buffer[j], level);
                 output[j] = static_cast<std::int16_t>(std::clamp(sum, -32768, 32767));

@@ -497,6 +497,15 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
         }
     }
     recipe.musicPath = br::wideToUtf8(root.GetNamedString(L"musicPath", L"").c_str());
+    if (root.HasKey(L"musicDucking")) {
+        for (auto value : root.GetNamedArray(L"musicDucking")) {
+            const auto part = value.GetObject();
+            const auto start = part.GetNamedNumber(L"start", 0);
+            const auto end = part.GetNamedNumber(L"end", 0);
+            if (start >= 0 && end > start && (recipe.musicDucking.empty() || start >= recipe.musicDucking.back().end))
+                recipe.musicDucking.push_back({start, end});
+        }
+    }
     recipe.musicVolume = std::clamp(root.GetNamedNumber(L"musicVolume", 0.0), 0.0, 1.0);
     recipe.smartCamera = root.GetNamedBoolean(L"smartCamera", false);
     recipe.editedDuration = root.GetNamedNumber(L"editedDuration", 0);
@@ -1768,10 +1777,14 @@ void handleWebMessage(const std::string& msg) {
         if (nativeCmd == "audioLevels") {
             if (!gWv.playbackOpen || gWv.activeTakeDir != extractJsonStringField(msg, "directory"))
                 return reject(reqId, "Open the recording before analyzing it.");
-            const auto audioSrc = !gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath;
+            const auto voice = gWv.voice;
+            const auto token = extractJsonStringField(msg, "voiceToken");
+            const auto audioSrc = extractJsonStringField(msg, "source") == "systemAudio" ? gWv.activeSysPath :
+                (!token.empty() ? (voice ? voice->path(token) : std::string{}) :
+                 (!gWv.activeMicPath.empty() ? gWv.activeMicPath : gWv.activeSysPath));
             if (audioSrc.empty()) return reject(reqId, "This recording has no audio.");
             const auto hwnd = gWv.hwnd;
-            std::thread([hwnd, audioSrc, reqId] {
+            std::thread([hwnd, audioSrc, reqId, voice] {
                 auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(reqId) + "\"");
                 constexpr int maxFrames = 24 * 3600 * 20;
                 std::vector<float> rmsDb(maxFrames + 1);

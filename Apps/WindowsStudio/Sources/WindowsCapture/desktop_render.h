@@ -128,6 +128,20 @@ struct VolumeRegion {
     }
 };
 
+struct DuckRange {
+    double start;
+    double end;
+
+    double gain(double time) const {
+        if (time < start || time >= end) return 1;
+        const double attack = std::min(start + 0.08, end);
+        const double release = std::max(attack, end - 0.25);
+        if (time < attack) return 1 - 0.75 * (time - start) / std::max(0.001, attack - start);
+        if (time > release) return 0.25 + 0.75 * (time - release) / std::max(0.001, end - release);
+        return 0.25;
+    }
+};
+
 struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
@@ -142,6 +156,7 @@ struct StudioExportRecipe {
     double microphoneVolume = 1;
     std::string processedMicrophone;
     double systemVolume = 1;
+    std::vector<DuckRange> musicDucking;
     std::string musicPath;
     double musicVolume = 0;
     bool smartCamera = false;

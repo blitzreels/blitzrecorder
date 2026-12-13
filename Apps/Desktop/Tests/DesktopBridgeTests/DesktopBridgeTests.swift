@@ -3,6 +3,20 @@ import XCTest
 @testable import DesktopBridge
 
 final class DesktopBridgeTests: XCTestCase {
+    func testDuckingFollowsTheEditedTimelineAndMergesPhrases() throws {
+        var levels = [Double](repeating: -65, count: 100)
+        for i in [8, 9, 20, 33, 34, 80] { levels[i] = -21 }
+        let cut: Fields = ["id": UUID().uuidString, "start": 0.6, "end": 1.6,
+                           "isEnabled": true, "kind": "manual", "source": "user"]
+        let result = try call(["command": "musicDucking", "rmsDb": levels, "cuts": [cut], "duration": 5])
+        let ranges = try XCTUnwrap(result["ranges"] as? [[String: Double]])
+        XCTAssertEqual(ranges.count, 2)
+        XCTAssertEqual(try XCTUnwrap(ranges.first?["start"]), 0.3, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(ranges.first?["end"]), 1.05, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(ranges.last?["start"]), 2.9, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(ranges.last?["end"]), 3.35, accuracy: 0.001)
+    }
+
     private func call(_ request: Fields) throws -> Fields {
         let input = try JSONSerialization.data(withJSONObject: request)
         let reply = DesktopBridge.handleJSON(String(decoding: input, as: UTF8.self))

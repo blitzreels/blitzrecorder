@@ -62,6 +62,18 @@ void checkMusicTrack() {
         std::int16_t tail[2]{};
         assert(music.read(tail, 4, 1) == 1 && tail[0] == 300 && tail[1] == -300);
         assert(!music.active());
+        music.setDucking({{0.25, 0.9}});
+        const auto level = [&](int frame) {
+            music.seek(frame, 96000, 96000);
+            std::int16_t samples[2]{};
+            assert(music.read(samples, 1, 1.0) == 1);
+            return samples[0];
+        };
+        assert(level(24000) == 150);
+        assert(level(48000) == 600);
+        assert(level(12000) == 600);
+        assert(level(13920) == 375);
+        assert(level(37200) == 375);
     }
     std::filesystem::remove(path);
 }

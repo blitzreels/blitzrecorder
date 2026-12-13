@@ -87,6 +87,11 @@ function updatePosition() {
 }
 async function togglePlay() {
   if (!playback || page() === "capture" || busy) return;
+  if (!playing && page() === "library" && edit.extras.microphoneVolume) {
+    const openingTake = opening;
+    await synchronizeVoice();
+    if (openingTake !== opening) return;
+  }
   if (!playing && position >= duration - 0.05) await seek(0);
   playing = (await native({ cmd: "playPause", ...project(), ...monitorOptions() })).playing;
   if (!playing && audition) {

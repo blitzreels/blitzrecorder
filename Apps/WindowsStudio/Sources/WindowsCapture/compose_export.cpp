@@ -1923,6 +1923,7 @@ int composeTakeFilesStyledCaptioned(
             return 1;
         }
         const int64_t length = std::llround(recipe.editedDuration * 48000.);
+        music.setDucking(recipe.musicDucking);
         music.seek(0, length, length);
     }
     const bool wantAudio = wantMusic || (recipe.microphoneVolume > 0 && br::fileExistsUtf8(mic.c_str())) ||

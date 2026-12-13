@@ -359,7 +359,7 @@ async function load(item) {
     const media = await native({ cmd: "openTakePlayback", ...payload() });
     if (token !== opening) return;
     playback = media;
-    synchronizeVoice();
+    if (page() === "editor" && edit.extras.microphoneVolume) synchronizeVoice();
     duration = media.durationSec;
     await refreshCaptions();
     if (token !== opening) return;
