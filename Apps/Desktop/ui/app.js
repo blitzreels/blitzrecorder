@@ -222,6 +222,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  selectedZoomPoint = -1;
   resetCleanup();
   ++opening;
   clearTimeout(previewTimer);

@@ -41,6 +41,25 @@ enum DesktopScene {
         return [["source": "screen", "style": "blur", "x": 0.0, "y": 0.0, "width": 1.0, "height": min(1, depth)]]
     }
 
+    static func zoomKeyframes(_ extras: Fields) throws -> [Fields] {
+        guard extras["zoomKeyframes"] != nil else { return [] }
+        guard let frames = extras["zoomKeyframes"] as? [Fields] else {
+            throw DesktopError.invalid("Could not read the screen zoom track.")
+        }
+        var previous = 0.0
+        for key in frames {
+            guard let time = key["time"] as? Double, time >= previous, time <= 86400,
+                  let amount = key["amount"] as? Double, (0...0.75).contains(amount),
+                  let center = key["position"] as? [String: Double],
+                  let x = center["x"], let y = center["y"], abs(x) <= 1, abs(y) <= 1,
+                  let curve = key["easing"] as? String, ["linear", "easeInOut"].contains(curve) else {
+                throw DesktopError.invalid("Could not read a zoom keyframe. Check the time, amount and position.")
+            }
+            previous = time
+        }
+        return frames
+    }
+
     static func resolve(_ request: Fields) throws -> Fields {
         guard let raw = request["scene"] as? Fields else { throw DesktopError.invalid("Missing scene layout.") }
         let scene: PortableSceneSnapshot = try DesktopBridge.decode(raw)
@@ -73,7 +92,11 @@ enum DesktopScene {
         common["canvasHeight"] = heightPx
         let backdrop = extras["backdrop"] as? String
         common["smartCamera"] = extras["smartCamera"] as? Bool ?? false
-        common["zoomEvents"] = request["zoomEvents"] as? [Fields] ?? []
+        let keys = try zoomKeyframes(extras)
+        let enabled = extras["zoomEnabled"] as? Bool ?? true
+        let events = keys.isEmpty ? request["zoomEvents"] as? [Fields] ?? [] : MacProject.windows(for: keys)
+        common["zoomEvents"] = enabled ? events : []
+        common["zoomKeyframes"] = enabled ? keys : []
 
         func layout(_ snapshot: PortableSceneSnapshot, backdrop: String?, message: String?) -> Fields {
             let resolved = PortableSceneResolver.resolve(scene: snapshot, sourceAspects: aspects, origin: .upperLeft)

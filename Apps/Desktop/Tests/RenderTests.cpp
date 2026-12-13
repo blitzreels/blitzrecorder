@@ -122,6 +122,15 @@ int main() {
     track->samples.push_back({1.07, .9, .8, true, true, false, 2});
     track->clicks.push_back(track->samples[1]);
     recipe.pointer = track;
+    auto keyed = recipe;
+    keyed.zoomKeys = {{.5,.1,-1,.4,false},{1.5,.5,1,-.4,true},{2.5,.5,-1,.4,false}};
+    auto linearPan = desktopStyleAt(base, keyed, .75);
+    assert(std::abs(linearPan.zoom_scale - 1.25) < 1e-8);
+    assert(std::abs(linearPan.zoom_center_x - .45) < 1e-8);
+    assert(std::abs(linearPan.zoom_center_y - .52) < 1e-8);
+    assert(std::abs(desktopStyleAt(base, keyed, 0).zoom_center_x - .45) < 1e-8);
+    assert(std::abs(desktopStyleAt(base, keyed, 1.75).zoom_center_x - .671875) < 1e-8);
+    assert(std::abs(desktopStyleAt(base, keyed, 3).zoom_center_x - .25) < 1e-8);
     auto start = desktopStyleAt(base, recipe, .2);
     assert(start.zoom_scale == 1 && start.pointer_scale == 0);
     auto peak = desktopStyleAt(base, recipe, 1.5);

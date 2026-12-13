@@ -54,6 +54,7 @@ function shortcuts() {
     ["Mark in or out", "I / O"],
     ["Select clip", "Ctrl A"],
     ["Split at playhead", "S"],
+    ["Add zoom point", "K"],
     ["Cut selected range", "X / Delete"],
     ["Clear range", "Esc"],
     ["Mute preview", "M"],

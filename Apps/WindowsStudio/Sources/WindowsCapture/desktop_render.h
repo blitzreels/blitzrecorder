@@ -39,6 +39,11 @@ struct CaptureRegion {
     }
 };
 
+struct DesktopZoomKey {
+    double time, amount, x, y;
+    bool linear;
+};
+
 struct StudioZoomEvent {
     double start, peakStart, peakEnd, end, x, y, scale;
 };
@@ -117,6 +122,7 @@ struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
     std::vector<StudioZoomEvent> zoom;
+    std::vector<DesktopZoomKey> zoomKeys;
     std::vector<SceneMarker> scenes;
     std::vector<CanvasMask> masks;
     std::vector<TitleImage> titles;
@@ -195,6 +201,22 @@ inline void applyPointer(const StudioExportRecipe& recipe, double seconds, br_sc
     }
 }
 
+inline br_scene_style sampleZoom(br_scene_style style, const std::vector<DesktopZoomKey>& keys, double seconds) {
+    if (keys.empty()) return style;
+    auto after = std::upper_bound(keys.begin(), keys.end(), seconds,
+        [](double t, const DesktopZoomKey& key) { return t < key.time; });
+    const auto& from = after == keys.begin() ? keys.front() : *std::prev(after);
+    const auto& to = after == keys.end() ? keys.back() : *after;
+    const auto span = to.time - from.time;
+    const auto t = span <= .0001 ? 1.0 : std::clamp((seconds - from.time) / span, 0.0, 1.0);
+    const auto weight = to.linear ? t : t * t * (3 - 2 * t);
+    const auto amount = std::clamp(from.amount + (to.amount - from.amount) * weight, 0.0, .75);
+    style.zoom_scale = 1 / (1 - amount);
+    style.zoom_center_x = .5 + (from.x + (to.x - from.x) * weight) * amount * .5;
+    style.zoom_center_y = .5 + (from.y + (to.y - from.y) * weight) * amount * .5;
+    return style;
+}
+
 inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExportRecipe& recipe, double seconds) {
     auto style = base;
     auto next = std::upper_bound(recipe.scenes.begin(), recipe.scenes.end(), seconds,
@@ -203,14 +225,14 @@ inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExp
     style.canvas_width = base.canvas_width;
     style.canvas_height = base.canvas_height;
     applyPointer(recipe, seconds, style);
-    if (recipe.zoom.empty()) return style;
+    if (recipe.zoom.empty()) return sampleZoom(style, recipe.zoomKeys, seconds);
     style.zoom_scale = 1;
     style.zoom_center_x = style.zoom_center_y = 0.5;
     auto upcoming = std::upper_bound(recipe.zoom.begin(), recipe.zoom.end(), seconds,
         [](double t, const StudioZoomEvent& z) { return t < z.start; });
-    if (upcoming == recipe.zoom.begin()) return style;
+    if (upcoming == recipe.zoom.begin()) return sampleZoom(style, recipe.zoomKeys, seconds);
     const auto& z = *std::prev(upcoming);
-    if (z.end <= seconds) return style;
+    if (z.end <= seconds) return sampleZoom(style, recipe.zoomKeys, seconds);
     const double t = std::clamp((std::min)(
         (seconds - z.start) / (std::max)(.001, z.peakStart - z.start),
         (z.end - seconds) / (std::max)(.001, z.end - z.peakEnd)), 0.0, 1.0);
@@ -222,7 +244,7 @@ inline br_scene_style desktopStyleAt(const br_scene_style& base, const StudioExp
         && (style.camera_x + style.camera_w / 2 > 0.5) == (z.x >= 0.5)) {
         style.camera_x += (1.0 - style.camera_w - 2 * style.camera_x) * weight;
     }
-    return style;
+    return sampleZoom(style, recipe.zoomKeys, seconds);
 }
 
 inline void blurRegion(unsigned char* pixels, unsigned width, unsigned height, unsigned stride, unsigned radius) {

@@ -84,6 +84,21 @@ class RenderTest(unittest.TestCase):
 
         return at
 
+    def test_keyframe_zoom_holds_and_applies_the_destination_easing(self):
+        self.style["zoomKeyframes"] = [
+            dict(time=0, amount=0.5, position=dict(x=-1, y=0), easing="easeInOut"),
+            dict(time=0.5, amount=0.5, position=dict(x=1, y=0), easing="linear"),
+            dict(time=1, amount=0.5, position=dict(x=-1, y=0), easing="easeInOut"),
+        ]
+        at = self.pixels()
+        self.assertGreater(at(frame=0, x=118)[1], 210)
+        self.assertGreater(at(frame=3, x=88)[1], 210)
+        self.assertLess(at(frame=3, x=103)[1], 30)
+        self.assertLess(at(frame=12, x=8)[1], 30)
+        self.assertLess(at(frame=15, x=27)[1], 30)
+        self.assertGreater(at(frame=15, x=12)[1], 210)
+        self.assertGreater(at(frame=23, x=110)[1], 210)
+
     def test_caption_timing_with_gaps_and_adjacent_cues(self):
         folder = self.root / ".captions-3352746F-8243-4AB3-8527-4F6315FF421C"
         folder.mkdir()

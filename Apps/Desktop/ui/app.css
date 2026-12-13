@@ -306,7 +306,13 @@ progress { width: 100%; accent-color: var(--accent) }
 #playhead { width: 2px; background: var(--text); z-index: 2 }
 #playhead:before { content:""; position: absolute; left: -4px; width: 10px; height: 10px; background: inherit; border-radius: 3px 3px 6px 6px }
 .splitAt { border-left: 2px solid #f8f8f8a6; top: 24px !important }
-.diamond { width: 9px; height: 9px; transform: rotate(45deg); background: #ed64ff; position: absolute; top: 8px }
+.zoomPoint { position: absolute; width: 20px; min-height: 23px; padding: 0; transform: translateX(-50%); touch-action: none; z-index: 1; cursor: ew-resize; background: none; border: 0 }
+.zoomPoint i { width: 11px; height: 11px; border-radius: 2px; transform: rotate(45deg); background: #e246eb; box-shadow:0 1px 3px #0005 }
+.zoomPoint:hover i, .zoomPoint.selected i { box-shadow: 0 0 0 2px var(--text); background:#da3be3 }
+.zoomPoint.selected, .zoomPoint:not(:disabled):hover { background:none }
+#lanes .zoomLane { overflow: visible; background: var(--fill) }
+#pointTime { max-width:110px }
+#inspector .motionActions { flex-wrap:wrap }
 footer { color: var(--sub); font-size: 10px; padding: 5px 11px; border-top: 1px solid var(--line) }
 @media(max-width:1180px){
   :root { --inputs: 232px }
@@ -473,7 +479,6 @@ dialog { overflow-y: auto }
 #lanes .track.short { height: 30px }
 #lanes .strip { display: flex; align-items: center }
 #lanes .tick { top: auto; margin-left: 6px; font-size: 10px; font-variant-numeric: tabular-nums }
-#lanes .diamond { top: auto; height: 10px; width: 10px }
 #lanes .media { border-color: var(--line); background-color: var(--selected) }
 #lanes .track:has(.composite) { height: 60px }
 #lanes .label svg { color: var(--sub) }

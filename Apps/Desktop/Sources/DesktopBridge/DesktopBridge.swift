@@ -219,6 +219,7 @@ struct DesktopProject {
         root["studioScene"] = try DesktopBridge.object(scene)
         root["cuts"] = try DesktopBridge.object(cuts)
         _ = try DesktopScene.privacyMasks(extras)
+        _ = try DesktopScene.zoomKeyframes(extras)
         var local = extras
         if var track = extras["music"] as? Fields {
             track.removeValue(forKey: "missing")

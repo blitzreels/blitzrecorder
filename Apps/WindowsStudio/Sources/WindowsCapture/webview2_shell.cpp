@@ -428,6 +428,15 @@ StudioExportRecipe readRecipe(const JsonObject& root) {
         const auto effect = cursor.GetNamedString(L"effect", L"ring");
         recipe.effect = effect == L"ripple" ? 1 : effect == L"halo" ? 2 : 0;
     }
+    if (root.HasKey(L"zoomKeyframes")) {
+        for (auto value : root.GetNamedArray(L"zoomKeyframes")) {
+            const auto key = value.GetObject();
+            const auto position = key.GetNamedObject(L"position");
+            recipe.zoomKeys.push_back({key.GetNamedNumber(L"time"), key.GetNamedNumber(L"amount"),
+                                       position.GetNamedNumber(L"x"), position.GetNamedNumber(L"y"),
+                                       key.GetNamedString(L"easing") == L"linear"});
+        }
+    }
     for (auto value : root.GetNamedArray(L"zoomEvents")) {
         const auto z = value.GetObject();
         recipe.zoom.push_back({z.GetNamedNumber(L"startTime"), z.GetNamedNumber(L"peakStart"),

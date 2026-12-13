@@ -305,18 +305,22 @@ function inspector() {
   if (active === "color") markup = sections(color());
   if (active === "motion") {
     const cursor = extras.cursor;
-    const count = extras.manualZoom.length + (config().autoZoom ? clicks.length : 0);
+    const count = zoomCount();
     const enabled = extras.zoomEnabled && count > 0;
     function effect({ id, label, detail, on }) {
       return `<div class="effect row"><span class="mini ${id}"><i></i></span>
         <div class="grow"><strong>${label}</strong><small>${detail}</small></div>
         <button id="${id}" aria-label="${label}" class="switch ${on ? "on" : ""}" role="switch" aria-checked="${on}"></button></div>`;
     }
-    const detail = count
-      ? count + " zoom" + (count === 1 ? "" : "s") + ". Eases back after each one."
-      : clicks.length
-        ? "Build zooms from " + clicks.length + " recorded clicks."
-        : "Add a zoom at the playhead.";
+    const detail =
+      count && !enabled
+        ? "Off. Your zooms are kept."
+        : count
+          ? count +
+            (count === 1 ? " zoom. Select a point to adjust it." : " zooms. Select a point to adjust it.")
+          : clicks.length
+            ? "Build zooms from " + clicks.length + " recorded clicks."
+            : "Add a zoom at the playhead.";
     const hints = {
       ring: "Mark the target with a fine ring.",
       ripple: "Send two soft waves from the target.",
@@ -325,13 +329,15 @@ function inspector() {
     markup = !has("screen")
       ? "<p>No screen track in this recording.</p>"
       : sections(
+          zoomPointPanel(),
           `<h3>Zoom</h3>
       ${count || clicks.length ? effect({ id: "screenZoom", label: "Screen zoom", detail, on: enabled }) : "<p>" + detail + "</p>"}
       <div class="column"><small>Strength</small>${choices({ key: "strength", values: ["subtle", "medium", "strong"], value: extras.strength })}</div>
       <div class="motionActions row"><button id="addZoom">${icon("zoom")}Add zoom at playhead</button>
       ${clicks.length ? '<button id="rebuild" class="quiet">Rebuild from clicks</button>' : ""}</div>
+      <button id="addPoint" class="quiet">${icon("plus")}Add zoom point</button>
       ${has("camera") && (count || clicks.length) ? effect({ id: "smartCamera", label: "Smart camera", detail: "Move the inset away from zoom targets.", on: extras.smartCamera }) : ""}
-      ${extras.manualZoom
+      ${(extras.zoomKeyframes ? [] : extras.manualZoom)
         .map(
           (
             event,
@@ -589,6 +595,7 @@ function inspector() {
     });
   }
   if (active === "motion") {
+    bindZoomInspector();
     const art = all(".effect .mini");
     thumbnails.get(take.directory)?.then((result) => {
       if (result) art.forEach((tile) => (tile.style.backgroundImage = `url("${result.image}")`));
@@ -596,7 +603,8 @@ function inspector() {
     if ($("screenZoom"))
       $("screenZoom").onclick = () => {
         change(() => {
-          if (!edit.extras.manualZoom.length && !config().autoZoom) {
+          if (!zoomPoints().length && !config().autoZoom) {
+            delete extras.zoomKeyframes;
             config().autoZoom = true;
             extras.zoomEnabled = true;
           } else extras.zoomEnabled = !extras.zoomEnabled;
@@ -606,6 +614,8 @@ function inspector() {
     if ($("rebuild"))
       $("rebuild").onclick = () => {
         change(() => {
+          selectedZoomPoint = -1;
+          delete extras.zoomKeyframes;
           extras.manualZoom = [];
           config().autoZoom = true;
           extras.zoomEnabled = true;
@@ -620,6 +630,10 @@ function inspector() {
               if (key === "strength") {
                 extras.strength = button.dataset.strength;
                 extras.manualZoom.forEach((event) => (event.targetScale = magnification()));
+                const points = extras.zoomKeyframes || [];
+                const max = points.reduce((value, point) => Math.max(value, point.amount), 0);
+                if (max)
+                  for (const key of points) key.amount = (key.amount / max) * (1 - 1 / magnification());
               } else extras.cursor[key] = button.dataset[key];
             });
             inspector();
@@ -629,11 +643,16 @@ function inspector() {
   }
   if ($("addZoom"))
     $("addZoom").onclick = () => {
-      const t = Math.min(position, Math.max(0, duration - 0.3)),
-        length = Math.min(duration - t, 3);
+      const t = Math.min(position, Math.max(0, duration - 0.3));
+      const points = zoomPoints();
+      const last = points.filter((point) => point.time <= t).at(-1);
+      const next = points.find((point) => point.time > t);
+      const length = Math.min(duration - t, 3, next ? next.time - t : 3);
+      if (length < 0.1 || (last && last.amount > 0) || (next && next.amount > 0))
+        return notify("Choose an empty part of the zoom track or add a zoom point here.");
       change(() => {
         extras.zoomEnabled = true;
-        extras.manualZoom.push({
+        const event = {
           startTime: t,
           peakStart: t + length * 0.18,
           peakEnd: t + length * 0.8,
@@ -641,7 +660,15 @@ function inspector() {
           centerX: 0.5,
           centerY: 0.5,
           targetScale: magnification(),
-        });
+        };
+        selectedZoomPoint = -1;
+        if (!extras.zoomKeyframes) extras.manualZoom.push(event);
+        else {
+          const added = eventPoints(event).filter(
+            (point) => !points.some((existing) => Math.abs(existing.time - point.time) < 0.001),
+          );
+          replaceZoomPoints([...points, ...added].sort((a, b) => a.time - b.time));
+        }
       });
       inspector();
     };

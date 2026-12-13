@@ -95,6 +95,9 @@ struct MacProject {
             "textOverlays": timeline["textOverlays"] as? [Fields] ?? [],
             "manualZoom": Self.windows(for: zoom["keyframes"] as? [Fields] ?? [])
         ]
+        if let frames = zoom["keyframes"] as? [Fields], !frames.isEmpty {
+            extras["zoomKeyframes"] = frames
+        }
         if let path = editor["backgroundMusicPath"] as? String, !path.isEmpty {
             let name = path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? "Music"
             var track: Fields = ["title": name, "volume": editor["backgroundMusicVolume"] as? Double ?? 0.18]

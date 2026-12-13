@@ -179,6 +179,27 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(states.compactMap { $0["pauseMessage"] as? String }, ["Stand by"])
     }
 
+    func testArbitraryZoomKeyframesArePreservedInPlaybackAndExport() throws {
+        let scene = try preset("Screen Fullscreen")
+        let keys: [Fields] = [0.0, 0.25, 0.44, 0.18].enumerated().map { index, amount in
+            ["id": UUID().uuidString, "time": Double(index) / 2, "amount": amount,
+             "position": ["x": Double(index) / 4, "y": -0.5], "easing": index == 1 ? "linear" : "easeInOut"]
+        }
+        var extras: Fields = ["zoomKeyframes": keys]
+        var request: Fields = ["command": "resolveDesktopScene", "scene": scene, "extras": extras]
+        for exporting in [false, true] {
+            request["exporting"] = exporting
+            let rendered = try XCTUnwrap(try call(request)["zoomKeyframes"] as? [Fields])
+            XCTAssertTrue((rendered as NSArray).isEqual(to: keys))
+        }
+        extras["zoomEnabled"] = false
+        request["extras"] = extras
+        XCTAssertTrue(try XCTUnwrap(try call(request)["zoomKeyframes"] as? [Fields]).isEmpty)
+        extras["zoomKeyframes"] = Array(keys.reversed())
+        request["extras"] = extras
+        XCTAssertThrowsError(try call(request))
+    }
+
     func testSharedSceneResolution() throws {
         let scene = try preset("Camera Inset")
         let cameraOnly = try preset("Webcam Fullscreen")
@@ -266,6 +287,9 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual(extras["backdrop"] as? String, "ocean")
         XCTAssertEqual(extras["microphoneVolume"] as? Double, 0)
         XCTAssertEqual(extras["systemAudioVolume"] as? Double, 0.6)
+        let importedKeys = try XCTUnwrap(extras["zoomKeyframes"] as? [Fields])
+        XCTAssertEqual(importedKeys.count, keys.count)
+        XCTAssertEqual(importedKeys[2]["id"] as? String, keys[2]["id"] as? String)
         let event = try XCTUnwrap((extras["manualZoom"] as? [Fields])?.first)
         XCTAssertEqual(event["targetScale"] as? Double, 2)
         XCTAssertEqual(try XCTUnwrap(event["centerX"] as? Double), 0.275, accuracy: 1e-6)

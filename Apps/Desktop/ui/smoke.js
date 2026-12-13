@@ -258,6 +258,32 @@ async function smoke() {
   $("undo").click();
   await saved;
   check(zoomEvents()[0].targetScale === 1.65);
+  check(all("[data-zoompoint]").length === 4);
+  document.querySelector('[data-zoompoint="1"]').click();
+  await until(() => $("pointTime") && Math.abs(position - 1.8) < 0.06);
+  document.querySelector('[data-curve="linear"]').click();
+  await saved;
+  check(edit.extras.zoomKeyframes[1].easing === "linear");
+  $("pointx").value = "65";
+  $("pointx").dispatchEvent(new Event("change"));
+  await saved;
+  check(edit.extras.zoomKeyframes[1].position.x === 0.65);
+  $("pointTime").value = "1.75";
+  $("pointTime").dispatchEvent(new Event("change"));
+  await saved;
+  await until(() => Math.abs(position - 1.75) < 0.05);
+  await seek(2.15);
+  $("addPoint").click();
+  await saved;
+  await until(() => edit.extras.zoomKeyframes.length === 5 && selectedZoomPoint === 2);
+  $("removePoint").click();
+  await saved;
+  check(edit.extras.zoomKeyframes.length === 4 && edit.extras.zoomKeyframes[1].time === 1.75);
+  const reopenedMotion = await native({ cmd: "metadata", ...project() });
+  check(
+    reopenedMotion.extras.zoomKeyframes[1].easing === "linear" &&
+      reopenedMotion.extras.zoomKeyframes[1].position.x === 0.65,
+  );
   document.querySelector('[data-tab="layout"]').click();
   $("shortcuts").click();
   check($("sheet").open && $("sheet").textContent.includes("Split at playhead"));

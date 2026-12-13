@@ -66,11 +66,7 @@ function positionCamera() {
   if (pip.hidden) return;
   const pad = scene.canvasPadding,
     frame = scene.cameraFrame;
-  if (
-    page() === "editor" &&
-    edit.extras.smartCamera &&
-    zoomEvents().some((event) => position >= event.startTime && position < event.endTime)
-  ) {
+  if (page() === "editor" && edit.extras.smartCamera && zoomAtPlayhead()) {
     pip.hidden = true;
     return;
   }
@@ -235,12 +231,8 @@ function timeline() {
       name: "Zoom",
       glyph: "zoom",
       short: true,
-      body: zoomEvents()
-        .map(
-          (event) => `<i class="diamond"
-      style="left:${fraction(event.peakStart)}"></i>`,
-        )
-        .join(""),
+      kind: "zoomLane",
+      body: zoomMarkers(),
     })}
     ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="left:${fraction(item.start)};width:${fraction(item.end - item.start)}">${esc(item.text)}</span>`).join("") }) : ""}
     ${
@@ -315,6 +307,7 @@ function timeline() {
       },
     });
   }
+  bindZoomMarkers();
   all("[data-timedcue]").forEach(
     (button) =>
       (button.onclick = () =>
@@ -476,7 +469,24 @@ document.addEventListener("keydown", (event) => {
     saved.then(() => notify("Changes saved"));
     return;
   }
+  if (!mod && key === "k" && has("screen")) {
+    event.preventDefault();
+    addZoomPoint().catch(failure);
+    return;
+  }
+  if (
+    !mod &&
+    ["delete", "backspace"].includes(key) &&
+    tab === "motion" &&
+    selectedZoomPoint >= 0 &&
+    $("removePoint")
+  ) {
+    event.preventDefault();
+    $("removePoint").click();
+    return;
+  }
   if (key === "escape") {
+    if ($("closePoint")) $("closePoint").click();
     $("rangeMenu").open = false;
     clearRange();
     showRange();

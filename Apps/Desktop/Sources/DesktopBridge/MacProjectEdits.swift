@@ -88,6 +88,16 @@ extension MacProject {
         let manual = edit.extras["manualZoom"] as? [Fields] ?? []
         let auto = (edit.scene["renderSettings"] as? Fields)?["autoZoom"] as? Bool ?? false
         let isEnabled = edit.extras["zoomEnabled"] as? Bool ?? true
+        if let frames = edit.extras["zoomKeyframes"] as? [Fields] {
+            if !(frames as NSArray).isEqual(to: zoom["keyframes"] as? [Fields] ?? []) {
+                zoom["generatedFromCursor"] = false
+                zoom["keyframes"] = frames
+                let peak = frames.compactMap { $0["amount"] as? Double }.max() ?? 0
+                zoom["intensity"] = 1 / (1 - min(0.75, max(0, peak)))
+            }
+            zoom["isEnabled"] = isEnabled
+            return zoom
+        }
         if !auto && (manual as NSArray).isEqual(to: original) && !zoom.isEmpty {
             zoom["isEnabled"] = isEnabled
             return zoom

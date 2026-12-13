@@ -256,6 +256,36 @@ def camera_position(*, style, x, width, canvas, offset):
     return expression(segments=segments, index=0, clock="t") if segments else str(x)
 
 
+def keyed_zoom(*, keys, width, height, fps, offset):
+    segments = []
+    for index, key in enumerate(keys):
+        target = keys[min(index + 1, len(keys) - 1)]
+        start = float(key["time"]) - offset
+        span = float(target["time"]) - float(key["time"])
+        t = f"clip((it-({start:.9f}))/{max(0.0001, span):.9f},0,1)"
+        if span <= 0.0001:
+            t = "1"
+        elif target["easing"] == "easeInOut":
+            t = f"(st(0,{t});ld(0)*ld(0)*(3-2*ld(0)))"
+
+        def properties(value):
+            amount = float(value["amount"])
+            x, y = [float(value["position"][axis]) for axis in ("x", "y")]
+            if not (0 <= amount <= 0.75 and abs(x) <= 1 and abs(y) <= 1):
+                raise ValueError("Invalid zoom keyframe")
+            return amount, x, y
+
+        fields = []
+        for a, b in zip(properties(key), properties(target)):
+            fields.append(f"({a:.9f}+({b - a:.9f})*{t})" if a != b else f"({a:.9f})")
+        segments.append((start, fields))
+    amount, x, y = [expression(segments=segments, index=i, clock="it") for i in range(3)]
+    return (
+        f"fps={fps},zoompan=z='1/(1-{amount})':x='iw*(1-1/zoom)*(1+{x})/2'"
+        f":y='ih*(1-1/zoom)*(1+{y})/2':d=1:s={width}x{height}:fps={fps}"
+    )
+
+
 def click_zoom(*, events, width, height, fps, offset=0):
     segments = []
     for event in events:
@@ -587,7 +617,8 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
     if not (2 <= sw <= w * 2 and 2 <= sh <= h * 2):
         raise ValueError("Invalid layer dimensions")
     events = style.get("zoomEvents") if key == "screen" else None
-    zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not events else 1
+    keys = style.get("zoomKeyframes") if key == "screen" else None
+    zoom = min(2.5, max(1, style.get("zoomScale", 1))) if key == "screen" and not (events or keys) else 1
     tw, th = round(sw * zoom / 2) * 2, round(sh * zoom / 2) * 2
     filters = [f"scale={tw}:{th}:force_original_aspect_ratio=increase", f"crop={tw}:{th}", "setsar=1"]
     if uv := style.get(key + "UV"):
@@ -595,7 +626,9 @@ def add_layer(*, graph, base, style, key, index, begin, end, stream, live, start
         if not (0 <= ux < 1 and 0 <= uy < 1 and 0 < uw <= 1 and 0 < uh <= 1):
             raise ValueError("Invalid source crop")
         filters = [f"crop=iw*{uw}:ih*{uh}:iw*{ux}:ih*{uy}:exact=1", f"scale={tw}:{th}", "setsar=1"]
-    if events:
+    if keys:
+        filters.append(keyed_zoom(keys=keys, width=sw, height=sh, fps=fps, offset=start))
+    elif events:
         filters.append(click_zoom(events=events, width=sw, height=sh, fps=fps, offset=start))
     elif zoom > 1:
         cx, cy = [style.get("zoomCenter" + axis, 0.5) for axis in "XY"]
