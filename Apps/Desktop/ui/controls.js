@@ -78,6 +78,7 @@ const paths = {
   hideControls: "M5 13h14",
   focus: "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6",
   landscape: "M2 5h20v14H2z",
+  copy: "M9 9h12v12H9zM15 5V3H3v12h2",
   vertical: "M6 2h12v20H6z",
   square: "M4 4h16v16H4z",
   record: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0 M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0",

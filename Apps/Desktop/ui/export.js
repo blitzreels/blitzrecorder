@@ -205,7 +205,7 @@ async function exportVideo({ forSharing = false } = {}) {
       id: "shareExport",
       run: () => shareSheet({ file: settings.format === "mp4" ? result.outputPath : null }),
     });
-    click({ id: "revealExport", run: reveal });
+    click({ id: "revealExport", run: () => revealFile(folderName(result.outputPath)) });
     return result;
   } catch (error) {
     modal(`<div class="stack"><h2>Export failed</h2><p>${esc(error.message)}</p></div>

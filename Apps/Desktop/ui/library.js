@@ -5,10 +5,11 @@ let matches = new Set();
 let searchTimer;
 let searchVersion = 0;
 let clipObserver;
+const normalizeSearch = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase().trim();
 function filtered() {
-  const lower = filter.toLocaleLowerCase();
+  const lower = normalizeSearch(filter);
   const items = library.filter((item) => {
-    if (!inFolder(item) || (!matches.has(item.directory) && !item.title.toLocaleLowerCase().includes(lower)))
+    if (!inFolder(item) || (!matches.has(item.directory) && !normalizeSearch(item.title).includes(lower)))
       return false;
     switch (collection) {
       case "Recorded":
@@ -28,9 +29,11 @@ function filtered() {
   return items;
 }
 function filterResults() {
+  resetSelection();
   listClips();
   const items = filtered();
   if (!items.some((item) => item.directory === take?.directory)) selectRecording(items[0]);
+  else if (detailTab === "Transcript" && $("info")) libraryTranscript($("info"));
 }
 function searchLibrary(term) {
   filter = term;
@@ -119,6 +122,8 @@ function clipPreview(directory) {
 async function showLibrary() {
   if (recording || busy) return;
   const selected = take?.directory || lastProject?.directory;
+  ++searchVersion;
+  clearTimeout(searchTimer);
   await leave();
   const ticket = opening;
   const result = await engine({ command: "desktopLibrary", root: init.outputRoot });
@@ -137,7 +142,8 @@ async function showLibrary() {
       { id: "grid", icon: "grid", label: "Grid" },
     ],
   })}
-    <button id="import">${icon("import")}Import video…</button>${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
+    ${removedBatch().length ? `<button id="undoTrash" title="Undo move to Trash (Ctrl+Z)">${icon("undo")}Undo</button>` : ""}
+    <button id="import">${icon("import")}Import video…</button>${tool({ id: "libraryTrash", glyph: "trash", label: "BlitzRecorder Trash" })}${tool({ id: "refresh", glyph: "refresh", label: "Refresh recordings" })}`;
   $("left").innerHTML =
     `<div class="row find"><label class="row grow">${icon("search")}<input type="search" id="search"
     placeholder="Search titles and spoken words" aria-label="Search titles and spoken words" value="${esc(filter)}"></label>
@@ -195,11 +201,26 @@ async function showLibrary() {
   );
   if ($("unpinFolder")) click({ id: "unpinFolder", run: unpinFolder });
   click({ id: "refresh", run: showLibrary });
+  click({ id: "libraryTrash", run: openTrash });
+  if ($("undoTrash")) click({ id: "undoTrash", run: undoRemoval });
   click({ id: "import", run: importVideo });
   listClips();
   await selectRecording(
     filtered().find((item) => pathKey(item.directory) === pathKey(selected)) || filtered()[0],
   );
+}
+function observeClips() {
+  clipObserver?.disconnect();
+  const observer = (clipObserver = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      observer.unobserve(target);
+      clipPreview(target.dataset.path).then((result) => {
+        if (result && target.isConnected) target.src = result.image;
+      });
+    }
+  }));
+  return observer;
 }
 function listClips() {
   const list = $("clips");
@@ -208,21 +229,7 @@ function listClips() {
   );
   list.classList.toggle("grid", prefs.view === "grid");
   list.replaceChildren();
-  clipObserver?.disconnect();
-  const observer = (clipObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries)
-        if (entry.isIntersecting) {
-          const img = entry.target;
-          observer.unobserve(img);
-          const directory = img.dataset.path;
-          clipPreview(directory).then((result) => {
-            if (result) img.src = result.image;
-          });
-        }
-    },
-    { root: list },
-  ));
+  const observer = observeClips();
   let previous;
   for (const item of filtered()) {
     const day = displayDate(item.created);
@@ -238,14 +245,143 @@ function listClips() {
     button.dataset.path = item.directory;
     const at = new Date(item.created).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
     button.innerHTML = `<img alt=""><span><strong>${esc(scopedTitle(item))}</strong><small>${esc(at)} · ${esc(item.resolution || describe(item))}</small></span>`;
-    button.onclick = () => selectRecording(item);
-    button.ondblclick = () => openEditor(item);
+    button.onclick = (event) => chooseRecording({ item, event });
+    button.ondblclick = (event) => {
+      if (!busy && !event.ctrlKey && !event.metaKey && !event.shiftKey) openEditor(item);
+    };
     list.append(button);
     const img = button.querySelector("img");
     img.dataset.path = item.directory;
     observer.observe(img);
   }
   highlight();
+}
+function transcriptMoments() {
+  const words = transcript?.words || [];
+  const query = normalizeSearch(filter);
+  if (!query || !words.length) return [];
+  let text = "";
+  const offsets = [];
+  for (const word of words) {
+    if (text) text += " ";
+    offsets.push(text.length);
+    text += normalizeSearch(word.text);
+  }
+  let index = 0,
+    offset = 0;
+  const results = [];
+  while ((offset = text.indexOf(query, offset)) !== -1) {
+    while (index + 1 < offsets.length && offsets[index + 1] <= offset) index++;
+    const start = index;
+    offset += query.length;
+    while (index + 1 < offsets.length && offsets[index + 1] < offset) index++;
+    const left = Math.max(0, start - 5),
+      right = Math.min(index + 8, words.length);
+    const excerpt = words.slice(left, right).map((word, i) => {
+      const label = esc(word.text);
+      return i + left >= start && i + left <= index ? `<mark>${label}</mark>` : label;
+    });
+    results.push({
+      time: words[start].startTime,
+      before: left > 0,
+      after: right < words.length,
+      excerpt: excerpt.join(" "),
+    });
+  }
+  return results;
+}
+function libraryTranscript(info) {
+  const results = transcriptMoments();
+  if (results.length) {
+    info.innerHTML = `<div class="line"><strong>${results.length} matching moment${results.length > 1 ? "s" : ""}</strong>
+      <button id="wholeTranscript" class="quiet">Show full transcript</button></div>
+      <div id="moments" class="column"></div>`;
+    const target = $("moments");
+    let offset = 0;
+    function more() {
+      const end = Math.min(offset + 50, results.length);
+      for (const item of results.slice(offset, end)) {
+        const button = document.createElement("button");
+        button.className = "moment quiet";
+        button.innerHTML = `<small>${timecode(item.time)}</small><span>${item.before ? "… " : ""}${item.excerpt}${item.after ? " …" : ""}</span>`;
+        button.onclick = () => seek(item.time).catch(failure);
+        target.append(button);
+      }
+      offset = end;
+      if (end < results.length) {
+        const next = document.createElement("button");
+        next.textContent = "Show more";
+        next.onclick = () => {
+          next.remove();
+          more();
+        };
+        target.append(next);
+      }
+    }
+    more();
+    click({
+      id: "wholeTranscript",
+      run: () => {
+        $("search").value = "";
+        searchLibrary("");
+      },
+    });
+    return;
+  }
+  if (!transcript?.text && !transcript?.words?.length) {
+    const canTranscribe = take.microphonePath || take.systemAudioPath;
+    info.innerHTML = `<h3>Transcript</h3><div class="line">
+    <div class="column"><strong>No transcript</strong>
+    <small>${canTranscribe ? "Generate timed text on this device." : "This recording has no audio track."}</small></div>
+    ${canTranscribe ? `<button id="transcribe" ${speechJob ? "disabled" : ""}>${speechJob === take.directory ? "Transcribing…" : "Generate Transcript"}</button>` : ""}</div>`;
+    if ($("transcribe")) click({ id: "transcribe", run: transcribe });
+    return;
+  }
+  showTranscript(info);
+  info.insertAdjacentHTML(
+    "afterbegin",
+    `<div class="line"><h3>Transcript</h3><button id="copyTranscript" class="quiet">${icon("copy")}Copy transcript</button></div>`,
+  );
+  click({
+    id: "copyTranscript",
+    run: () =>
+      copyText({
+        text: transcript.text || transcript.words.map((word) => word.text).join(" "),
+        label: "Transcript copied",
+      }),
+  });
+}
+function fileSize(bytes) {
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(2) + " GB";
+  if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + " MB";
+  return Math.max(1, Math.round(bytes / 1000)) + " KB";
+}
+function revealFile(name) {
+  return native({ cmd: "revealInExplorer", path: take.directory, file: name });
+}
+function originalFiles(info) {
+  const files = metadata.sourceFiles || [];
+  info.innerHTML = `<div class="line"><h3>Source files</h3><small>${fileSize(files.reduce((total, file) => total + file.bytes, 0))}</small></div>
+    <div class="sources">${files
+      .map((file, i) => {
+        const size = playback.inputs[file.track];
+        const glyph =
+          file.track === "screen"
+            ? "screen"
+            : file.track.startsWith("camera")
+              ? "camera"
+              : file.track === "systemAudio"
+                ? "audio"
+                : "mic";
+        return `<button class="row asset" id="source${i}" title="Show ${esc(file.name)} in folder">
+      <span class="assetIcon">${icon(glyph)}</span><span class="column grow"><strong>${esc(file.label)}</strong>
+      <small>${esc(file.name)} · ${fileSize(file.bytes)}</small>${size ? `<small>${size.width} × ${size.height} · ${Number(size.fps.toFixed(2))} fps</small>` : ""}</span>${icon("folder")}</button>`;
+      })
+      .join("")}</div>
+    <div class="row"><button id="rename">Rename…</button><button id="showFiles">Show folder</button></div>`;
+  files.forEach((file, i) => click({ id: "source" + i, run: () => revealFile(file.name) }));
+  click({ id: "showFiles", run: reveal });
+  click({ id: "rename", run: arrangeRecording });
 }
 function libraryDetail() {
   const at = new Date(metadata.created).toLocaleString(undefined, {
@@ -255,9 +391,11 @@ function libraryDetail() {
     hour: "2-digit",
     minute: "2-digit",
   });
-  $("heading").innerHTML = `<div class="line"><h1 class="ellipsis">${esc(take.title)}</h1>
+  $("heading").innerHTML =
+    `<div class="line"><h1 id="recordingTitle" title="Double-click to rename" class="ellipsis">${esc(take.title)}</h1>
     <div class="row">${tool({ id: "organize", glyph: "organize", label: "Rename or move to folder" })}
-    ${tool({ id: "reveal", glyph: "folder", label: "Show recording folder" })}</div></div>
+    ${tool({ id: "reveal", glyph: "folder", label: "Show recording folder" })}
+    ${tool({ id: "removeProject", glyph: "trash", label: "Move to Trash…" })}</div></div>
     <small>${esc(at)} · ${timecode(map.editedDuration)} · ${transcript?.text ? "Transcript" : "No transcript"}</small>
     <div class="row projectActions">
       <button id="edit" class="accent">${icon("edit")}Edit recording</button>
@@ -265,8 +403,10 @@ function libraryDetail() {
       <button id="libraryShare">${icon("link")}Share</button>
       <button id="libraryAI">${icon("ai")}Copy AI context</button>
     </div>`;
+  $("recordingTitle").ondblclick = arrangeRecording;
   click({ id: "organize", run: arrangeRecording });
   click({ id: "reveal", run: reveal });
+  click({ id: "removeProject", run: confirmRemoval });
   click({ id: "edit", run: () => openEditor(take) });
   click({ id: "libraryExport", run: exportSheet });
   click({ id: "libraryShare", run: () => shareSheet() });
@@ -309,13 +449,8 @@ function libraryDetail() {
       }),
   );
   const info = $("info");
-  if (detailTab === "Transcript") showTranscript(info);
-  if (detailTab === "Files") {
-    info.innerHTML = `<p>${esc(describe(take))} · ${sourceInfo()}</p><div class="row"><button id="rename">Rename…</button>
-      <button id="showFiles">Show folder</button></div>`;
-    click({ id: "showFiles", run: reveal });
-    click({ id: "rename", run: arrangeRecording });
-  }
+  if (detailTab === "Transcript") libraryTranscript(info);
+  if (detailTab === "Files") originalFiles(info);
   if (detailTab === "Exports") {
     info.innerHTML =
       metadata.exports
@@ -325,12 +460,16 @@ function libraryDetail() {
             i,
           ) => `<div class="line"><div class="column grow"><span class="ellipsis">${esc(file.name)}</span>
       <small>${esc(exportDescription(file))} · ${esc(new Date(file.created * 1000).toLocaleString())}</small></div>
+      ${tool({ id: "locateExport" + i, glyph: "folder", label: "Show " + esc(file.name) + " in folder" })}
       ${file.name.endsWith(".mp4") ? `<button id="shareVariant${i}">${icon("link")}Share</button>` : ""}</div>`,
         )
         .join("") || "<p>No exports yet.</p>";
     if (metadata.exports.length) {
       info.insertAdjacentHTML("beforeend", '<button id="exportsFolder">Show exports in folder</button>');
       click({ id: "exportsFolder", run: reveal });
+      metadata.exports.forEach((file, i) =>
+        click({ id: "locateExport" + i, run: () => revealFile(file.name) }),
+      );
       metadata.exports.forEach(
         (file, i) =>
           file.name.endsWith(".mp4") &&

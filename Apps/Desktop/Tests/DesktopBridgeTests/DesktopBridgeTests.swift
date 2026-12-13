@@ -31,6 +31,50 @@ final class DesktopBridgeTests: XCTestCase {
         try call(["command": "applyPreset", "preset": name, "layout": "YouTube 16:9"])
     }
 
+    func testLibraryTrashRestoreSurvivesRestartAndNeverReplacesARecording() throws {
+        let manager = FileManager.default
+        let home = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let root = home.appendingPathComponent("My recordings")
+        defer { try? manager.removeItem(at: home) }
+        let direct = root.appendingPathComponent("take-1")
+        let nested = root.appendingPathComponent("BlitzRecorder Source Takes/Été")
+        let elsewhere = home.appendingPathComponent("take-3")
+        let other = root.appendingPathComponent("Documents")
+        let missing = root.appendingPathComponent("take-invalid")
+        let source = Data(#"{"sources":[{"role":"screen","path":"screen.mp4"}],"version":1}"#.utf8)
+        for directory in [direct, nested, elsewhere, other, missing] {
+            try manager.createDirectory(at: directory, withIntermediateDirectories: true)
+            if directory != missing { try source.write(to: directory.appendingPathComponent("project.blitzrecorder.json")) }
+            try Data([1, 2, 3]).write(to: directory.appendingPathComponent("screen.mp4"))
+        }
+        let base: Fields = ["root": root.path, "command": "libraryTrash"]
+        var items = [direct, nested, elsewhere, other, missing]
+        #if !os(Windows)
+        let alias = root.appendingPathComponent("take-alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: elsewhere)
+        items.append(alias)
+        #endif
+        let move = try call(base.merging(["action": "trash", "items": items.map(\.path)]) { _, new in new })
+        XCTAssertEqual((move["errors"] as? [String])?.count, items.count - 2)
+        XCTAssertEqual((move["items"] as? [Fields])?.count, 2)
+        for item in [direct, nested] { XCTAssertFalse(manager.fileExists(atPath: item.path)) }
+        for item in [elsewhere, other, missing] { XCTAssertTrue(manager.fileExists(atPath: item.path)) }
+        let list = base.merging(["action": "list"]) { _, new in new }
+        let ids = try XCTUnwrap(try call(list)["items"] as? [Fields]).compactMap { $0["id"] as? String }
+        XCTAssertEqual(ids.count, 2)
+        try Data([9]).write(to: direct)
+        let restore = base.merging(["action":"restore", "items":ids]) { _,new in new }
+        let result = try call(restore)
+        XCTAssertEqual((result["errors"] as? [String])?.count, 1)
+        XCTAssertEqual(try Data(contentsOf: direct), Data([9]))
+        XCTAssertEqual(try Data(contentsOf: nested.appendingPathComponent("screen.mp4")), Data([1,2,3]))
+        try manager.removeItem(at: direct)
+        let repeated = try call(restore)
+        XCTAssertEqual((repeated["items"] as? [Fields])?.count, 1)
+        XCTAssertEqual(try Data(contentsOf: direct.appendingPathComponent("project.blitzrecorder.json")), source)
+        XCTAssertEqual((try call(list)["items"] as? [Fields])?.count, 0)
+    }
+
     func testOriginalMediaIncludesAnglesAndIsolatedInputsButSkipsLinks() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -501,6 +545,25 @@ final class DesktopBridgeTests: XCTestCase {
             XCTAssertThrowsError(try DesktopScene.audioRegions(["audioRegions": [bad]]))
         }
         XCTAssertThrowsError(try DesktopScene.audioRegions(["audioRegions": [microphone, microphone]]))
+    }
+
+    func testRecordingSummaryReadsMovieTimescaleAndRejectsBrokenAtoms() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let atom: [UInt8] = [0, 0, 0, 8] + Array("free".utf8)
+        let movie: [UInt8] = [0, 0, 0, 36] + Array("moov".utf8)
+        let header: [UInt8] = [0, 0, 0, 28] + Array("mvhd".utf8) + Array(repeating: 0, count: 12)
+        let valid = atom + movie + header + [0, 0, 0, 100, 0, 0, 1, 44]
+        try Data(valid).write(to: file)
+        XCTAssertEqual(try LibraryMetrics.movieSeconds(at: file), 3)
+        let extended: [UInt8] = [0, 0, 0, 1] + Array("moov".utf8) + [0, 0, 0, 0, 0, 0, 0, 56]
+        let wide: [UInt8] = [0, 0, 0, 40] + Array("mvhd".utf8) + [1] + Array(repeating: 0, count: 19)
+        try Data(extended + wide + [0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 90]).write(to: file)
+        XCTAssertEqual(try LibraryMetrics.movieSeconds(at: file), 1.5)
+        for malformed: [UInt8] in [Array(valid.dropLast()), atom, [0, 0, 0, 1], Array(valid.dropFirst(12))] {
+            try Data(malformed).write(to: file)
+            XCTAssertNil(try LibraryMetrics.movieSeconds(at: file))
+        }
     }
 
     func testInvalidPrivacyDataFailsClosed() throws {

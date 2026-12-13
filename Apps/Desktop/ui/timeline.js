@@ -375,6 +375,7 @@ document.addEventListener("keydown", (event) => {
     if (!recording) browseFolder("");
     return;
   }
+  if (page() === "library" && libraryKey(event)) return;
   if (page() === "capture") {
     if (mod && key === "l" && !recording) {
       event.preventDefault();

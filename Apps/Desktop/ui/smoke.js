@@ -46,13 +46,16 @@ async function smoke() {
     await document.fonts.ready;
     check((await document.fonts.load('550 13px "Inter"', "BlitzRecorder")).length > 0);
     await new Promise((resolve) => setTimeout(resolve, 220));
-    const view = document.body.dataset.hud
-      ? $("dock")
-      : page() === "settings"
-        ? $("preferences")
-        : page() === "shared"
-          ? $("sharedLibrary")
-          : $("viewport");
+    const view =
+      name === "Selection"
+        ? $("detail")
+        : document.body.dataset.hud
+          ? $("dock")
+          : page() === "settings"
+            ? $("preferences")
+            : page() === "shared"
+              ? $("sharedLibrary")
+              : $("viewport");
     const repaint = windowsHost
       ? setInterval(() => {
           view.style.opacity = view.style.opacity === "0.999" ? "1" : "0.999";
@@ -153,6 +156,14 @@ async function smoke() {
   $("search").value = "";
   $("search").dispatchEvent(new Event("input"));
   await snapshot("Recordings");
+  document.querySelector('[data-detail="Files"]').click();
+  check(
+    metadata.sourceFiles.some((file) => file.label === "Camera") &&
+      metadata.sourceFiles.some((file) => file.label === "Microphone"),
+  );
+  check(all(".sources .asset").length === metadata.sourceFiles.length);
+  await snapshot("Files");
+  document.querySelector('[data-detail="Transcript"]').click();
   check(page() === "library" && take.cameraPath && take.microphonePath && duration > 2.8);
   $("edit").click();
   await until(() => $("split") && !$("frame").hidden && $("frame").complete);
@@ -675,6 +686,20 @@ async function smoke() {
       metadata.exports.every((item) => item.duration > 1.8 && item.height === 360),
   );
   const original = take.directory;
+  document.querySelector('[data-detail="Exports"]').click();
+  check(all('[id^="locateExport"]').length === 5 && all('[id^="shareVariant"]').length === 3);
+  document.querySelector('[data-detail="Transcript"]').click();
+  if (/country/i.test(transcript?.text || "")) {
+    $("search").value = "COUNTRY";
+    $("search").dispatchEvent(new Event("input"));
+    await until(() => $("wholeTranscript") && document.querySelector(".moment mark"));
+    const moment = transcriptMoments()[0];
+    document.querySelector(".moment").click();
+    await until(() => Math.abs(position - moment.time) < 0.06);
+    check(/country/i.test(document.querySelector(".moment mark").textContent));
+    $("wholeTranscript").click();
+    await until(() => !filter && $("copyTranscript"));
+  }
   $("import").click();
   await until(() => !busy && $("edit") && playback);
   if (!take.screenPath || take.directory === original || duration <= 1.8) {
@@ -689,7 +714,35 @@ async function smoke() {
     );
   }
   check(take.screenPath && take.microphonePath && !take.cameraPath && duration < 2.2);
+  const imported = take.directory;
+  await browseFolder("");
+  check(
+    init.smoke &&
+      library.length === 2 &&
+      library.every((item) => [original, imported].includes(item.directory)),
+  );
+  const selectAll = () =>
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }));
+  selectAll();
+  await until(() => $("bulkSize") && $("bulkSize").textContent !== "—");
+  check(all(".bulkCard").length === 2 && $("bulkTime").textContent !== "—");
+  await until(() => all(".bulkCard img").every((img) => img.naturalWidth > 0) && $("toast").hidden);
+  await snapshot("Selection");
+  $("removeProjects").click();
+  $("sheet").querySelector("[data-close]").click();
+  check(library.length === 2 && !removedBatch().length);
+  $("removeProjects").click();
+  $("confirmRemoval").click();
+  await until(() => !busy && $("undoTrash") && $("first"));
+  check(library.length === 0 && removedBatch().length === 2);
+  $("libraryTrash").click();
+  await until(() => all("[data-restore]").length === 2);
+  $("sheet").close();
+  $("undoTrash").click();
+  await until(() => !busy && library.length === 2 && !removedBatch().length && $("edit") && playback);
+  check(library.some((item) => item.directory === imported));
   await openEditor(library.find((item) => item.directory === original));
+  check(metadata.exports.length === 5 && voiceOptions().enhancesVoice);
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });
   $("new").click();
   await until(() => page() === "capture" && $("record"));
@@ -869,6 +922,7 @@ async function smoke() {
         innerHeight === 50,
     );
     check(!$("scenes").clientHeight && $("stop").getBoundingClientRect().right <= innerWidth);
+    check($("toast").hidden);
     await snapshot("Recording");
     $("pause").click();
     await until(() => paused && !$("pause").disabled);

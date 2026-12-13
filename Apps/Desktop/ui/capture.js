@@ -570,6 +570,8 @@ async function record() {
   if (busy || recording) return;
   busy = true;
   lockCapture(true);
+  clearTimeout(toastTimer);
+  $("toast").hidden = true;
   cancelCountdown = false;
   clearTimeout(previewTimer);
   try {

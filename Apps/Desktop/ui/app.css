@@ -146,6 +146,17 @@ body[data-page=library] #center { padding: 22px 30px 12px; background: var(--pag
 #heading:empty, #dock:empty, #detail:empty { display: none }
 #heading { margin-bottom: 18px }
 #detail { grid-area: 3 / 1; padding-top: 18px; min-height: 135px; overflow: auto }
+#info { gap: 12px }
+#info h3 { margin: 0 }
+.moment { display: grid; grid-template-columns: 52px 1fr; text-align: left; align-items: baseline; padding-block: 9px; white-space: normal; line-height: 1.45 }
+.moment small { color: var(--accent); font-variant-numeric: tabular-nums }
+.moment mark { color: var(--text); font-weight: 650; background: color-mix(in srgb,var(--accent) 21%,transparent); border-radius: 3px }
+.sources { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(224px,100%),1fr)); gap: 9px }
+.sources .asset { padding: 11px; justify-content: flex-start; text-align: left; min-width: 0; gap: 10px; white-space: normal; border-radius: 10px }
+.asset small { overflow-wrap: anywhere }
+.asset .column { gap: 3px }
+.assetIcon { width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; background: var(--page); border-radius: 7px }
+.assetIcon svg { width: 20px; height: 20px }
 #detail .seg { max-width: 450px; margin-bottom: 15px }
 #viewport { position: relative; display: grid; place-items: center; background: #09090a }
 body[data-page=library] #viewport { grid-area: 2 / 1; min-height: 168px; max-height: max(175px,calc(100vh - 395px)); width: 100%; aspect-ratio: var(--canvas,16/9); align-self: start; border-radius: 13px }
@@ -798,3 +809,19 @@ body[data-hud] #moveControls:active { cursor:grabbing }
   #dock .capsule #scenes .choice { padding:5px 12px; min-width:74px; min-height:74px; font-size:11px }
   #dock .capsule .miniScene { height:41px }
 }
+
+body[data-page=library] #center.multiple { display: flex; flex-direction: column }
+.multiple #viewport { display: none }
+.multiple #detail { flex: 1; padding: 1px; min-height: 186px; max-height: 520px }
+.bulkHeader, body[data-page=library] .multiple #dock { flex-wrap: wrap }
+.bulkHeader .row > div { background: var(--fill); border: 1px solid var(--line); padding: 9px 14px; border-radius: 11px; gap: 4px; min-width: 88px }
+.bulkHeader h1 { margin-bottom: 5px }
+.bulkProjects { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,280px),1fr)); gap: 14px }
+button.bulkCard { padding: 0 0 12px; align-items: start; border-radius: 12px; gap: 5px; overflow: hidden; white-space: normal }
+.bulkCard img { aspect-ratio: 16/9; width: 100%; background: var(--page); object-fit: cover; margin-bottom: 6px }
+.bulkCard strong, .bulkCard small { padding: 0 12px; max-width: 100% }
+body[data-page=library] #center.multiple #dock { order: 4; margin: 18px 0 0; align-self: stretch; background: none; padding: 0; border: 0; color: var(--text); justify-content: space-between }
+.danger { color: var(--red) }
+button.danger:hover { background: #fa544723; border-color: #fa544745 }
+.trashList { max-height: 45vh; overflow-y: auto }
+.trashList .line { padding: 10px 0; border-bottom: 1px solid var(--line) }

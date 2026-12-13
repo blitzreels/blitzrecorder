@@ -18,6 +18,16 @@ The app reports when a global shortcut is unavailable.
 On Wayland, bring BlitzRecorder back to the foreground to stop recording.
 The host desktop controls screen selection, capture permissions and which windows appear in the video.
 
+## Library
+
+- Search by title or spoken words. Select a match in Transcript to play from that word.
+- Open Files to see each original track. Open Exports to locate or share a rendered file.
+- Ctrl click selects multiple projects. Shift click selects a range. Ctrl A selects the filtered list.
+- Delete asks before moving whole projects to this library's BlitzRecorder Trash.
+  Ctrl Z restores the last batch. Open Trash in the Library toolbar to restore individual projects after a restart.
+  The folders stay on disk in `.BlitzRecorder-Trash` inside the recordings folder.
+  Moving a project leaves shared links active. Use Shared to revoke a link separately.
+
 ## Edit, export and share
 
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.

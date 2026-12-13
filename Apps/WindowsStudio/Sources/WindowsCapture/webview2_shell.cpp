@@ -21,6 +21,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <wincodec.h>
 #include <wincrypt.h>
 #pragma comment(lib, "crypt32.lib")
@@ -1176,7 +1177,8 @@ void thumbnail(const std::string& id, const std::string& dir, const std::string&
 void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
-        name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
+        name != "Files" && name != "Selection" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1639,6 +1641,21 @@ void handleWebMessage(const std::string& msg) {
             if (!target.empty()) {
                 std::wstring wide = br::utf8ToWide(target);
                 std::error_code error;
+                const auto file = br::utf8ToWide(extractJsonStringField(msg, "file"));
+                if (!file.empty()) {
+                    std::filesystem::path folder(wide);
+                    const auto asset = folder / file;
+                    if (file.find_first_of(L"/\\:") != std::wstring::npos || file == L"." || file == L".."
+                        || !std::filesystem::is_regular_file(std::filesystem::symlink_status(asset, error))) {
+                        return reject(reqId, "This recording file is unavailable.");
+                    }
+                    PIDLIST_ABSOLUTE identifier = nullptr;
+                    HRESULT result = SHParseDisplayName(asset.c_str(), nullptr, &identifier, 0, nullptr);
+                    if (SUCCEEDED(result) && identifier) result = SHOpenFolderAndSelectItems(identifier, 0, nullptr, 0);
+                    CoTaskMemFree(identifier);
+                    if (FAILED(result)) return reject(reqId, "Could not locate this file in Explorer.");
+                    return answer(reqId);
+                }
                 if (target == gWv.outputRoot) std::filesystem::create_directories(wide, error);
                 if (error || !std::filesystem::is_directory(wide, error)
                     || reinterpret_cast<INT_PTR>(ShellExecuteW(gWv.hwnd, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
@@ -2060,6 +2077,12 @@ void handleWebMessage(const std::string& msg) {
         return;
     }
 
+    if (extractJsonStringField(msg, "command") == "libraryTrash") {
+        if (gWv.recording || gWv.exporting.load() || gWv.importing) return reject(reqId, "A media job is already running.");
+        auto command = JsonObject::Parse(winrt::to_hstring(msg));
+        command.SetNamedValue(L"root", winrt::Windows::Data::Json::JsonValue::CreateStringValue(winrt::to_hstring(gWv.outputRoot)));
+        return postJsonToUi(bridgeReply(winrt::to_string(command.Stringify()), reqId));
+    }
     if (extractJsonStringField(msg, "command") == "hosting") {
         if (gWv.hosting) return reject(reqId, "A sharing request is already in progress.");
         gWv.hosting = true;

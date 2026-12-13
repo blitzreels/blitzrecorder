@@ -338,7 +338,9 @@ class Studio:
         if "directory" in request:
             request["directory"] = str(self.directory(request["directory"]))
         if not cmd:
-            if request["command"] in ("listTakes", "desktopLibrary"):
+            if request["command"] == "libraryTrash" and self.capture:
+                raise ValueError("Stop recording before changing the library.")
+            if request["command"] in ("listTakes", "desktopLibrary", "libraryTrash"):
                 request["root"] = str(self.root)
             if request["command"] == "importWhisperJson":
                 raise ValueError("Use local transcription")
@@ -564,7 +566,31 @@ class Studio:
                 hasClicks=any(p["click"] for p in self.cursor_points),
             )
         elif cmd == "revealInExplorer":
-            subprocess.Popen(["xdg-open", self.directory(request["path"])])
+            folder = self.directory(request["path"])
+            if name := request.get("file"):
+                asset = folder / name
+                if Path(name).name != name or asset.is_symlink() or not asset.is_file():
+                    raise ValueError("This recording file is unavailable.")
+                from gi.repository import Gio, GLib
+
+                try:
+                    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+                    bus.call_sync(
+                        "org.freedesktop.FileManager1",
+                        "/org/freedesktop/FileManager1",
+                        "org.freedesktop.FileManager1",
+                        "ShowItems",
+                        GLib.Variant("(ass)", ([asset.as_uri()], "")),
+                        None,
+                        Gio.DBusCallFlags.NONE,
+                        1500,
+                        None,
+                    )
+                    return {"opened": True}
+                except GLib.Error:
+                    pass
+            subprocess.Popen(["xdg-open", folder])
+            return {"opened": True}
         elif not self.take or not Path(request.get("directory", self.take["directory"])).samefile(
             self.take["directory"]
         ):
@@ -815,6 +841,8 @@ def main():
                 "Angles",
                 "Voice",
                 "Guides",
+                "Files",
+                "Selection",
                 "Layout",
                 "Audio",
                 "Recording",

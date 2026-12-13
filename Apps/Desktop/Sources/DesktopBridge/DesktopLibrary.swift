@@ -50,6 +50,13 @@ enum DesktopLibrary {
         }
         let root = URL(fileURLWithPath: folder, isDirectory: true)
         let takes = StudioBridge.scanTakes(in: root)
+        if let paths = request["selection"] as? [String] {
+            let selected = Set(paths)
+            return ["items": takes.compactMap { result -> Fields? in
+                guard selected.contains(result.directory) else { return nil }
+                return LibraryMetrics.recording(in: URL(fileURLWithPath: result.directory, isDirectory: true))
+            }]
+        }
         if let term = request["search"] as? String {
             return ["matches": takes.compactMap { result -> String? in
                 guard !term.isEmpty, let path = result.transcriptPath,

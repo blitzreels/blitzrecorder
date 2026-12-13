@@ -210,6 +210,7 @@ function nav() {
   updatePaneWidth();
 }
 function setPage(next) {
+  resetSelection();
   document.body.dataset.page = next;
   selectPlacement(null);
   focusMode = false;
@@ -256,14 +257,21 @@ const describe = (item) =>
     .filter(Boolean)
     .join(" · ");
 function highlight() {
-  all(".clip").forEach((button) =>
-    button.classList.toggle("active", button.dataset.path === take?.directory),
-  );
+  all(".clip").forEach((button) => {
+    const active = selectedClips.size
+      ? selectedClips.has(button.dataset.path)
+      : button.dataset.path === take?.directory;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
 }
 async function selectRecording(item) {
+  resetSelection();
+  selectionAnchor = libraryFocus = item?.directory || "";
   if (!item) {
+    const ticket = opening + 1;
     await leave();
-    if (page() !== "library") return;
+    if (page() !== "library" || ticket !== opening) return;
     const narrow = filter || collection !== "All";
     take = edit = null;
     $("heading").replaceChildren();
