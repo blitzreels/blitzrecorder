@@ -1733,6 +1733,18 @@ async function exportSmoke({ snapshot, check, until }) {
     await until(() => $("retry") || $("revealExport"));
     if ($("retry")) throw Error($("sheet").textContent);
   };
+  document.querySelector('#sheet [data-destination="reels"]').click();
+  await until(() => $("reelsAction"));
+  if (!$("reelsFiles")) throw Error($("sheet").textContent);
+  check(all("[data-reels-file]").length === 2);
+  check(document.querySelector('[data-reels-file="microphone"]'));
+  check(document.querySelector('[data-reels-file="screen"]'));
+  check($("reelsAction").textContent === "Connect to BlitzReels");
+  check($("reelsPanel").scrollWidth <= $("reelsPanel").clientWidth);
+  await snapshot("BlitzReels");
+  document.querySelector('[data-reels-mode="video"]').click();
+  await until(() => $("reelsFile"));
+  check(!$("reelsFiles"));
   document.querySelector('#sheet [data-destination="link"]').click();
   await until(() => $("credential"));
   document.querySelector('#sheet [data-destination="file"]').click();

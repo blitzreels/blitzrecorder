@@ -1078,6 +1078,7 @@ def main():
                 "Motion",
                 "Export",
                 "Advanced",
+                "BlitzReels",
                 "Capture",
                 "Settings",
                 "Shared",

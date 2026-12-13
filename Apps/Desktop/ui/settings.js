@@ -500,7 +500,7 @@ function showPane(tab) {
       settingRow({
         title: "BlitzReels",
         detail: "Edit and publish your recordings.",
-        body: link({ id: "launchReels", glyph: "external", title: "Open BlitzReels" }),
+        body: link({ id: "launchReels", glyph: "send", title: "Manage connection" }),
       }),
     );
   } else {
@@ -650,7 +650,7 @@ function showPane(tab) {
   });
   bind({ id: "manageSharing", run: showShared });
   bind({ id: "configureAI", run: agentSetup });
-  bind({ id: "launchReels", run: () => native({ cmd: "openBlitzReels" }) });
+  bind({ id: "launchReels", run: () => showReels({ manage: true }) });
   bind({ id: "hotkeys", run: shortcuts });
   bind({
     id: "silver",

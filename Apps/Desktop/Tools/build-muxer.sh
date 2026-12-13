@@ -70,14 +70,14 @@ options+=(--enable-libkvazaar --pkg-config=pkg-config --pkg-config-flags=--stati
 if [[ "$binary" == ffmpeg.exe ]]; then options+=(--extra-libs=-lpthread); fi
 ./configure --disable-everything --disable-doc --disable-debug --disable-asm --disable-autodetect \
   --disable-ffprobe --disable-ffplay --disable-avdevice --disable-gpl --disable-nonfree \
-  --enable-small --enable-protocol=file,pipe --enable-demuxer=mov,wav,pcm_s16le,h264,rawvideo \
-  --enable-muxer=mov,mp4,ipod,image2pipe,null --enable-parser=h264,hevc,aac --enable-decoder=pcm_s16le,h264,hevc,prores,mjpeg,aac,rawvideo \
+  --enable-small --enable-protocol=file,pipe --enable-demuxer=mov,wav,caf,pcm_s16le,h264,rawvideo \
+  --enable-muxer=mov,mp4,ipod,image2pipe,null --enable-parser=h264,hevc,aac --enable-decoder=pcm_s16le,pcm_s24le,pcm_f32le,pcm_s32le,h264,hevc,prores,mjpeg,aac,rawvideo \
   --enable-encoder=aac,mjpeg,wrapped_avframe,prores_ks,libkvazaar --enable-filter=atempo,apad,atrim,asetpts,aresample,anull,aformat,scale,format,fps,transpose,hflip,vflip,trim,setpts,tpad,concat,pad,setsar,select "${options[@]}"
 grep -F '#define FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h >/dev/null
 if [[ "$binary" == ffmpeg.exe ]]; then
     grep -F '#define CONFIG_H264_MF_ENCODER 1' config_components.h >/dev/null
 fi
-for component in LIBKVAZAAR_ENCODER PRORES_KS_ENCODER RAWVIDEO_DEMUXER ATEMPO_FILTER; do
+for component in LIBKVAZAAR_ENCODER PRORES_KS_ENCODER RAWVIDEO_DEMUXER ATEMPO_FILTER CAF_DEMUXER PCM_F32LE_DECODER; do
     grep -F "#define CONFIG_$component 1" config_components.h >/dev/null
 done
 make -j"${JOBS:-3}" "$binary"

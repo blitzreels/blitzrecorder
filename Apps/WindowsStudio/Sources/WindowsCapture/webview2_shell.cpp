@@ -1279,7 +1279,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
-        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" && name != "Advanced" && name != "Windows" &&
+        name != "iPhone" && name != "PhoneEditor" && name != "WindowRecording" && name != "Advanced" && name != "BlitzReels" && name != "Windows" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "LiveNotes" && name != "CallNotes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");

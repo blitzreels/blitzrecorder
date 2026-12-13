@@ -175,6 +175,57 @@ void br_phone_close(BRPhoneStream* stream) {
     free(stream);
 }
 
+static BRPhoneStream* loopback_stream(Handle fd) {
+    BRPhoneStream* stream = (BRPhoneStream*)malloc(sizeof(BRPhoneStream));
+    if (!stream) { CLOSE_SOCKET(fd); return NULL; }
+    stream->fd = fd;
+#if !defined(_WIN32)
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+#endif
+#ifdef SO_NOSIGPIPE
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+#endif
+    return stream;
+}
+
+BRPhoneStream* br_reels_listener(uint16_t* port) {
+    if (!port || !initialize()) return NULL;
+    Handle fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (fd == BAD_SOCKET) return NULL;
+#ifdef _WIN32
+    BOOL yes = TRUE;
+    if (setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&yes, sizeof(yes))) {
+        CLOSE_SOCKET(fd);
+        return NULL;
+    }
+#endif
+    struct sockaddr_in local = {0};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    AddressSize length = sizeof(local);
+    if (bind(fd, (struct sockaddr*)&local, length) != 0 || listen(fd, 4) != 0 ||
+        getsockname(fd, (struct sockaddr*)&local, &length) != 0 || !asynchronous(fd, 1)) {
+        CLOSE_SOCKET(fd);
+        return NULL;
+    }
+    *port = ntohs(local.sin_port);
+    return loopback_stream(fd);
+}
+
+BRPhoneStream* br_reels_client(BRPhoneStream* listener, int timeout_ms) {
+    if (!listener || ready(listener->fd, 0, timeout_ms) <= 0) return NULL;
+    struct sockaddr_in peer = {0};
+    AddressSize length = sizeof(peer);
+    Handle fd = accept(listener->fd, (struct sockaddr*)&peer, &length);
+    if (fd == BAD_SOCKET) return NULL;
+    if (peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK) || !asynchronous(fd, 1)) {
+        CLOSE_SOCKET(fd);
+        return NULL;
+    }
+    return loopback_stream(fd);
+}
+
 static void send_query(Handle fd, const uint8_t* bytes, int count, struct in_addr source) {
     struct sockaddr_in group = {0};
     group.sin_family = AF_INET;

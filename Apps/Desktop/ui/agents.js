@@ -99,6 +99,6 @@ Use BlitzRecorder’s project_get with this projectId to check the available sou
   });
 }
 function sidebarActions() {
-  click({ id: "openBlitzReels", run: () => native({ cmd: "openBlitzReels" }) });
+  click({ id: "openBlitzReels", run: () => showReels() });
   click({ id: "agents", run: agentSetup });
 }

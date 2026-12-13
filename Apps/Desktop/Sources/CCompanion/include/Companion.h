@@ -14,6 +14,18 @@ int br_phone_read(BRPhoneStream* stream, uint8_t* data, int count, int timeout_m
 void br_phone_interrupt(BRPhoneStream* stream);
 void br_phone_close(BRPhoneStream* stream);
 
+BRPhoneStream* br_reels_listener(uint16_t* port);
+BRPhoneStream* br_reels_client(BRPhoneStream* listener, int timeout_ms);
+#if !defined(__APPLE__)
+int br_desktop_sha256(const uint8_t* data, size_t count, uint8_t* digest);
+#endif
+#if defined(_WIN32)
+int br_reels_store(const uint8_t* data, int count);
+int br_reels_restore(uint8_t* data, int capacity);
+int br_reels_forget(void);
+int br_reels_browser(const char* url);
+#endif
+
 typedef void (*br_phone_discovery_reply)(const uint8_t*, int, const char*, void*);
 int br_phone_browse(const uint8_t* query, int length, int timeout_ms, br_phone_discovery_reply reply, void* context);
 

@@ -65,14 +65,19 @@ static int compute(FILE* file, unsigned char* output) {
 #endif
 #endif
 
-int br_model_matches_sha256(const char* path, const char* sha256) {
-    if (!path || !sha256 || strlen(sha256) != 64) return 0;
+int br_media_sha256(const char* path, unsigned char* bytes) {
+    if (!path || !bytes) return 0;
     FILE* file = open_binary(path);
     if (!file) return 0;
-    unsigned char bytes[32];
     int ok = compute(file, bytes) && feof(file) && !ferror(file);
     fclose(file);
-    if (!ok) return 0;
+    return ok;
+}
+
+int br_model_matches_sha256(const char* path, const char* sha256) {
+    if (!sha256 || strlen(sha256) != 64) return 0;
+    unsigned char bytes[32];
+    if (!br_media_sha256(path, bytes)) return 0;
     const char* hex = "0123456789abcdef";
     for (size_t i = 0; i < 32; ++i) {
         if (hex[bytes[i] >> 4] != sha256[2*i] || hex[bytes[i] & 15] != sha256[2*i+1]) return 0;

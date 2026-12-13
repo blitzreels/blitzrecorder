@@ -53,6 +53,8 @@ public enum DesktopBridge {
                 payload = try LiveDocument.thumbnail(request)
             case "desktopPhone":
                 payload = try DesktopPhone.shared.handle(request)
+            case "desktopReels":
+                payload = try DesktopReels.shared.handle(request)
             case "hosting":
                 payload = try DesktopHosting.shared.handle(request)
             case "libraryTrash":

@@ -16,6 +16,8 @@ let package = Package(
             .linkedLibrary("ws2_32", .when(platforms: [.windows])),
             .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
             .linkedLibrary("crypt32", .when(platforms: [.windows])),
+            .linkedLibrary("advapi32", .when(platforms: [.windows])),
+            .linkedLibrary("shell32", .when(platforms: [.windows])),
             .linkedLibrary("bcrypt", .when(platforms: [.windows])),
             .linkedLibrary("crypto", .when(platforms: [.linux]))
         ]),

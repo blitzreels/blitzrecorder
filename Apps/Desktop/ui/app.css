@@ -1170,3 +1170,22 @@ body[data-hud=large] .liveRow:has(#chooseWindow) #moveControls { gap:5px }
 @container (min-width:555px) {
   .recordingNow:not([data-hud]) :is(#recordingWindows, #windowNotice) { grid-column:1 / span 2 }
 }
+
+.outputsHeader .seg button { flex:1 0 auto; padding:0 6px }
+.outputsHeader > .column, .outputsHeader .line .column { min-width:0 }
+.outputsHeader .column span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.outputPanel.reelsPanel { height:min(578px,89vh) }
+.reelsPanel.manage { height:auto; max-height:89vh }
+.reelsPanel.manage #outputBody { flex:auto }
+.reelsPanel #outputBody { gap:14px }
+.reelsPanel #outputBody .line.field { flex-direction:row }
+.reelsPanel #outputBody .line .picker { flex:0 1 62%; min-width:0 }
+.reelsPanel .field, .reelsAccount { gap:6px; font-size:12px }
+.reelsPanel .field .seg button { font-size:12px; height:28px }
+.reelsAccount .line { min-height:24px }
+.reelsNotice, .reelsAccount small, .reelsPanel [role=alert] { line-height:1.45 }
+.reelsPanel [role=alert] { color:var(--text); overflow-wrap:anywhere }
+#reelsFiles { gap:9px; font-size:12px; padding:12px; border-radius:10px; background:var(--inset) }
+#reelsFiles .line { gap:14px }
+#reelsFiles small { flex-shrink:0 }
+#reelsProgress { min-height:150px }

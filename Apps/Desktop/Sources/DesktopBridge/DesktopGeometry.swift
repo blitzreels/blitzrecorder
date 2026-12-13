@@ -25,7 +25,14 @@ enum DesktopGeometry {
         }
     }
 
-    private static func keyCrop(keys: [Fields], time: Double) -> Rect? {
+    struct ZoomSample {
+        let amount: Double
+        let x: Double
+        let y: Double
+        let easing: String
+    }
+
+    static func sample(keys: [Fields], time: Double) -> ZoomSample? {
         guard let first = keys.first, let last = keys.last else { return nil }
         let from = keys.last { ($0["time"] as? Double ?? 0) <= time } ?? first
         let to = keys.first { ($0["time"] as? Double ?? 0) > time } ?? last
@@ -39,9 +46,9 @@ enum DesktopGeometry {
         let amount = mix(from["amount"], to["amount"])
         let a = from["position"] as? Fields
         let b = to["position"] as? Fields
-        let x = 0.5 + mix(a?["x"], b?["x"]) * amount * 0.5
-        let y = 0.5 + mix(a?["y"], b?["y"]) * amount * 0.5
-        return .crop(amount: amount, centerX: x, centerY: y)
+        let easing = abs(time - start) < 0.00001 ? from["easing"] : to["easing"]
+        return .init(amount: amount, x: mix(a?["x"], b?["x"]), y: mix(a?["y"], b?["y"]),
+                     easing: easing as? String ?? "easeInOut")
     }
 
     static func layers(_ request: Fields) throws -> Fields {
@@ -76,7 +83,10 @@ enum DesktopGeometry {
             crop = .crop(amount: 1 - 1 / scale, centerX: base["zoomCenterX"] as? Double ?? 0.5,
                          centerY: base["zoomCenterY"] as? Double ?? 0.5)
         }
-        if let keyed = keyCrop(keys: keys, time: time) { crop = keyed }
+        if let keyed = sample(keys: keys, time: time) {
+            crop = .crop(amount: keyed.amount, centerX: 0.5 + keyed.x * keyed.amount * 0.5,
+                         centerY: 0.5 + keyed.y * keyed.amount * 0.5)
+        }
         var result: [Fields] = []
         for key in style["layerOrder"] as? [String] ?? [] {
             guard style[key + "Enabled"] as? Bool == true, (style[key + "Opacity"] as? Double ?? 1) > 0.001,

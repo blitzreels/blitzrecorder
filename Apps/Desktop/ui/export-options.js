@@ -63,7 +63,7 @@ function selectedOutputs() {
 }
 function outputsHeader({ destination, summary }) {
   return `<div class="column outputsHeader"><div class="line"><div class="column">
-    <h1>Export</h1><span>${esc(summary)}</span></div>
+    <h1>${destination === "reels" ? "Send to BlitzReels" : "Export"}</h1><span>${esc(summary)}</span></div>
     <button class="bare icon" data-close title="Close export" aria-label="Close export">${icon("close")}</button></div>
     ${segment({
       key: "destination",
@@ -71,6 +71,7 @@ function outputsHeader({ destination, summary }) {
       values: [
         { id: "file", label: "Save to computer", icon: "folder" },
         { id: "link", label: "Share link", icon: "link" },
+        { id: "reels", label: "BlitzReels", icon: "send" },
       ],
     })}</div>`;
 }
@@ -78,8 +79,10 @@ function bindDestinations() {
   all("#sheet [data-destination]").forEach((button) => {
     button.onclick = () => {
       if (button.classList.contains("active")) return;
-      const link = button.dataset.destination === "link";
-      (link ? shareSheet() : exportSheet()).catch(failure);
+      const destination = button.dataset.destination;
+      (destination === "reels" ? showReels() : destination === "link" ? shareSheet() : exportSheet()).catch(
+        failure,
+      );
     };
   });
 }

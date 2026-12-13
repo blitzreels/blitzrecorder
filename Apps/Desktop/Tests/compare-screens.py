@@ -55,6 +55,7 @@ def compare(*, windows, linux):
         "Motion": 11,
         "Export": 8,
         "Advanced": 8,
+        "BlitzReels": 8,
         "Settings": 8,
         "Shared": 7,
         "Cleanup": 11,
