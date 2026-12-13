@@ -274,15 +274,55 @@ async function smoke() {
   check(edit.extras.masks[0].source === "canvas");
   change(() => {
     edit.extras.segments = [{ time: 1.75, layout: extractLayout(camera) }];
-    edit.captions.isEnabled = true;
-    edit.captions.cues = [
-      { id: "2D8387D9-7E71-4E17-B632-2F3D0C576D71", start: 1.8, end: 2.8, text: "BlitzRecorder", words: [] },
-    ];
   });
   await saved;
+  document.querySelector('[data-tab="text"]').click();
+  check(
+    parseSubtitles({ text: "WEBVTT\n\n00:01.200 --> 00:02.200\nA subtitle", limit: duration })[0].start ===
+      1.2,
+  );
+  if (edit.captions.cues.length) {
+    $("captionFromSpeech").click();
+    check($("sheet").open && $("replaceCues"));
+    $("sheet").close();
+    document.querySelector("[data-cue]").click();
+    await until(() => $("captionText"));
+    $("deleteCaption").click();
+    await saved;
+  }
+  check(!edit.captions.cues.length);
+  markIn = 1.8;
+  markOut = 2.8;
+  $("addCaption").click();
+  await until(() => $("captionText"));
+  await saved;
+  $("captionText").value = "BlitzRecorder";
+  $("captionText").dispatchEvent(new Event("change"));
+  await saved;
+  $("captionend").value = "2.75";
+  $("captionend").dispatchEvent(new Event("change"));
+  await saved;
+  $("shadow").click();
+  await saved;
+  $("subtitleTop").value = "58";
+  $("subtitleTop").dispatchEvent(new Event("change"));
+  await saved;
+  clearRange();
+  check(edit.captions.cues[0].end === 2.75 && edit.captions.frame[0][1] === 0.58 && !edit.captions.shadow);
+  for (const format of ["srt", "vtt"]) {
+    await $(format).onclick(new Event("click"));
+    check($("toast").textContent.includes("." + format));
+  }
+  await seek(2.2);
+  await until(() => !$("caption").hidden);
+  check($("caption").width === Math.floor(640 * 0.86));
   await openEditor(take);
   check(
-    edit.extras.masks.length === 1 && edit.extras.segments.length === 1 && edit.captions.cues.length === 1,
+    edit.extras.masks.length === 1 &&
+      edit.extras.segments.length === 1 &&
+      edit.captions.cues.length === 1 &&
+      edit.captions.frame[0][1] === 0.58 &&
+      edit.captions.cues[0].text === "BlitzRecorder",
   );
   check(
     metadata.exports.length === 1 &&

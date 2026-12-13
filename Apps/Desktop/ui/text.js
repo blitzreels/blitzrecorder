@@ -160,14 +160,18 @@ function updateTitles() {
     canvas.style.opacity = spriteOpacity({ item, time });
   }
 }
-async function exportTitles() {
-  const items = titleItems();
-  if (!items.length) return [];
-  await document.fonts.ready;
+function exportDimensions() {
   const m = edit.scene;
   const scale = config().exportHeight ? config().exportHeight / Math.min(m.canvasWidth, m.canvasHeight) : 1;
   const width = Math.round((m.canvasWidth * scale) / 2) * 2;
   const height = Math.round((m.canvasHeight * scale) / 2) * 2;
+  return { width, height };
+}
+async function exportTitles() {
+  const items = titleItems();
+  if (!items.length) return [];
+  await document.fonts.ready;
+  const { width, height } = exportDimensions();
   const graphics = [];
   let bytes = 0;
   for (const item of items) {

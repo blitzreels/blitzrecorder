@@ -45,6 +45,12 @@ public enum DesktopBridge {
                     }
                     payload = ["cues": try object(CaptionGenerator.cues(transcript))]
                 }
+            case "exportDesktopSubtitles":
+                payload = try DesktopSubtitles(request).write(request)
+            case "desktopCaptionTimeline":
+                payload = try DesktopSubtitles(request).timeline()
+            case "desktopCaptionImages":
+                payload = try CaptionImages.shared.handle(request)
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
             case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":

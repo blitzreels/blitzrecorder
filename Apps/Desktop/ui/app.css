@@ -185,9 +185,15 @@ body[data-page=library] #viewport.empty { background: transparent }
 #pip:hover, #pip.drag { outline: 2px solid var(--accent) }
 #pip i { position: absolute; right: -5px; bottom: -5px; width: 11px; height: 11px; border-radius: 3px; background: white; opacity: 0; cursor: nwse-resize }
 #pip:hover i { opacity: 1 }
-#caption { position: absolute; text-align: center; left: 8%; right: 8%; bottom: 7%; font-weight: 700; text-shadow: 0 1px 4px black, 0 0 2px black; pointer-events: none }
-#caption.top { top: 7%; bottom: auto }
-#caption.box { background: #000b; padding: .2em; border-radius: 6px }
+#caption { position: absolute; pointer-events: none }
+#captionText { font-size: 13px; padding: 9px; resize: vertical; line-height: 1.45 }
+.cueList { max-height: 250px; overflow-y: auto }
+.cueList .cue { display: grid; width: 100%; gap: 5px; text-align:left; justify-content:stretch; padding:9px; white-space:normal; overflow-wrap:anywhere; line-height:1.35 }
+.cueList small { font-size:10px; font-variant-numeric:tabular-nums }
+.cueClip { position:absolute; min-height:20px; font-size:11px; border-radius:4px; background:var(--selected); text-align:left; justify-content:start; padding:0 6px; height:100%; z-index:1 }
+.cueClip.muted { opacity:.5 }
+.customCaption .column { padding-top:10px }
+.customCaption summary { cursor:pointer; color:var(--sub) }
 #placeholder { position: relative; max-width: 410px; padding: 18px; text-align: center; display: grid; justify-items: center; gap: 12px }
 #placeholder:empty { display: none }
 #placeholder > svg { width: 36px; height: 36px; color: var(--accent) }

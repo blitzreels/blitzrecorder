@@ -29,7 +29,11 @@ class RenderTest(unittest.TestCase):
         self.timeline = dict(takeDuration=1.0, editedDuration=1.0, removedRanges=[])
 
     def pixels(self):
-        args = render_args(take={"screenPath": str(self.video)}, style=self.style, timeline=self.timeline)
+        args = render_args(
+            take={"screenPath": str(self.video), "directory": str(self.root)},
+            style=self.style,
+            timeline=self.timeline,
+        )
         path = self.root / "edit.mp4"
         subprocess.run([*args, "-y", str(path)], check=True)
         data = subprocess.check_output(FFMPEG + ["-i", str(path), "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
@@ -40,6 +44,41 @@ class RenderTest(unittest.TestCase):
             return list(data[index : index + 3])
 
         return at
+
+    def test_caption_timing_with_gaps_and_adjacent_cues(self):
+        folder = self.root / ".captions-3352746F-8243-4AB3-8527-4F6315FF421C"
+        folder.mkdir()
+        for index, color in enumerate(["black@0", "black", "blue", "black"]):
+            subprocess.run(
+                [
+                    *FFMPEG,
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color={color}:size=24x16,format=rgba",
+                    "-frames:v",
+                    "1",
+                    "-threads",
+                    "1",
+                    str(folder / f"{index}.png"),
+                ],
+                check=True,
+            )
+        self.style["captionLayer"] = dict(
+            folder=folder.name,
+            x=12,
+            y=24,
+            spans=[dict(start=0.125, end=0.25), dict(start=0.25, end=0.5), dict(start=0.75, end=0.875)],
+        )
+        at = self.pixels()
+        for frame in range(24):
+            color = at(frame=frame, x=20, y=33)
+            if frame in [3, 4, 5, 18, 19, 20]:
+                self.assertLess(max(color), 40, frame)
+            elif 6 <= frame < 12:
+                self.assertGreater(color[2] - color[0], 160, frame)
+            else:
+                self.assertGreater(min(color), 205, frame)
 
     def test_music_loops_over_cuts_fades_and_seeks_in_edited_time(self):
         track = self.root / "Étude 1.wav"

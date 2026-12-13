@@ -72,6 +72,16 @@ inline void blendTitles(std::uint8_t* output, unsigned width, unsigned height, d
     }
 }
 
+struct CaptionSpan {
+    double start, end;
+};
+
+struct CaptionLayer {
+    std::string folder;
+    int x = 0, y = 0;
+    std::vector<CaptionSpan> spans;
+};
+
 struct StudioExportRecipe {
     int fps = 30;
     int videoBitrate = 0;
@@ -79,6 +89,7 @@ struct StudioExportRecipe {
     std::vector<SceneMarker> scenes;
     std::vector<CanvasMask> masks;
     std::vector<TitleImage> titles;
+    CaptionLayer captions;
     double microphoneVolume = 1;
     double systemVolume = 1;
     std::string musicPath;

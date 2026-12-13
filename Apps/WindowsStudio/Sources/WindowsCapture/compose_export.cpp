@@ -515,6 +515,48 @@ const std::wstring* activeCaptionAt(const std::vector<BurnCaptionCue>& cues, std
     return nullptr;
 }
 
+struct CaptionOverlay {
+    size_t index = 0;
+    std::vector<TitleImage> active;
+    Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+
+    bool load(TitleImage& image, const CaptionLayer& layer) {
+        using Microsoft::WRL::ComPtr;
+        if (!factory && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                                  IID_PPV_ARGS(&factory)))) return false;
+        const auto file = std::filesystem::path(br::utf8ToWide(layer.folder)) / (std::to_wstring(index + 1) + L".png");
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> convert;
+        GUID codec{};
+        if (FAILED(factory->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+            FAILED(decoder->GetContainerFormat(&codec)) || !IsEqualGUID(codec, GUID_ContainerFormatPng) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&image.width, &image.height)) ||
+            !image.width || !image.height || image.width > 8192 || image.height > 8192) return false;
+        image.x = layer.x;
+        image.y = layer.y;
+        image.start = layer.spans[index].start;
+        image.end = layer.spans[index].end;
+        const auto size = image.width * image.height * 4;
+        image.pixels.resize(size);
+        return SUCCEEDED(factory->CreateFormatConverter(&convert)) &&
+               SUCCEEDED(convert->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone,
+                                              nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+               SUCCEEDED(convert->CopyPixels(nullptr, image.width * 4, size, image.pixels.data()));
+    }
+
+    bool render(std::uint8_t* output, unsigned width, unsigned height, double seconds, const CaptionLayer& layer) {
+        while (index < layer.spans.size() && seconds >= layer.spans[index].end) {
+            active.clear();
+            ++index;
+        }
+        if (index >= layer.spans.size() || seconds < layer.spans[index].start) return true;
+        if (active.empty() && !load(active.emplace_back(), layer)) return false;
+        blendTitles(output, width, height, seconds, active);
+        return true;
+    }
+};
+
 struct GpuComposer {
     Microsoft::WRL::ComPtr<ID3D11Device> device;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
@@ -1882,6 +1924,7 @@ int composeTakeFilesStyledCaptioned(
         br::setLastError("Could not initialize the video renderer");
         return 1;
     }
+    CaptionOverlay captionOverlay;
     std::vector<BurnCaptionCue> captionCues;
     const bool burnCaptions = captions && captions->enabled != 0 && captions->srt_path && captions->srt_path[0];
     if (burnCaptions) {
@@ -1959,6 +2002,10 @@ int composeTakeFilesStyledCaptioned(
             return 1;
         }
         blendTitles(composed.data(), outW, outH, seconds, recipe.titles);
+        if (!captionOverlay.render(composed.data(), outW, outH, seconds, recipe.captions)) {
+            br::setLastError("Could not read the rendered captions");
+            return 1;
+        }
         applyPrivacyMasks(composed.data(), outW, outH, recipe, seconds);
         if (FAILED(sink.writeBGRA(composed.data(), outW * 4, outTime, duration))
             || FAILED(writeAudio(outTime))) {

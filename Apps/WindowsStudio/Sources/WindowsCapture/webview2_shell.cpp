@@ -331,6 +331,30 @@ std::shared_ptr<PointerTrack> loadPointer(const std::string& directory) {
     return track;
 }
 
+bool loadCaptionLayer(const JsonObject& request, const std::string& dir, CaptionLayer& layer) {
+    if (!request.HasKey(L"captionLayer")) return true;
+    const auto item = request.GetNamedObject(L"captionLayer");
+    const auto folder = br::wideToUtf8(item.GetNamedString(L"folder").c_str());
+    if (folder.size() != 46 || folder.compare(0, 10, ".captions-") != 0 ||
+        folder.find_first_not_of("0123456789ABCDEF-", 10) != std::string::npos) return false;
+    layer.folder = br::joinUtf8Path(dir, folder.c_str());
+    const auto x = item.GetNamedNumber(L"x");
+    const auto y = item.GetNamedNumber(L"y");
+    if (x < 0 || x > 8192 || y < 0 || y > 8192) return false;
+    layer.x = static_cast<int>(x);
+    layer.y = static_cast<int>(y);
+    double previous = 0;
+    for (const auto& value : item.GetNamedArray(L"spans")) {
+        const auto span = value.GetObject();
+        const auto start = span.GetNamedNumber(L"start");
+        const auto end = span.GetNamedNumber(L"end");
+        if (!(previous <= start && start < end && end < 1e8)) return false;
+        layer.spans.push_back({start, end});
+        previous = end;
+    }
+    return !layer.spans.empty();
+}
+
 bool loadTitles(const JsonObject& request, std::vector<TitleImage>& titles) {
     if (!request.HasKey(L"graphics")) return true;
     const auto graphics = request.GetNamedArray(L"graphics");
@@ -1686,19 +1710,15 @@ void handleWebMessage(const std::string& msg) {
             const auto root = JsonObject::Parse(winrt::to_hstring(msg));
             const auto exportStyle = readStyle(root, defaultStudioStyle());
             auto recipe = readRecipe(root);
-            if (!loadTitles(root, recipe.titles)) {
+            if (!loadTitles(root, recipe.titles) || !loadCaptionLayer(root, dir, recipe.captions)) {
                 gWv.exporting.store(false);
                 return reject(reqId, "Could not render the overlay text. Check the text or export resolution.");
             }
             recipe.progress = [](int percent) {
                 PostMessageW(gWv.hwnd, kWmExportProgress, static_cast<WPARAM>(percent), 0);
             };
-            const bool burnCaptions = extractJsonBoolField(msg, "burnCaptions", false);
-            const int capStyle = extractJsonIntField(msg, "captionStyle", 0);
-            const int capSize = extractJsonIntField(msg, "captionSize", 1);
-            const int capPos = extractJsonIntField(msg, "captionPosition", 0);
             const HWND targetHwnd = gWv.hwnd;
-            std::thread([dir, exportStyle, recipe = std::move(recipe), burnCaptions, capStyle, capSize, capPos, reqId, targetHwnd]() {
+            std::thread([dir, exportStyle, recipe = std::move(recipe), reqId, targetHwnd]() {
                 std::string screen = br::joinUtf8Path(dir, "screen.mp4");
                 if (!br::fileExistsUtf8(screen.c_str())) {
                     std::string mov = br::joinUtf8Path(dir, "screen.mov");
@@ -1713,21 +1733,13 @@ void handleWebMessage(const std::string& msg) {
                 for (int index = 2; br::fileExistsUtf8(out.c_str()); ++index) {
                     out = br::joinUtf8Path(dir, ("export-" + std::to_string(index) + ".mp4").c_str());
                 }
-                std::string srt = br::joinUtf8Path(dir, "captions.srt");
-                br_caption_burn_options capOpts{};
-                capOpts.enabled = (burnCaptions && br::fileExistsUtf8(srt.c_str())) ? 1 : 0;
-                capOpts.style = capStyle;
-                capOpts.size = capSize;
-                capOpts.position = capPos;
-                capOpts.srt_path = capOpts.enabled ? srt.c_str() : nullptr;
-
                 const auto pending = br::joinUtf8Path(dir, (".studio-" + std::to_string(GetCurrentProcessId()) + ".mp4").c_str());
                 int rc = composeTakeFilesStyledCaptioned(
                     screen.empty() ? nullptr : screen.c_str(),
                     cam.empty() ? nullptr : cam.c_str(),
                     pending.c_str(),
                     &exportStyle,
-                    capOpts.enabled ? &capOpts : nullptr,
+                    nullptr,
                     recipe
                 );
                 VideoInfo output;

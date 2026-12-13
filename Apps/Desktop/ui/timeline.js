@@ -130,18 +130,7 @@ function updatePosition() {
     }
   }
   updateTitles();
-  const cap = edit.captions,
-    cue = cap.isEnabled && cap.cues.find((c) => position >= c.start && position < c.end);
-  $("caption").hidden = !cue;
-  if (cue) {
-    $("caption").textContent = cue.text;
-    $("caption").className =
-      (cap.position === "top" ? "top " : "") + (cap.style === "background" ? "box" : "");
-    $("caption").style.fontSize =
-      { small: 4, medium: 5, large: 6.5 }[cap.size] *
-        Math.min(1, edit.scene.canvasHeight / edit.scene.canvasWidth) +
-      "cqw";
-  }
+  updateCaption();
   all("[data-word]").forEach((button) => {
     const word = transcript?.words?.[Number(button.dataset.word)];
     button.classList.toggle("hot", !!word && word.startTime <= position && position < word.endTime);
@@ -207,6 +196,21 @@ function timeline() {
         .join(""),
     })}
     ${edit.extras.textOverlays.length ? lane({ name: "Text", glyph: "text", short: true, body: edit.extras.textOverlays.map((item) => `<span class="textClip ellipsis" style="left:${fraction(item.start)};width:${fraction(item.end - item.start)}">${esc(item.text)}</span>`).join("") }) : ""}
+    ${
+      edit.captions.cues.length
+        ? lane({
+            name: "Captions",
+            glyph: "text",
+            short: true,
+            body: edit.captions.cues
+              .map(
+                (cue, i) =>
+                  `<button class="cueClip ellipsis ${edit.captions.isEnabled ? "" : "muted"}" data-timedcue="${i}" style="left:${fraction(cue.start)};width:${fraction(cue.end - cue.start)}" title="${esc(cue.text)}">${esc(cue.text)}</button>`,
+              )
+              .join(""),
+          })
+        : ""
+    }
     ${has("screen") && !prefs.collapsedTracks ? lane({ name: "Screen", glyph: "screen", kind: "media screen", track: "screen" }) : ""}
     ${has("camera") && !prefs.collapsedTracks ? lane({ name: "Camera", glyph: "camera", kind: "media camera", track: "camera" }) : ""}
     ${playback.peaks.length ? lane({ name: "Audio", glyph: "audio", kind: "audio", body: '<canvas id="wave" width="1000" height="44"></canvas>' }) : ""}
@@ -262,6 +266,11 @@ function timeline() {
       },
     });
   }
+  all("[data-timedcue]").forEach(
+    (button) =>
+      (button.onclick = () =>
+        selectCaption(edit.captions.cues[Number(button.dataset.timedcue)]).catch(failure)),
+  );
   bindTransport();
   click({
     id: "fit",

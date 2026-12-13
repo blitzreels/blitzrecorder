@@ -58,15 +58,7 @@ async function windowsCommand({ cmd, args }) {
     case "exportTake": {
       const style = await winStyle({ ...args, inputs: playback.inputs, exporting: true });
       style.graphics = args.graphics;
-      if (captions?.isEnabled && captions.cues.length) {
-        const { cueCount } = await engine({ command: "exportSrt", directory, captions, cuts, duration });
-        Object.assign(style, {
-          burnCaptions: cueCount > 0,
-          captionSize: ["small", "medium", "large"].indexOf(captions.size),
-          captionPosition: Number(captions.position === "top"),
-          captionStyle: Number(captions.style === "background"),
-        });
-      }
+      if (args.captionLayer) style.captionLayer = args.captionLayer;
       return win({ cmd, directory, editedDuration: map.editedDuration, ...style });
     }
     case "startPreview":

@@ -267,6 +267,9 @@ async function load(item) {
   playing = false;
   take = item;
   edit = playback = null;
+  selectedCaption = null;
+  visibleCaptions = [];
+  ++captionLoad;
   position = duration = 0;
   historyBack.length = historyForward.length = 0;
   clearRange();
@@ -330,6 +333,8 @@ async function load(item) {
     if (token !== opening) return;
     playback = media;
     duration = media.durationSec;
+    await refreshCaptions();
+    if (token !== opening) return;
     const timing = await engine({ command: "computeTimeMap", duration, cuts: edit.cuts });
     if (token !== opening) return;
     map = timing;

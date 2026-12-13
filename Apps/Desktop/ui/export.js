@@ -140,7 +140,10 @@ async function exportVideo() {
   $("sheet").oncancel = (e) => e.preventDefault();
   try {
     await saved;
-    const result = await native({ cmd: "exportTake", ...payload(), graphics: await exportTitles() });
+    const graphics = await exportTitles();
+    const result = await withCaptionImages((captionLayer) =>
+      native({ cmd: "exportTake", ...payload(), graphics, captionLayer }),
+    );
     let detail = "";
     try {
       const record = await engine({

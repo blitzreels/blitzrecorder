@@ -71,6 +71,7 @@ function save() {
       const result = await native({ cmd: "saveEdit", ...data });
       if (token === opening) {
         map = result;
+        refreshCaptions().catch(failure);
         if (page() === "editor") timeline();
       }
     })
@@ -451,22 +452,10 @@ function inspector() {
       }`,
     );
   if (active === "text") {
-    const cap = edit.captions;
     markup = sections(
       titleControls(),
+      ...captionControls({ sw }),
       `<h3>Transcript</h3><div id="words" class="column"></div>`,
-      cap.cues.length
-        ? `${sw({ key: "isEnabled", label: "Captions", object: cap })}${choices({ key: "style", values: ["outline", "background"], value: cap.style })}
-      ${choices({ key: "size", values: ["small", "medium", "large"], value: cap.size })}
-      ${choices({ key: "position", values: ["bottom", "top"], value: cap.position })}
-      <button id="srt">Export subtitles (.srt)</button>
-      ${cap.cues
-        .map(
-          (cue, i) => `<label class="column"><small>${precise(cue.start)}</small><input data-cue="${i}"
-        value="${esc(cue.text)}" aria-label="Caption ${i + 1}"></label>`,
-        )
-        .join("")}`
-        : "",
     );
   }
   target.innerHTML = (isCapture ? layerList() : "") + `<h2>${names[active]}</h2>` + markup;
@@ -688,37 +677,7 @@ function inspector() {
         }),
     );
   }
-  for (const key of ["style", "size", "position"])
-    all("[data-" + key + "]").forEach(
-      (button) =>
-        (button.onclick = () => {
-          change(() => (edit.captions[key] = button.dataset[key]));
-          inspector();
-        }),
-    );
-  all("[data-cue]").forEach(
-    (input) =>
-      (input.onchange = () =>
-        change(() => {
-          const cue = edit.captions.cues[Number(input.dataset.cue)];
-          cue.text = input.value;
-          cue.words = [];
-        })),
-  );
-  if ($("srt"))
-    click({
-      id: "srt",
-      run: async () => {
-        await engine({
-          command: "exportSrt",
-          ...project(),
-          duration,
-          captions: edit.captions,
-          cuts: edit.cuts,
-        });
-        await reveal();
-      },
-    });
+  if ($("addCaption")) bindCaptions();
   if ($("silence"))
     click({
       id: "silence",

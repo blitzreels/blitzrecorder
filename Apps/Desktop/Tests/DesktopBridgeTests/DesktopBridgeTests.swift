@@ -64,6 +64,55 @@ final class DesktopBridgeTests: XCTestCase {
         XCTAssertEqual((auto["cues"] as? [Fields])?.first?["text"] as? String, "Bonjour Bruxelles")
     }
 
+    func testCaptionTimingBeforeAndAfterACutAndSidecarVersions() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let cut: Fields = ["id": UUID().uuidString, "start": 0.5, "end": 1.5, "kind": "manual",
+                           "source": "user", "isEnabled": true]
+        let cue: Fields = ["id": UUID().uuidString, "start": 0.25, "end": 2.5, "text": "Bonjour", "words": []]
+        let replacement: Fields = ["id": UUID().uuidString, "start": 1.75, "end": 2, "text": "À tous", "words": []]
+        let captions: Fields = ["isEnabled": true, "cues": [cue, replacement]]
+        var request: Fields = ["command": "desktopCaptionTimeline", "directory": root.path,
+                               "captions": captions, "cuts": [cut], "duration": 3]
+        let result = try XCTUnwrap(try call(request)["cues"] as? [Fields])
+        XCTAssertEqual(result.compactMap { $0["text"] as? String }, ["Bonjour", "Bonjour", "À tous", "Bonjour"])
+        XCTAssertEqual(result.compactMap { $0["start"] as? Double }, [0.25, 1.5, 1.75, 2])
+        request["command"] = "exportDesktopSubtitles"
+        for format in ["vtt", "srt"] {
+            request["format"] = format
+            let name = try XCTUnwrap(try call(request)["name"] as? String)
+            let saved = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
+            XCTAssertTrue(saved.contains("À tous"))
+            XCTAssertTrue(saved.contains(format == "srt" ? "00:00:00,750 --> 00:00:01,000" : "00:00:00.750 --> 00:00:01.000"))
+            XCTAssertEqual(try call(request)["name"] as? String, "captions-2.\(format)")
+        }
+    }
+
+    func testCaptionBatchOnlyAcceptsItsOwnImagesInOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let command = "desktopCaptionImages"
+        let request: Fields = ["command": command, "action": "begin", "directory": root.path]
+        let name = try XCTUnwrap(try call(request)["folder"] as? String)
+        let folder = root.appendingPathComponent(name)
+        let end: Fields = ["command": command, "action": "end", "folder": name]
+        defer { _ = try? call(end) }
+        XCTAssertThrowsError(try call(request))
+        XCTAssertThrowsError(try call(["command": command, "action": "end", "folder": ".."]))
+        let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        var batch: Fields = ["command": command, "action": "append", "index": 0,
+                             "folder": name, "images": ["dGV4dA=="]]
+        XCTAssertThrowsError(try call(batch))
+        batch["images"] = [data]
+        XCTAssertEqual(try call(batch)["count"] as? Int, 1)
+        XCTAssertThrowsError(try call(batch))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("0.png").path))
+        _ = try call(end)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     func testBackgroundPresetsAndColorsSurviveSceneSwitches() throws {
         let catalog = try XCTUnwrap(try call(["command": "desktopBackgrounds"])["presets"] as? [[String: String]])
         XCTAssertEqual(catalog.count, 36)

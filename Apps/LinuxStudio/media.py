@@ -349,6 +349,37 @@ def privacy_layers(*, graph, source, stream, style, start):
     return stream
 
 
+def caption_manifest(*, directory, layer):
+    name = layer["folder"]
+    if name != ".captions-" + str(uuid.UUID(name.removeprefix(".captions-"))).upper():
+        raise ValueError("Invalid caption folder")
+    folder = Path(directory) / name
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("The caption folder is missing.")
+    entries = ["ffconcat version 1.0"]
+    end = 0
+
+    def append(*, index, seconds):
+        path = folder / f"{index}.png"
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("Missing caption image")
+        entries.extend([f"file {index}.png", "option framerate 1000", f"duration {seconds:.6f}"])
+
+    for index, span in enumerate(layer["spans"], start=1):
+        begin, finish = span["start"], span["end"]
+        if not (end <= begin < finish < 1e8):
+            raise ValueError("Invalid caption time")
+        if begin > end:
+            append(index=0, seconds=begin - end)
+        append(index=index, seconds=finish - begin)
+        end = finish
+    append(index=0, seconds=1)
+    manifest = folder / "frames.ffconcat"
+    with manifest.open("x", encoding="ascii") as output:
+        output.write("\n".join(entries) + "\n")
+    return manifest
+
+
 def title_images(*, graphics, folder):
     images = []
     total = 0
@@ -465,6 +496,16 @@ def render_args(
         graph.append(f"{bitmap}[title{index}]")
         graph.append(f"[{base}][title{index}]overlay=x={x}:y={y}:enable='{enabled}'[titled{index}]")
         base = f"titled{index}"
+    if not preview and (layer := style.get("captionLayer")):
+        x, y = int(layer["x"]), int(layer["y"])
+        if not (0 <= x < w and 0 <= y < h):
+            raise ValueError("Invalid caption placement")
+        manifest = caption_manifest(directory=take["directory"], layer=layer)
+        slot = len(inputs)
+        args += ["-f", "concat", "-safe", "0", "-i", manifest]
+        graph.append(f"[{slot}:v]format=rgba[caption]")
+        graph.append(f"[{base}][caption]overlay=x={x}:y={y}:eof_action=pass[captioned]")
+        base = "captioned"
     removed = [
         f"gte(t,{r['start'] - start})*lt(t,{r['end'] - start})"
         for r in timeline["removedRanges"]
@@ -473,13 +514,6 @@ def render_args(
     selection = "1" if still or not removed else "not(" + "+".join(removed) + ")"
     video = [f"select='{selection}'", f"setpts=N/({fps}*TB)"]
     protected = privacy_layers(graph=graph, source="canvas", stream=f"[{base}]", style=style, start=start)
-    if not preview and style.get("burnCaptions"):
-        size = [16, 22, 30][style["captionSize"]]
-        alignment = 8 if style["captionPosition"] else 2
-        border = 3 if style["captionStyle"] else 1
-        video.append(
-            f"subtitles=captions.srt:force_style='FontSize={size},Alignment={alignment},BorderStyle={border}'"
-        )
     if preview and not still and (not live or not layers):
         video.append(f"realtime=speed={speed}")
     graph.append(f"{protected}{','.join(video)}[video]")

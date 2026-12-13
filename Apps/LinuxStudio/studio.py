@@ -520,21 +520,7 @@ class Studio:
         elif cmd == "exportTake":
             self.reload(request["directory"])
             style = self.compose(request, exporting=True)
-            captions = request.get("captions", {})
-            if captions.get("isEnabled") and captions.get("cues"):
-                self.engine(
-                    command="exportSrt",
-                    directory=request["directory"],
-                    captions=captions,
-                    cuts=self.take["cuts"],
-                    duration=self.timeline["takeDuration"],
-                )
-                style.update(
-                    burnCaptions=True,
-                    captionStyle=captions["style"] == "background",
-                    captionSize=["small", "medium", "large"].index(captions["size"]),
-                    captionPosition=captions["position"] == "top",
-                )
+            style["captionLayer"] = request.get("captionLayer")
             return export(
                 graphics=request.get("graphics", []),
                 take=self.take,
