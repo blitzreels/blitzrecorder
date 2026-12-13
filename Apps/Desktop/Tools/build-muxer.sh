@@ -28,11 +28,11 @@ options=(--disable-network)
 binary=ffmpeg
 case "$target" in
     windows-x64)
-        options+=(--enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- --extra-ldflags=-static)
+        options+=(--enable-mediafoundation --enable-encoder=h264_mf --enable-cross-compile --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- --extra-ldflags=-static)
         binary=ffmpeg.exe
         ;;
     msys2)
-        options+=(--extra-ldflags=-static)
+        options+=(--enable-mediafoundation --enable-encoder=h264_mf --extra-ldflags=-static)
         binary=ffmpeg.exe
         ;;
     native) ;;
@@ -40,9 +40,12 @@ case "$target" in
 esac
 ./configure --disable-everything --disable-doc --disable-debug --disable-asm --disable-autodetect \
   --disable-ffprobe --disable-ffplay --disable-avdevice --disable-gpl --disable-nonfree \
-  --enable-small --enable-protocol=file,pipe --enable-demuxer=mov,wav,pcm_s16le \
-  --enable-muxer=mov,mp4,ipod --enable-parser=h264,aac --enable-decoder=pcm_s16le \
-  --enable-encoder=aac --enable-filter=aresample,anull,aformat "${options[@]}"
+  --enable-small --enable-protocol=file,pipe --enable-demuxer=mov,wav,pcm_s16le,h264 \
+  --enable-muxer=mov,mp4,ipod,image2pipe,null --enable-parser=h264,hevc,aac --enable-decoder=pcm_s16le,h264,hevc,prores,mjpeg,aac \
+  --enable-encoder=aac,mjpeg,wrapped_avframe --enable-filter=aresample,anull,aformat,scale,format,fps,transpose,hflip,vflip,trim,setpts,tpad,concat,pad,setsar,select "${options[@]}"
 grep -F '#define FFMPEG_LICENSE "LGPL version 2.1 or later"' config.h >/dev/null
+if [[ "$binary" == ffmpeg.exe ]]; then
+    grep -F '#define CONFIG_H264_MF_ENCODER 1' config_components.h >/dev/null
+fi
 make -j"${JOBS:-3}" "$binary"
 cp "$binary" "$destination/"

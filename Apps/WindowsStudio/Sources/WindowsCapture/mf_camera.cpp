@@ -202,6 +202,11 @@ std::vector<CameraReader::Device> CameraReader::devices() {
 
 HRESULT CameraReader::open(const std::string& id, int fps, bool preview) {
     close();
+    if (id.rfind("iphone:", 0) == 0) {
+        const auto result = phone_.open(id.c_str() + 7, fps, width_, height_);
+        if (FAILED(result)) br::setLastError("Reconnect the iPhone and wait for its live preview.", result);
+        return result;
+    }
     HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_LITE);
     if (FAILED(hr) && hr != MF_E_ALREADY_INITIALIZED) {
         br::setLastError("MFStartup failed for camera", hr);
@@ -292,6 +297,7 @@ void CameraReader::abort() {
 }
 
 void CameraReader::close() {
+    phone_.close();
     releaseDevice();
     if (started_) MFShutdown();
     started_ = false;
@@ -306,6 +312,7 @@ void CameraReader::releaseDevice() {
 }
 
 HRESULT CameraReader::readBGRA(std::vector<std::uint8_t>& bgra, UINT& width, UINT& height) {
+    if (phone_.active()) return phone_.read(bgra, width, height);
     if (!reader_) {
         return E_FAIL;
     }

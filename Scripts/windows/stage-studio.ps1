@@ -318,6 +318,8 @@ if ($LASTEXITCODE -ne 0) { throw "Could not package camera background removal." 
 if ($LASTEXITCODE -ne 0) { throw "Could not package microphone voice isolation." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
+& cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-pairing.cmake")
+if ($LASTEXITCODE -ne 0) { throw "Could not install iPhone pairing support." }
 $muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"
 if ($MuxerDir) {
     Copy-Item -Recurse -Path $MuxerDir -Destination $muxer

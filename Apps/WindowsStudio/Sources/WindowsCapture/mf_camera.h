@@ -12,6 +12,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#include "desktop_phone.h"
 
 class CameraReader {
 public:
@@ -35,6 +36,7 @@ private:
     void releaseDevice();
     std::mutex deviceLock_;
     bool started_ = false;
+    PhoneReader phone_;
 
     Microsoft::WRL::ComPtr<IMFMediaSource> source_;
     Microsoft::WRL::ComPtr<IMFSourceReader> reader_;

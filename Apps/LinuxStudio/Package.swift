@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "LinuxStudio",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("15.0")],
     dependencies: [
         .package(path: "../Desktop"),
         .package(path: "../../Packages/BlitzRecorderEngine"),

@@ -146,11 +146,36 @@ def composite_source(*, window, area, fps, preview):
     return source, options
 
 
+def phone_camera(device):
+    if not isinstance(device, str) or not re.fullmatch(r"iphone:[0-9a-f]{32}", device):
+        return None
+    directory = Path("/dev/shm") / ("blitzrecorder-" + device[7:])
+    path = directory / "monitor.jpg"
+    if (
+        directory.is_symlink()
+        or not directory.is_dir()
+        or directory.stat().st_uid != os.getuid()
+        or path.is_symlink()
+        or not path.is_file()
+        or time.time() - path.stat().st_mtime > 15
+    ):
+        raise ValueError("Reconnect the iPhone and wait for its live preview.")
+    return path
+
+
 def camera_format(request, *, preview):
     camera = request.get("camera")
     if not camera:
         return None
     device = "/dev/video0" if camera is True else camera
+    if path := phone_camera(device):
+        raw = query(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", path])
+        if not re.fullmatch(r"\d{1,4},\d{1,4}", raw):
+            raise ValueError("Wait for the iPhone preview before recording.")
+        width, height = map(int, raw.split(","))
+        if not 2 <= width <= 2048 or not 2 <= height <= 2048:
+            raise ValueError("Unexpected iPhone preview size.")
+        return dict(width=width, height=height, options=[], bitrate=6000000)
     if not re.fullmatch(r"/dev/video\d+", device):
         raise ValueError("Select an available camera.")
     parts = query(
@@ -195,7 +220,9 @@ def camera_devices(request):
     if not main:
         return {}
     devices = ["/dev/video0" if main is True else main, *extra]
-    if not all(isinstance(item, str) and re.fullmatch(r"/dev/video\d+", item) for item in devices):
+    if not all(
+        isinstance(item, str) and (re.fullmatch(r"/dev/video\d+", item) or phone_camera(item)) for item in devices
+    ):
         raise ValueError("Select an available camera.")
     if len(set(devices)) != len(devices):
         raise ValueError("Choose a different camera for each angle.")
@@ -227,6 +254,21 @@ def source_args(request, *, pipe=None, separate_cursor=False, camera_modes=None)
             display += f"+{source['x']},{source['y']}"
         inputs["screen.mp4"] = [*options, "-i", display]
     for name, device in camera_devices(request).items():
+        if path := phone_camera(device):
+            inputs[name] = [
+                "-re",
+                "-f",
+                "image2",
+                "-pattern_type",
+                "none",
+                "-loop",
+                "1",
+                "-framerate",
+                str(fps),
+                "-i",
+                str(path),
+            ]
+            continue
         mode = (camera_modes or {}).get(name)
         options = mode["options"] if mode else []
         inputs[name] = ["-f", "v4l2", *options, "-i", device]

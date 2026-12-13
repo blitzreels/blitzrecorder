@@ -47,6 +47,8 @@ public enum DesktopBridge {
                 }
                 UserDefaults.standard.set(folder, forKey: "recordingsFolder")
                 payload = ["folder": folder]
+            case "desktopPhone":
+                payload = try DesktopPhone.shared.handle(request)
             case "hosting":
                 payload = try DesktopHosting.shared.handle(request)
             case "libraryTrash":

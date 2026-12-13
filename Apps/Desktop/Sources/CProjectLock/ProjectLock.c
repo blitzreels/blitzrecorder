@@ -100,3 +100,25 @@ void br_project_unlock(intptr_t lock) {
     close((int)(lock - 1));
 }
 #endif
+
+#if defined(_WIN32)
+int br_phone_replace_proxy(const char* processed, const char* proxy) {
+    wchar_t* original = malloc(32768 * sizeof(wchar_t));
+    wchar_t* next = malloc(32768 * sizeof(wchar_t));
+    int ready = original && next && full_path(processed, next) && full_path(proxy, original);
+    DWORD reject = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
+    int success = ready && !(GetFileAttributesW(next) & reject) && !(GetFileAttributesW(original) & reject)
+        && MoveFileExW(next, original, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    free(original);
+    free(next);
+    return success;
+}
+#else
+#include <stdio.h>
+#include <sys/stat.h>
+int br_phone_replace_proxy(const char* processed, const char* proxy) {
+    struct stat input, output;
+    return lstat(processed, &input) == 0 && S_ISREG(input.st_mode)
+        && lstat(proxy, &output) == 0 && S_ISREG(output.st_mode) && rename(processed, proxy) == 0;
+}
+#endif
