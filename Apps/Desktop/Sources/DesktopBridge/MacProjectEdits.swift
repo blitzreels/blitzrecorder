@@ -10,7 +10,7 @@ extension MacProject {
         let zoomEvents: [Fields]
     }
 
-    private func updatedEvents(_ edit: Update) -> [Fields] {
+    func updatedEvents(_ edit: Update) -> [Fields] {
         let segments = edit.extras["segments"] as? [Fields] ?? []
         var first = edit.scene
         for key in ["pauseMessage", "cameraAngle", "secondCameraAngle"] { first[key] = edit.extras[key] }
@@ -34,7 +34,7 @@ extension MacProject {
                 if values[key + "Enabled"] as? Bool == true { enabled.append(name) }
                 if let level = values[key + "Opacity"] as? Double { opacity[name] = level }
                 guard let frame = values[key + "Frame"] as? Fields else { continue }
-                layout[key + "Frame"] = frame
+                layout[key + "Frame"] = Self.flipLayer(frame)
                 let edge = min((values["canvasWidth"] as? Double ?? 1920) * (frame["width"] as? Double ?? 1),
                                (values["canvasHeight"] as? Double ?? 1080) * (frame["height"] as? Double ?? 1))
                 if let radius = values[key + "CornerRadius"] as? Double, edge > 0 { scene[key + "CornerRadius"] = radius / edge }
@@ -49,7 +49,7 @@ extension MacProject {
             let pair = values["secondCameraEnabled"] as? Bool == true
             scene["cameraFeed"] = primary == 1 ? nil : CameraFeed.role(primary)
             scene["secondCameraFeed"] = pair ? CameraFeed.role(secondary) : nil
-            layout["secondCameraFrame"] = pair ? values["secondCameraFrame"] : nil
+            layout["secondCameraFrame"] = pair ? Self.flipLayer(values["secondCameraFrame"]) : nil
             if let message = changes["pauseMessage"] as? String, !message.isEmpty {
                 scene["pauseMessage"] = message
                 enabled.removeAll { sourceNames.contains($0) }
@@ -72,7 +72,7 @@ extension MacProject {
             } else if backdrop?.hasPrefix("image:") == true {
                 scene["canvasBackgroundAnimated"] = false
             }
-            for key in copiedKeys where values[key] != nil { scene[key] = values[key] }
+            for key in copiedKeys where values[key] != nil { scene[key] = Self.mappedProperty(.init(key: key, value: values[key])) }
             event["scene"] = scene
             return event
         }
@@ -144,8 +144,10 @@ extension MacProject {
         return zoom
     }
 
-    func changes(_ edit: Update) throws -> Fields {
+    func changesForCurrent(_ edit: Update) throws -> Fields {
         var next = timeline
+        next.removeValue(forKey: "outputVariants")
+        next.removeValue(forKey: "activeOutputLayout")
         let extras = edit.extras
         next["cuts"] = edit.cuts.map { cut in
             var item = cut

@@ -263,25 +263,28 @@ struct RecordingProject: Codable, Equatable {
     }
 
     var portableSceneLayout: PortableSceneLayout {
-        guard let snapshot = sceneEvents.last?.scene else {
+        let layout = selectedOutputLayout
+        let variant = edits.outputVariants.first { $0.layout == layout }
+        guard let snapshot = (variant?.scenes ?? sceneEvents).last?.scene else {
             return .screenOnly
         }
+        let dimensions = (OutputResolution(rawValue: settings.outputResolution) ?? .p1080).dimensions(for: layout)
         let screen = snapshot.sceneLayout.screenFrame.rect
         let camera = snapshot.sceneLayout.cameraFrame.rect
         let cameraOn = snapshot.enabledSources.contains(CaptureSource.camera.rawValue)
         return PortableSceneLayout(
-            canvasWidth: PortableSceneLayout.defaultCanvasWidth,
-            canvasHeight: PortableSceneLayout.defaultCanvasHeight,
+            canvasWidth: dimensions.width,
+            canvasHeight: dimensions.height,
             screen: NormalizedRect(
                 x: screen.minX,
-                y: screen.minY,
+                y: 1 - screen.maxY,
                 width: screen.width,
                 height: screen.height
             ),
             camera: cameraOn
                 ? NormalizedRect(
                     x: camera.minX,
-                    y: camera.minY,
+                    y: 1 - camera.maxY,
                     width: camera.width,
                     height: camera.height
                 )
@@ -419,14 +422,14 @@ struct RecordingProject: Codable, Equatable {
         }
         settings.sceneLayout.screenFrame = CGRect(
             x: portable.scene.screen.x,
-            y: portable.scene.screen.y,
+            y: 1 - portable.scene.screen.y - portable.scene.screen.height,
             width: portable.scene.screen.width,
             height: portable.scene.screen.height
         )
         if let camera = portable.scene.camera ?? (portable.hasCamera ? NormalizedRect.cameraPip : nil) {
             settings.sceneLayout.cameraFrame = CGRect(
                 x: camera.x,
-                y: camera.y,
+                y: 1 - camera.y - camera.height,
                 width: camera.width,
                 height: camera.height
             )

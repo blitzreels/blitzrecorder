@@ -759,6 +759,12 @@ body[data-hud] #moveControls:hover { background:#ffffff0b }
 body[data-hud] #moveControls:active { cursor:grabbing }
 
 .picture.pair i { right:52%; background:#4ba2a3 }
+.picture.panel i { right:40% }
+.picture.panel b { inset:9% 8% 52% 64% }
+.picture.panel b:after { content:""; position:absolute; inset:120% 0 -120%; border-radius:inherit; background:#4ba2a3 }
+.recordingPanel #scenes:has(.picture.panel) .choice { min-width:0; padding:2px; font-size:9px }
+.recordingPanel #scenes:has(.picture.panel) .sceneLabel { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+
 .picture.pair b { inset:9% 9% 9% 52% }
 .angle .picker { flex:1; min-width:0; max-width:76% }
 .angle .picker select { text-overflow:ellipsis }

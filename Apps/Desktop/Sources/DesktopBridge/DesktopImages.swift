@@ -70,7 +70,12 @@ struct DesktopImages {
     static func names(in extras: Fields) -> [String] {
         let segments = extras["segments"] as? [Fields] ?? []
         let parts = segments.compactMap { $0["layout"] as? Fields }
-        return ([extras] + parts).compactMap { $0["backdrop"] as? String }.filter { $0.hasPrefix("image:") }
+        let outputs = extras["outputFormats"] as? Fields
+        let versions = outputs?["versions"] as? [Fields] ?? []
+        let inactive = versions.compactMap { $0["extras"] as? Fields }
+        let changes = inactive.flatMap { $0["segments"] as? [Fields] ?? [] }.compactMap { $0["layout"] as? Fields }
+        return ([extras] + parts + inactive + changes).compactMap { $0["backdrop"] as? String }
+            .filter { $0.hasPrefix("image:") }
     }
 
     func attach(_ extras: Fields, in directory: URL) throws {

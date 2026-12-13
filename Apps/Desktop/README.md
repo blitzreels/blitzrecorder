@@ -34,6 +34,8 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
 
 ## Edit, export and share
 
+- Switch between Vertical, Landscape and Square above the canvas. Each keeps its own scenes and titles.
+  Cuts, captions and the audio mix stay in sync. Two cameras can fill the canvas or sit alongside the screen.
 - Press Space to play. Mark a selection with I and O. Delete or X cuts that time across all tracks.
 - S or Ctrl B splits a scene. A layout change affects the selected segment. Track visibility applies to the whole timeline.
 - Click a source label and press M or H to mute or hide it. With several cameras, number keys cut to a shot as you play.

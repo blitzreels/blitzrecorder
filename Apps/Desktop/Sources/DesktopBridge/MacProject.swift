@@ -26,6 +26,26 @@ struct MacProject {
         editor = state["editorState"] as? Fields ?? [:]
     }
 
+    struct SceneProperty {
+        let key: String
+        let value: Any?
+    }
+
+    static func mappedProperty(_ input: SceneProperty) -> Any? {
+        guard input.key.hasSuffix("CropPosition"), var point = input.value as? Fields,
+              let y = point["y"] as? Double else { return input.value }
+        point["y"] = -y
+        return point
+    }
+
+    static func flipLayer(_ value: Any?) -> Fields? {
+        guard var frame = value as? Fields, let top = frame["y"] as? Double,
+              let height = frame["height"] as? Double else { return nil }
+        let y = 1 - top - height
+        frame["y"] = abs(y) < 1e-10 ? 0.0 : y
+        return frame
+    }
+
     var dimensions: (width: Int, height: Int) {
         let edge = ["720p": 720, "1080p": 1080, "1440p": 1440, "4K": 2160][settings["outputResolution"] as? String ?? ""] ?? 1080
         let wide = edge * 16 / 9
@@ -51,7 +71,7 @@ struct MacProject {
         result["pauseMessage"] = scene["pauseMessage"] as? String ?? ""
         result["cameraAngle"] = CameraFeed.number(scene["cameraFeed"]) ?? 1
         result["secondCameraAngle"] = CameraFeed.number(scene["secondCameraFeed"]) ?? 2
-        result["secondCameraFrame"] = layout["secondCameraFrame"]
+        result["secondCameraFrame"] = Self.flipLayer(layout["secondCameraFrame"])
         result["secondCameraEnabled"] = layout["secondCameraFrame"] != nil && enabled.contains("Camera")
         result["secondCameraOpacity"] = opacity["Camera"] ?? 1
         for name in sourceNames {
@@ -59,7 +79,7 @@ struct MacProject {
             result[key + "Enabled"] = enabled.contains(name)
             result[key + "Opacity"] = opacity[name] ?? 1
             if let frame = layout[key + "Frame"] as? Fields {
-                result[key + "Frame"] = frame
+                result[key + "Frame"] = Self.flipLayer(frame)
                 let shortEdge = min(Double(dimensions.width) * (frame["width"] as? Double ?? 1),
                                     Double(dimensions.height) * (frame["height"] as? Double ?? 1))
                 if let radius = scene[key + "CornerRadius"] as? Double {
@@ -67,7 +87,7 @@ struct MacProject {
                 }
             }
         }
-        for key in copiedKeys where scene[key] != nil { result[key] = scene[key] }
+        for key in copiedKeys where scene[key] != nil { result[key] = Self.mappedProperty(.init(key: key, value: scene[key])) }
         result["backgroundStyle"] = backgrounds[scene["canvasBackgroundStyle"] as? String ?? ""] ?? "midnight"
         result["backdrop"] = scene["canvasBackgroundStyle"]
         result["backgroundAnimated"] = scene["canvasBackgroundAnimated"] as? Bool ?? false
@@ -132,7 +152,7 @@ struct MacProject {
         return extras
     }
 
-    func imported() throws -> Fields {
+    func importedCurrent() throws -> Fields {
         guard let initial = events.first?["scene"] as? Fields else {
             throw DesktopError.invalid("Could not read the initial scene.")
         }

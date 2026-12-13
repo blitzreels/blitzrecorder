@@ -11,7 +11,14 @@ windowsHost?.addEventListener("message", ({ data }) => window.receiveStudioMessa
 function request(payload) {
   return new Promise((resolve, reject) => {
     const requestId = String(++serial);
-    pending.set(requestId, { resolve, reject });
+    let timer;
+    if (payload.nativeCommand === "privacyFrame") {
+      timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(Error("The screen recording took too long to read. Try scanning again."));
+      }, 25000);
+    }
+    pending.set(requestId, { resolve, reject, timer });
     send({ ...payload, requestId });
   });
 }
@@ -118,7 +125,10 @@ window.receiveStudioMessage = (data) => {
   if (data.requestId) {
     const handler = pending.get(data.requestId);
     pending.delete(data.requestId);
-    if (handler) data.ok ? handler.resolve(data.payload) : handler.reject(Error(data.error));
+    if (handler) {
+      if (handler.timer) clearTimeout(handler.timer);
+      data.ok ? handler.resolve(data.payload) : handler.reject(Error(data.error));
+    }
   } else if (data.event === "frame") {
     if (data.mode === "preview" && recordingAreaReady(data.dataUrl)) return;
     if ((page() === "capture") !== (data.mode === "preview") || recording) return;

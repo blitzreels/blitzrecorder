@@ -74,6 +74,7 @@ if (-not $NativeOnly) {
         "Sources/WindowsCapture/winrt_compat.h",
         "../Desktop/ui/index.html",
         "../Desktop/ui/app.js",
+        "../Desktop/ui/output-formats.js",
         "../Desktop/ui/capture.js",
         "../Desktop/ui/inputs.js",
         "../Desktop/ui/studio-toolbar.js",

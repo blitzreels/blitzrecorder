@@ -280,7 +280,8 @@ async function smoke(recovered) {
     await openEditor(take);
     check(/country/i.test(transcript.text) && edit.captions.cues.length > 0);
     document.querySelector('[data-tab="text"]').click();
-    await until(() => $("speechStrip")?.width > 300 && !$("frame").hidden && $("frame").naturalWidth > 0);
+    await until(() => $("speechStrip")?.width > 300);
+    await until(() => !$("frame").hidden && $("frame").naturalWidth > 0);
     const spoken = speechStrip.layout.runs.filter((run) => run.item.kind === "word");
     check(spoken.length >= 4);
     const selectWord = ({ run, ctrlKey = false, shiftKey = false }) => {
@@ -687,6 +688,15 @@ async function smoke(recovered) {
       metadata.exports[0].framesPerSecond === 24 &&
       exportPreferences().quality === "web",
   );
+  await seek(2);
+  const captionBounds = copy(edit.captions.frame);
+  await dragType({ kind: "caption", handle: "", dx: 0, dy: -0.1 });
+  check(Math.abs(edit.captions.frame[0][1] - captionBounds[0][1] + 0.1) < 0.01);
+  undo();
+  await saved;
+  check(JSON.stringify(edit.captions.frame) === JSON.stringify(captionBounds));
+  clearRange();
+  showRange();
   await seek(2.2);
   await until(() => {
     if (!$("frame").complete || !$("frame").naturalWidth) return false;
@@ -779,13 +789,6 @@ async function smoke(recovered) {
   await saved;
   undo();
   await saved;
-  await seek(2);
-  const captionBounds = copy(edit.captions.frame);
-  await dragType({ kind: "caption", handle: "", dx: 0, dy: -0.1 });
-  check(Math.abs(edit.captions.frame[0][1] - captionBounds[0][1] + 0.1) < 0.01);
-  undo();
-  await saved;
-  check(JSON.stringify(edit.captions.frame) === JSON.stringify(captionBounds));
   clearRange();
   showRange();
   const titleStrip = document.querySelector('[data-placed="text"]');
@@ -960,6 +963,44 @@ async function smoke(recovered) {
   await saved;
   $("muteMusic").click();
   await saved;
+  if (playback.inputs["camera-2"]) {
+    const selectFormat = async (layout) => {
+      document.querySelector('[data-format="' + layout + '"]').click();
+      await saved;
+      check(layoutName() === layout);
+    };
+    const sourceFormat = layoutName();
+    await seek(2.62);
+    document.querySelector('[data-tab="layout"]').click();
+    await selectFormat("Shorts 9:16");
+    check(sceneId() === "pair" && edit.scene.canvasWidth === 360 && edit.scene.canvasHeight === 640);
+    await chooseScene({ id: "panel" });
+    await saved;
+    check(sceneId() === "panel" && angles().cameraAngle === 2 && angles().secondCameraAngle === 1);
+    change(() => {
+      edit.extras.textOverlays[0].text = "Vertical title";
+    });
+    await saved;
+    await seek(2.92);
+    await until(() => !$("frame").hidden && $("frame").naturalHeight > $("frame").naturalWidth);
+    await snapshot("Formats");
+    await selectFormat("Square 1:1");
+    check(edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair");
+    change(() => {
+      edit.extras.textOverlays[0].text = "Square title";
+    });
+    await saved;
+    await openEditor(take);
+    await seek(2.62);
+    check(layoutName() === "Square 1:1" && edit.extras.textOverlays[0].text === "Square title");
+    await selectFormat("Shorts 9:16");
+    check(edit.extras.textOverlays[0].text === "Vertical title" && sceneId() === "panel");
+    await selectFormat(sourceFormat);
+    check(
+      edit.extras.textOverlays[0].text === "Test title" && sceneId() === "pair" && angles().cameraAngle === 2,
+    );
+    await checkFeeds({ blue: 40, first: 120 });
+  }
   await showLibrary();
   check(voiceOptions().isEnabled && voiceOptions().enhancesVoice && !voiceBefore);
   check(
@@ -1212,7 +1253,7 @@ async function smoke(recovered) {
   await until(() => $("usb-1-focus")?.disabled && values.brightness === 25);
   check(!writes.includes("pan") && values.focus === 25 && values.pan === 10);
   await chooseScene({ id: "pair" });
-  check(sceneId() === "pair" && edit.scene.secondCameraFrame.y > 0.5);
+  check(sceneId() === "pair" && Math.abs(edit.scene.secondCameraFrame.y - 0.5) < 0.001);
   $("removeextracamera0").click();
   check(!edit.scene.secondCameraEnabled && !capturePayload().extraCameraIds.length);
   init.devices.camera = cameras;

@@ -24,6 +24,30 @@ function loadPrivacyEngine() {
   return privacyEngine;
 }
 
+function privacyStep(stage) {
+  if (windowsHost && init.smoke && init.recoveryTest) send({ nativeCommand: "scanStep", stage });
+}
+
+function privacyImage({ image, signal }) {
+  return new Promise((resolve, reject) => {
+    const frame = new Image();
+    const abort = () => finish("Scan canceled.");
+    if (signal.aborted) return reject(Error("Scan canceled."));
+    signal.addEventListener("abort", abort, { once: true });
+    const timer = setTimeout(() => finish("The frame took too long to open. Try scanning again."), 15000);
+    function finish(error) {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", abort);
+      frame.onload = frame.onerror = null;
+      if (error) reject(Error(error));
+      else resolve(frame);
+    }
+    frame.onload = () => finish();
+    frame.onerror = () => finish("Couldn’t load the screen image. Try scanning again.");
+    frame.src = image;
+  });
+}
+
 function readPrivacyWorker({ worker, pixels, signal }) {
   return new Promise((resolve, reject) => {
     const abort = () => finish({ error: "Scan canceled." });
@@ -76,9 +100,8 @@ function screenReader({ signal, worker }) {
   return async (time) => {
     const { image } = await native({ cmd: "privacyFrame", ...project(), timeSec: time });
     if (signal.aborted) throw Error("Scan canceled.");
-    const frame = new Image();
-    frame.src = image;
-    await frame.decode();
+    privacyStep("Received");
+    const frame = await privacyImage({ image, signal });
     thumb.drawImage(frame, 0, 0, sample.width, sample.height);
     const patch = thumb.getImageData(0, 0, sample.width, sample.height).data;
     if (previous && !patch.some((value, index) => Math.abs(value - previous[index]) > 12)) return hits;
@@ -87,7 +110,9 @@ function screenReader({ signal, worker }) {
     surface.height = frame.naturalHeight;
     ctx.drawImage(frame, 0, 0);
     const pixels = ctx.getImageData(0, 0, surface.width, surface.height);
+    privacyStep("Recognizing");
     const result = await readPrivacyWorker({ worker, pixels, signal });
+    privacyStep("Recognized");
     hits = result.areas;
     return hits;
   };

@@ -91,11 +91,20 @@ final class DesktopTransferTests: XCTestCase {
             var portable = PortableProject.screenAndAudio(hasMicrophone: false, hasSystemAudio: false)
             portable.scene.canvasWidth = 1080
             portable.scene.canvasHeight = height
+            portable.scene.screen = NormalizedRect(x: 0.1, y: 0.05, width: 0.7, height: 0.25)
+            portable.scene.camera = NormalizedRect(x: 0.65, y: 0.6, width: 0.25, height: 0.3)
             var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: TakeJSON.encode(portable)) as? [String: Any])
             object["title"] = "Desktop recording"
             let data = try JSONSerialization.data(withJSONObject: object)
             let project = try RecordingProject.importedPortable(from: data, projectURL: url)
             XCTAssertEqual(project.settings.layout, layout.rawValue)
+            let native = try XCTUnwrap(project.sceneEvents.first?.scene.sceneLayout)
+            XCTAssertEqual(native.screenFrame.rect.minY, 0.7, accuracy: 1e-8)
+            XCTAssertEqual(native.cameraFrame.rect.minY, 0.1, accuracy: 1e-8)
+            let returned = project.portableSceneLayout
+            XCTAssertEqual(returned.screen.y, 0.05, accuracy: 1e-8)
+            XCTAssertEqual(returned.canvasWidth == returned.canvasHeight, layout == .square)
+            XCTAssertEqual(returned.canvasHeight > returned.canvasWidth, layout == .vertical)
             XCTAssertEqual(project.title, "Desktop recording")
             XCTAssertEqual(project.sources.first?.path, directory.appendingPathComponent("screen.mp4").path)
             XCTAssertEqual(project.sources.first?.exists, true)
@@ -187,6 +196,20 @@ final class DesktopTransferTests: XCTestCase {
         log("\(os) reconstructing edits")
         let saved = try XCTUnwrap(projects.first { $0.edits.textOverlays.first?.text == "Test title" }, os)
         XCTAssertEqual(saved.settings.layout, CaptureLayout.horizontal.rawValue)
+        XCTAssertEqual(Set(saved.edits.outputVariants.map(\.layout)), [.vertical, .square])
+        let portrait = saved.outputProject(for: .vertical)
+        XCTAssertEqual(portrait.edits.textOverlays.first?.text, "Vertical title")
+        XCTAssertEqual(portrait.edits.cuts, saved.edits.cuts)
+        XCTAssertEqual(portrait.sceneEvents.map(\.time), saved.sceneEvents.map(\.time))
+        let panel = try XCTUnwrap(portrait.sceneEvents.last?.scene)
+        XCTAssertEqual(panel.cameraFeed, "camera-2")
+        XCTAssertEqual(panel.secondCameraFeed, "camera")
+        let layout = panel.sceneLayout
+        XCTAssertGreaterThan(layout.screenFrame.rect.midY, layout.cameraFrame.rect.midY)
+        XCTAssertGreaterThan(layout.cameraFrame.rect.midY, try XCTUnwrap(layout.secondCameraFrame).rect.midY)
+        let square = saved.outputProject(for: .square)
+        XCTAssertEqual(square.edits.textOverlays.first?.text, "Square title")
+        XCTAssertEqual(square.edits.captions, saved.edits.captions)
         XCTAssertEqual(saved.sceneEvents.map(\.time), [0, 1.75, 2.45])
         XCTAssertEqual(saved.sceneEvents[1].scene.pauseMessage, "Be right back")
         XCTAssertEqual(saved.sceneEvents.map(\.transition.duration), [0, 0.2, 0.35])
@@ -256,6 +279,39 @@ final class DesktopTransferTests: XCTestCase {
         XCTAssertGreaterThan(left[2], 175)
         XCTAssertLessThan(max(left[0], left[1]), 70)
         XCTAssertGreaterThan(zip(left, right).reduce(0) { $0 + abs($1.0 - $1.1) }, 100)
+        try await checkVerticalExport(.init(folder: folder, store: store, project: portrait, base: base))
+    }
+
+    private struct PortraitExport {
+        let folder: URL
+        let store: TakeFileStore
+        let project: RecordingProject
+        let base: RecordingSettings
+    }
+
+    private func checkVerticalExport(_ input: PortraitExport) async throws {
+        log("rendering the vertical project")
+        var settings = input.store.recordingSettings(from: input.project, baseSettings: input.base, outputFormat: .mp4)
+        settings.enabledSources.remove(.microphone)
+        settings.outputResolution = .p1080
+        let take = input.store.recordingTake(from: input.project, settings: settings, outputFormat: .mp4)
+        let url = try await Merger.exportFinalVideo(.init(
+            take: take, settings: settings, sceneEvents: input.store.sceneEvents(from: input.project),
+            backgroundMusic: nil, destinationURL: input.folder.appendingPathComponent("mac-vertical.mp4"),
+            progressHandler: nil, timelineEdits: input.project.edits
+        ))
+        let asset = AVURLAsset(url: url)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 24)
+        let (image, _) = try await generator.image(at: CMTime(seconds: 1.86, preferredTimescale: 600))
+        XCTAssertEqual(image.width, 1080)
+        XCTAssertEqual(image.height, 1920)
+        let center = try sample(image.cropping(to: CGRect(x: 510, y: 905, width: 60, height: 60)))
+        let bottom = try sample(image.cropping(to: CGRect(x: 510, y: 1535, width: 60, height: 60)))
+        XCTAssertGreaterThan(center[2], 175)
+        XCTAssertLessThan(max(center[0], center[1]), 70)
+        XCTAssertGreaterThan(zip(center, bottom).reduce(0) { $0 + abs($1.0 - $1.1) }, 100)
     }
 
     private func log(_ text: String) {

@@ -1212,7 +1212,7 @@ void snapshot(const std::string& id, const std::string& name) {
     if (name != "Recordings" && name != "Editor" && name != "Motion" && name != "Capture" &&
         name != "Export" && name != "Settings" && name != "Shared" && name != "Cleanup" &&
         name != "Layout" && name != "Audio" && name != "Angles" && name != "Voice" && name != "Guides" &&
-        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" &&
+        name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" &&
         name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
@@ -1352,6 +1352,10 @@ void handleWebMessage(const std::string& msg) {
     if (gWv.smoke) traceStudioCheck(reqId + " " + (nativeCmd.empty() ? extractJsonStringField(msg, "command") : nativeCmd));
 
     if (!nativeCmd.empty()) {
+        if (nativeCmd == "scanStep" && gWv.smoke) {
+            traceStudioCheck("Privacy " + extractJsonStringField(msg, "stage"));
+            return;
+        }
         if (nativeCmd == "studioReady" && gWv.smoke) {
             traceStudioCheck(extractJsonStringField(msg, "result"));
             std::ofstream(std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / L"studio-ready.txt")
@@ -2215,6 +2219,7 @@ LRESULT CALLBACK webViewWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case kWmMediaDone: {
             std::unique_ptr<std::string> reply(reinterpret_cast<std::string*>(lp));
+            if (gWv.smoke) traceStudioCheck("Replied " + extractJsonStringField(*reply, "requestId"));
             postJsonToUi(*reply);
             return 0;
         }

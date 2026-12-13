@@ -40,6 +40,16 @@ def check_return(*, executable, source, recording):
         settings = meta["extras"]
         assert settings["backdrop"] == "electric"
         assert settings["textOverlays"][0]["text"] == "Test title"
+        formats = settings["outputFormats"]
+        assert formats["original"] == "YouTube 16:9"
+        variants = {item["layout"]: item["extras"] for item in formats["versions"]}
+        assert variants["Square 1:1"]["textOverlays"][0]["text"] == "Square title"
+        portrait = variants["Shorts 9:16"]
+        assert portrait["textOverlays"][0]["text"] == "Vertical title"
+        panel = portrait["segments"][1]["layout"]
+        assert panel["screenEnabled"] and panel["cameraEnabled"] and panel["secondCameraEnabled"]
+        assert panel["screenFrame"]["y"] < panel["cameraFrame"]["y"] < panel["secondCameraFrame"]["y"]
+        assert panel["cameraAngle"] == 2 and panel["secondCameraAngle"] == 1
         assert settings["microphoneVolume"] == 0
         assert settings["music"]["volume"] == 0.6 and not settings["music"]["missing"]
         assert settings["audioRegions"] == [dict(source="Microphone", volume=0, start=1.6, end=2.1)]

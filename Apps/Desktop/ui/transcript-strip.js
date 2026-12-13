@@ -70,10 +70,10 @@ function bindSpeechStrip() {
   const parent = canvas.parentElement;
   const draw = () => {
     if (speechStrip !== strip || !canvas.isConnected || strip.frame) return;
-    strip.frame = requestAnimationFrame(() => {
+    strip.frame = setTimeout(() => {
       strip.frame = 0;
       if (speechStrip === strip && canvas.isConnected) paintTranscript({ canvas, parent, scroll, strip });
-    });
+    }, 16);
   };
   strip.draw = draw;
   scroll.addEventListener("scroll", draw, { passive: true });
@@ -95,7 +95,7 @@ function bindSpeechStrip() {
     hover(speechAt({ event, time }));
   });
   marker.addEventListener("pointerleave", () => hover(null));
-  draw();
+  paintTranscript({ canvas, parent, scroll, strip });
 }
 
 function paintTranscript({ canvas, parent, scroll, strip }) {
