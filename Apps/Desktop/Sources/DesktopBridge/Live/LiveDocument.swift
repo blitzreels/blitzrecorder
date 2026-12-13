@@ -1,5 +1,6 @@
 import BlitzRecorderEngine
 import Foundation
+import CProjectLock
 
 struct LiveDocument: Codable, Sendable {
     struct Line: Codable, Equatable, Identifiable, Sendable {
@@ -106,8 +107,23 @@ struct LiveDocument: Codable, Sendable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try encoder.encode(self).write(to: directory.appendingPathComponent(Self.filename), options: .atomic)
-        try Data(markdown.utf8).write(to: directory.appendingPathComponent("live-notes.md"), options: .atomic)
+        try Self.replace((encoder.encode(self), directory.appendingPathComponent(Self.filename)))
+        try Self.replace((Data(markdown.utf8), directory.appendingPathComponent("live-notes.md")))
+    }
+
+    private static func replace(_ file: (data: Data, url: URL)) throws {
+        #if os(Windows)
+        guard let count = UInt32(exactly: file.data.count) else { throw DesktopError.invalid("The notes are too large.") }
+        let scratch = file.url.deletingLastPathComponent().appendingPathComponent(".notes-\(UUID().uuidString).tmp")
+        let result = file.data.withUnsafeBytes { bytes in
+            br_save_project_file(scratch.path, file.url.path, bytes.baseAddress, count)
+        }
+        guard result == 1 else {
+            throw DesktopError.invalid("Could not save \(file.url.lastPathComponent) (Windows \(-result)).")
+        }
+        #else
+        try file.data.write(to: file.url, options: .atomic)
+        #endif
     }
 
     mutating func addMark(_ time: Double) -> Bool {

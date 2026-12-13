@@ -53,7 +53,7 @@ def live_check(*, cli, ffmpeg):
             result = json.loads(program.stdout.readline())
             assert result["ok"], result.get("error")
             state = result["payload"]
-            assert not state.get("error"), state["error"]
+            assert not state.get("error"), (action, state["error"])
             return state
 
         def deliver(*, source, pcm, start):

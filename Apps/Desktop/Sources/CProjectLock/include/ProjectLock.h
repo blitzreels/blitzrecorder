@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #if defined(_WIN32)
+int br_save_project_file(const char* scratch, const char* path, const void* data, uint32_t length);
 int br_link_project_source(const char* original, const char* snapshot);
 int br_project_output_directory(const char* root, const char* path);
 #endif

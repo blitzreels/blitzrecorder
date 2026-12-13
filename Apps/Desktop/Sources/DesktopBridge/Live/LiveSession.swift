@@ -138,9 +138,9 @@ final class LiveSession: @unchecked Sendable {
                 active = nil
                 current.finishing = true
                 current.document.recording = false
+                current.save()
                 for var track in current.tracks.values { enqueue((current, track.drain())) }
                 current.tracks = [:]
-                current.save()
                 advance(current)
             case "ask", "update":
                 current.model = Self.hasModel

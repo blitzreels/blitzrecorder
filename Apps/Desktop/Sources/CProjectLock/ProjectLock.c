@@ -22,6 +22,52 @@ static int full_path(const char* input, wchar_t* output) {
     return 1;
 }
 
+static int move_project_file(const wchar_t* scratch, const wchar_t* target, int allow_new) {
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        DWORD flags = GetFileAttributesW(target);
+        if (flags == INVALID_FILE_ATTRIBUTES) {
+            DWORD error = GetLastError();
+            if (!allow_new || error != ERROR_FILE_NOT_FOUND) return -(int)error;
+        } else if (flags & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) {
+            return -(int)ERROR_ACCESS_DENIED;
+        }
+        if (MoveFileExW(scratch, target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return 1;
+        DWORD error = GetLastError();
+        if (attempt == 7 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+                             error != ERROR_LOCK_VIOLATION)) return -(int)error;
+        Sleep(25U << attempt);
+    }
+    return -(int)ERROR_TIMEOUT;
+}
+
+static int project_filename(const char* input, wchar_t* output) {
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, input, -1, output, 32768);
+    for (int i = 0; i < length; ++i) if (output[i] == L'/') output[i] = L'\\';
+    return length > 3;
+}
+
+int br_save_project_file(const char* scratch, const char* path, const void* data, uint32_t length) {
+    wchar_t* temp = malloc(32768 * sizeof(wchar_t));
+    wchar_t* target = malloc(32768 * sizeof(wchar_t));
+    int result = -(int)ERROR_INVALID_NAME;
+    if (temp && target && project_filename(scratch, temp) && project_filename(path, target)) {
+        HANDLE file = CreateFileW(temp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            int saved = WriteFile(file, data, length, &written, NULL) && written == length && FlushFileBuffers(file);
+            result = saved ? 1 : -(int)GetLastError();
+            if (!CloseHandle(file)) result = -(int)GetLastError();
+            if (result == 1) result = move_project_file(temp, target, 1);
+            if (result != 1) DeleteFileW(temp);
+        } else {
+            result = -(int)GetLastError();
+        }
+    }
+    free(target);
+    free(temp);
+    return result;
+}
+
 int br_link_project_source(const char* original, const char* snapshot) {
     wchar_t* parent = malloc(32768 * sizeof(wchar_t));
     wchar_t* file = malloc(32768 * sizeof(wchar_t));
@@ -108,17 +154,7 @@ int br_phone_replace_proxy(const char* processed, const char* proxy) {
     int ready = original && next && full_path(processed, next) && full_path(proxy, original);
     DWORD reject = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT;
     int result = -(int)ERROR_INVALID_NAME;
-    for (int attempt = 0; ready && attempt < 8; ++attempt) {
-        if ((GetFileAttributesW(next) & reject) || (GetFileAttributesW(original) & reject)) break;
-        if (MoveFileExW(next, original, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            result = 1;
-            break;
-        }
-        DWORD reason = GetLastError();
-        result = -(int)reason;
-        if (reason != ERROR_SHARING_VIOLATION && reason != ERROR_ACCESS_DENIED && reason != ERROR_LOCK_VIOLATION) break;
-        Sleep(25U << attempt);
-    }
+    if (ready && !(GetFileAttributesW(next) & reject)) result = move_project_file(next, original, 0);
     free(original);
     free(next);
     return result;
