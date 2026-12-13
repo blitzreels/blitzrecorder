@@ -336,12 +336,14 @@ function inputs() {
               : `<label class="row level"><input id="${audio}" type="range" min="0" max="200" value="${Math.round(volume * 100)}" aria-label="${label} volume"
             style="--pct:${volume * 50}%"><output>${Math.round(volume * 100)}%</output></label>`
           }
+          ${id === "camera" && enabled ? cameraDisclosure(0) : ""}
           </div>${extraInputRows(id)}`;
       })
       .join("") +
     `<div class="grow"></div><button id="rescan" class="quiet">${icon("refresh")}Refresh devices</button>
     <div class="liveControl">${previewSwitch()}<small>${enabledPreview() ? "On" : "Off"} · Ctrl L</small></div>`;
   bindExtraInputs();
+  bindCameraSettings();
   async function setInput({ key, value }) {
     if (capture[key]) previous[key] = capture[key];
     if (key === "screen" && capture[key] !== value) delete capture.region;

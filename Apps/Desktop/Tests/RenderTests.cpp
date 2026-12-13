@@ -2,6 +2,7 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
 #include "../Native/camera_modes.h"
+#include "../Native/camera_controls.h"
 #include "../Native/microphone_mixer.h"
 #include <cassert>
 #include <chrono>
@@ -134,6 +135,12 @@ void checkMicrophoneMixer() {
 }
 
 int main() {
+    desktop_camera::Setting exposure{"exposure", -13, -1, 2, -3, -5, false};
+    assert(exposure.accepts(-13) && exposure.accepts(-1) && exposure.accepts(-7));
+    assert(!exposure.accepts(-12) && !exposure.accepts(1) && !exposure.accepts(-15));
+    exposure.locked = true;
+    assert(!exposure.accepts(-7));
+    assert(desktop_camera::controlsJson({exposure}).find("\"locked\":true") != std::string::npos);
     checkCameraModeSelection();
     checkMicrophoneMixer();
     checkRecordingArea();

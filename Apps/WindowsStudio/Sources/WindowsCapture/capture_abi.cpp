@@ -6,6 +6,7 @@
 #include "compose_export.h"
 #include "dxgi_duplicator.h"
 #include "mf_camera.h"
+#include "camera_controls_win.h"
 #include "wgc_capturer.h"
 
 #include <atomic>
@@ -66,6 +67,7 @@ public:
             dxgi.close();
         });
         auto watch = [this, fps = options.fps](CameraPreview& track, const std::string& id) {
+            track.id = id;
             track.worker = std::thread([this, &track, id, fps]() {
                 br::ComInit com;
                 com.init(COINIT_MULTITHREADED);
@@ -92,6 +94,13 @@ public:
             if (!options.extraCameraIds.empty()) watch(second_, options.extraCameraIds.front());
         }
         return 0;
+    }
+
+    Microsoft::WRL::ComPtr<IMFMediaSource> sourceFor(const std::string& id) {
+        for (auto* camera : {&camera_, &second_}) {
+            if (camera->id == id) return camera->reader.activeSource();
+        }
+        return {};
     }
 
     void stop() {
@@ -168,6 +177,7 @@ private:
     std::thread screenThread_;
     struct CameraPreview {
         CameraReader reader;
+        std::string id;
         std::thread worker;
         std::vector<std::uint8_t> frame;
         UINT width = 0, height = 0;
@@ -202,6 +212,19 @@ int br_capture_start(
 ) {
     return startDesktopCapture(output_dir, monitor_index, include_system_audio, include_mic, include_camera, hwnd,
                                crop_x, crop_y, crop_width, crop_height, {});
+}
+
+std::string readCameraControls(const std::string& id, const std::string& key, int requested) {
+    const auto cameras = CameraReader::devices();
+    if (id.empty() || std::none_of(cameras.begin(), cameras.end(), [&](const auto& c) { return c.id == id; })) return {};
+    Microsoft::WRL::ComPtr<IMFMediaSource> source;
+    {
+        std::lock_guard<std::mutex> lock(gSessionMu);
+        if (gSession || gStarting) return {};
+        if (gPreview) source = gPreview->sourceFor(id);
+    }
+    desktop_camera::CameraProperties device;
+    return device.settings(source.Get(), id, key, requested).value_or("");
 }
 
 bool toggleCapturePause() {

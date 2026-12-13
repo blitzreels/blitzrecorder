@@ -618,6 +618,47 @@ async function smoke() {
   $("addInputcamera").click();
   $("sourceItems").firstElementChild.click();
   check(capturePayload().extraCameraIds.join(",") === "Side");
+  check(all("[data-hardware]").length === 2);
+  $("addInputcamera").click();
+  check($("findCamera") && $("sheet").open);
+  $("sheet").close();
+  const panel = document.querySelector('[data-hardware="1"]');
+  panel.ontoggle = null;
+  panel.open = true;
+  const values = { autoFocus: 1, focus: 25, pan: 10, brightness: 45 };
+  const writes = [];
+  await cameraPanel({
+    container: panel.querySelector(".column"),
+    request: async ({ key, value }) => {
+      if (key) {
+        values[key] = value;
+        writes.push(key);
+      }
+      return {
+        width: 1920,
+        height: 1080,
+        controls: Object.entries(values).map(([name, value]) => ({
+          key: name,
+          value,
+          min: 0,
+          max: name === "autoFocus" ? 1 : 100,
+          step: name === "autoFocus" ? 1 : 5,
+          initial: name === "autoFocus" ? 1 : 25,
+          locked: name === "focus" && !!values.autoFocus,
+        })),
+      };
+    },
+  });
+  check($("usb-1-focus").disabled && !$("usb-1-contrast"));
+  $("usb-1-autoFocus").click();
+  await until(() => !$("usb-1-focus").disabled);
+  $("usb-1-focus").value = "35";
+  $("usb-1-focus").dispatchEvent(new Event("change"));
+  await until(() => $("usb-1-focus")?.closest("label").querySelector("output").value === "35");
+  check(values.focus === 35 && writes.join(",") === "autoFocus,focus");
+  panel.querySelector(".resetImage").click();
+  await until(() => $("usb-1-focus")?.disabled && values.brightness === 25);
+  check(!writes.includes("pan") && values.focus === 25 && values.pan === 10);
   await chooseScene({ id: "pair" });
   check(sceneId() === "pair" && edit.scene.secondCameraFrame.y > 0.5);
   $("removeextracamera0").click();

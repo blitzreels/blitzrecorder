@@ -20,6 +20,10 @@ public:
     struct Device { std::string id; std::string label; };
     static std::vector<Device> devices();
     HRESULT open(const std::string& id, int fps, bool preview);
+    Microsoft::WRL::ComPtr<IMFMediaSource> activeSource() {
+        std::lock_guard<std::mutex> lock(deviceLock_);
+        return source_;
+    }
     void abort();
     void close();
     HRESULT readBGRA(std::vector<std::uint8_t>& bgra, UINT& width, UINT& height);

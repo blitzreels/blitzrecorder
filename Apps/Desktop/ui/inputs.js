@@ -17,13 +17,15 @@ function secondaryTitle({ key, label }) {
 }
 
 function extraInputButton(key) {
-  if (!capture[key] || !multipleInputs[key] || !unusedInputs(key).length) return "";
+  if (key === "camera" || !capture[key] || !multipleInputs[key] || !unusedInputs(key).length) return "";
   return tool({ id: "addInput" + key, glyph: "plus", label: "Add " + multipleInputs[key].toLowerCase() });
 }
 
 function extraInputRows(key) {
   const ids = secondaryInputs(key);
-  if (!ids.length) return "";
+  if (!capture[key] || !multipleInputs[key]) return "";
+  const camera = key === "camera";
+  if (!camera && !ids.length) return "";
   return (
     ids
       .map((value, index) => {
@@ -34,10 +36,12 @@ function extraInputRows(key) {
         );
         return `<div class="field device"><div class="line"><label for="${id}">${label}<i class="indicator active"></i></label>
     ${tool({ id: "remove" + id, glyph: "close", label: "Remove " + label })}</div>
-    <div class="devicePicker"><span>${icon(key)}</span>${picker({ id, label, values, value })}</div></div>`;
+    <div class="devicePicker"><span>${icon(key)}</span>${picker({ id, label, values, value })}</div>${camera ? cameraDisclosure(index + 1) : ""}</div>`;
       })
       .join("") +
-    (key === "mic" ? "<small>Each mic saves separately. The editor plays their mix.</small>" : "")
+    (camera
+      ? `<button class="quiet addCamera" id="addInputcamera">${icon("plus")}Add camera</button>`
+      : "<small>Each mic saves separately. The editor plays their mix.</small>")
   );
 }
 
@@ -58,14 +62,24 @@ function bindExtraInputs() {
     if ($(add))
       click({
         id: add,
-        run: () =>
+        run: () => {
+          if (key === "camera" && !unusedInputs(key).length) {
+            modal(`<div class="stack"><h2>Add camera</h2><p>Connect another camera, then refresh your devices.</p></div>
+              <div class="actions"><button data-close>Cancel</button><button id="findCamera" class="primary">Refresh devices</button></div>`);
+            $("findCamera").onclick = () => {
+              $("sheet").close();
+              $("rescan").click();
+            };
+            return;
+          }
           pickSource({
             items: unusedInputs(key),
             title: "Add " + label.toLowerCase(),
             symbol: key,
             current: "",
             choose: (item) => setExtraInputs({ key, ids: [...ids, item.id] }),
-          }),
+          });
+        },
       });
     ids.forEach((value, index) => {
       const field = "extra" + key + index;

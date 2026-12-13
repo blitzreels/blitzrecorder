@@ -1092,6 +1092,31 @@ void inspectTake(const std::string& id, const std::string& dir) {
         + ",\"hasClicks\":" + (!gWv.pointer->clicks.empty() ? "true" : "false") + "}");
 }
 
+void cameraSettings(const std::string& id, const std::string& msg) {
+    if (gWv.smoke || gWv.recording) return reject(id, "Camera settings are unavailable during recording or tests.");
+    const auto request = JsonObject::Parse(winrt::to_hstring(msg));
+    const auto device = winrt::to_string(request.GetNamedString(L"deviceId", L""));
+    const auto key = winrt::to_string(request.GetNamedString(L"key", L""));
+    const auto value = request.GetNamedNumber(L"value", 0);
+    if (key.empty() != !request.HasKey(L"value") || std::trunc(value) != value ||
+        value < INT32_MIN || value > INT32_MAX) return reject(id, "Invalid camera setting.");
+    const auto hwnd = gWv.hwnd;
+    std::thread([id, device, key, value, hwnd] {
+        auto reply = std::make_unique<std::string>("{\"requestId\":\"" + jsonEscape(id) + "\"");
+        br::ComInit com;
+        std::string result;
+        if (SUCCEEDED(com.init(COINIT_MULTITHREADED))) {
+            result = readCameraControls(device, key, static_cast<int>(value));
+        }
+        if (result.empty()) {
+            *reply += ",\"ok\":false,\"error\":\"Cannot access the camera settings. Check the connection and try again.\"}";
+        } else {
+            *reply += ",\"ok\":true,\"payload\":{\"controls\":" + result + "}}";
+        }
+        if (PostMessageW(hwnd, kWmMediaDone, 0, reinterpret_cast<LPARAM>(reply.get()))) reply.release();
+    }).detach();
+}
+
 void thumbnail(const std::string& id, const std::string& dir, const std::string& track) {
     const auto hwnd = gWv.hwnd;
     std::thread([id, dir, track, hwnd] {
@@ -1335,6 +1360,7 @@ void handleWebMessage(const std::string& msg) {
             return;
         }
         if (nativeCmd == "devices") return answer(reqId, devicesJson());
+        if (nativeCmd == "cameraControls") return cameraSettings(reqId, msg);
         if (nativeCmd == "listTargets") {
             std::string reply = "{\"requestId\":\"" + jsonEscape(reqId)
                 + "\",\"ok\":true,\"payload\":{\"targets\":" + buildTargetsJson() + "}}";

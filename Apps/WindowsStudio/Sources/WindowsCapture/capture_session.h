@@ -33,6 +33,7 @@ struct CaptureOptions {
 int startDesktopPreview(int monitor, void* window, bool camera, const CaptureOptions& options);
 int startDesktopCapture(const char* directory, int monitor, int systemAudio, int mic, int camera, void* window,
                         int x, int y, int width, int height, const CaptureOptions& options);
+std::string readCameraControls(const std::string& id, const std::string& key, int requested);
 bool toggleCapturePause();
 double captureSeconds();
 double takeCaptureMicPeak();

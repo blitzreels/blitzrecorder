@@ -34,6 +34,30 @@ class StudioTest(unittest.TestCase):
         if event["event"] == "frame" and event["dataUrl"].startswith("data:image/jpeg;base64,/9j/"):
             self.frame.set()
 
+    def test_camera_controls_use_only_the_connected_device(self):
+        request = dict(nativeCommand="cameraControls", deviceId="/dev/video2", fps=60)
+        with patch("sources.cameras_available", return_value=[dict(id="/dev/video2")]):
+            with patch(
+                "sources.query", side_effect=['[{"key":"exposure","value":35}]', "mjpeg 1920 1080 60 1 12441600"]
+            ) as query:
+                result = self.studio.handle(dict(request, key="exposure", value=35))
+                self.assertEqual(result["controls"][0]["value"], 35)
+                self.assertEqual((result["width"], result["height"]), (1920, 1080))
+                self.assertEqual(
+                    query.call_args_list[0].args[0][1:], ["/dev/video2", "--controls", "exposure", "35"]
+                )
+            with patch("sources.query") as query:
+                for invalid in [
+                    dict(deviceId="/dev/video1"),
+                    dict(deviceId="/dev/video2/../video1"),
+                    dict(key="focus", value=0.1),
+                    dict(key="focus"),
+                    dict(value=1),
+                ]:
+                    with self.assertRaises(ValueError):
+                        self.studio.handle(dict(request, **invalid))
+                query.assert_not_called()
+
     def wait_for_media(self, seconds):
         deadline = time.monotonic() + 12
         while self.seconds < seconds:

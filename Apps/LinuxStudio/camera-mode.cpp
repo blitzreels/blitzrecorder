@@ -1,5 +1,9 @@
 #include "../Desktop/Native/camera_modes.h"
 
+#include "camera-controls.h"
+
+#include <charconv>
+#include <cstring>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -96,6 +100,24 @@ std::vector<Format> enumerate(int fd, unsigned requested) {
 }
 
 int main(int argc, char** argv) {
+    if ((argc == 3 || argc == 5) && std::strcmp(argv[2], "--controls") == 0) {
+        int value = 0;
+        if (argc == 5) {
+            const char* end = argv[4] + std::strlen(argv[4]);
+            const auto parsed = std::from_chars(argv[4], end, value);
+            if (!argv[3][0] || parsed.ec != std::errc{} || parsed.ptr != end) return 1;
+        }
+        const int access = argc == 3 ? O_RDONLY : O_RDWR;
+        const int fd = open(argv[1], access | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) return 1;
+        auto settings = desktop_camera::linuxControls(
+            [fd](unsigned long cmd, void* data) { return query(fd, cmd, data); },
+            argc == 3 ? "" : argv[3], value);
+        close(fd);
+        if (!settings) return 1;
+        std::puts(settings->c_str());
+        return 0;
+    }
     if (argc != 4) return 1;
     const int requested = std::atoi(argv[2]);
     const bool preview = std::atoi(argv[3]) == 1;

@@ -16,6 +16,7 @@ from media import FFMPEG, Capture, export, frames, levels, prepare_filters, prob
 from portal import ScreenCast
 from sources import (
     RecordingShortcuts,
+    camera_controls,
     camera_devices,
     camera_format,
     composite_source,
@@ -336,6 +337,10 @@ class Studio:
                 smoke=self.smoke,
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
             )
+        if cmd == "cameraControls":
+            if self.capture or self.smoke:
+                raise ValueError("Camera settings are unavailable during recording or tests.")
+            return camera_controls(request)
         if cmd == "devices":
             return devices()
         if cmd == "metadata":

@@ -61,11 +61,16 @@ def screens():
     return items
 
 
-def devices():
+def cameras_available():
     cameras = []
     for node in sorted(Path("/sys/class/video4linux").glob("video*")):
         if (node / "index").read_text().strip() == "0":
             cameras.append(dict(id=f"/dev/{node.name}", label=(node / "name").read_text().strip()))
+    return cameras
+
+
+def devices():
+    cameras = cameras_available()
     audio = {"mic": [], "systemAudio": []}
     try:
         sources = json.loads(query(["pactl", "--format=json", "list", "sources"]) or "[]")
@@ -159,6 +164,27 @@ def camera_format(request, *, preview):
     if num and den:
         options += ["-framerate", f"{num}/{den}"]
     return dict(width=width, height=height, options=options, bitrate=bitrate)
+
+
+def camera_controls(request):
+    device = request.get("deviceId")
+    if (
+        not isinstance(device, str)
+        or not re.fullmatch(r"/dev/video\d+", device)
+        or not any(item["id"] == device for item in cameras_available())
+    ):
+        raise ValueError("Select an available camera.")
+    command = [Path(__file__).with_name("camera-mode"), device, "--controls"]
+    if "key" in request or "value" in request:
+        key, value = request.get("key"), request.get("value")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z]+", key) or type(value) is not int:
+            raise ValueError("Invalid camera setting.")
+        command += [key, str(value)]
+    raw = query(command)
+    if not raw:
+        raise ValueError("Cannot access the camera settings. Check the connection and try again.")
+    mode = camera_format(dict(camera=device, fps=request.get("fps", 30)), preview=False) or {}
+    return dict(controls=json.loads(raw), width=mode.get("width", 0), height=mode.get("height", 0))
 
 
 def camera_devices(request):
