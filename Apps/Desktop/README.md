@@ -44,6 +44,8 @@ Recovery keeps the original files in place. If there is no space for a copy, fre
   More backgrounds includes custom color, JPEG, PNG and WebP import and two levels of background blur.
   Gentle motion animates 27 gradient backgrounds on an eight-second loop that follows the edited timeline.
 - Use the framing handles to move or resize layers. Alt bypasses snapping. Shift K adds a zoom point.
+- In Privacy, choose Black box or Blur and draw on a screen or camera. Drag a corner to resize the hidden area.
+  It follows the original source through crops and zooms. I and O limit it to a selection.
 - Use Cleanup to preview silence or retake removal before committing cuts. Ctrl Z and Ctrl Shift Z undo and redo.
 - Audio includes range volume changes, microphone cleanup, Studio voice and background music.
   Compare Before and After in the editor. Exports use the processed microphone when cleanup is enabled.

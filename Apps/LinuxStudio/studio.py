@@ -876,6 +876,7 @@ def main():
                 "Files",
                 "Selection",
                 "Timeline",
+                "Privacy",
                 "Background",
                 "Layout",
                 "Audio",

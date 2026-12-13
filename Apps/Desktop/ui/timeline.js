@@ -278,6 +278,10 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (busy) return;
+  if (maskShortcut(key)) {
+    event.preventDefault();
+    return;
+  }
   if (key === "?" && !recording) {
     event.preventDefault();
     shortcuts();

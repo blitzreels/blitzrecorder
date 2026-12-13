@@ -232,15 +232,15 @@ float3 paintScreen(float2 p, float3 color, float borderOn) {
         float maskS = 1.0 - smoothstep(-0.75, 0.75, dS);
         if (maskS > 0.001) {
             float2 localUv = (p - screenRect.xy) / screenRect.zw;
-            float2 sampledUv = screenUV.z > 0.0 ? screenUV.xy + localUv * screenUV.zw :
-                coverUv(localUv, screenRect.z, screenRect.w, screenParams.x, screenParams.y);
             float zScale = max(1.0, zoomParams.x);
             if (zScale > 1.001) {
                 float2 zCenter = clamp(zoomParams.yz, float2(0.0, 0.0), float2(1.0, 1.0));
                 float2 halfSpan = float2(0.5 / zScale, 0.5 / zScale);
                 float2 clampedCenter = clamp(zCenter, halfSpan, float2(1.0, 1.0) - halfSpan);
-                sampledUv = saturate((sampledUv - 0.5) / zScale + clampedCenter);
+                localUv = saturate((localUv - 0.5) / zScale + clampedCenter);
             }
+            float2 sampledUv = screenUV.z > 0.0 ? screenUV.xy + localUv * screenUV.zw :
+                coverUv(localUv, screenRect.z, screenRect.w, screenParams.x, screenParams.y);
             float3 texColor = pointerOverlay(sampledUv, screenTex.Sample(samp, sampledUv).rgb);
             if (borderOn > 0.5 && radiusS > 0.5) {
                 float rim = smoothstep(-1.6, -0.4, dS) * (1.0 - smoothstep(-0.4, 0.6, dS));

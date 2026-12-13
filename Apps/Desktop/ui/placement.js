@@ -41,6 +41,7 @@ function paintLayer({ node, box, pad }) {
 }
 
 function updatePlacement() {
+  showMaskOverlay();
   if (draggingLayer) return;
   const capturePage = page() === "capture";
   const off =
@@ -48,7 +49,7 @@ function updatePlacement() {
     recording ||
     playing ||
     $("frame").hidden ||
-    (!capturePage && page() !== "editor") ||
+    (!capturePage && (page() !== "editor" || tab === "privacy")) ||
     activePause() ||
     (capturePage && !enabledPreview());
   placement.hidden = !!off;

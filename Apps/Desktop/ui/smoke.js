@@ -504,9 +504,53 @@ async function smoke(recovered) {
   await saved;
   check(edit.extras.microphoneVolume === 0);
   document.querySelector('[data-tab="privacy"]').click();
-  $("addMask").click();
+  await seek(0.1);
+  await until(() => !privacyCanvas.hidden && maskLayers.some((layer) => layer.source === "screen"));
+  document.querySelector('[data-mask-style="cover"]').click();
+  await until(() => drawStyle === "cover");
+  const areaScreen = maskLayers.find((layer) => layer.source === "screen");
+  const canvasBounds = privacyCanvas.getBoundingClientRect();
+  const drawArea = ({ type, x, y, node = privacyCanvas }) =>
+    node.dispatchEvent(
+      new PointerEvent(type, {
+        bubbles: true,
+        pointerId: 22,
+        clientX: canvasBounds.left + canvasBounds.width * (areaScreen.frame.x + x * areaScreen.frame.width),
+        clientY: canvasBounds.top + canvasBounds.height * (areaScreen.frame.y + y * areaScreen.frame.height),
+      }),
+    );
+  drawArea({ type: "pointerdown", x: 0.25, y: 0.4 });
+  drawArea({ type: "pointermove", x: 0.73, y: 0.61 });
+  drawArea({ type: "pointerup", x: 0.75, y: 0.6 });
   await saved;
   check(edit.extras.masks[0].source === "screen");
+  await until(() => !privacyCanvas.hidden && privacyCanvas.querySelector(".chosen [data-grip=se]"));
+  const oldWidth = edit.extras.masks[0].width;
+  drawArea({
+    type: "pointerdown",
+    x: 0.75,
+    y: 0.6,
+    node: privacyCanvas.querySelector(".chosen [data-grip=se]"),
+  });
+  drawArea({ type: "pointerup", x: 0.85, y: 0.64 });
+  check(edit.extras.masks[0].width > oldWidth + 0.03);
+  undo();
+  await saved;
+  check(edit.extras.masks[0].width === oldWidth);
+  $("wholeMask").click();
+  await saved;
+  await until(() => {
+    if (
+      privacyCanvas.hidden ||
+      !privacyCanvas.querySelector(".chosen") ||
+      !$("frame").complete ||
+      !$("frame").naturalWidth
+    )
+      return false;
+    ctx.drawImage($("frame"), 0, 0, 160, 90);
+    return Math.max(...ctx.getImageData(80, 45, 1, 1).data.slice(0, 3)) < 25;
+  });
+  await snapshot("Privacy");
   $("maskSource0").value = "canvas";
   $("maskSource0").dispatchEvent(new Event("change"));
   await saved;

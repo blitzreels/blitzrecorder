@@ -689,6 +689,30 @@ final class DesktopBridgeTests: XCTestCase {
         }
     }
 
+    func testMaskDrawingUsesSourceCoordinatesAfterCropZoomAndTransition() throws {
+        var scene = try preset("Screen Fullscreen")
+        scene["screenContentMode"] = "fill"
+        scene["canvasWidth"] = 1000
+        scene["canvasHeight"] = 1000
+        scene["canvasPadding"] = 0.0
+        let key: Fields = ["time": 0.5, "amount": 0.5, "position": ["x": 1.0, "y": -1.0], "easing": "linear"]
+        let layout: Fields = ["screenFrame": ["x": 0.5, "y": 0.0, "width": 0.5, "height": 1.0]]
+        let segments: [Fields] = [["time": 1.0, "layout": layout, "transition": ["duration": 1.0, "curve": "linear"] as Fields]]
+        let extras: Fields = ["zoomKeyframes": [key], "segments": segments]
+        var query: Fields = ["command": "desktopGeometry", "scene": scene, "time": 0.5, "extras": extras,
+                             "inputs": ["screen": ["width": 2000, "height": 1000]]]
+        let layers = try XCTUnwrap(try call(query)["layers"] as? [Fields])
+        let crop = try XCTUnwrap(layers.first?["uv"] as? [String: Double])
+        XCTAssertEqual(layers.first?["source"] as? String, "screen")
+        XCTAssertEqual(crop, ["x": 0.5, "y": 0.0, "width": 0.25, "height": 0.5])
+        query["time"] = 1.5
+        let middle = try XCTUnwrap(try call(query)["layers"] as? [Fields])
+        XCTAssertEqual(middle.first?["frame"] as? [String: Double], ["x": 0.25, "y": 0.0, "width": 0.75, "height": 1.0])
+        XCTAssertEqual(middle.first?["uv"] as? [String: Double], ["x": 0.5, "y": 0.0, "width": 0.1875, "height": 0.5])
+        query["extras"] = ["pauseMessage": "Be right back"]
+        XCTAssertEqual((try call(query)["layers"] as? [Fields])?.count, 0)
+    }
+
     func testInvalidPrivacyDataFailsClosed() throws {
         let scene = try preset("Screen Fullscreen")
         let request: Fields = ["command": "resolveDesktopScene", "scene": scene,

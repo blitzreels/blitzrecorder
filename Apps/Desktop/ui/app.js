@@ -234,6 +234,7 @@ function setPage(next) {
   nav();
 }
 async function leave() {
+  resetPrivacy();
   clearLookPreview(false);
   voiceJob = null;
   voiceBefore = false;
@@ -337,6 +338,7 @@ async function load(item) {
       captions: info.captions ?? opened.captions,
       extras: { ...copy(baseExtras), ...info.extras },
     };
+    for (const mask of edit.extras.masks) mask.id ||= crypto.randomUUID();
     edit.extras.cursor = { ...baseExtras.cursor, ...info.extras?.cursor };
     const original = info.original || {};
     if (original.canvasBackgroundStyle && !edit.extras.backdrop)

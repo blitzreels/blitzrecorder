@@ -67,6 +67,8 @@ public enum DesktopBridge {
                 payload = try DesktopSubtitles(request).timeline()
             case "desktopCaptionImages":
                 payload = try CaptionImages.shared.handle(request)
+            case "desktopGeometry":
+                payload = try DesktopGeometry.layers(request)
             case "resolveDesktopScene":
                 payload = try DesktopScene.resolve(request)
             case "desktopMetadata", "renameRecording", "saveDesktopEdit", "recordDesktopExport":

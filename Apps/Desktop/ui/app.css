@@ -863,3 +863,22 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
 #lanes .label[data-track-label]:hover { background:var(--panel) }
 #lanes .label.chosen { background:var(--selected); color:var(--accent); box-shadow:inset 3px 0 var(--accent) }
 #lanes .audio.muted { opacity:.4 }
+
+#privacyCanvas { position:absolute; inset:0; z-index:8; color:var(--accent); touch-action:none }
+#privacyCanvas.drawing { cursor:crosshair }
+#privacyCanvas.drawing .privacyBox { pointer-events:none }
+.privacyBox { position:absolute; outline:1.5px dashed #fffc; outline-offset:1px; cursor:move; border-radius:2px }
+.privacyBox.chosen, .privacyBox.draft { outline:2px solid currentColor; box-shadow:0 0 0 3px #0006; z-index:1 }
+.privacyBox.draft { pointer-events:none; z-index:3; background:#000 }
+.privacyBox.draft.blur { backdrop-filter:blur(10px); background:#0002 }
+.maskChoices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+.maskChoices button { font-size:12px; padding:8px; overflow:hidden }
+.maskChoices button.active { border-color:var(--accent); color:var(--accent) }
+.maskSample { display:grid; place-items:center; width:100%; min-height:46px; background:#eee; border-radius:5px; overflow:hidden }
+.maskSample span { font-size:11px; font-weight:550; color:#111 }
+.maskSample.blur span { filter:blur(3px) }
+.maskSample.cover span { background:#000; color:#000; padding:2px }
+.maskRow button:first-child { text-align:left; justify-content:flex-start; padding:7px 10px }
+.maskRow button.active { border-color:var(--accent) }
+.maskPrecision summary { color:var(--sub); cursor:pointer }
+.maskPrecision[open] label { margin-top:10px }
