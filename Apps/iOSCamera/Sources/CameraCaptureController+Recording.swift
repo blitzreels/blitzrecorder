@@ -7,6 +7,7 @@ import OSLog
 extension CameraCaptureController {
     /// Pro Video Storage is only for ProRes; HEVC takes keep writing to the normal file location.
     nonisolated static func useProVideoStorageIfAvailable(_ movieOutput: AVCaptureMovieFileOutput) {
+        #if compiler(>=6.4)
         guard #available(iOS 27.0, *) else { return }
         let codec = movieOutput.connection(with: .video).flatMap {
             movieOutput.outputSettings(for: $0)[AVVideoCodecKey] as? String
@@ -18,6 +19,7 @@ extension CameraCaptureController {
         if movieOutput.usesProVideoStorage != usesStorage {
             movieOutput.usesProVideoStorage = usesStorage
         }
+        #endif
     }
 
     func startRecording(

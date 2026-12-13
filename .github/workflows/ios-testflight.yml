@@ -13,7 +13,7 @@ on:
           - "1"
 
 env:
-  PREFERRED_XCODE_VERSIONS: "26.5 26.0"
+  PREFERRED_XCODE_VERSIONS: "27.2 27.1 27.0 26.5 26.0"
 
 jobs:
   testflight:
