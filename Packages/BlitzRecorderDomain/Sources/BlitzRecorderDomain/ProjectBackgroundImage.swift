@@ -33,7 +33,7 @@ public struct ProjectBackgroundImage: Sendable, Hashable {
 
     public func file(in folder: URL) -> URL? {
         let url = folder.appendingPathComponent(name)
-        guard Self.isFolder(folder),
+        guard #available(macOS 10.15.4, iOS 13.4, *), Self.isFolder(folder),
               let info = try? FileManager.default.attributesOfItem(atPath: url.path),
               info[.type] as? FileAttributeType == .typeRegular,
               let bytes = info[.size] as? NSNumber, bytes.int64Value > 8, bytes.int64Value <= Self.maxBytes,
