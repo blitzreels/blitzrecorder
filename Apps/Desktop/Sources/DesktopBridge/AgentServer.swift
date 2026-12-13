@@ -114,6 +114,9 @@ public struct DesktopAgent {
         ]
         var entries = [
             tool(name: "projects_list", description: "Search the selected BlitzRecorder library.", properties: filter, required: []),
+            tool(name: "live_transcript", description: "Read the current or last call transcript. You is the microphone and Call is system audio.",
+                 properties: ["lastMinutes": ["type": "number", "minimum": 0.5] as Fields], required: []),
+            tool(name: "live_notes", description: "Read the latest notes, marked moments, optional screen text and recap.", properties: [:], required: []),
             tool(name: "project_get", description: "Read a local project's sources, edits and exports.", properties: project, required: ["projectId"]),
             tool(name: "project_transcript", description: "Read the saved timestamped transcript before cuts.", properties: project, required: ["projectId"]),
             tool(name: "project_mistakes", description: "Review detected mistakes in the saved transcript.", properties: project, required: ["projectId"]),

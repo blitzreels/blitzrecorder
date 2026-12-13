@@ -197,6 +197,21 @@ final class DesktopTransferTests: XCTestCase {
         let track = try XCTUnwrap(tracks.first)
         let recordedSize = try await track.load(.naturalSize)
         XCTAssertEqual(recordedSize, CGSize(width: 320, height: 180))
+        let directory = recorded.url.deletingLastPathComponent()
+        let call = directory.appendingPathComponent("live-notes.json")
+        let replay = ProcessInfo.processInfo.environment["BR_REPLAY_TRANSFER"] ?? ""
+        if replay.isEmpty || FileManager.default.fileExists(atPath: call.path) {
+            let saved = try JSONDecoder().decode(LiveCallSession.Snapshot.self, from: Data(contentsOf: call))
+            XCTAssertFalse(saved.recording)
+            XCTAssertEqual(saved.marks.count, 1)
+            let mark = try XCTUnwrap(saved.marks.first)
+            XCTAssertGreaterThan(mark.time, 0.6)
+            let thumbnail = directory.appendingPathComponent(try XCTUnwrap(mark.screenshot))
+            let size = try XCTUnwrap(CIImage(contentsOf: thumbnail)?.extent.size)
+            XCTAssertEqual(size, CGSize(width: 320, height: 180), os)
+            let notes = try String(contentsOf: directory.appendingPathComponent("live-notes.md"), encoding: .utf8)
+            XCTAssertTrue(notes.contains("Marked moments"), os)
+        }
         log("\(os) checking background copy")
         let photo = try XCTUnwrap(projects.first { !$0.backgroundFiles.isEmpty }, os)
         let background = try XCTUnwrap(photo.backgroundFiles.first)

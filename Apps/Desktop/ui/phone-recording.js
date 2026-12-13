@@ -51,10 +51,7 @@ async function recordingPhoneHUD() {
     }
     for (const action of status.actions || []) {
       if (action === "togglePause") $("pause")?.click();
-      if (action === "markMoment") {
-        phoneCamera.marks.push(recordedSeconds);
-        notify("Moment marked at " + timecode(recordedSeconds));
-      }
+      if (action === "markMoment") await markLiveMoment().catch(failure);
     }
     phoneCamera.hudTimer = setTimeout(() => recordingPhoneHUD(), 250);
   } catch (error) {
@@ -76,7 +73,6 @@ async function waitForPhone(target) {
 async function startDesktopCapture() {
   const camera = selectedPhone();
   const options = { cmd: "startRecording", ...capturePayload(), minimize: preferredControls() === "hidden" };
-  phoneCamera.marks = [];
   if (!camera) return native(options);
   let started = false;
   try {
@@ -164,6 +160,7 @@ async function stopDesktopCapture() {
   try {
     return await native({ cmd: "stopRecording" });
   } finally {
+    await endCallNotes().catch((error) => notify(error.message));
     if (phone) {
       await finishPhoneImport({ action: "stop" }).catch((error) => {
         notify(error.message + " Reconnect in iPhone Camera settings to finish importing.");

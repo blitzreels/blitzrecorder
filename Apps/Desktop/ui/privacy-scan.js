@@ -48,7 +48,7 @@ function privacyImage({ image, signal }) {
   });
 }
 
-function readPrivacyWorker({ worker, pixels, signal }) {
+function readPrivacyWorker({ worker, pixels, signal, readScreen = false }) {
   return new Promise((resolve, reject) => {
     const abort = () => finish({ error: "Scan canceled." });
     if (signal.aborted) return reject(Error("Scan canceled."));
@@ -67,7 +67,7 @@ function readPrivacyWorker({ worker, pixels, signal }) {
     worker.onmessage = ({ data }) => finish(data);
     worker.onerror = worker.onmessageerror = () =>
       finish({ error: "Couldn’t run text recognition on this device." });
-    if (pixels) worker.postMessage(pixels, [pixels.data.buffer]);
+    if (pixels) worker.postMessage(readScreen ? { glance: pixels } : pixels, [pixels.data.buffer]);
   });
 }
 

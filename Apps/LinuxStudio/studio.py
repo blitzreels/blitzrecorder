@@ -71,6 +71,7 @@ class Studio:
         self.portal = None
         self.shortcut = None
         self.scratch = tempfile.TemporaryDirectory(prefix="blitzrecorder-", dir="/tmp")
+        self.last_live_audio = None
         self.cursor_points = []
         self.cursor_settings = None
         self.playing = False
@@ -364,6 +365,7 @@ class Studio:
         finished = False
         try:
             capture.finish()
+            self.last_live_audio = capture.audio.live if capture.audio else None
             self.write_project(
                 directory=capture.directory,
                 scene=capture.request.get("scene"),
@@ -433,6 +435,15 @@ class Studio:
                 recoveryTest=self.smoke and os.environ.get("BR_RECOVERY_CHECK") == "1",
                 privateDisplay=self.smoke and os.environ.get("BR_XVFB_TEST") == "1",
             )
+        if cmd == "liveScreen":
+            return self.capture.live_screen() if self.capture else {}
+        if cmd == "liveAudio":
+            if self.capture:
+                tap = self.capture.audio.live if self.capture.audio else None
+            else:
+                tap, self.last_live_audio = self.last_live_audio, None
+            packets = tap.drain() if tap else []
+            return self.engine(command="liveNotes", action="ingest", audio=packets) if packets else {}
         if cmd == "cameraControls":
             if self.capture or self.smoke:
                 raise ValueError("Camera settings are unavailable during recording or tests.")
@@ -638,6 +649,7 @@ class Studio:
                     capture.finish()
                     raise
                 self.capture = capture
+                self.last_live_audio = None
             except Exception:
                 self.close_portal()
                 raise
@@ -860,10 +872,10 @@ def main():
             if mode == "hidden":
                 window.iconify()
             return
-        if not studio.window_id or mode not in ("large", "discreet"):
+        if not studio.window_id or mode not in ("large", "discreet", "notes"):
             raise ValueError("Floating controls are unavailable for this display.")
         area = window.get_display().get_monitor_at_window(window.get_window()).get_workarea()
-        width, height = (386, 128) if mode == "large" else (352, 50)
+        width, height = {"notes": (386, 472), "large": (386, 128), "discreet": (352, 50)}[mode]
         x, y = window.get_position()
         size = window.get_size()
         if restored:
@@ -985,6 +997,8 @@ def main():
                 "Audio",
                 "Recording",
                 "Scenes",
+                "LiveNotes",
+                "CallNotes",
                 "Returned",
                 "Transcription",
                 "Speakers",

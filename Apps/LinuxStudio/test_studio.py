@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import subprocess
@@ -341,11 +342,31 @@ class StudioTest(unittest.TestCase):
                             mic="first",
                             extraMicrophoneIds=["second"],
                             systemAudio="computer.monitor",
+                            liveNotes=True,
                             fps=24,
                         )
                     )
                     self.wait_for_media(1.6)
+                    tap = self.studio.capture.audio.live
+                    packets = tap.drain()
+                    self.assertEqual({packet["source"] for packet in packets}, {"microphone", "systemAudio"})
+                    for packet in packets:
+                        self.assertEqual(packet["start"], 0)
+                        self.assertGreater(max(memoryview(base64.b64decode(packet["pcm"])).cast("h")), 100)
+                    received = len(base64.b64decode(packets[0]["pcm"])) / 192000
+                    self.assertEqual(self.studio.handle(dict(nativeCommand="liveScreen")), {})
+                    self.wait_for_media(received + 0.25)
                     directory = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+                    tail = tap.drain()
+                    self.assertEqual(len(tail), 2)
+                    for packet in tail:
+                        self.assertAlmostEqual(packet["start"], received)
+                        self.assertAlmostEqual(
+                            received + len(base64.b64decode(packet["pcm"])) / 192000,
+                            float(probe(directory / "screen.mp4")["format"]["duration"]),
+                            delta=0.005,
+                        )
+                    self.assertEqual(len(tap.drain()), 0)
                     manifest = json.loads((directory / "project.blitzrecorder.json").read_text())
                     self.assertEqual(
                         {item["role"] for item in manifest["sources"]},
@@ -496,13 +517,20 @@ class StudioTest(unittest.TestCase):
     def test_preview_pause_and_restore_scene(self):
         scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="Shorts 9:16")
         scene.update(canvasWidth=180, canvasHeight=320, canvasPadding=0.08, backgroundStyle="midnight")
-        request = dict(scene=scene, screen="desktop", camera=False, mic=False, systemAudio=False, fps=24)
+        request = dict(
+            scene=scene, screen="desktop", camera=False, mic=False, systemAudio=False, fps=24, readsScreen=True
+        )
         self.studio.handle(dict(nativeCommand="startPreview", **request))
         self.assertTrue(self.frame.wait(8))
         self.studio.handle(dict(nativeCommand="startRecording", **request))
-        self.wait_for_media(0.8)
+        self.wait_for_media(1.15)
+        image = self.studio.handle(dict(nativeCommand="liveScreen"))
+        self.assertTrue(base64.b64decode(image["jpeg"]).startswith(bytes([255, 216, 255])))
+        private = Path(self.studio.capture.part.live_folder.name)
         self.assertTrue(self.studio.handle(dict(nativeCommand="pauseRecording"))["paused"])
         self.assertIsNone(self.studio.capture.part)
+        self.assertFalse(private.exists())
+        self.assertEqual(self.studio.handle(dict(nativeCommand="liveScreen")), {})
         self.assertFalse(self.studio.handle(dict(nativeCommand="pauseRecording"))["paused"])
         self.wait_for_media(self.studio.capture.completed + 0.8)
         directory = self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"]

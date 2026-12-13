@@ -1048,3 +1048,43 @@ button.danger:hover { background: #fa544723; border-color: #fa544745 }
   #phonePane .phoneIntro, #phonePane .preferenceRow { flex-wrap: wrap }
   #phonePane .phoneIntro .grow { min-width: 165px }
 }
+
+#livePanel { height: min(345px, 100vh - 255px); border-top: 1px solid #ffffff20; padding: 10px 7px 7px }
+body[data-hud] #livePanel { flex: 1; height: auto; min-height: 0 }
+body[data-hud=discreet] :is(#markMoment,#showLiveNotes) { display:none }
+.liveRow #moveControls { gap:6px; padding-inline:5px }
+.liveRow .icon { width:28px; height:28px; min-width:28px }
+.liveRow .icon.on { background:var(--selected); color:var(--accent) }
+.liveRow #meter { flex: 1; min-width: 7px; max-width:42px }
+.liveRow .record { padding-inline:10px }
+.liveRow:has(#switchAngle) { gap:3px }
+.liveRow:has(#switchAngle) .icon { width:26px; min-width:26px; height:26px }
+#moveControls:has(#meter) .skippedAudio { display:none }
+dialog:has(#callSheet) { width:min(570px,90vw) }
+#callSheet { height: min(510px, 100vh - 160px) }
+body[data-hud] #toast[data-success] { background:#29443d; color:#e7fff5 }
+#livePanel .callPanel { --inset:#121214; --line:#ffffff1a; --text:#f4f4f4; --selected:#ffffff1a }
+#libraryCall { min-height:200px; height: min(300px,38vh) }
+.callPanel { color:var(--text); gap:8px; height:100%; min-height:0; text-align:left }
+.callPanel .callHead { gap:4px; flex:none }
+#detail .callHead .seg, .callHead .seg { margin:0; max-width:none; flex:1; min-width:0 }
+.callHead .seg button { padding:0 6px; min-width:0 }
+.callPanel .icon { width:26px; height:26px; min-height:0; padding:4px; border-radius:7px; flex:none }
+.callPanel .icon svg { width:15px; height:15px }
+.callStatus { color:var(--sub); line-height:1.35; font-size:11px; user-select:text }
+.callStatus.warning { color:#e58a60 }
+.callBody { overflow-y:auto; overscroll-behavior:contain; min-height:0; flex:1; padding-inline:4px; user-select:text; line-height:1.48; font-size:12px; overflow-wrap:anywhere }
+.callBody h4, .callBody p, .callBody summary { margin:6px 0; color:inherit; font-size:inherit; white-space:pre-wrap; user-select:text }
+.callBody summary { cursor:pointer; font-weight:550 }
+.callBody h4:not(:first-child) { margin-top:14px }
+.callBody .callEmpty { color:var(--sub); text-align:center; margin:30px 0 }
+.callLine { display:flex; text-align:left; align-items:baseline; gap:9px; width:100%; padding:4px; height:auto; font-size:12px; white-space:normal; background:transparent; color:inherit; font-weight:400; line-height:1.48; border:0 }
+.callLine span { flex:1; overflow-wrap:anywhere; min-width:0 }
+.callLine time { font-variant-numeric:tabular-nums; color:var(--sub); font-size:10px; white-space:nowrap; min-width:36px }
+button.callLine:hover { background:var(--selected) }
+.callLine b { font-size:11px; font-weight:600; color:var(--sub); padding-right:2px }
+.callMark { display:flex; align-items:center; gap:8px; margin-block:6px }
+.callMark .callLine { min-width:0; flex:1 }
+.callMark img { max-width:30%; max-height:72px; border-radius:6px; border:1px solid var(--line) }
+.callPanel input { min-width:0; color:inherit; background:var(--fill); padding-inline:8px; height:30px }
+.callPanel form { flex:none }

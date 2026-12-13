@@ -60,6 +60,8 @@ try {
         if ($LASTEXITCODE) { throw "Could not prepare camera background test" }
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\speaker-check.py") (Join-Path $StageDir "Portrait") (Join-Path $portrait "voices") $env:BR_CHECK_FFMPEG $exe
         if ($LASTEXITCODE) { throw "Local speaker analysis failed" }
+        & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\live-check.py") $exe $env:BR_CHECK_FFMPEG
+        if ($LASTEXITCODE) { throw "Live notes test failed" }
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\phone_peer.py") $exe $env:BR_CHECK_FFMPEG
         if ($LASTEXITCODE) { throw "iPhone recording transfer failed" }
         & $PythonPath (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tests\phone_ui.py") $exe $fixture $env:BR_CHECK_FFMPEG
@@ -119,7 +121,7 @@ try {
         New-Item -ItemType Directory -Force -Path $images | Out-Null
         $screens = @("Recordings", "Editor", "Motion", "Export", "Capture", "Settings", "Shared", "Cleanup", "Layout", "Audio", "Angles", "Guides", "Voice", "Files", "Selection", "Timeline", "Transcript", "Transcription", "Text", "Formats", "Crop", "Color", "Privacy", "Background")
         if ($env:GITHUB_ACTIONS -eq "true") { $screens += @("Popout", "Cutout", "Speakers") }
-        if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "Returned") }
+        if ($env:BR_CAPTURE_CHECK_PID) { $screens += @("Recording", "Scenes", "LiveNotes", "CallNotes", "Returned") }
         foreach ($name in $screens) {
             Copy-Item (Join-Path $root "$name.png") $images -Force
         }

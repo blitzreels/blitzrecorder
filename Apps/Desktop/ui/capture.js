@@ -212,6 +212,8 @@ function applyCaptureQuality() {
 function capturePayload() {
   return {
     ...capture,
+    liveNotes: listensLive(),
+    readsScreen: readsLiveScreen(),
     includesRecorderUI: prefs.includesRecorderUI === true,
     screenBitrate: recordingQuality().screenBitrate,
     cameraFloor: recordingQuality().cameraFloor,
@@ -627,7 +629,8 @@ async function record() {
     }
     $("dock").textContent = "Starting recording…";
     recordedSeconds = 0;
-    await startDesktopCapture();
+    const started = await startDesktopCapture();
+    await startCallNotes(started);
     recording = true;
     paused = false;
     placeholder({

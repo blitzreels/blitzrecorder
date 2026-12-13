@@ -116,6 +116,7 @@ window.receiveStudioMessage = (data) => {
   if (data.event === "voiceProgress") return voiceProgress(data);
   if (data.event === "recordingTime") {
     recordedSeconds = data.seconds;
+    updateLiveCall(recordedSeconds);
     phoneCamera.peak = data.micPeak || 0;
     updateMicrophone(data.micPeak);
     if ($("elapsed")) $("elapsed").textContent = timecode(recordedSeconds);

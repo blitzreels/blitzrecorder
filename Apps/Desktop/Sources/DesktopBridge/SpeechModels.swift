@@ -27,8 +27,14 @@ struct SpeechModel: Equatable, Sendable {
               digest: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1")
     ]
 
+    static let notes = Self(id: "localNotes", name: "Qwen2.5 1.5B Instruct",
+        detail: "Write summaries, decisions and follow-up drafts on this computer.",
+        filename: "qwen2.5-1.5b-instruct-q4_k_m.gguf", size: 1117320736,
+        digest: "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e")
+
     var url: URL {
-        URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/" + filename)!
+        let project = self == Self.notes ? "Qwen/Qwen2.5-1.5B-Instruct-GGUF" : "ggerganov/whisper.cpp"
+        return URL(string: "https://huggingface.co/" + project + "/resolve/main/" + filename)!
     }
 
     func available(_ file: URL) -> Bool {
@@ -48,7 +54,12 @@ struct SpeechModel: Equatable, Sendable {
 
 final class SpeechModels: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     static let shared = SpeechModels(folder: storage)
+    static let notes = SpeechModels(folder: storage.deletingLastPathComponent().appendingPathComponent("Notes"),
+                                    models: [.notes])
     static var storage: URL {
+        if let location = ProcessInfo.processInfo.environment["BR_TEST_BACKGROUND_FOLDER"], !location.isEmpty {
+            return URL(fileURLWithPath: location, isDirectory: true).deletingLastPathComponent().appendingPathComponent("Speech")
+        }
         let manager = FileManager.default
         #if os(Windows)
         let base = ProcessInfo.processInfo.environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -162,6 +173,7 @@ final class SpeechModels: NSObject, URLSessionDownloadDelegate, @unchecked Senda
         lock.lock()
         defer { lock.unlock() }
         guard model.available(target) else {
+            if model == .notes { throw DesktopError.invalid("Download the notes model in Settings › Transcription.") }
             throw DesktopError.invalid("Download the selected model or choose Whisper Base in Settings.")
         }
         let attributes = try manager.attributesOfItem(atPath: target.path)

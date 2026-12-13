@@ -15,6 +15,11 @@ async function startPrivacyEngine({ model, fast, standard }) {
     self.onmessage = ({ data }) => {
       const { width, height } = data;
       try {
+        if (data.glance) {
+          engine.loadImage(data.glance);
+          self.postMessage({ text: engine.getText().trim().slice(0, 2048) });
+          return;
+        }
         engine.loadImage(data);
         const words = engine.getTextBoxes("word");
         self.postMessage({ areas: privateAreas({ words, flags: layoutFlags, width, height }) });

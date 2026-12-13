@@ -56,6 +56,16 @@ class Capture:
         self.parts = [self.directory]
         self.names = [path.name for path in self.part.files]
 
+    def live_screen(self):
+        if self.part and self.part.live_folder:
+            try:
+                jpeg = (Path(self.part.live_folder.name) / "screen.jpg").read_bytes()
+                if jpeg and len(jpeg) <= 4_000_000:
+                    return {"jpeg": base64.b64encode(jpeg).decode("ascii"), "time": self.elapsed()}
+            except FileNotFoundError:
+                pass
+        return {}
+
     def interrupted(self):
         self.send(dict(event="captureStopped"))
 
@@ -239,6 +249,30 @@ class CapturePart:
                 "1",
                 file,
             ]
+        self.live_folder = None
+        if request.get("readsScreen") and "screen.mp4" in videos:
+            self.live_folder = tempfile.TemporaryDirectory(prefix="blitz-live-")
+            screen = list(videos).index("screen.mp4")
+            args += [
+                "-map",
+                f"{screen}:0",
+                "-vf",
+                crop
+                + r"select=isnan(prev_selected_t)+gte(t-prev_selected_t\,1),scale=w=min(iw\,1600):h=min(ih\,1080):force_original_aspect_ratio=decrease",
+                "-fps_mode",
+                "vfr",
+                "-threads",
+                "1",
+                "-f",
+                "image2",
+                "-q:v",
+                "3",
+                "-update",
+                "1",
+                "-atomic_writing",
+                "1",
+                str(Path(self.live_folder.name) / "screen.jpg"),
+            ]
         self.errors = tempfile.TemporaryFile()
         self.audio = audio
         self.stopping = False
@@ -246,7 +280,9 @@ class CapturePart:
             if self.audio:
                 self.audio.resume(sounds)
             elif sounds:
-                self.audio = AudioCapture(sources=sounds, directory=self.directory)
+                self.audio = AudioCapture(
+                    sources=sounds, directory=self.directory, live_notes=request.get("liveNotes", False)
+                )
             self.started = time.monotonic()
             if self.audio:
                 self.audio.start(self.started)
@@ -335,6 +371,9 @@ class CapturePart:
                 self.process.kill()
                 self.process.wait()
         self.reader.join()
+        if self.live_folder:
+            self.live_folder.cleanup()
+            self.live_folder = None
         self.process.stdin.close()
         self.process.stdout.close()
         self.errors.seek(0)

@@ -38,12 +38,15 @@ function recordingDock() {
       <div id="moveControls" class="row grow"><span class="grip"></span><span class="liveDot"></span>
         <strong id="elapsed">${timecode(recordedSeconds)}</strong>${microphone}${angle ? "" : silent}
       </div>
-      ${angle}${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
+      ${angle}${tool({ id: "markMoment", glyph: "mark", label: "Mark this moment (Ctrl+Shift+M)" })}
+      ${tool({ id: "showLiveNotes", glyph: "notes", label: "Show or hide live notes (Ctrl+Alt+N)" })}
+      ${tool({ id: "pause", glyph: "pause", label: "Pause recording" })}
       ${init.floatingControls ? tool({ id: "toggleControls", glyph: "focus", label: "Expand recording controls" }) : ""}
       ${tool({ id: "hideControls", glyph: "hideControls", label: "Hide recording controls" })}
       <button class="record stop" id="stop"><i></i>Stop</button>
     </div>
     <div id="scenes">${sceneChoices(true)}</div>
+    <div id="livePanel" hidden></div>
   </div>`;
 }
 
@@ -66,10 +69,13 @@ function showPauseState() {
   button.setAttribute("aria-label", label);
   $("moveControls").classList.toggle("paused", paused);
   if (paused) updateMicrophone(0);
+  if ($("markMoment")) $("markMoment").disabled = paused;
+  if ($("panelMark")) $("panelMark").disabled = paused;
 }
 
 function showControlsInPage(mode) {
   liveMode = mode;
+  updateNotesPanel();
   const floating = ["large", "discreet"].includes(mode);
   if (floating) document.body.dataset.hud = mode;
   else delete document.body.dataset.hud;
@@ -89,7 +95,10 @@ async function changeControls({ mode, remember = true }) {
   if (!recording || changingControls) return;
   changingControls = true;
   try {
-    await native({ cmd: "recordingControls", mode });
+    await native({
+      cmd: "recordingControls",
+      mode: mode === "large" && showsLiveNotes(mode) ? "notes" : mode,
+    });
     if (!recording) return;
     showControlsInPage(mode);
     if (remember) {
@@ -115,6 +124,8 @@ function bindRecordingControls() {
       id: "toggleControls",
       run: () => changeControls({ mode: liveMode === "large" ? "discreet" : "large" }),
     });
+  click({ id: "markMoment", run: markLiveMoment });
+  click({ id: "showLiveNotes", run: toggleCallNotes });
   click({ id: "hideControls", run: () => changeControls({ mode: "hidden" }) });
   $("moveControls").onpointerdown = (event) => {
     if (!document.body.dataset.hud || event.button !== 0) return;

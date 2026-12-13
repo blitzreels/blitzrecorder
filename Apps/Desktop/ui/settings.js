@@ -423,6 +423,19 @@ function showPane(tab) {
         detail: "Create a transcript and title after each recording. Audio stays on this device.",
         checked: hasAutomaticSpeech(),
       }),
+      preferenceToggle({
+        id: "liveNotes",
+        title: "Live notes while recording",
+        detail: "Transcribe the microphone and system audio during recording. Show notes with Ctrl+Alt+N.",
+        checked: prefs.liveNotes !== false,
+      }),
+      preferenceToggle({
+        id: "readsScreen",
+        title: "Read the screen for notes",
+        detail: "Save text from the recorded screen and screenshots at marked moments. Requires live notes.",
+        checked: prefs.readsScreen === true,
+      }),
+      '<div class="preferenceRow" id="notesModelList"></div>',
       '<div class="preferenceRow" id="speechModelList"></div>',
       settingRow({
         title: "Audio source",
@@ -507,6 +520,7 @@ function showPane(tab) {
   if (tab === "Speakers") loadSpeakers(init.outputRoot).catch(failure);
   if (tab === "Transcription") {
     showSpeechModels();
+    loadNotesModel({ action: "list" }).catch(failure);
     refreshSpeechModels({ action: "list", model: "" }).catch(failure);
   } else chosenModel = "";
   const refresh = () => {
@@ -546,7 +560,15 @@ function showPane(tab) {
       prefs.speechVocabulary = $("speechVocabulary").value;
       storePrefs();
     };
-  for (const id of ["preview", "hideToolbar", "includeCursor", "includesRecorderUI", "automaticSpeech"])
+  for (const id of [
+    "preview",
+    "hideToolbar",
+    "includeCursor",
+    "includesRecorderUI",
+    "automaticSpeech",
+    "liveNotes",
+    "readsScreen",
+  ])
     bind({
       id,
       run: () => {

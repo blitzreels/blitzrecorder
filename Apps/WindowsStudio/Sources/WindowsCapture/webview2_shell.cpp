@@ -7,6 +7,7 @@
 #include "recording_recovery.h"
 
 #include "capture_common.h"
+#include "../../../Desktop/Native/live_capture.h"
 #include "compose_export.h"
 #include "monitor_list.h"
 #include "mf_player.h"
@@ -165,7 +166,8 @@ void restoreRecordingWindow() {
     PostMessageW(hwnd, kWmRestoreEditor, 0, 0);
 }
 
-bool floatRecordingWindow(bool large) {
+bool floatRecordingWindow(const std::string& mode) {
+    const bool large = mode != "discreet";
     auto hwnd = gWv.hwnd;
     MONITORINFO area{};
     area.cbSize = sizeof(area);
@@ -173,7 +175,7 @@ bool floatRecordingWindow(bool large) {
     const auto& work = area.rcWork;
     const auto dpi = GetDpiForWindow(hwnd);
     const int width = MulDiv(large ? 386 : 352, dpi, 96);
-    const int height = MulDiv(large ? 128 : 50, dpi, 96);
+    const int height = MulDiv(mode == "notes" ? 472 : large ? 128 : 50, dpi, 96);
     if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
     LONG x = (work.left + work.right - width) / 2;
     LONG y = work.bottom - height - MulDiv(40, dpi, 96);
@@ -284,21 +286,6 @@ std::string extractJsonStringField(const std::string& json, const char* key) {
         value.push_back(c);
     }
     return value;
-}
-
-int extractJsonIntField(const std::string& json, const char* key, int fallback) {
-    std::string needle = std::string("\"") + key + "\"";
-    auto pos = json.find(needle);
-    if (pos == std::string::npos) return fallback;
-    pos = json.find(':', pos + needle.size());
-    if (pos == std::string::npos) return fallback;
-    ++pos;
-    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-    try {
-        return std::stoi(json.substr(pos));
-    } catch (...) {
-        return fallback;
-    }
 }
 
 double extractJsonDoubleField(const std::string& json, const char* key, double fallback) {
@@ -1242,7 +1229,7 @@ void snapshot(const std::string& id, const std::string& name) {
         name != "Files" && name != "Privacy" && name != "Timeline" && name != "Transcript" && name != "Text" && name != "Formats" && name != "Crop" && name != "Color" &&
         name != "iPhone" && name != "PhoneEditor" &&
         name != "Popout" && name != "Cutout" && name != "Speakers" && name != "Transcription" &&
-        name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "Returned") {
+        name != "Selection" && name != "Background" && name != "Recording" && name != "Scenes" && name != "LiveNotes" && name != "CallNotes" && name != "Returned") {
         return reject(id, "Unexpected screenshot.");
     }
     const auto path = std::filesystem::path(br::utf8ToWide(gWv.outputRoot)) / br::utf8ToWide(name + ".png");
@@ -1277,25 +1264,24 @@ void snapshot(const std::string& id, const std::string& name) {
     if (FAILED(result)) reject(id, "Could not start the test capture.");
 }
 
-CaptureOptions captureOptions(const std::string& msg) {
+CaptureOptions captureOptions(const JsonObject& request) {
     CaptureOptions options;
     options.separateCursor = true;
-    options.screen = extractJsonIntField(msg, "targetIndex", -1) >= 0;
-    const auto fps = extractJsonIntField(msg, "fps", 30);
+    options.screen = static_cast<int>(request.GetNamedNumber(L"targetIndex", -1)) >= 0;
+    const auto fps = static_cast<int>(request.GetNamedNumber(L"fps", 30));
     options.fps = fps == 24 || fps == 60 ? fps : 30;
-    options.screenBitrate = std::clamp(extractJsonIntField(msg, "screenBitrate", 0), 0, 90'000'000);
-    options.cameraFloor = std::clamp(extractJsonIntField(msg, "cameraFloor", 0), 0, 45'000'000);
-    options.cameraScale = std::clamp(extractJsonDoubleField(msg, "cameraScale", 1.0), 0.5, 2.5);
-    if (extractJsonBoolField(msg, "useRegion", false)) {
+    options.screenBitrate = std::clamp(static_cast<int>(request.GetNamedNumber(L"screenBitrate", 0)), 0, 90'000'000);
+    options.cameraFloor = std::clamp(static_cast<int>(request.GetNamedNumber(L"cameraFloor", 0)), 0, 45'000'000);
+    options.cameraScale = std::clamp(request.GetNamedNumber(L"cameraScale", 1.0), 0.5, 2.5);
+    if (request.GetNamedBoolean(L"useRegion", false)) {
         options.region = {
-            extractJsonIntField(msg, "regionX", -1), extractJsonIntField(msg, "regionY", -1),
-            extractJsonIntField(msg, "regionWidth", -1), extractJsonIntField(msg, "regionHeight", -1),
-            extractJsonIntField(msg, "regionSourceWidth", -1), extractJsonIntField(msg, "regionSourceHeight", -1)
+            static_cast<int>(request.GetNamedNumber(L"regionX", -1)), static_cast<int>(request.GetNamedNumber(L"regionY", -1)),
+            static_cast<int>(request.GetNamedNumber(L"regionWidth", -1)), static_cast<int>(request.GetNamedNumber(L"regionHeight", -1)),
+            static_cast<int>(request.GetNamedNumber(L"regionSourceWidth", -1)), static_cast<int>(request.GetNamedNumber(L"regionSourceHeight", -1))
         };
     }
-    options.cameraId = extractJsonStringField(msg, "cameraId");
-    options.microphoneId = extractJsonStringField(msg, "microphoneId");
-    const auto request = JsonObject::Parse(winrt::to_hstring(msg));
+    options.cameraId = winrt::to_string(request.GetNamedString(L"cameraId", L""));
+    options.microphoneId = winrt::to_string(request.GetNamedString(L"microphoneId", L""));
     if (request.HasKey(L"extraCameraIds")) {
         for (auto value : request.GetNamedArray(L"extraCameraIds")) {
             auto id = winrt::to_string(value.GetString());
@@ -1312,7 +1298,7 @@ CaptureOptions captureOptions(const std::string& msg) {
                 options.extraMicrophoneIds.push_back(id);
         }
     }
-    options.outputId = extractJsonStringField(msg, "outputId");
+    options.outputId = winrt::to_string(request.GetNamedString(L"outputId", L""));
     return options;
 }
 
@@ -1548,12 +1534,13 @@ void handleWebMessage(const std::string& msg) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"Busy\"}");
                 return;
             }
-            const int targetIdx = extractJsonIntField(msg, "targetIndex", -1);
+            const auto source = JsonObject::Parse(winrt::to_hstring(msg));
+            const int targetIdx = static_cast<int>(source.GetNamedNumber(L"targetIndex", -1));
             if (targetIdx >= 0 && static_cast<size_t>(targetIdx) >= gWv.targets.size()) {
                 return reject(reqId, "Choose an available screen or window.");
             }
-            const bool cam = extractJsonBoolField(msg, "camera", false);
-            gWv.style = readStyle(JsonObject::Parse(winrt::to_hstring(msg)), defaultStudioStyle());
+            const bool cam = source.GetNamedBoolean(L"camera", false);
+            gWv.style = readStyle(source, defaultStudioStyle());
             int monitorIdx = gWv.monitor;
             void* hwndTarget = nullptr;
             if (targetIdx >= 0 && static_cast<size_t>(targetIdx) < gWv.targets.size()) {
@@ -1561,12 +1548,17 @@ void handleWebMessage(const std::string& msg) {
                 monitorIdx = t.monitorIndex;
                 hwndTarget = t.hwnd;
             }
-            auto options = captureOptions(msg);
+            auto options = captureOptions(source);
+            if (gWv.smoke) {
+                traceStudioCheck("Preview source camera=" + std::to_string(cam) + " screen=" + std::to_string(options.screen)
+                    + " phone=" + std::to_string(options.cameraId.rfind("iphone:", 0) == 0)
+                    + " extra=" + std::to_string(options.extraCameraIds.size()) + "/" + std::to_string(options.extraMicrophoneIds.size()));
+            }
             if (gWv.smoke && !(cam ? isolatedPhoneTest(options) : isTestWindow(hwndTarget))) {
                 return reject(reqId, "Choose the isolated test source.");
             }
             if (options.region.selected() && !options.region.valid()) return reject(reqId, "Choose an area inside this screen or window.");
-            options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
+            options.previewRecipe = readRecipe(source);
             if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
                 gWv.previewActive = true;
                 gWv.previewSince = GetTickCount64();
@@ -1815,14 +1807,15 @@ void handleWebMessage(const std::string& msg) {
                 gWv.playbackOpen = false;
                 br_player_close();
             }
-            const int targetIdx = extractJsonIntField(msg, "targetIndex", -1);
+            const auto source = JsonObject::Parse(winrt::to_hstring(msg));
+            const int targetIdx = static_cast<int>(source.GetNamedNumber(L"targetIndex", -1));
             if (targetIdx >= 0 && static_cast<size_t>(targetIdx) >= gWv.targets.size()) {
                 return reject(reqId, "Choose an available screen or window.");
             }
-            const bool sys = extractJsonBoolField(msg, "systemAudio", true);
-            const bool mic = extractJsonBoolField(msg, "mic", true);
-            const bool cam = extractJsonBoolField(msg, "camera", false);
-            gWv.style = readStyle(JsonObject::Parse(winrt::to_hstring(msg)), defaultStudioStyle());
+            const bool sys = source.GetNamedBoolean(L"systemAudio", true);
+            const bool mic = source.GetNamedBoolean(L"mic", true);
+            const bool cam = source.GetNamedBoolean(L"camera", false);
+            gWv.style = readStyle(source, defaultStudioStyle());
 
             int monitorIdx = gWv.monitor;
             void* hwndTarget = nullptr;
@@ -1839,7 +1832,7 @@ void handleWebMessage(const std::string& msg) {
                 }
             }
 
-            const auto recordingOptions = captureOptions(msg);
+            const auto recordingOptions = captureOptions(source);
             if (gWv.smoke && (mic || sys || !(cam ? isolatedPhoneTest(recordingOptions) : isTestWindow(hwndTarget)))) {
                 return reject(reqId, "The test can record only its own source.");
             }
@@ -1862,9 +1855,11 @@ void handleWebMessage(const std::string& msg) {
                 return;
             }
 
-            const bool showUI = extractJsonBoolField(msg, "includesRecorderUI", false);
+            const bool showUI = source.GetNamedBoolean(L"includesRecorderUI", false);
             if (showUI && !SetWindowDisplayAffinity(gWv.hwnd, WDA_NONE))
                 return reject(reqId, "Windows could not include the recorder controls in this recording.");
+            br::liveCapture.begin((mic || sys) && source.GetNamedBoolean(L"liveNotes", false),
+                                  recordingOptions.screen && source.GetNamedBoolean(L"readsScreen", false));
             int rc = startDesktopCapture(
                 takeDir,
                 monitorIdx,
@@ -1893,7 +1888,7 @@ void handleWebMessage(const std::string& msg) {
             updateFrameTimer();
             if (gWv.floatingControls)
                 RegisterHotKey(gWv.hwnd, kHotkeyControlsId, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'H');
-            if (extractJsonBoolField(msg, "minimize", true)) ShowWindow(gWv.hwnd, SW_MINIMIZE);
+            if (source.GetNamedBoolean(L"minimize", true)) ShowWindow(gWv.hwnd, SW_MINIMIZE);
             postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":true,\"payload\":{\"recording\":true,\"takeDir\":\"" + jsonEscape(gWv.lastTake) + "\"}}");
             return;
         }
@@ -1909,8 +1904,8 @@ void handleWebMessage(const std::string& msg) {
                 if (mode == "hidden" || mode == "window") {
                     restoreRecordingWindow();
                     if (mode == "hidden") ShowWindow(gWv.hwnd, SW_MINIMIZE);
-                } else if ((mode != "large" && mode != "discreet") || !gWv.floatingControls ||
-                           !floatRecordingWindow(mode == "large")) {
+                } else if ((mode != "large" && mode != "discreet" && mode != "notes") || !gWv.floatingControls ||
+                           !floatRecordingWindow(mode)) {
                     return reject(reqId, "Floating controls are unavailable for this display.");
                 }
             }
@@ -1922,6 +1917,30 @@ void handleWebMessage(const std::string& msg) {
                 return answer(reqId, toggleCapturePause() ? "{\"paused\":true}" : "{\"paused\":false}");
             }
             return answer(reqId, "{\"time\":" + std::to_string(captureSeconds()) + "}");
+        }
+        if (nativeCmd == "liveScreen") {
+            if (!gWv.recording) return answer(reqId);
+            const auto frame = br::liveCapture.snapshot();
+            std::string url;
+            if (frame.bgra.empty() || !encodeBgraToJpegDataUrl(frame.bgra.data(), frame.width, frame.height,
+                                                              1600, url)) return answer(reqId);
+            return answer(reqId, "{\"time\":" + std::to_string(frame.time) + ",\"jpeg\":\"" +
+                           url.substr(url.find(',') + 1) + "\"}");
+        }
+        if (nativeCmd == "liveAudio") {
+            const auto packets = br::liveCapture.drain();
+            if (!gWv.recording) br::liveCapture.begin(false, false);
+            if (packets.empty()) return answer(reqId);
+            std::string json = "{\"command\":\"liveNotes\",\"action\":\"ingest\",\"audio\":[";
+            for (const auto& packet : packets) {
+                if (json.back() != '[') json.push_back(',');
+                json += "{\"source\":\"";
+                json += packet.system ? "systemAudio" : "microphone";
+                json += "\",\"start\":" + std::to_string(packet.start) + ",\"pcm\":\"" +
+                    base64Encode(reinterpret_cast<const unsigned char*>(packet.pcm.data()),
+                                 packet.pcm.size() * sizeof(std::int16_t)) + "\"}";
+            }
+            return postJsonToUi(bridgeReply(json + "]}", reqId));
         }
         if (nativeCmd == "stopRecording") {
             UnregisterHotKey(gWv.hwnd, kHotkeyControlsId);

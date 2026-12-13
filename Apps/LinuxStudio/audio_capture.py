@@ -1,8 +1,11 @@
+import base64
 import os
 import subprocess
 import tempfile
 import threading
 import time
+from array import array
+from collections import deque
 
 RATE = 48000
 FRAME = 4
@@ -118,8 +121,49 @@ def encoder(*, names, directory):
     return args, [directory / name for name in outputs]
 
 
+class LiveAudioTap:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.blocks = deque()
+        self.frames = 0
+
+    def append(self, *, frame, block):
+        count = len(next(iter(block.values()))) // FRAME
+        with self.lock:
+            self.blocks.append((frame, block))
+            self.frames += count
+            while self.frames > 20 * RATE and len(self.blocks) > 1:
+                _, oldest = self.blocks.popleft()
+                self.frames -= len(next(iter(oldest.values()))) // FRAME
+
+    def drain(self):
+        with self.lock:
+            blocks, self.blocks = self.blocks, deque()
+            self.frames = 0
+        if not blocks:
+            return []
+        audio = {}
+        for _, block in blocks:
+            for name, samples in block.items():
+                audio.setdefault(name, bytearray()).extend(samples)
+        system = audio.pop("system-audio.m4a", None)
+        sources = {}
+        if system:
+            sources["systemAudio"] = system
+        if len(audio) == 1:
+            sources["microphone"] = next(iter(audio.values()))
+        elif audio:
+            streams = [memoryview(buffer).cast("h") for buffer in audio.values()]
+            sources["microphone"] = array("h", (sum(group) // len(streams) for group in zip(*streams)))
+        return [
+            dict(source=source, start=blocks[0][0] / RATE, pcm=base64.b64encode(samples).decode("ascii"))
+            for source, samples in sources.items()
+        ]
+
+
 class AudioCapture:
-    def __init__(self, *, sources, directory):
+    def __init__(self, *, sources, directory, live_notes):
+        self.live = LiveAudioTap() if live_notes else None
         self.inputs = {}
         self.frames = 0
         self.error = None
@@ -178,9 +222,12 @@ class AudioCapture:
             stride = len(self.inputs)
             buffer = bytearray(count * stride * FRAME)
             dest = memoryview(buffer).cast("I")
+            block = {}
             for i, (name, track) in enumerate(self.inputs.items()):
                 samples = memoryview(track.take(count))
                 dest[i::stride] = samples.cast("I")
+                if self.live:
+                    block[name] = samples
                 if name != "system-audio.m4a":
                     signed = samples.cast("h")
                     peak = max(peak, max(signed), -min(signed))
@@ -189,6 +236,8 @@ class AudioCapture:
             except BrokenPipeError:
                 self.error = "Could not write the audio tracks."
                 break
+            if self.live:
+                self.live.append(frame=self.frames, block=block)
             self.frames += count
             length -= count
         return peak / 32768

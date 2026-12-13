@@ -311,7 +311,7 @@ document.addEventListener("keydown", (event) => {
     settings();
     return;
   }
-  if (mod && key === "n") {
+  if (mod && key === "n" && !event.altKey) {
     event.preventDefault();
     newRecording();
     return;
@@ -328,6 +328,16 @@ document.addEventListener("keydown", (event) => {
   }
   if (page() === "library" && libraryKey(event)) return;
   if (page() === "capture") {
+    if (recording && mod && key === "m" && event.shiftKey) {
+      event.preventDefault();
+      markLiveMoment().catch(failure);
+      return;
+    }
+    if (recording && mod && key === "n" && event.altKey) {
+      event.preventDefault();
+      toggleCallNotes().catch(failure);
+      return;
+    }
     if (mod && key === "l" && !recording) {
       event.preventDefault();
       $("live").click();

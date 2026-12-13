@@ -54,7 +54,7 @@ def check(*, executable, fixture):
         assert [reply["id"] for reply in replies] == list(range(len(requests))), "Missing agent replies"
         results = [reply["result"] for reply in replies]
         assert results[0]["protocolVersion"] == "2025-06-18"
-        assert "project_frame" in {tool["name"] for tool in results[1]["tools"]}
+        assert {"project_frame", "live_notes", "live_transcript"} <= {tool["name"] for tool in results[1]["tools"]}
         assert json.loads(results[2]["content"][0]["text"])["total"] == 1
         assert json.loads(results[3]["content"][0]["text"])["sources"] == ["camera", "screen"]
         pictures = []

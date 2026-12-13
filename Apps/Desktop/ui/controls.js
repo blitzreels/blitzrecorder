@@ -48,6 +48,8 @@ const paths = {
   more: "M5 12h.2 M12 12h.2 M19 12h.2",
   background: "M2 8l10-5 10 5-10 5z M2 12l10 5 10-5 M2 16l10 5 10-5",
   motion: "M4 3l15 10-7 1-2 7z M12 2l3 3 M16 2l3 3",
+  notes: "M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M15 21v-6h6 M7 8h10 M7 12h6",
+  mark: "M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4Z M9 9h6 M12 6v6",
   text: "M3 19 9 4l6 15 M5 14h8 M21 19V10 M21 12c-6-6-8 11 0 5",
   cleanup: "M2 10v4 M6 6v12 M10 3v18 M14 8v8 M18 6v12 M22 10v4",
   muted: "M3 9h4l5-5v16l-5-5H3z M16 9l6 6 M16 15l6-6",
@@ -130,6 +132,7 @@ const precise = (seconds) => timecode(seconds) + "." + Math.floor((seconds * 10)
 let toastTimer;
 function notify(message) {
   clearTimeout(toastTimer);
+  delete $("toast").dataset.success;
   $("toast").textContent = message;
   $("toast").hidden = false;
   toastTimer = setTimeout(() => ($("toast").hidden = true), 4300);

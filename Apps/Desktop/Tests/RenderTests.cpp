@@ -3,6 +3,7 @@
 #include "../../WindowsStudio/Sources/WindowsCapture/playback_tempo.h"
 #include "../../WindowsStudio/Sources/WindowsCapture/music_track.h"
 #include "../Native/camera_modes.h"
+#include "../Native/live_capture.h"
 #include "../Native/camera_controls.h"
 #include "../Native/microphone_mixer.h"
 #include <cassert>
@@ -197,7 +198,33 @@ void checkRecordRecovery() {
         assert(length(intact + start + large.substr(0, i)) == intact.size());
 }
 
+void checkLiveCapture() {
+    br::LiveCapture capture;
+    std::vector<std::int16_t> audio(48000 * 2, 17);
+    std::vector<std::uint8_t> screen(2048 * 1080 * 4, 137);
+    capture.push(false, audio.data(), 48000, 0);
+    capture.frame(screen.data(), 2048 * 4, 2048, 1080, 0);
+    assert(capture.drain().empty() && capture.snapshot().bgra.empty());
+    capture.begin(true, true);
+    for (int i = 0; i < 21; ++i) {
+        audio[0] = static_cast<std::int16_t>(i);
+        capture.push(false, audio.data(), 48000, i * 10000000);
+    }
+    capture.push(true, audio.data(), 48000, 27000000);
+    auto packets = capture.drain();
+    assert(packets.size() == 2 && packets[0].start == 1 && packets[1].start == 2.7);
+    assert(!packets[0].system && packets[1].system && packets[0].pcm.front() == 1);
+    assert(packets[0].pcm.size() == 20 * 48000 * 2 && packets[0].pcm[19 * 48000 * 2] == 20);
+    assert(capture.drain().empty());
+    capture.frame(screen.data(), 2048 * 4, 2048, 1080, 10000000);
+    auto image = capture.snapshot();
+    assert(image.time == 1 && image.width == 1600 && image.bgra.back() == 137);
+    capture.begin(false, false);
+    assert(capture.snapshot().bgra.empty());
+}
+
 int main() {
+    checkLiveCapture();
     checkRecordRecovery();
     checkBackgroundImages();
     desktop_camera::Setting exposure{"exposure", -13, -1, 2, -3, -5, false};

@@ -14,7 +14,6 @@ const phoneCamera = {
   size: "regular",
   active: null,
   hudTimer: 0,
-  marks: [],
   quality: true,
   update: 0,
   received: 0,

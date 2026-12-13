@@ -22,7 +22,7 @@ final class AgentTests: XCTestCase {
         XCTAssertEqual((hello["result"] as? Fields)?["protocolVersion"] as? String, "2025-03-26")
         let capabilities = try parse(server.reply(#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#))
         let items = try XCTUnwrap((capabilities["result"] as? Fields)?["tools"] as? [Fields])
-        XCTAssertEqual(items.count, 5)
+        XCTAssertEqual(items.count, 7)
         for item in items { XCTAssertEqual((item["annotations"] as? Fields)?["readOnlyHint"] as? Bool, true) }
         let rejected = try parse(server.reply(#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"project_edit"}}"#))
         XCTAssertEqual((rejected["error"] as? Fields)?["code"] as? Int, -32602)

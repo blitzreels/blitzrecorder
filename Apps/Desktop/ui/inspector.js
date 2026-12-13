@@ -85,6 +85,7 @@ function editor() {
     <span class="title ellipsis" title="${esc(recordingLabel(take.title))}"><span>${esc(recordingLabel(take.title))}</span></span>${formatOptions()}
     <button id="focus" class="bare ${focusMode ? "on" : ""}" title="Focus" aria-label="Focus">${icon("focus")}<span class="compact">Focus</span></button>
     ${tool({ id: "undo", glyph: "undo", label: "Undo" })}${tool({ id: "redo", glyph: "redo", label: "Redo" })}
+    ${metadata.hasLiveNotes ? tool({ id: "editorNotes", glyph: "notes", label: "Call notes" }) : ""}
     <button id="ai" title="Ask AI about this recording">${icon("ai")}AI${icon("down")}</button>
     <button id="share" class="big" title="Share a watch link">${icon("link")}Share</button>
     <button id="export" class="accent big">${icon("export")}Export</button>`;
@@ -100,6 +101,7 @@ function editor() {
       $("focus").classList.toggle("on", focusMode);
     },
   });
+  if ($("editorNotes")) click({ id: "editorNotes", run: openCallNotes });
   click({ id: "ai", run: projectPrompt });
   click({ id: "share", run: () => shareSheet() });
   click({ id: "export", run: exportSheet });

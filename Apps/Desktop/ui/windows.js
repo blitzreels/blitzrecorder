@@ -119,6 +119,8 @@ async function windowsCommand({ cmd, args }) {
         cameraFloor: args.cameraFloor,
         cameraScale: args.cameraScale,
         includesRecorderUI: args.includesRecorderUI,
+        liveNotes: args.liveNotes,
+        readsScreen: args.readsScreen,
         minimize: args.minimize,
       });
       if (cmd === "startRecording") {

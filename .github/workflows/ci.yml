@@ -32,7 +32,7 @@ jobs:
     name: BlitzRecorder for Linux
     needs: windows-fixture
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Test shared engine on Linux
@@ -76,6 +76,7 @@ jobs:
           ffmpeg -v error -f lavfi -i "color=blue:s=192x108:r=30:d=3" -c:v libx264 "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/prepare-camera-fixture.py" "$RUNNER_TEMP/Windows Take" "$RUNNER_TEMP/second-camera.mp4"
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/portrait-fixture.py" prepare "$RUNNER_TEMP/Windows Take/portrait"
+          /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/live-check.py" ./StudioBridgeCLI ffmpeg
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_peer.py" ./StudioBridgeCLI ffmpeg
           xvfb-run -a dbus-run-session -- /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/phone_ui.py" ./BlitzRecorder "$RUNNER_TEMP/Windows Take" ffmpeg
           /usr/bin/python3 "$GITHUB_WORKSPACE/Apps/Desktop/Tests/speaker-check.py" ./Portrait "$RUNNER_TEMP/Windows Take/portrait/voices" ffmpeg ./StudioBridgeCLI

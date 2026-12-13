@@ -319,6 +319,10 @@ if ($LASTEXITCODE -ne 0) { throw "Could not package camera background removal." 
 if ($LASTEXITCODE -ne 0) { throw "Could not package microphone voice isolation." }
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-speech.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Failed to package local transcription." }
+& cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-notes.cmake")
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $StageDir "Notes\blitznotes.exe"))) {
+    throw "Failed to package local call notes."
+}
 & cmake "-DSTAGE=$((Resolve-Path $StageDir).Path)" -P (Join-Path $PSScriptRoot "..\..\Apps\Desktop\Tools\package-pairing.cmake")
 if ($LASTEXITCODE -ne 0) { throw "Could not install iPhone pairing support." }
 $muxer = Join-Path (Resolve-Path $StageDir).Path "muxer"

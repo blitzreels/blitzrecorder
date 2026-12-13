@@ -3,6 +3,7 @@
 #include "capture_session.h"
 
 #include "capture_common.h"
+#include "../../../Desktop/Native/live_capture.h"
 #include "compose_export.h"
 #include "dxgi_duplicator.h"
 #include "mf_camera.h"
@@ -607,6 +608,7 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
         if (now < 0 || now + frameDuration / 5 < nextFrame) continue;
         nextFrame = (std::max)(nextFrame + frameDuration, now + frameDuration * 4 / 5);
         const HRESULT writeHr = sink.writeBGRA(pixels, stride, now, frameDuration);
+        if (SUCCEEDED(writeHr)) br::liveCapture.frame(pixels, stride, width, height, now);
         if (FAILED(writeHr)) {
             if (timedOut) {
                 br::setLastError("H.264 screen write failed", writeHr);
@@ -829,6 +831,7 @@ void CaptureSession::recordMicrophones(std::wstring directory) {
             if (FAILED(result)) return result;
         }
         updateMicPeak(combined);
+        br::liveCapture.push(false, combined.data(), frames, now);
         recordedFrames += frames;
         return mix.writePCM16(combined.data(), frames, now);
     };
@@ -954,6 +957,7 @@ void CaptureSession::audioMain(std::wstring path, bool loopback) {
             const std::int64_t now = sampleTime();
             if (now < 0) continue;
             if (!loopback) updateMicPeak(pcm);
+            br::liveCapture.push(loopback, pcm.data(), frames, now);
             hr = sink.writePCM16(pcm.data(), frames, now);
             if (FAILED(hr)) {
                 if (gotPcm) inputInterrupted_ = true;

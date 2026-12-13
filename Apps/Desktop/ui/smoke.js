@@ -163,7 +163,12 @@ async function smoke(recovered) {
   $("includeCursor").click();
   document.querySelector('[data-pane="Transcription"]').click();
   check(hasAutomaticSpeech());
-  await until(() => all("[data-speech-model]").length === 4);
+  await until(() => $("manageNotesModel") && all("[data-speech-model]").length === 4);
+  check($("manageNotesModel").textContent.includes("1.12 GB") && !prefs.readsScreen);
+  $("liveNotes").click();
+  check(!prefs.liveNotes);
+  $("liveNotes").click();
+  check(prefs.liveNotes);
   document.querySelector('[data-speech-model="whisperMedium"]').click();
   check($("installModel") && $("installModel").textContent.includes("539 MB"));
   document.querySelector('[data-speech-model="base"]').click();
@@ -1467,6 +1472,7 @@ async function smoke(recovered) {
       delay: 0,
       preview: true,
       recordingControls: "discreet",
+      readsScreen: true,
       devices: { screen: target, camera: "", mic: "", systemAudio: "" },
     });
     $("new").click();
@@ -1505,6 +1511,11 @@ async function smoke(recovered) {
     check(!$("scenes").clientHeight && $("stop").getBoundingClientRect().right <= innerWidth);
     check($("toast").hidden);
     await snapshot("Recording");
+    await until(() => liveCall?.state.document?.recording && recordedSeconds >= 1.15);
+    check((await native({ cmd: "liveScreen" })).jpeg?.length > 100);
+    await markLiveMoment();
+    await markLiveMoment();
+    check(liveCall.state.document.marks.length === 1 && liveCall.state.document.marks[0].screenshot);
     $("pause").click();
     await until(() => paused && !$("pause").disabled);
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -1515,6 +1526,17 @@ async function smoke(recovered) {
     await until(() => document.body.dataset.hud === "large" && innerWidth === 386 && innerHeight === 128);
     check($("scenes").clientHeight && $("scenes").getBoundingClientRect().bottom <= innerHeight);
     await snapshot("Scenes");
+    $("showLiveNotes").click();
+    await until(() => !$("livePanel").hidden && innerHeight === 472);
+    document.querySelector('[data-call-tab="Notes"]').click();
+    await until(() => document.querySelector("[data-call-image]")?.naturalWidth > 0);
+    check(
+      $("livePanel").getBoundingClientRect().bottom <= innerHeight &&
+        $("stop").getBoundingClientRect().right <= innerWidth,
+    );
+    await snapshot("LiveNotes");
+    $("showLiveNotes").click();
+    await until(() => $("livePanel").hidden && innerHeight === 128);
     $("toggleControls").click();
     await until(() => document.body.dataset.hud === "discreet" && innerHeight === 50);
     $("pause").click();
@@ -1536,6 +1558,16 @@ async function smoke(recovered) {
       );
     });
     await snapshot("Returned");
+    check(metadata.hasLiveNotes);
+    $("editorNotes").click();
+    await until(() => document.querySelector("#callSheet [data-call-image]")?.naturalWidth > 0);
+    const marked = document.querySelector("#callSheet [data-call-time]");
+    check(marked && Number(marked.dataset.callTime) > 0.6);
+    check($("callSheet").querySelector(".callBody").scrollWidth <= $("callSheet").clientWidth);
+    await snapshot("CallNotes");
+    marked.click();
+    await until(() => !$("sheet").open && position > 0.55);
+    await seek(0);
     check(edit.scene.canvasHeight === 1920 && duration > 1);
     check(playback.inputs.screen.width === 320 && playback.inputs.screen.height === 180);
     document.querySelector('[data-tab="motion"]').click();

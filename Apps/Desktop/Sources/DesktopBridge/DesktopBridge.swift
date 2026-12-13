@@ -47,6 +47,10 @@ public enum DesktopBridge {
                 }
                 UserDefaults.standard.set(folder, forKey: "recordingsFolder")
                 payload = ["folder": folder]
+            case "liveNotes":
+                payload = try LiveSession.shared.handle(request)
+            case "liveThumbnail":
+                payload = try LiveDocument.thumbnail(request)
             case "desktopPhone":
                 payload = try DesktopPhone.shared.handle(request)
             case "hosting":
@@ -75,6 +79,8 @@ public enum DesktopBridge {
                 payload = ["presets": choices, "motion": motion, "aliases": DesktopBackground.aliases]
             case "desktopSpeechPlan":
                 payload = try SpeechModels.shared.plan(request)
+            case "notesModel":
+                payload = try SpeechModels.notes.handle(request)
             case "speechModels":
                 payload = try SpeechModels.shared.handle(request)
             case "voiceLibrary":
@@ -241,7 +247,8 @@ struct DesktopProject {
         let mac = MacProject(state)
         let projectId = state["id"] as? String ?? header?["id"] as? String ?? directory.lastPathComponent
         var info: Fields = ["projectId": projectId, "created": created, "exports": exports, "extras": extras,
-                            "original": original, "isMacProject": mac != nil]
+                            "original": original, "isMacProject": mac != nil,
+                            "hasLiveNotes": manager.fileExists(atPath: directory.appendingPathComponent(LiveDocument.filename).path)]
         info["sourceFiles"] = try DesktopLibrary.sourceFiles(in: directory)
         info["editRevision"] = revision
         if let cuts = state["cuts"] as? [Fields] { info["cuts"] = cuts }

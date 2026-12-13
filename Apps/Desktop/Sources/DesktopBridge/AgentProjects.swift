@@ -40,21 +40,43 @@ extension DesktopAgent {
         }
     }
 
-    private func projects() -> [Project] {
+    private func recordingFolders() -> [URL] {
         let folders = [root, root.appendingPathComponent("BlitzRecorder Source Takes", isDirectory: true)]
-        return folders.flatMap { folder -> [Project] in
+        return folders.flatMap { folder -> [URL] in
             guard folder.resolvingSymlinksInPath().standardizedFileURL.path == folder.standardizedFileURL.path,
                   let items = try? FileManager.default.contentsOfDirectory(at: folder,
                        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])
             else { return [] }
-            return items.compactMap { url -> Project? in
+            return items.compactMap { url -> URL? in
                 guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                       values.isDirectory == true, values.isSymbolicLink != true,
                       url.resolvingSymlinksInPath().deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path
                 else { return nil }
-                return Project(url)
+                return url
             }
-        }.sorted { $0.recordedAt > $1.recordedAt }
+        }
+    }
+
+    private func projects() -> [Project] {
+        recordingFolders().compactMap(Project.init).sorted { $0.recordedAt > $1.recordedAt }
+    }
+
+    private func latestNotes() -> LiveDocument {
+        let options: [(directory: URL, modified: Date)] = recordingFolders().compactMap { folder in
+            let file = folder.appendingPathComponent(LiveDocument.filename)
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true, let date = info.contentModificationDate,
+                  DesktopLibrary.hasRecordingLock(folder) || FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.blitzrecorder.json").path)
+            else { return nil }
+            return (folder, date)
+        }
+        for item in options.sorted(by: { $0.modified > $1.modified }) {
+            if var notes = try? LiveDocument.read(item.directory) {
+                notes.recording = notes.recording && DesktopLibrary.hasRecordingLock(item.directory)
+                return notes
+            }
+        }
+        return LiveDocument()
     }
 
     private func list(_ args: Fields) throws -> Fields {
@@ -87,6 +109,25 @@ extension DesktopAgent {
             return ["content": [["type": "text", "text": String(decoding: data, as: UTF8.self)]]]
         }
         if name == "projects_list" { return try result(list(arguments)) }
+        if name == "live_transcript" {
+            let doc = latestNotes()
+            let minutes = arguments["lastMinutes"] as? Double
+            guard arguments["lastMinutes"] == nil || (minutes ?? 0) >= 0.5 else {
+                throw DesktopError.invalid("Use at least half a minute.")
+            }
+            var value: Fields = ["recording": doc.recording, "transcript": doc.transcript(minutes), "lineCount": doc.lines.count]
+            value["language"] = doc.language
+            return try result(value)
+        }
+        if name == "live_notes" {
+            let doc = latestNotes()
+            var value: Fields = ["recording": doc.recording, "notes": try DesktopBridge.object(doc.notes),
+                                 "markedMoments": doc.marks.map(\.plain), "screen": doc.screenMoments.map {
+                $0.plain + ($0.links.isEmpty ? "" : " (" + $0.links.joined(separator: ", ") + ")")
+            }]
+            if let recap = doc.recap { value["recap"] = try DesktopBridge.object(recap) }
+            return try result(value)
+        }
         if let exports {
             if name == "projects_export_as_is" { return try result(exports.start((arguments, projects()))) }
             if name == "export_status" { return try result(exports.status(arguments)) }

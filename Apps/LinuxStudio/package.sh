@@ -22,6 +22,8 @@ install -m 644 media.py recording_journal.py recovery.py transitions.py audio_ca
 install -m 644 ../Desktop/ui/*.html ../Desktop/ui/*.css ../Desktop/ui/*.js ../Desktop/ui/*.woff2 ../Desktop/ui/Inter-OFL.txt "$stage/ui/"
 node ../Desktop/Tools/ocr/package.mjs "$PWD/$stage"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-speech.cmake
+cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-notes.cmake
+test -x "$stage/Notes/blitznotes"
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-color.cmake
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-portrait.cmake
 cmake "-DSTAGE=$PWD/$stage" -P ../Desktop/Tools/package-voice.cmake

@@ -491,7 +491,13 @@ function libraryDetail() {
     }
   }
   if (detailTab === "Notes") {
-    info.innerHTML = `<textarea id="notes" rows="4" placeholder="Add notes…" aria-label="Notes">${esc(edit.extras.notes)}</textarea>`;
+    info.innerHTML = `<div class="line"><h3>Call notes</h3>${metadata.hasLiveNotes ? '<button id="reviewNotes">Open call notes</button>' : "<small>No call notes or marked moments for this recording.</small>"}</div>
+      ${metadata.hasLiveNotes ? '<div id="libraryCall"></div>' : ""}
+      <h3>My notes</h3><textarea id="notes" rows="4" placeholder="Add notes…" aria-label="Notes">${esc(edit.extras.notes)}</textarea>`;
+    if (metadata.hasLiveNotes) {
+      mountCallNotes({ call: callState(take.directory), target: $("libraryCall"), tab: "Notes" });
+      click({ id: "reviewNotes", run: openCallNotes });
+    }
     $("notes").onchange = (event) => change(() => (edit.extras.notes = event.target.value));
   }
   $("viewport").style.setProperty("--canvas", edit.scene.canvasWidth + "/" + edit.scene.canvasHeight);

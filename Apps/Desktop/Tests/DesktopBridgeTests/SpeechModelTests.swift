@@ -42,7 +42,8 @@ final class SpeechModelTests: XCTestCase {
         }
         let folder = URL(fileURLWithPath: directory, isDirectory: true)
         let id = environment["BR_SPEECH_TEST_MODEL"] ?? "whisperLargeTurbo"
-        let models = SpeechModels(folder: folder)
+        let catalog = SpeechModel.models + [.notes]
+        let models = SpeechModels(folder: folder, models: catalog)
         let request: Fields = ["model": id, "action": "install"]
         func status() throws -> Fields {
             let result = try models.handle(["action": "list"])
@@ -62,6 +63,6 @@ final class SpeechModelTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.1)
         }
         let path = try XCTUnwrap(try models.plan(["model": id])["modelPath"] as? String)
-        try XCTUnwrap(SpeechModel.models.first { $0.id == id }).verify(URL(fileURLWithPath: path))
+        try XCTUnwrap(catalog.first { $0.id == id }).verify(URL(fileURLWithPath: path))
     }
 }
