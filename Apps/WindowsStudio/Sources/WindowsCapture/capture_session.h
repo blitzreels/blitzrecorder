@@ -21,6 +21,7 @@ struct CaptureOptions {
     std::string microphoneId;
     std::string outputId;
     StudioExportRecipe previewRecipe;
+    CaptureRegion region;
 };
 
 int startDesktopPreview(int monitor, void* window, bool camera, const CaptureOptions& options);

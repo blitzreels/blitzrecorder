@@ -371,6 +371,16 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (page() === "capture") {
+    if (mod && key === "l" && !recording) {
+      event.preventDefault();
+      $("live").click();
+      return;
+    }
+    if (!mod && ["1", "2", "3", "4"].includes(key)) {
+      event.preventDefault();
+      all("#scenes button")[Number(key) - 1]?.click();
+      return;
+    }
     if (key === "escape" && !recording) $("back").click();
     if (mod && key === "r") {
       event.preventDefault();

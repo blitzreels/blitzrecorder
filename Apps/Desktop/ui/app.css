@@ -583,3 +583,57 @@ body[data-page=capture] #left { padding: 15px 13px 18px; gap: 20px }
 .textClip { position:absolute; top:3px; bottom:3px; padding:3px 6px; background:#3f325b; color:#e7d5ff; border:1px solid #625083; border-radius:6px; font-size:11px }
 .picture.pause i,.picture.pause b { display:none }
 .picture.pause::after { position:absolute; content:""; top:38%; width:3px; height:26%; left:40%; background:currentColor; box-shadow:6px 0 currentColor }
+
+#unpicked { position:absolute; inset:0; background:#08080a; color:white; border:1px solid #ffffff3b; border-radius:11px; overflow:hidden }
+#unpicked .missing { position:absolute; padding:4px; display:grid; overflow:hidden; container-type:size }
+.missing > div { border:1.5px dashed #ffb02c; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:11px; border-radius:12px; padding:6px; background:#09090b }
+.missing.camera > div { border-color:#ffffff32 }
+.missing strong { font-size:clamp(11px,4cqw,14px); font-weight:650 }
+.missing div > svg { color:#ffb02c; width:24px; height:24px }
+.missing.camera div > svg { color:#aaa }
+.missing button { color:#151518; background:#e9e9eb; padding:0 12px; min-height:36px; font-size:clamp(10px,4cqw,13px); max-width:100%; white-space:normal }
+.missing button:hover { color:black; background:#fff }
+@container (max-height:132px) { .missing div > svg { display:none } }
+@container (max-width:176px) { .missing button svg { display:none } .missing button { padding:0 4px } }
+@container (max-height:72px) { .missing > div { gap:3px; padding:2px } .missing button { min-height:26px } }
+#sourceItems { max-height:55vh; overflow-y:auto; gap:5px }
+#sourceItems button { min-height:42px; justify-content:start; text-align:left; padding-inline:12px; gap:10px }
+#sourceItems small { font-variant-numeric:tabular-nums }
+.liveControl { padding-inline:2px; font-size:13px; font-weight:600 }
+.liveControl small { font-size:10px; font-weight:500; color:var(--sub) }
+body[data-page=capture] #dock { container-type:inline-size }
+#dock .capsule { background:var(--chrome); box-shadow:0 4px 14px #0005,inset 0 1px 0 #ffffff09; max-width:100% }
+#scenes { min-width:0 }
+#scenes .choice { padding:4px 7px; min-width:66px; min-height:67px; justify-content:center; gap:4px; font-weight:550; color:var(--sub); font-size:10px; border-radius:10px }
+#scenes .choice:hover { color:var(--text); background:var(--fill) }
+#scenes .choice.active { background:linear-gradient(var(--selected),var(--fill)); border-color:var(--pressed); color:var(--text) }
+#scenes .choice:disabled { opacity:.63 }
+.miniScene { position:relative; height:37px }
+.miniScene .picture { height:100%; width:auto; display:block; border:1px solid #ffffff2a; border-radius:4px; background:#171719 }
+.miniScene .picture i { background:#444448; border:1px solid #77777e }
+.miniScene .picture b { background:#a7a7a9 }
+.miniScene .picture.pause { background:#09090a; color:#aaa }
+.miniScene .unavailable { bottom:-3px; right:-5px; position:absolute; color:#ffb02c; display:grid; place-items:center; background:#232325; border-radius:6px }
+.miniScene .unavailable svg { width:13px; height:13px; stroke-width:2.4 }
+@container (max-width:540px) {
+  #scenes .sceneLabel { display:none }
+  #scenes .choice { min-width:40px; min-height:45px; padding:4px }
+  .miniScene { height:30px }
+  #dock .capsule { padding:5px; gap:6px }
+  #dock .capsule .record { min-width:92px; height:43px; padding:0 9px; font-size:14px }
+}
+@container (max-width:390px) {
+  #scenes .choice { min-width:32px; min-height:38px; padding:2px }
+  .miniScene { height:22px }
+  .capsule:has(#stop) #scenes { display:none }
+}
+
+#sheet:has(#regionCanvas) { width:min(94vw,940px) }
+#regionCanvas { position:relative; margin:auto; cursor:crosshair; background:black; overflow:hidden; touch-action:none }
+#regionView { display:block; width:100%; height:100%; pointer-events:none; position:absolute; inset:0; object-fit:fill; color:transparent }
+#regionRect { position:absolute; outline:2px solid var(--accent); box-shadow:0 0 0 1400px #000a; cursor:move }
+.areaFields { gap:8px }
+.areaFields input { width:100%; min-width:0 }
+.areaActions { margin-top:-1px }
+.areaActions button { gap:6px; height:24px; min-height:24px; font-size:11px; color:var(--sub); padding:0 4px }
+.areaActions svg { width:13px }

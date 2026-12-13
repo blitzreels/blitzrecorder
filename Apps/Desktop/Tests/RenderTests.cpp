@@ -63,7 +63,33 @@ void checkMusicTrack() {
     std::filesystem::remove(path);
 }
 
+void checkRecordingArea() {
+    unsigned width = 64, height = 48;
+    std::vector<std::uint8_t> screen(width * height * 4);
+    for (unsigned y = 0; y < height; ++y) {
+        for (unsigned x = 0; x < width; ++x) {
+            screen[4 * (y * width + x)] = x;
+            screen[4 * (y * width + x) + 1] = y;
+        }
+    }
+    const auto copy = screen;
+    for (auto invalid : std::vector<CaptureRegion>{{2, 0, 64, 32, 64, 48}, {-2, 4, 48, 36, 64, 48},
+                                                   {0, 0, 48, 36, 80, 48}, {5, 0, 16, 16, 64, 48}}) {
+        assert(!invalid.crop(screen, width, height) && screen == copy);
+    }
+    const CaptureRegion area{8, 12, 48, 36, 64, 48};
+    assert(area.crop(screen, width, height));
+    assert(width == 48 && height == 36 && screen.size() == width * height * 4);
+    for (unsigned y = 0; y < height; ++y) {
+        for (unsigned x = 0; x < width; ++x) {
+            assert(screen[4 * (y * width + x)] == x + 8);
+            assert(screen[4 * (y * width + x) + 1] == y + 12);
+        }
+    }
+}
+
 int main() {
+    checkRecordingArea();
     std::vector<TitleImage> titles{{1., 3., .5, -1, 0, 2, 1, {10, 10, 10, 255, 40, 100, 200, 255}}};
     std::uint8_t titleFrame[8] = {};
     blendTitles(titleFrame, 2, 1, .9, titles);

@@ -114,8 +114,9 @@ window.receiveStudioMessage = (data) => {
     pending.delete(data.requestId);
     if (handler) data.ok ? handler.resolve(data.payload) : handler.reject(Error(data.error));
   } else if (data.event === "frame") {
+    if (data.mode === "preview" && recordingAreaReady(data.dataUrl)) return;
     if ((page() === "capture") !== (data.mode === "preview") || recording) return;
-    if (page() === "capture" && !enabledPreview()) return;
+    if (page() === "capture" && (!enabledPreview() || (!capture?.screen && !capture?.camera))) return;
     $("frame").src = data.dataUrl;
     $("frame").hidden = false;
     $("placeholder").replaceChildren();
@@ -134,6 +135,10 @@ window.receiveStudioMessage = (data) => {
   } else if (data.event === "notice") {
     notify(data.text);
   } else if (data.event === "mediaError") {
+    if (pickingArea && $("areaHelp")) {
+      $("areaHelp").textContent = data.error;
+      return;
+    }
     placeholder({ glyph: "screen", title: "Preview unavailable", detail: data.error });
   }
 };
@@ -209,6 +214,8 @@ function setPage(next) {
   $("pip").hidden = $("caption").hidden = true;
   $("viewport").classList.remove("empty");
   $("titles").replaceChildren();
+  $("unpicked").hidden = true;
+  $("unpicked").replaceChildren();
   nav();
 }
 async function leave() {
@@ -395,8 +402,10 @@ async function boot() {
   click({ id: "shared", run: showShared });
   click({ id: "resume", run: () => page() !== "editor" && openEditor(lastProject || take) });
   click({ id: "settings", run: settings });
-  await showLibrary();
-  if (init.smoke) await smoke();
+  if (init.smoke) {
+    await showLibrary();
+    await smoke();
+  } else await newRecording();
 }
 window.addEventListener("DOMContentLoaded", () =>
   boot().catch((error) => {

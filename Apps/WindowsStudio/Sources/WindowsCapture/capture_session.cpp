@@ -499,6 +499,11 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
             }
             continue;
         }
+        if (!options_.region.crop(bgra, width, height)) {
+            br::setLastError("Screen size changed. Select the recording area again.");
+            signalVideo(E_INVALIDARG);
+            break;
+        }
         int cropX = 0;
         int cropY = 0;
         int cropW = 0;
@@ -599,12 +604,19 @@ void CaptureSession::videoMain(std::wstring directory, int monitorIndex, void* h
                 if (window && IsWindow(window)) {
                     GetWindowRect(window, &captureBounds);
                 }
-                const double bw = static_cast<double>((std::max)(1L, captureBounds.right - captureBounds.left));
-                const double bh = static_cast<double>((std::max)(1L, captureBounds.bottom - captureBounds.top));
-                const double nx = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.x - captureBounds.left) / bw));
-                const double ny = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.y - captureBounds.top) / bh));
+                RECT bounds = captureBounds;
+                if (options_.region.selected()) {
+                    bounds.left += options_.region.x;
+                    bounds.top += options_.region.y;
+                    bounds.right = bounds.left + options_.region.width;
+                    bounds.bottom = bounds.top + options_.region.height;
+                }
+                const double bw = static_cast<double>((std::max)(1L, bounds.right - bounds.left));
+                const double bh = static_cast<double>((std::max)(1L, bounds.bottom - bounds.top));
+                const double nx = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.x - bounds.left) / bw));
+                const double ny = (std::min)(1.0, (std::max)(0.0, static_cast<double>(pt.y - bounds.top) / bh));
                 const bool leftDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-                const bool visible = (cursor.flags & CURSOR_SHOWING) && PtInRect(&captureBounds, pt);
+                const bool visible = (cursor.flags & CURSOR_SHOWING) && PtInRect(&bounds, pt);
                 const bool rendered = useWgc ? wgc.hasSeparateCursor() : dxgi.hasSeparateCursor();
                 const bool clicked = visible && leftDown && !prevLeftDown;
                 prevLeftDown = leftDown;

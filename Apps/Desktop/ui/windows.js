@@ -64,11 +64,20 @@ async function windowsCommand({ cmd, args }) {
     case "startPreview":
     case "startRecording": {
       const camera = init.devices.camera.find((device) => device.id === args.camera);
-      const style = await winStyle({ scene, extras, inputs: { screen: args.display, camera } });
+      const region = args.region;
+      const display = region ? { ...args.display, width: region.width, height: region.height } : args.display;
+      const style = await winStyle({ scene, extras, inputs: { screen: display, camera } });
       const reply = await win({
         cmd,
         ...style,
         targetIndex: args.display?.index ?? -1,
+        useRegion: !!region,
+        regionX: region?.x,
+        regionY: region?.y,
+        regionWidth: region?.width,
+        regionHeight: region?.height,
+        regionSourceWidth: region?.sourceWidth,
+        regionSourceHeight: region?.sourceHeight,
         camera: !!args.camera,
         cameraId: args.camera,
         mic: !!args.mic,

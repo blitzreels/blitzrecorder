@@ -14,7 +14,7 @@ import cursor
 import library
 from media import FFMPEG, Capture, export, frames, levels, prepare_filters, probe, render_args, run
 from portal import ScreenCast
-from sources import StopShortcut, devices, source_args, x11
+from sources import StopShortcut, devices, portal_crop, selected_area, source_args, x11
 
 HERE = Path(__file__).resolve().parent
 BRIDGE = HERE / "StudioBridgeCLI"
@@ -23,6 +23,23 @@ if not UI.exists():
     UI = HERE.parent / "Desktop/ui/index.html"
 if not BRIDGE.exists():
     BRIDGE = HERE / ".build/debug/StudioBridgeCLI"
+
+
+def whisper_binary():
+    executable = HERE / "whisper/whisper-cli"
+    fast = executable.parent / "avx2/whisper-cli"
+    if fast.is_file():
+        try:
+            flags = [
+                set(line.split(":", 1)[1].split())
+                for line in Path("/proc/cpuinfo").read_text().splitlines()
+                if line.startswith("flags") and ":" in line
+            ]
+            if flags and all({"avx2", "fma", "f16c", "sse4_2"}.issubset(features) for features in flags):
+                return str(fast)
+        except OSError:
+            pass
+    return str(executable) if executable.is_file() else shutil.which("whisper-cli")
 
 
 class Studio:
@@ -75,9 +92,8 @@ class Studio:
         return dict(directory=str(path), duration=self.timeline["takeDuration"], audio=audio)
 
     def transcribe(self, *, request, worker):
-        executable = HERE / "whisper/whisper-cli"
         model = Path(os.environ.get("WHISPER_MODEL") or HERE / "models/ggml-base.bin")
-        cli = str(executable) if executable.is_file() else shutil.which("whisper-cli")
+        cli = whisper_binary()
         if not cli or not model.is_file():
             raise ValueError("Local transcription files are missing. Reinstall BlitzRecorder to restore them.")
         language = request.get("language", "auto")
@@ -350,6 +366,14 @@ class Studio:
             self.style = self.compose(request)
             if self.take:
                 self.show()
+        elif cmd == "portalSize":
+            if self.capture:
+                raise RuntimeError("Already recording")
+            if not self.portal:
+                self.portal = ScreenCast()
+            if not self.portal.size:
+                raise ValueError("This desktop does not report a screen size. Select a whole window instead.")
+            return dict(width=self.portal.size[0], height=self.portal.size[1])
         elif cmd == "startPreview":
             if self.capture:
                 raise RuntimeError("Already recording")
@@ -360,12 +384,18 @@ class Studio:
             if not wayland:
                 self.close_portal()
             sources = source_args(
-                dict(screen=request.get("screen", "desktop"), camera=request.get("camera"), fps=24),
+                dict(
+                    screen=request.get("screen", "desktop"),
+                    camera=request.get("camera"),
+                    fps=24,
+                    region=request.get("region"),
+                ),
                 pipe=0 if wayland else None,
             )
             display = request.get("display") or {}
             if wayland and self.portal.size:
                 display = dict(width=self.portal.size[0], height=self.portal.size[1])
+            display = selected_area(display, region=request.get("region"))
             self.inputs = {"screen": display}
             source = None
             if (
@@ -404,6 +434,8 @@ class Studio:
                     "pipe:0",
                 ]
             self.style = self.compose(request)
+            if wayland and request.get("region"):
+                self.style["regionFilter"] = portal_crop(region=request["region"], size=self.portal.size)
             args = render_args(
                 take={},
                 style=self.style,
@@ -454,7 +486,8 @@ class Studio:
             return self.finish()
         elif cmd == "closePlayback" or cmd == "stopPreview":
             self.stop_stream()
-            self.close_portal()
+            if cmd == "closePlayback" or not request.get("keepSource"):
+                self.close_portal()
             self.playing = False
             self.take = None
         elif cmd == "openTakePlayback":

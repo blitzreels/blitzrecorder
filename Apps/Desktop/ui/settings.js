@@ -118,7 +118,7 @@ function showPane(tab) {
   const group = (...rows) => `<div class="prefGroup">${rows.join("")}</div>`;
   const heading = (title) => `<h3>${title}</h3>`;
   const link = ({ id, title, glyph }) => `<button id="${id}">${icon(glyph)}${title}</button>`;
-  const aspect = layouts.find(({ id }) => id === prefs.layout) || layouts[1];
+  const aspect = layouts.find(({ id }) => id === prefs.layout) || layouts[0];
   const fps = prefs.fps || 30;
   let markup = "";
   if (tab === "Recording") {

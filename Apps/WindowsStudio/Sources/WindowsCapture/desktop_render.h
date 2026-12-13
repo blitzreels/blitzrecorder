@@ -4,9 +4,40 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
+
+struct CaptureRegion {
+    int x = 0, y = 0, width = 0, height = 0;
+    int sourceWidth = 0, sourceHeight = 0;
+
+    bool selected() const {
+        return x || y || width || height || sourceWidth || sourceHeight;
+    }
+
+    bool valid() const {
+        return width >= 16 && height >= 16 && x >= 0 && y >= 0 &&
+            sourceWidth >= width && sourceHeight >= height && sourceWidth <= 65536 && sourceHeight <= 65536 &&
+            x <= sourceWidth - width && y <= sourceHeight - height && !((x | y | width | height) & 1);
+    }
+
+    bool crop(std::vector<std::uint8_t>& bgra, unsigned& w, unsigned& h) const {
+        if (!selected()) return true;
+        if (!valid() || static_cast<unsigned>(sourceWidth) != w || static_cast<unsigned>(sourceHeight) != h ||
+            bgra.size() < static_cast<size_t>(w) * h * 4) return false;
+        const size_t stride = static_cast<size_t>(width) * 4;
+        for (int row = 0; row < height; ++row) {
+            const size_t offset = (static_cast<size_t>(row + y) * w + x) * 4;
+            std::memmove(bgra.data() + row * stride, bgra.data() + offset, stride);
+        }
+        bgra.resize(stride * height);
+        w = width;
+        h = height;
+        return true;
+    }
+};
 
 struct StudioZoomEvent {
     double start, peakStart, peakEnd, end, x, y, scale;

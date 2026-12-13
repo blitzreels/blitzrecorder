@@ -82,6 +82,41 @@ def devices():
     return dict(screen=screens(), camera=cameras, **audio)
 
 
+def selected_area(source, *, region):
+    if not region:
+        return source
+    if not source or not all(
+        type(region.get(key)) is int for key in ("x", "y", "width", "height", "sourceWidth", "sourceHeight")
+    ):
+        raise ValueError("Select the recording area again.")
+    if region["sourceWidth"] != source.get("width") or region["sourceHeight"] != source.get("height"):
+        raise ValueError("The size of the source changed. Select the recording area again.")
+    x, y, width, height = (region[key] for key in ("x", "y", "width", "height"))
+    if not (
+        x >= 0
+        and y >= 0
+        and width >= 16
+        and height >= 16
+        and x + width <= source["width"]
+        and y + height <= source["height"]
+        and not (x | y | width | height) & 1
+    ):
+        raise ValueError("Choose an area inside this screen or window.")
+    return dict(source, x=source.get("x", 0) + x, y=source.get("y", 0) + y, width=width, height=height)
+
+
+def portal_crop(*, region, size):
+    if not region:
+        return ""
+    if not size:
+        raise ValueError("The desktop did not report the size of the selected window.")
+    area = selected_area(dict(width=size[0], height=size[1]), region=region)
+    return (
+        f"crop=w=2*trunc(iw*{area['width']}/{size[0]}/2):h=2*trunc(ih*{area['height']}/{size[1]}/2)"
+        f":x=2*trunc(iw*{area['x']}/{size[0]}/2):y=2*trunc(ih*{area['y']}/{size[1]}/2):exact=1,"
+    )
+
+
 def source_args(request, *, pipe=None, separate_cursor=False):
     fps = request.get("fps", 30)
     if fps not in (24, 30, 60):
@@ -96,12 +131,13 @@ def source_args(request, *, pipe=None, separate_cursor=False):
         source = next((item for item in screens() if item["id"] == target), None)
         if not source:
             raise ValueError("Select an available screen or window.")
+        source = selected_area(source, region=request.get("region"))
         options = ["-f", "x11grab", "-framerate", str(fps)]
         if separate_cursor:
             options += ["-draw_mouse", "0"]
         if target.startswith("window:"):
             options += ["-window_id", target.split(":")[1]]
-        elif target.startswith("display:"):
+        if target.startswith("display:") or request.get("region"):
             options += ["-video_size", f"{source['width']}x{source['height']}"]
             display += f"+{source['x']},{source['y']}"
         inputs["screen.mp4"] = [*options, "-i", display]
@@ -121,11 +157,12 @@ def source_args(request, *, pipe=None, separate_cursor=False):
 
 
 class CursorTrack:
-    def __init__(self, target):
+    def __init__(self, target, *, region=None):
         self.done = threading.Event()
         self.samples = []
         self.target = target
         self.source = next((s for s in screens() if s["id"] == target), None)
+        self.source = selected_area(self.source, region=region)
         self.available = bool(self.source and self.source.get("width"))
         self.worker = threading.Thread(target=self.sample, daemon=True)
 

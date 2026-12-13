@@ -28,7 +28,7 @@ public:
         running_.store(true);
         wantCamera_ = includeCamera;
         recipe_ = options.previewRecipe;
-        if (options.screen) screenThread_ = std::thread([this, monitorIndex, hwnd]() {
+        if (options.screen) screenThread_ = std::thread([this, monitorIndex, hwnd, region = options.region]() {
             br::RoInit ro;
             ro.init();
             WgcCapturer wgc;
@@ -50,6 +50,11 @@ public:
                     : dxgi.acquireBGRA(60, frame, w, h);
                 if (SUCCEEDED(hr) && hr != S_FALSE && w >= 2 && h >= 2 && frame.size() >= static_cast<size_t>(w) * h * 4) {
                     std::lock_guard<std::mutex> lock(frameMu_);
+                    if (!region.crop(frame, w, h)) {
+                        br::setLastError("Screen size changed. Select the recording area again.");
+                        screenBuf_.clear();
+                        break;
+                    }
                     screenBuf_ = frame;
                     screenW_ = w;
                     screenH_ = h;

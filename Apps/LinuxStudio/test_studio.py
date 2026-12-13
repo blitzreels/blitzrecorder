@@ -46,6 +46,31 @@ class StudioTest(unittest.TestCase):
         self.assertGreater(float(probe(Path(path) / "screen.mp4")["format"]["duration"]), 1)
 
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
+    def test_region_limits_the_raw_video_and_rejects_stale_coordinates(self):
+        region = dict(x=40, y=32, width=320, height=180, sourceWidth=640, sourceHeight=480)
+        request = dict(
+            nativeCommand="startRecording",
+            screen="desktop",
+            region=region,
+            mic=False,
+            camera=False,
+            systemAudio=False,
+            fps=24,
+        )
+        with self.assertRaises(ValueError):
+            self.studio.handle(dict(request, region=dict(region, sourceHeight=520)))
+        with self.assertRaises(ValueError):
+            self.studio.handle(dict(request, region=dict(region, width=640)))
+        self.studio.handle(request)
+        self.wait_for_media(0.7)
+        path = Path(self.studio.handle(dict(nativeCommand="stopRecording"))["takeDir"])
+        info = probe(path / "screen.mp4")["streams"][0]
+        self.assertEqual((info["width"], info["height"]), (320, 180))
+        points = json.loads((path / "cursor-track.json").read_text())["samples"]
+        self.assertTrue(points)
+        self.assertTrue(all(0 <= point["x"] <= 1 and 0 <= point["y"] <= 1 for point in points if point["visible"]))
+
+    @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires a private Xvfb display")
     def test_preview_pause_and_restore_scene(self):
         scene = self.studio.engine(command="applyPreset", preset="Screen Fullscreen", layout="Shorts 9:16")
         scene.update(canvasWidth=180, canvasHeight=320, canvasPadding=0.08, backgroundStyle="midnight")
@@ -75,6 +100,8 @@ class StudioTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("BR_XVFB_TEST"), "requires GStreamer")
     def test_portal_media_pipe(self):
         class TestPipe:
+            size = (320, 240)
+
             def stream(self, fps):
                 return subprocess.Popen(
                     [
@@ -97,11 +124,20 @@ class StudioTest(unittest.TestCase):
                 )
 
         capture = Capture(
-            root=self.root, request=dict(screen="portal", fps=30), portal=TestPipe(), send=self.receive
+            root=self.root,
+            request=dict(
+                screen="portal",
+                fps=30,
+                region=dict(x=16, y=20, width=160, height=96, sourceWidth=320, sourceHeight=240),
+            ),
+            portal=TestPipe(),
+            send=self.receive,
         )
         self.wait_for_media(0.6)
         capture.finish()
-        self.assertGreater(float(probe(capture.directory / "screen.mp4")["format"]["duration"]), 0.4)
+        info = probe(capture.directory / "screen.mp4")
+        self.assertGreater(float(info["format"]["duration"]), 0.4)
+        self.assertEqual((info["streams"][0]["width"], info["streams"][0]["height"]), (160, 96))
 
     def test_import_edits_and_versions(self):
         movie = self.root / "A demo.mp4"

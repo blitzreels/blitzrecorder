@@ -31,17 +31,31 @@ if(CMAKE_HOST_WIN32)
     set(generator -G Ninja)
   endif()
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${generator}
-  -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF
-  -DGGML_METAL=OFF -DGGML_BLAS=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF
-  -DGGML_AVX2=OFF -DGGML_FMA=OFF -DGGML_F16C=OFF -DGGML_BMI2=OFF
-  -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
-  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
-  COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --config Release
-    --target whisper-cli --parallel 3 COMMAND_ERROR_IS_FATAL ANY)
-find_program(cli NAMES "${program}" PATHS "${build}/bin/Release" "${build}/bin" NO_DEFAULT_PATH REQUIRED)
-file(COPY "${cli}" DESTINATION "${STAGE}/whisper" USE_SOURCE_PERMISSIONS)
+function(build_speech fast)
+  if(fast)
+    set(build "${build}-avx2")
+    set(destination "${STAGE}/whisper/avx2")
+  else()
+    set(destination "${STAGE}/whisper")
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${generator}
+    -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF
+    -DGGML_METAL=OFF -DGGML_BLAS=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF
+    -DGGML_SSE42=${fast} -DGGML_AVX=${fast} -DGGML_AVX2=${fast}
+    -DGGML_FMA=${fast} -DGGML_F16C=${fast} -DGGML_BMI2=OFF
+    -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_SERVER=OFF -DWHISPER_BUILD_EXAMPLES=ON
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+    COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND "${CMAKE_COMMAND}" --build "${build}" --config Release
+      --target whisper-cli --parallel 3 COMMAND_ERROR_IS_FATAL ANY)
+  find_program(cli NAMES "${program}" PATHS "${build}/bin/Release" "${build}/bin" NO_DEFAULT_PATH NO_CACHE REQUIRED)
+  file(COPY "${cli}" DESTINATION "${destination}" USE_SOURCE_PERMISSIONS)
+endfunction()
+build_speech(OFF)
+cmake_host_system_information(RESULT platform QUERY OS_PLATFORM)
+if(NOT SPEECH_PORTABLE_ONLY AND (CMAKE_HOST_WIN32 OR platform MATCHES "^(x86_64|AMD64|amd64)$"))
+  build_speech(ON)
+endif()
 file(COPY "${model}" DESTINATION "${STAGE}/models")
 file(COPY "${source}/LICENSE" DESTINATION "${STAGE}/whisper")
 file(COPY "${CMAKE_CURRENT_LIST_DIR}/OpenAI-Whisper-LICENSE.txt" DESTINATION "${STAGE}/models")

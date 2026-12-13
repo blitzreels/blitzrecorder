@@ -418,7 +418,18 @@ async function smoke() {
   Object.assign(prefs, { preview: false, devices: { screen: "", camera: "", mic: "", systemAudio: "" } });
   $("new").click();
   await until(() => page() === "capture" && $("record"));
+  check(
+    $("unpicked").childElementCount === 2 &&
+      all("#scenes button").length === 4 &&
+      $("record").disabled &&
+      layoutName() === "Shorts 9:16",
+  );
   await snapshot("Capture");
+  if (init.privateDisplay) {
+    $("choosescreen").click();
+    await until(() => $("sourceItems")?.childElementCount);
+    $("sheet").close();
+  }
   $("back").click();
   await until(() => page() === "editor" && $("split") && !busy);
   if (init.privateDisplay) {
@@ -434,7 +445,21 @@ async function smoke() {
     });
     $("new").click();
     await until(() => page() === "capture" && $("record") && !$("frame").hidden && $("frame").complete);
+    $("setRegion").click();
+    await until(() => $("useRegion") && !$("useRegion").disabled);
+    check($("regionView").naturalWidth > $("regionView").naturalHeight);
+    for (const [name, value] of Object.entries({ X: 96, Y: 80, Width: 320, Height: 180 })) {
+      const field = $("area" + name);
+      field.value = String(value);
+      field.dispatchEvent(new Event("change"));
+    }
+    $("useRegion").click();
+    await until(() => !pickingArea && $("resetRegion") && !$("frame").hidden && $("frame").complete);
+    check(capture.region?.width === 320 && capture.region?.height === 180);
     $("layers").click();
+    $("canvasSize").value = "YouTube 16:9";
+    $("canvasSize").dispatchEvent(new Event("change"));
+    await until(() => $("frame").naturalHeight < $("frame").naturalWidth);
     $("canvasSize").value = "Shorts 9:16";
     $("canvasSize").dispatchEvent(new Event("change"));
     await until(() => $("frame").naturalHeight > $("frame").naturalWidth);
@@ -459,6 +484,7 @@ async function smoke() {
       () => !$("frame").hidden && $("frame").complete && $("frame").naturalHeight > $("frame").naturalWidth,
     );
     check(edit.scene.canvasHeight === 1920 && duration > 1);
+    check(playback.inputs.screen.width === 320 && playback.inputs.screen.height === 180);
     document.querySelector('[data-tab="motion"]').click();
     if (!windowsHost || playback.hasPointer) {
       check(playback.hasPointer && $("smoothed") && $("cursorScale"));

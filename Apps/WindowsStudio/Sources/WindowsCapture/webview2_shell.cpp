@@ -14,6 +14,9 @@
 #include "windows_capture.h"
 
 #include <windows.h>
+#if defined(_M_X64)
+#include <intrin.h>
+#endif
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -904,6 +907,14 @@ std::wstring findWhisperExe() {
     std::vector<std::filesystem::path> candidates;
     if (GetModuleFileNameW(nullptr, exePath, MAX_PATH) > 0) {
         auto dir = std::filesystem::path(exePath).parent_path();
+#if defined(_M_X64) && defined(PF_AVX2_INSTRUCTIONS_AVAILABLE)
+        int features[4]{};
+        __cpuid(features, 1);
+        constexpr int required = (1 << 29) | (1 << 12) | (1 << 20);
+        if (IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE) && (features[2] & required) == required) {
+            candidates.push_back(dir / L"whisper" / L"avx2" / L"whisper-cli.exe");
+        }
+#endif
         candidates.push_back(dir / L"whisper-cli.exe");
         candidates.push_back(dir / L"whisper" / L"whisper-cli.exe");
     }
@@ -1040,6 +1051,13 @@ CaptureOptions captureOptions(const std::string& msg) {
     options.screen = extractJsonIntField(msg, "targetIndex", -1) >= 0;
     const auto fps = extractJsonIntField(msg, "fps", 30);
     options.fps = fps == 24 || fps == 60 ? fps : 30;
+    if (extractJsonBoolField(msg, "useRegion", false)) {
+        options.region = {
+            extractJsonIntField(msg, "regionX", -1), extractJsonIntField(msg, "regionY", -1),
+            extractJsonIntField(msg, "regionWidth", -1), extractJsonIntField(msg, "regionHeight", -1),
+            extractJsonIntField(msg, "regionSourceWidth", -1), extractJsonIntField(msg, "regionSourceHeight", -1)
+        };
+    }
     options.cameraId = extractJsonStringField(msg, "cameraId");
     options.microphoneId = extractJsonStringField(msg, "microphoneId");
     options.outputId = extractJsonStringField(msg, "outputId");
@@ -1225,6 +1243,7 @@ void handleWebMessage(const std::string& msg) {
             }
             if (gWv.smoke && (!isTestWindow(hwndTarget) || cam)) return reject(reqId, "Choose the isolated test window.");
             auto options = captureOptions(msg);
+            if (options.region.selected() && !options.region.valid()) return reject(reqId, "Choose an area inside this screen or window.");
             options.previewRecipe = readRecipe(JsonObject::Parse(winrt::to_hstring(msg)));
             if (startDesktopPreview(monitorIdx, hwndTarget, cam, options) == 0) {
                 gWv.previewActive = true;
@@ -1452,6 +1471,10 @@ void handleWebMessage(const std::string& msg) {
             if (gWv.smoke && (!isTestWindow(hwndTarget) || mic || sys || cam)) {
                 return reject(reqId, "The test can record only its own window.");
             }
+            const auto recordingOptions = captureOptions(msg);
+            if (recordingOptions.region.selected() && (!recordingOptions.region.valid() || cropW > 0 || targetIdx < 0)) {
+                return reject(reqId, "Choose an area inside this screen or window.");
+            }
             if (mic) br::primeMicrophoneConsent();
             if (targetIdx >= 0) br::primeGraphicsCaptureConsent(monitorIdx, hwndTarget);
 
@@ -1479,7 +1502,7 @@ void handleWebMessage(const std::string& msg) {
                 cropY,
                 cropW,
                 cropH,
-                captureOptions(msg)
+                recordingOptions
             );
             if (rc != 0) {
                 postJsonToUi("{\"requestId\":\"" + jsonEscape(reqId) + "\",\"ok\":false,\"error\":\"" + jsonEscape(br_capture_last_error()) + "\"}");

@@ -48,7 +48,35 @@ function sceneId() {
 function has(key) {
   return page() === "capture" ? !!capture[key] : !!take?.[key + "Path"];
 }
+const combined = (layout) => (layout === layouts[0].id ? "stack" : "side");
+function sceneDock() {
+  const current = sceneId();
+  const duo = ["camera", "screen", "pause"].includes(current)
+    ? prefs.combined?.[layoutName()] || combined(layoutName())
+    : current;
+  const pairs = [
+    [duo, "Screen + Camera"],
+    ["screen", "Screen"],
+    ["camera", "Camera"],
+    ["pause", "Be right back"],
+  ];
+  const aspect = edit.scene.canvasWidth / edit.scene.canvasHeight;
+  return pairs
+    .map(([id, label]) => {
+      const required = id === "pause" ? [] : id === duo ? ["screen", "camera"] : [id];
+      const missing = required.filter((key) => !has(key));
+      const warning = missing.length ? "Choose " + missing.join(" and ") : "";
+      const unavailable = !!missing.length && (recording || !init.devices[missing[0]].length);
+      const selected = id === current;
+      return `<button class="choice ${selected ? "active" : ""}" data-scene="${id}" aria-pressed="${selected}" aria-label="${label}" title="${warning || label}" ${unavailable ? "disabled" : ""}>
+      <span class="miniScene"><span class="picture ${id}" style="aspect-ratio:${aspect}"><i></i><b></b></span>
+      ${warning ? `<span class="unavailable">${icon("warning")}</span>` : ""}</span>
+      <span class="sceneLabel">${label}</span></button>`;
+    })
+    .join("");
+}
 function sceneChoices(dock) {
+  if (dock) return sceneDock();
   return scenes
     .filter((item) => {
       if (item.id === "pause") return has("screen") || has("camera");
@@ -57,12 +85,12 @@ function sceneChoices(dock) {
       if (!has("screen") || !has("camera")) return false;
       if (item.id === "pip") return true;
       if (layoutName() === layouts[0].id) return item.id === "stack";
-      return item.id !== "stack" && (!dock || item.id === "side");
+      return item.id !== "stack";
     })
     .map(
       (item) => `<button class="choice ${item.id === sceneId() ? "active" : ""}" data-scene="${item.id}"
     aria-label="${item.label}" title="${item.label}"><span class="picture ${item.id}"><i></i><b></b></span>
-    <span class="${dock ? "compact" : ""}">${item.label}</span></button>`,
+    <span>${item.label}</span></button>`,
     )
     .join("");
 }
@@ -73,7 +101,23 @@ async function preset({ id, layout = layoutName() }) {
   return engine({ command: "applyPreset", preset: item.preset, layout });
 }
 async function chooseScene({ id, layout = layoutName() }) {
-  const next = await preset({ id: id === "pause" && !has("screen") ? "camera" : id, layout });
+  const token = opening;
+  if (page() === "capture" && layout === layoutName() && id !== "pause") {
+    const missing = (["camera", "screen"].includes(id) ? [id] : ["screen", "camera"]).find(
+      (key) => !capture[key],
+    );
+    if (missing) return pickInput(missing);
+  }
+  if (page() === "capture" && layout !== layoutName() && !["camera", "screen", "pause"].includes(id))
+    id = prefs.combined?.[layout] || combined(layout);
+  const next = await preset({
+    id: id === "pause" && !has("screen") && has("camera") ? "camera" : id,
+    layout,
+  });
+  if (token !== opening || recording || busy) return;
+  if (page() === "capture" && !["camera", "screen", "pause"].includes(id)) {
+    (prefs.combined ||= {})[layout] = id;
+  }
   change(() => {
     if (layout !== layoutName()) {
       edit.scene.canvasWidth = next.canvasWidth;
@@ -89,7 +133,9 @@ async function chooseScene({ id, layout = layoutName() }) {
   else editor();
 }
 function bindChoices() {
-  all("[data-scene]").forEach((button) => (button.onclick = () => chooseScene({ id: button.dataset.scene })));
+  all("[data-scene]").forEach(
+    (button) => (button.onclick = () => chooseScene({ id: button.dataset.scene }).catch(failure)),
+  );
   all("[data-format]").forEach(
     (button) => (button.onclick = () => chooseScene({ id: sceneId(), layout: button.dataset.format })),
   );
@@ -112,6 +158,7 @@ async function newRecording() {
   try {
     await leave();
     init.devices = await native({ cmd: "devices" });
+    init.devices.screen = init.devices.screen.filter((source) => !source.isArea);
     capture = { fps: prefs.fps || 30 };
     for (const [key, items] of Object.entries(init.devices)) {
       const selected = prefs.devices?.[key];
@@ -119,34 +166,48 @@ async function newRecording() {
       capture[key] =
         items[0]?.id === "portal"
           ? ""
-          : (available?.id ?? (selected === undefined && key !== "camera" ? items[0]?.id || "" : ""));
+          : (available?.id ?? (selected === undefined && key === "mic" ? items[0]?.id || "" : ""));
     }
-    const scene = copy(
-      prefs.scene || (await preset({ id: "screen", layout: prefs.layout || layouts[1].id })),
-    );
+    const layout = prefs.layout || layouts[0].id;
+    const scene = copy(prefs.scene || (await preset({ id: combined(layout), layout })));
+    if (!prefs.scene)
+      Object.assign(scene, {
+        canvasPadding: 0,
+        screenCornerRadius: 0,
+        screenShadowEnabled: false,
+        cameraShadowEnabled: false,
+      });
     edit = { scene, extras: copy(baseExtras), cuts: [] };
     edit.extras.cursor.visible = prefs.includeCursor !== false;
     if (prefs.hideToolbar)
       edit.extras.browserPrivacy = { options: { enabled: true, bookmarks: false }, samples: [] };
     for (const id of ["microphoneVolume", "systemAudioVolume"]) edit.extras[id] = prefs[id] ?? 1;
-    if (prefs.backdrop) edit.extras.backdrop = prefs.backdrop;
+    edit.extras.backdrop = prefs.backdrop || "black";
     edit.scene.renderSettings = { ...defaults, ...scene.renderSettings, exportFps: capture.fps };
     position = 0;
     layer = "layout";
     setPage("capture");
-    await syncScene();
+    await syncScene(!!prefs.scene);
     captureChrome();
     preview();
   } finally {
     busy = false;
   }
 }
-async function syncScene() {
-  if (!capture.screen && !capture.camera) return;
+async function syncScene(preserve = false) {
+  if (!capture.screen && !capture.camera) {
+    if (!activePause())
+      Object.assign(
+        edit.scene,
+        extractLayout(await preset({ id: prefs.combined?.[layoutName()] || combined(layoutName()) })),
+      );
+    return;
+  }
+  if (preserve && capture.screen && capture.camera) return;
   const id = capture.screen
     ? capture.camera
       ? ["camera", "screen"].includes(sceneId())
-        ? "pip"
+        ? prefs.combined?.[layoutName()] || combined(layoutName())
         : sceneId()
       : "screen"
     : "camera";
@@ -154,13 +215,40 @@ async function syncScene() {
 }
 function pickInput(id) {
   const selector = $(id);
-  selector.focus();
-  if (selector.showPicker) {
-    try {
-      selector.showPicker();
-    } catch {
-      selector.focus();
-    }
+  const items = init.devices[id];
+  const choose = (item) => {
+    selector.value = item.id;
+    selector.dispatchEvent(new Event("change"));
+  };
+  if (items.length === 1 && items[0].id === "portal") return choose(items[0]);
+  const title = id === "screen" ? "Choose screen or window" : "Choose a camera";
+  modal(`<div class="stack sourceChoice"><h2>${title}</h2>
+    ${items.length > 6 ? '<input id="sourceFilter" type="search" placeholder="Search sources" aria-label="Search sources">' : ""}
+    <div class="column" id="sourceItems"></div></div><div class="actions"><button data-close>Cancel</button></div>`);
+  function rows(search) {
+    const matches = items.filter((item) => item.label.toLowerCase().includes(search.toLowerCase()));
+    $("sourceItems").innerHTML =
+      matches
+        .map((item, index) => {
+          const isWindow = item.isWindow || item.id.startsWith("window:");
+          const symbol = id === "camera" ? "camera" : isWindow ? "window" : item.isArea ? "crop" : "screen";
+          const size = item.width && item.height ? item.width + " × " + item.height : "";
+          return `<button data-source="${index}" class="${capture[id] === item.id ? "selected" : ""}" title="${esc(item.label)}">
+        ${icon(symbol)}<span class="ellipsis grow">${esc(item.label)}</span><small>${size}</small></button>`;
+        })
+        .join("") || "<p>No sources found.</p>";
+    all("[data-source]").forEach(
+      (button) =>
+        (button.onclick = () => {
+          $("sheet").close();
+          choose(matches[Number(button.dataset.source)]);
+        }),
+    );
+  }
+  rows("");
+  if ($("sourceFilter")) {
+    $("sourceFilter").oninput = (event) => rows(event.target.value);
+    $("sourceFilter").focus();
   }
 }
 function inputs() {
@@ -173,17 +261,25 @@ function inputs() {
         const audio = volumes[id];
         const available = init.devices[id].length > 0;
         const enabled = !!capture[id];
-        const title = audio ? (enabled ? "Mute" : "Unmute") : enabled ? "Hide" : "Show";
+        const visible = enabled && edit.scene[id + "Enabled"] && !activePause();
+        const title = audio ? (enabled ? "Mute" : "Unmute") : visible ? "Hide" : "Show";
         const values = [
           { id: "", label: !available ? "Unavailable" : audio ? "Muted" : "Select…" },
           ...init.devices[id],
         ];
         const volume = audio && enabled ? edit.extras[audio] : null;
         return `<div class="field device"><div class="line"><label for="${id}">${label}<i class="indicator ${enabled ? "active" : ""}"></i></label>
-          <div class="row"><button id="enable${id}" class="quiet" ${available ? "" : "disabled"} aria-label="${title} ${label.toLowerCase()}">${title}</button>
-          ${audio ? "" : tool({ id: "configure" + id, glyph: "tune", label: label + " settings" })}</div></div>
+          <div class="row"><button id="enable${id}" class="quiet" ${!audio && !enabled ? "hidden" : ""} ${available ? "" : "disabled"}
+          title="${audio ? title : visible ? "Hide in this scene without turning off capture" : "Show in this scene"}" aria-label="${title} ${label.toLowerCase()}">${title}</button>
+          ${audio || !enabled ? "" : tool({ id: "configure" + id, glyph: "tune", label: label + " settings" })}</div></div>
           <div class="devicePicker"><span>${icon(audio && id !== "mic" ? "audio" : id)}</span>
           ${picker({ id, label, values, value: capture[id] })}</div>
+          ${
+            id === "screen" && enabled
+              ? `<div class="line areaActions"><button class="quiet" id="setRegion">${icon("crop")}${capture.region ? capture.region.width + " × " + capture.region.height : "Select area…"}</button>
+              ${capture.region ? '<button id="resetRegion" class="quiet">Full source</button>' : ""}</div>`
+              : ""
+          }
           ${
             volume === null
               ? ""
@@ -194,9 +290,10 @@ function inputs() {
       })
       .join("") +
     `<div class="grow"></div><button id="rescan" class="quiet">${icon("refresh")}Refresh devices</button>
-    ${previewSwitch()}`;
+    <div class="liveControl">${previewSwitch()}<small>${enabledPreview() ? "On" : "Off"} · Ctrl L</small></div>`;
   async function setInput({ key, value }) {
     if (capture[key]) previous[key] = capture[key];
+    if (key === "screen" && capture[key] !== value) delete capture.region;
     capture[key] = value;
     if (value) previous[key] = value;
     prefs.devices = Object.fromEntries(Object.keys(labels).map((name) => [name, capture[name]]));
@@ -211,6 +308,16 @@ function inputs() {
     click({
       id: "enable" + key,
       run: () => {
+        if (capture[key] && !volumes[key]) {
+          const other = key === "camera" ? "screen" : "camera";
+          if (activePause()) return chooseScene({ id: key });
+          if (!edit.scene[key + "Enabled"])
+            return chooseScene({
+              id: capture[other] ? prefs.combined?.[layoutName()] || combined(layoutName()) : key,
+            });
+          if (!capture[other] || !edit.scene[other + "Enabled"]) return chooseScene({ id: "pause" });
+          return chooseScene({ id: other });
+        }
         const remembered =
           init.devices[key].find((item) => item.id === previous[key]) || init.devices[key][0];
         if (!capture[key] && !previous[key] && init.devices[key].length > 1 && !volumes[key])
@@ -220,7 +327,7 @@ function inputs() {
     });
     const gain = volumes[key];
     if (!gain) {
-      $("configure" + key).disabled = !capture[key];
+      if (!capture[key]) continue;
       click({
         id: "configure" + key,
         run: () => {
@@ -239,13 +346,25 @@ function inputs() {
       field.onchange = storePrefs;
     }
   }
+  if ($("setRegion")) click({ id: "setRegion", run: chooseRecordingArea });
+  if ($("resetRegion"))
+    click({
+      id: "resetRegion",
+      run: () => {
+        delete capture.region;
+        captureChrome();
+        preview();
+      },
+    });
   click({
     id: "rescan",
     run: async () => {
       init.devices = await native({ cmd: "devices" });
+      init.devices.screen = init.devices.screen.filter((source) => !source.isArea);
       for (const key of Object.keys(labels)) {
         if (!init.devices[key].some((item) => item.id === capture[key])) capture[key] = "";
       }
+      if (!capture.screen) delete capture.region;
       await syncScene();
       captureChrome();
       preview();
@@ -267,7 +386,7 @@ function captureChrome() {
           value: capture.fps,
           values: [24, 30, 60].map((id) => ({ id, label: id + " fps" })),
         },
-      )}${!ready ? '<span class="warning">No screen or camera picked</span>' : ""}</div>
+      )}${!ready ? '<span class="warning">No screen or window picked</span>' : ""}</div>
     <div class="row">${tool({ id: "destination", glyph: "folder", label: "Show recordings folder" })}
     ${tool({ id: "captureSettings", glyph: "settings", label: "Recording settings" })}
     ${tool({ id: "showGuides", glyph: "guides", label: "Framing guides", active: guides })}
@@ -278,7 +397,11 @@ function captureChrome() {
   $("dock").innerHTML = `<div class="capsule row"><div id="scenes">${sceneChoices(true)}</div>
     <button id="record" class="record"><i></i>Record</button></div>`;
   $("record").disabled = !capture.screen && !capture.camera;
-  $("record").title = !init.canStopGlobally ? "Record" : "Record · Ctrl Shift R to stop from any window";
+  $("record").title = !ready
+    ? "Choose a screen or camera first"
+    : !init.canStopGlobally
+      ? "Record"
+      : "Record · Ctrl Shift R to stop from any window";
   $("fps").onchange = () => {
     prefs.fps = capture.fps = config().exportFps = Number($("fps").value);
     storePrefs();
@@ -314,6 +437,42 @@ function captureChrome() {
   bindChoices();
   fitStage();
 }
+function emptyCanvas() {
+  const stage = $("unpicked");
+  stage.hidden = false;
+  stage.replaceChildren();
+  if (activePause()) {
+    updateTitles();
+    return;
+  }
+  const scene = currentScene();
+  for (const key of ["screen", "camera"]) {
+    if (!scene[key + "Enabled"]) continue;
+    const frame = scene[key + "Frame"];
+    const available = !!init.devices[key].length;
+    const isScreen = key === "screen";
+    const title = isScreen
+      ? available
+        ? "No screen chosen"
+        : "No screen available"
+      : available
+        ? "No camera chosen"
+        : "No camera available";
+    const text = isScreen ? "Choose screen or window" : "Choose camera";
+    const section = document.createElement("div");
+    section.className = "missing " + key;
+    Object.assign(section.style, {
+      left: frame.x * 100 + "%",
+      top: frame.y * 100 + "%",
+      width: frame.width * 100 + "%",
+      height: frame.height * 100 + "%",
+    });
+    section.innerHTML = `<div>${icon(key)}<strong>${title}</strong>
+      ${available ? `<button id="choose${key}">${icon(key)} ${text}</button>` : ""}</div>`;
+    stage.append(section);
+    if (available) click({ id: "choose" + key, run: () => pickInput(key) });
+  }
+}
 function preview() {
   clearTimeout(previewTimer);
   prefs.scene = copy(edit.scene);
@@ -321,19 +480,13 @@ function preview() {
   prefs.backdrop = edit.extras.backdrop;
   storePrefs();
   fitStage();
+  $("unpicked").hidden = true;
   if (!capture.screen && !capture.camera) {
     native({ cmd: "stopPreview" });
-    placeholder({
-      glyph: "screen",
-      title: "Choose a screen or camera",
-      detail: init.devices.screen.length
-        ? "Select a source to start recording."
-        : "No screen available. Check your desktop session or choose a camera.",
-      action: init.devices.screen.length
-        ? `<button id="chooseInput">${icon("screen")} Choose screen or window</button>`
-        : "",
-    });
-    if ($("chooseInput")) click({ id: "chooseInput", run: () => pickInput("screen") });
+    $("frame").hidden = true;
+    $("titles").replaceChildren();
+    $("placeholder").replaceChildren();
+    emptyCanvas();
     return;
   }
   if (!enabledPreview()) {
@@ -349,6 +502,7 @@ function preview() {
   }
   if ($("frame").hidden) placeholder({ glyph: "screen", title: "Starting preview…" });
   previewTimer = setTimeout(async () => {
+    if (busy || recording || pickingArea || page() !== "capture") return;
     try {
       await native({ cmd: "startPreview", ...capturePayload() });
     } catch (error) {
@@ -400,7 +554,7 @@ async function record() {
     $("dock").innerHTML =
       `<div class="capsule row"><div id="scenes">${sceneChoices(true)}</div><button id="pause">${icon("pause")}Pause</button>
       <strong id="elapsed">${timecode(recordedSeconds)}</strong><button class="record stop" id="stop"><i></i>Stop</button></div>`;
-    all("[data-scene]").forEach(
+    all("#scenes [data-scene]").forEach(
       (button) =>
         (button.onclick = async () => {
           const id = button.dataset.scene;
@@ -410,7 +564,10 @@ async function record() {
             pauseMessage: id === "pause" ? prefs.pauseMessage || pauseTitle : "",
           };
           await native({ cmd: "switchScene", layout });
-          all("[data-scene]").forEach((item) => item.classList.toggle("active", button === item));
+          all("#scenes [data-scene]").forEach((item) => {
+            item.classList.toggle("active", button === item);
+            item.setAttribute("aria-pressed", String(item === button));
+          });
         }),
     );
     click({

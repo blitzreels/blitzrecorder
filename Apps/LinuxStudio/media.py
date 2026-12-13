@@ -14,7 +14,7 @@ import uuid
 from fractions import Fraction
 from pathlib import Path
 
-from sources import CursorTrack, source_args
+from sources import CursorTrack, portal_crop, source_args
 
 FFMPEG = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
 GRADIENTS = Path(__file__).parent / "ui/gradients"
@@ -101,10 +101,11 @@ class Capture:
 
 class CapturePart:
     def __init__(self, *, root, request, portal, on_time):
+        crop = portal_crop(region=request.get("region"), size=getattr(portal, "size", None)) if portal else ""
         self.source = portal.stream(request["fps"]) if portal else None
         fd = self.source.stdout.fileno() if self.source else None
         target = request.get("screen", "desktop")
-        self.cursor = CursorTrack(target) if target and not portal else None
+        self.cursor = CursorTrack(target, region=request.get("region")) if target and not portal else None
         inputs = source_args(request, pipe=fd, separate_cursor=bool(self.cursor and self.cursor.available))
         stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H-%M-%S")
         self.directory = root / f"take-{stamp}-{uuid.uuid4().hex[:8]}"
@@ -120,7 +121,7 @@ class CapturePart:
             if file.suffix == ".mp4":
                 args += [
                     "-vf",
-                    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                    (crop if file.name == "screen.mp4" else "") + "pad=ceil(iw/2)*2:ceil(ih/2)*2",
                     "-fps_mode",
                     "cfr",
                     "-r",
@@ -450,7 +451,11 @@ def render_args(
         slots = [f"[input{i}]" for i, layer in enumerate(layers) if layer[0] == key]
         if not slots:
             continue
-        chain = privacy_layers(graph=graph, source=key, stream=f"[{inputs[key]}:v]", style=style, start=start)
+        stream = f"[{inputs[key]}:v]"
+        if live and key == "screen" and style.get("regionFilter"):
+            graph.append(f"{stream}{style['regionFilter']}setsar=1[area]")
+            stream = "[area]"
+        chain = privacy_layers(graph=graph, source=key, stream=stream, style=style, start=start)
         if key == "screen" and (overlay := style.get("cursorOverlay")):
             chain += f"setpts=PTS+{start}/TB,ass={overlay},setpts=PTS-{start}/TB,"
         if len(slots) > 1:
