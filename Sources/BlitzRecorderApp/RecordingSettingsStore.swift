@@ -41,6 +41,7 @@ enum RecordingSettingsStore {
         static let screenWindowZoom = "screen.windowZoom"
         static let cameraCropAmount = "camera.cropAmount"
         static let cameraCropPosition = "camera.cropPosition"
+        static let mirrorsCamera = "camera.mirrored"
         static let secondCameraCropAmount = "camera.secondCropAmount"
         static let secondCameraCropPosition = "camera.secondCropPosition"
         static let canvasBackgroundStyle = "scene.canvasBackgroundStyle"
@@ -203,6 +204,7 @@ enum RecordingSettingsStore {
            let cameraContentMode = CameraContentMode(rawValue: rawCameraContentMode) {
             settings.cameraContentMode = cameraContentMode
         }
+        settings.mirrorsCamera = defaults.bool(forKey: Key.mirrorsCamera)
         settings.cameraFramePadding = 0
         defaults.removeObject(forKey: Key.cameraFramePadding)
         if defaults.object(forKey: Key.cameraShadowEnabled) != nil {
@@ -408,6 +410,7 @@ enum RecordingSettingsStore {
         defaults.set(CaptureValueClamps.canvasPadding(settings.canvasPadding), forKey: Key.canvasPadding)
         defaults.set(settings.screenContentMode.rawValue, forKey: Key.screenContentMode)
         defaults.set(settings.cameraContentMode.rawValue, forKey: Key.cameraContentMode)
+        defaults.set(settings.mirrorsCamera, forKey: Key.mirrorsCamera)
         defaults.removeObject(forKey: Key.cameraFramePadding)
         defaults.set(settings.cameraShadowEnabled, forKey: Key.cameraShadowEnabled)
         defaults.set(CaptureValueClamps.screenCornerRadius(settings.screenCornerRadius), forKey: Key.screenCornerRadius)

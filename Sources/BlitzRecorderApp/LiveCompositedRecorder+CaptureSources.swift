@@ -150,6 +150,7 @@ extension LiveCompositedRecorder {
             throw RecorderError.writerNotReady
         }
         session.addOutput(output)
+        LocalCameraSessionConfiguration.applyMirroring(settings.mirrorsCamera, to: session)
         session.commitConfiguration()
 
         cameraSession = session

@@ -64,6 +64,8 @@ struct RecordingSettings {
     var screenShadowEnabled: Bool = false
     var screenContentMode: CameraContentMode = .fill
     var cameraContentMode: CameraContentMode = .fill
+    /// Flips local Mac cameras left to right at capture, so preview, recording and export all match.
+    var mirrorsCamera = false
     var cameraFramePadding: CGFloat = 0
     var cameraShadowEnabled: Bool = false
     var cameraCornerRadius: CGFloat = SceneLayoutProjection.defaultCameraCornerRadius

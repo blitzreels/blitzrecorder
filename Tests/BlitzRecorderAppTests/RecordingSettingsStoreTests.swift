@@ -263,6 +263,17 @@ final class RecordingSettingsStoreTests: XCTestCase {
         XCTAssertTrue(loaded.cameraShadowEnabled)
     }
 
+    func testPersistsCameraMirroringAndDefaultsToUnmirrored() {
+        let defaults = temporaryDefaults()
+        XCTAssertFalse(RecordingSettingsStore.load(defaults: defaults).mirrorsCamera)
+
+        var settings = RecordingSettings()
+        settings.mirrorsCamera = true
+        RecordingSettingsStore.save(settings, defaults: defaults)
+
+        XCTAssertTrue(RecordingSettingsStore.load(defaults: defaults).mirrorsCamera)
+    }
+
     func testPersistsCanvasAppearance() {
         let defaults = temporaryDefaults()
         var settings = RecordingSettings()

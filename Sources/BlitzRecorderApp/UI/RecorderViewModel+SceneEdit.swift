@@ -33,6 +33,11 @@ extension RecorderViewModel {
         syncSettingsAfterSceneChange()
     }
 
+    func setMirrorsCamera(_ mirrored: Bool) {
+        coordinator.setMirrorsCamera(mirrored)
+        syncSettings()
+    }
+
     func setScreenContentMode(_ mode: CameraContentMode) {
         coordinator.setScreenContentMode(mode)
         syncSettingsAfterSceneChange()
