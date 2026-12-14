@@ -169,6 +169,21 @@ run_log "app-codesign-verify" codesign --verify --deep --strict --verbose=2 "$AP
 run_log "app-codesign-display" codesign -dvv "$APP_PATH"
 run_log "app-entitlements" codesign -d --entitlements :- "$APP_PATH"
 
+SPARKLE="$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/Current"
+if [[ -d "$SPARKLE" ]] || plutil -extract SUFeedURL raw "$INFO_PLIST" >/dev/null 2>&1; then
+  for helper in "$SPARKLE/Autoupdate" "$SPARKLE/Updater.app" "$SPARKLE"/XPCServices/*.xpc; do
+    slug="sparkle-$(basename "$helper")-entitlements"
+    if ! capture_log "$slug" codesign -d --entitlements - "$helper"; then
+      cat "$EVIDENCE_DIR/$slug.log" >&2
+      exit 1
+    fi
+    if grep -Eq 'com\.apple\.(application-identifier|developer\.system-extension\.install|security\.device\.(camera|audio-input|usb))' "$EVIDENCE_DIR/$slug.log"; then
+      echo "error: $(basename "$helper") signed with host app entitlements." >&2
+      exit 1
+    fi
+  done
+fi
+
 ACTUAL_ARCHS="$(lipo -archs "$BINARY_PATH")"
 printf '%s\n' "$ACTUAL_ARCHS" >"$EVIDENCE_DIR/app-archs.log"
 for EXPECTED_ARCH in $EXPECTED_ARCHS; do
