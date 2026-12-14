@@ -24,6 +24,10 @@ final class CameraAngleRecorders {
         recorder(deviceID: deviceID).setThumbnailHandler(handler)
     }
 
+    func setMirrored(_ mirrored: Bool) {
+        recorders.values.forEach { $0.setMirrored(mirrored) }
+    }
+
     func setPopoutPreviewDevice(_ deviceID: String?) {
         for (id, recorder) in recorders {
             recorder.setPopoutPreviewEnabled(id == deviceID)

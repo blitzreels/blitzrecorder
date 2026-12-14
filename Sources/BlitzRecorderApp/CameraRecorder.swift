@@ -22,6 +22,7 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var configuredDeviceID: String?
     private var configuredDevice: AVCaptureDevice?
     private var configuredFPS: Int?
+    private var mirrorsCamera = false
     private var startupContinuation: CheckedContinuation<Void, Error>?
     private var startupTimeoutTask: Task<Void, Never>?
     private var sessionObservers: [NSObjectProtocol] = []
@@ -95,6 +96,14 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         }
     }
 
+    /// Flips the running camera at once; the next take starts with `settings.mirrorsCamera` anyway.
+    func setMirrored(_ mirrored: Bool) {
+        queue.async {
+            self.mirrorsCamera = mirrored
+            LocalCameraSessionConfiguration.applyMirroring(mirrored, to: self.session)
+        }
+    }
+
     func setPopoutPreviewEnabled(_ enabled: Bool) {
         queue.async { self.thumbnailInterval = enabled ? 0 : 1 }
     }
@@ -115,6 +124,7 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         let layer = AVCaptureVideoPreviewLayer(session: session)
         await withCheckedContinuation { continuation in
             queue.async {
+                LocalCameraSessionConfiguration.applyMirroring(self.mirrorsCamera, to: layer.connection)
                 if let request = self.formatRequest() {
                     LocalCameraSessionConfiguration.restoreBestFormat(request)
                 }
@@ -467,9 +477,11 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
             throw RecorderError.noCamera
         }
         let selectedDeviceID = device.uniqueID
+        mirrorsCamera = settings.mirrorsCamera
         if isConfigured,
            configuredDeviceID == selectedDeviceID,
            configuredFPS == settings.framesPerSecond {
+            LocalCameraSessionConfiguration.applyMirroring(mirrorsCamera, to: session)
             return
         }
 
@@ -497,6 +509,7 @@ final class CameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
         if session.canAddOutput(output) {
             session.addOutput(output)
         }
+        LocalCameraSessionConfiguration.applyMirroring(mirrorsCamera, to: session)
 
         session.commitConfiguration()
         isConfigured = true
