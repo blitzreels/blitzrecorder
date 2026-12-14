@@ -301,37 +301,36 @@ elif [[ -n "$SIGN_IDENTITY" ]]; then
   echo "note: no provisioning profile at $CAMERA_EXTENSION_PROFILE; building without BlitzRecorder Camera." >&2
 fi
 
+if [[ -z "$SIGN_IDENTITY" && "$CONFIG" == "release" && "${ALLOW_AD_HOC_RELEASE_SIGNING:-0}" != "1" ]]; then
+  echo "Release packaging requires a valid Apple code-signing identity. Set ALLOW_AD_HOC_RELEASE_SIGNING=1 only for local throwaway builds." >&2
+  exit 2
+fi
+
+CODESIGN_ARGS=(--force --sign "${SIGN_IDENTITY:--}")
 if [[ -n "$SIGN_IDENTITY" ]]; then
-  CODESIGN_ARGS=(
-    --force
-    --deep
-    --options runtime
-    --entitlements "$ENTITLEMENTS"
-    --sign "$SIGN_IDENTITY"
-  )
-  if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
-    CODESIGN_ARGS+=(--timestamp)
-  fi
-  codesign "${CODESIGN_ARGS[@]}" "$APP" >/dev/null
-  if [[ -n "$CAMERA_EXTENSION" ]]; then
-    # --deep gave the extension the app's entitlements: sign it with its own, then
-    # seal the app again around it without touching the other nested code.
-    EXTENSION_SIGN_ARGS=(--force --options runtime --entitlements "$CAMERA_ENTITLEMENTS" --sign "$SIGN_IDENTITY")
-    APP_SEAL_ARGS=(--force --options runtime --entitlements "$ENTITLEMENTS" --sign "$SIGN_IDENTITY")
-    if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
-      EXTENSION_SIGN_ARGS+=(--timestamp)
-      APP_SEAL_ARGS+=(--timestamp)
-    fi
-    codesign "${EXTENSION_SIGN_ARGS[@]}" "$CAMERA_EXTENSION" >/dev/null
-    codesign "${APP_SEAL_ARGS[@]}" "$APP" >/dev/null
-    rm -f "$CAMERA_ENTITLEMENTS" "$APP_ENTITLEMENTS"
-  fi
-else
-  if [[ "$CONFIG" == "release" && "${ALLOW_AD_HOC_RELEASE_SIGNING:-0}" != "1" ]]; then
-    echo "Release packaging requires a valid Apple code-signing identity. Set ALLOW_AD_HOC_RELEASE_SIGNING=1 only for local throwaway builds." >&2
-    exit 2
-  fi
-  codesign --force --deep --entitlements "$ENTITLEMENTS" --sign - "$APP" >/dev/null
+  CODESIGN_ARGS+=(--options runtime)
+fi
+if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+  CODESIGN_ARGS+=(--timestamp)
+fi
+
+if [[ "$DIRECT_DISTRIBUTION" == "1" ]]; then
+  FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
+  SPARKLE="$FRAMEWORK/Versions/Current"
+  for service in "$SPARKLE"/XPCServices/*.xpc; do
+    codesign "${CODESIGN_ARGS[@]}" --preserve-metadata=entitlements "$service"
+  done
+  codesign "${CODESIGN_ARGS[@]}" "$SPARKLE/Autoupdate"
+  codesign "${CODESIGN_ARGS[@]}" "$SPARKLE/Updater.app"
+  codesign "${CODESIGN_ARGS[@]}" "$FRAMEWORK"
+fi
+
+if [[ -n "$CAMERA_EXTENSION" ]]; then
+  codesign "${CODESIGN_ARGS[@]}" --entitlements "$CAMERA_ENTITLEMENTS" "$CAMERA_EXTENSION"
+fi
+codesign "${CODESIGN_ARGS[@]}" --entitlements "$ENTITLEMENTS" "$APP"
+if [[ -n "$CAMERA_EXTENSION" ]]; then
+  rm -f "$CAMERA_ENTITLEMENTS" "$APP_ENTITLEMENTS"
 fi
 
 # --- Branded DMG ----------------------------------------------------------
