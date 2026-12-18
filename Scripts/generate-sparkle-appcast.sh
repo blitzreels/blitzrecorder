@@ -140,12 +140,13 @@ mkdir -p "$OUTPUT_DIR"
 
 DOWNLOAD_URL_PREFIX="${SPARKLE_DOWNLOAD_URL_PREFIX:-https://github.com/${REPO}/releases/download/${TAG}/}"
 FULL_RELEASE_NOTES_URL="${SPARKLE_FULL_RELEASE_NOTES_URL:-https://github.com/${REPO}/releases/tag/${TAG}}"
-PRODUCT_URL="${SPARKLE_PRODUCT_URL:-https://blitzrecorder.com}"
+MANUAL_UPDATE_BUILDS="269,271,276"
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
 DMG_BASENAME="$(basename "$DMG_PATH")"
+MANUAL_UPDATE_URL="${SPARKLE_PRODUCT_URL:-${DOWNLOAD_URL_PREFIX%/}/$DMG_BASENAME}"
 ARCHIVE_PATH="$WORK_DIR/$DMG_BASENAME"
 ditto "$DMG_PATH" "$ARCHIVE_PATH"
 
@@ -154,10 +155,17 @@ if [[ -n "$EXISTING_APPCAST_PATH" && -f "$EXISTING_APPCAST_PATH" ]]; then
 fi
 
 NOTES_DEST="$WORK_DIR/${DMG_BASENAME%.*}.md"
+cat >"$NOTES_DEST" <<'EOF'
+**Using 0.48.0, 0.49.0 or 0.51.0?** Click **Learn More…** to download the Mac installer.
+Finish any recording or export, then quit BlitzRecorder.
+Open the .dmg, drag BlitzRecorder into Applications and choose **Replace**.
+Open it from Applications to restore automatic updates.
+
+EOF
 if [[ -n "$RELEASE_NOTES_PATH" && -f "$RELEASE_NOTES_PATH" ]]; then
-  cp "$RELEASE_NOTES_PATH" "$NOTES_DEST"
+  cat "$RELEASE_NOTES_PATH" >>"$NOTES_DEST"
 else
-  cat >"$NOTES_DEST" <<EOF
+  cat >>"$NOTES_DEST" <<EOF
 # BlitzRecorder ${TAG}
 
 See the full release notes on GitHub:
@@ -169,7 +177,8 @@ read_secret_value SPARKLE_PRIVATE_ED_KEY | "$GENERATE_APPCAST" \
   --ed-key-file - \
   --download-url-prefix "$DOWNLOAD_URL_PREFIX" \
   --full-release-notes-url "$FULL_RELEASE_NOTES_URL" \
-  --link "$PRODUCT_URL" \
+  --link "$MANUAL_UPDATE_URL" \
+  --informational-update-versions "$MANUAL_UPDATE_BUILDS" \
   --embed-release-notes \
   --maximum-versions "$MAXIMUM_VERSIONS" \
   -o "$WORK_DIR/$APPCAST_NAME" \
