@@ -39,6 +39,7 @@ jobs:
             echo "$TAG already exists." >&2
             exit 2
           fi
+          Scripts/require-green-ci.sh check "$GITHUB_SHA"
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "$TAG"
           # A tag pushed with this workflow's token does not start other workflows, so start them here.
