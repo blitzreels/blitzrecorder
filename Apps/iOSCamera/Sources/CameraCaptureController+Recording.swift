@@ -218,6 +218,18 @@ extension CameraCaptureController {
         }
     }
 
+    func setRecordingPaused(_ paused: Bool) {
+        guard isRecording else { return }
+        sessionQueue.async { [movieOutput] in
+            if paused {
+                guard movieOutput.isRecording else { return }
+                movieOutput.pauseRecording()
+            } else {
+                movieOutput.resumeRecording()
+            }
+        }
+    }
+
     func stopRecording() async throws -> CameraRecordingResult {
         let movieOutput = movieOutput
         guard await movieOutputIsRecording() else {

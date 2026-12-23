@@ -64,6 +64,10 @@
   <string>$(CURRENT_PROJECT_VERSION)</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <key>LSApplicationQueriesSchemes</key>
+  <array>
+    <string>blitzreels-mobile</string>
+  </array>
   <key>UIRequiredDeviceCapabilities</key>
   <array>
     <string>arm64</string>
@@ -73,11 +77,13 @@
     <string>_blitzrecorder-camera._tcp</string>
   </array>
   <key>NSCameraUsageDescription</key>
-  <string>BlitzRecorder Camera uses your iPhone camera as a remote camera source for BlitzRecorder on Mac.</string>
+  <string>BlitzRecorder Camera uses your camera to record high-quality creator takes with an eye-level teleprompter, and optionally stream a live preview when paired with BlitzRecorder on Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>BlitzRecorder Camera uses your local network to pair with your Mac, show monitor preview, receive camera controls, and transfer recordings.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>BlitzRecorder Camera can include iPhone microphone audio in the source camera file when recording starts.</string>
+	<string>BlitzRecorder Camera uses your microphone to capture clear audio with your video recordings.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>BlitzRecorder Camera saves recorded video clips to your Photo Library when you choose Save to Photos.</string>
 	<key>UIApplicationSceneManifest</key>
   <dict>
     <key>UIApplicationSupportsMultipleScenes</key>

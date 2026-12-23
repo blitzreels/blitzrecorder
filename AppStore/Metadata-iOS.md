@@ -10,38 +10,34 @@ BlitzRecorder Camera
 
 ## Subtitle
 
-iPhone camera for Mac
+4K Video & Teleprompter
 
 ## Promotional Text
 
-Use your iPhone as a controllable camera source for BlitzRecorder on Mac with pairing, monitor preview, recording, and transfer.
+Shoot 4K video at up to 60 fps, read your script by the lens, and trim your take on iPhone or iPad. No account, subscription, or watermark.
 
 ## Description
 
-BlitzRecorder Camera is the free iPhone companion for BlitzRecorder on Mac. It turns your iPhone into a remote camera source for creator recordings without making the iPhone app a standalone recorder.
+BlitzRecorder Camera is a free video camera and teleprompter for iPhone and iPad. Record, trim, and save your video right on your device. No Mac or account required.
 
-Pair your iPhone with the Mac app over your local network using a 6-digit code. Once connected, BlitzRecorder on Mac can show a live monitor preview, choose supported lenses, adjust zoom, focus, exposure, white balance, stabilization, and torch, then start and stop the iPhone camera recording as part of a Mac take.
+Shoot in 4K
+Choose your lens, then record in 4K or 1080p at 24, 30, or 60 fps. Frame a vertical video, a widescreen tutorial, or a square post with 9:16, 16:9, and 1:1 guides. Available lenses, resolutions, and frame rates depend on your device. Apple Log and ProRes are available on supported cameras.
 
-The iPhone records the master camera file locally for quality, then transfers it back to the paired Mac so BlitzRecorder can include it in the final export.
+Keep your eyes on the lens
+Paste your script into the built-in teleprompter. Adjust the text size and scrolling speed so you can read at your own pace while you record.
 
-BlitzRecorder Camera requires BlitzRecorder for Mac. The Mac app has a free 1080p tier; a free license from blitzrecorder.com unlocks iPhone camera recording, 4K export, and 60 fps export. The iPhone companion itself has no checkout or paywall.
+Find the line you want to keep
+Pause and resume without starting a new clip. Tap “Mark moment” when you get a line right. In Clips, tap the marker to jump back to that point. Save a trimmed copy to keep the original, then export to Photos or share without a watermark.
 
-Features:
-
-- Local network pairing with BlitzRecorder on Mac
-- 6-digit pairing code for first connection
-- Live monitor preview on the Mac
-- Remote camera controls for supported iPhone hardware
-- Local high-quality iPhone camera recording
-- Transfer back to the Mac take after recording
-- Works as a companion, not a standalone video editor
+Use your Mac as a remote
+If you use BlitzRecorder for Mac, pair over Wi-Fi or USB-C. Check your framing on the larger screen and start or stop recording from your Mac. Your iPhone or iPad records the original video locally and transfers it to your project when you stop.
 
 Terms: https://blitzrecorder.com/terms
 Privacy: https://blitzrecorder.com/privacy
 
 ## Keywords
 
-iphone camera,mac camera,remote camera,creator camera,video camera,webcam,blitzrecorder
+60fps,mac,recorder,script,vlog,podcast,filming,studio,prores,log,trim,lens,wireless,usb,framing,clip
 
 ## Support URL
 
@@ -57,17 +53,22 @@ https://blitzrecorder.com/privacy
 
 ## Review Notes
 
-BlitzRecorder Camera is a companion app for BlitzRecorder on Mac. It does not function as a standalone recorder or editor.
+BlitzRecorder Camera works both as a 4K 60 fps companion camera for BlitzRecorder on Mac (over local Wi-Fi or USB-C) and as a complete standalone 4K 60 fps creator camera and eye-level teleprompter on iPhone and iPad. No Mac or external hardware is required to review or use the app.
 
-To test it, install BlitzRecorder on a Mac and BlitzRecorder Camera on an iPhone or iPad connected to the same local network. Open the iPhone app, note the 6-digit pairing code, then choose the iPhone camera source in the Mac app and enter the code. After pairing, the Mac app shows monitor preview, sends camera controls, starts and stops a local iPhone camera recording, and imports the finished camera file back to the Mac take.
+Standalone review path on iPhone or iPad:
+1. Open BlitzRecorder Camera and complete or skip the 3-screen introduction.
+2. Grant Camera and Microphone access when prompted.
+3. Tap the Teleprompter icon (top bar) -> Load Sample -> Done to display the eye-level teleprompter over the live camera preview.
+4. Optionally tap the Camera Controls icon (top bar) to adjust lens, resolution (4K/1080p), frame rate (24/30/60 fps), or framing guide (9:16, 16:9, 1:1).
+5. Tap Record, optionally tap Mark Moment and Pause/Resume, then tap Stop recording.
+6. Tap Open Clips (or the Clips tab) to play the recorded video, jump to marked moments, trim the clip losslessly, save to Photos, or share.
 
-The iOS companion app does not initiate purchases and does not include a paywall. The current Mac launch uses a free license key from blitzrecorder.com for iPhone camera access.
+The app is 100% free with no account, no in-app purchases, and no data collection.
 
 ## Privacy Summary
 
 - Tracking: No
-- Camera access: Used to capture the iPhone camera source selected by the user
-- Local network: Used for Mac/iPhone pairing, preview, controls, and transfer
-- Disk space: Checked to warn before large local camera recordings
-- File metadata: Used for app-created camera recordings before transfer
-- App Store purchases: None
+- Data collected: None
+- Camera & Microphone access: Used on device to record video and audio takes
+- Photo Library (Add Only): Used when the user taps Save to Photos
+- Local network (Optional): Used if the user chooses to pair with BlitzRecorder on Mac

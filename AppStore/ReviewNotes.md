@@ -19,23 +19,27 @@ Review path:
 4. Export the take.
 5. Confirm 1080p export does not require sign-in, subscription restore, or an account.
 
-## iOS Companion App
+## iOS & iPadOS App
 
 App name: BlitzRecorder Camera
 Bundle ID: `dev.blitzreels.blitzrecorder.camera`
 
-BlitzRecorder Camera is not a standalone recorder or video editor. It is a companion camera app for BlitzRecorder on Mac. It pairs with the Mac app over the local network, displays a 6-digit pairing code, provides a live monitor feed, accepts camera controls from the Mac, records the master camera file locally, and transfers that recording back to the Mac take.
+BlitzRecorder Camera is a complete standalone 4K creator camera and teleprompter recorder on iPhone and iPad, with optional local-network pairing for BlitzRecorder on Mac. No Mac or external hardware is required.
 
-Review path:
+Standalone review path (on iPhone or iPad):
 
-1. Install BlitzRecorder Camera on an iPhone or iPad.
-2. Connect the iPhone or iPad and the Mac to the same local network.
-3. Open BlitzRecorder Camera and grant camera and local network access.
-4. Open BlitzRecorder on Mac and choose the iPhone camera source.
-5. Enter the 6-digit pairing code shown on the iPhone or iPad.
-6. Verify monitor preview, start/stop camera recording from the Mac, and transfer back to the Mac take.
+1. Install and open BlitzRecorder Camera on an iPhone or iPad.
+2. Complete or skip the short introduction and grant Camera and Microphone access.
+3. Tap the Teleprompter button in the top bar -> Load Sample -> Done to show the eye-level teleprompter over the live viewfinder.
+4. Tap Record, optionally tap Mark moment or Pause/Resume, then tap Stop recording.
+5. Open the Clips tab to play the clip, jump to marked moments, trim losslessly, Save to Photos, or Share.
 
-The iOS companion app does not initiate purchases and does not include a paywall.
+Optional Mac pairing path:
+
+1. Connect the iPhone or iPad and a Mac running BlitzRecorder to the same Wi-Fi network (or USB-C).
+2. Choose the device as the camera in BlitzRecorder on Mac and tap Connect on the device (or enter the 6-digit code shown in the Mac Studio sheet).
+
+The iOS app does not initiate purchases and does not include a paywall.
 
 ## Public URLs
 

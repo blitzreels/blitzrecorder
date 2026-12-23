@@ -118,8 +118,8 @@ def validate_fields(payload: dict[str, Any]) -> None:
         if len(value) > maximum:
             failures.append(f"{label} is {len(value)} characters, max is {maximum}")
 
-    if not ios_app["companionOnly"]:
-        failures.append("iOS companionOnly must be true")
+    if ios_app["companionOnly"]:
+        failures.append("iOS companionOnly must be false")
     if ios_app["initiatesPurchases"]:
         failures.append("iOS initiatesPurchases must be false")
     if mac_app["initiatesPurchases"]:
@@ -166,10 +166,10 @@ def build_payload() -> dict[str, Any]:
                 sku="BLITZRECORDER-CAMERA-IOS",
                 category="Photo & Video",
                 screenshot_directories=[
-                    "AppStore/ScreenshotAssets/iPhone-6.9",
-                    "AppStore/ScreenshotAssets/iPad-13",
+                    "AppStore/ScreenshotAssets/iOS/iPhone",
+                    "AppStore/ScreenshotAssets/iOS/iPad",
                 ],
-                companion_only=True,
+                companion_only=False,
                 initiates_purchases=False,
             ),
         },

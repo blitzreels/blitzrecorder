@@ -1,6 +1,7 @@
 import BlitzRecorderCore
 import BlitzRecorderDesign
 import SwiftUI
+import UIKit
 
 /// Everything the camera tab shows, derived once from the store so each state can be previewed.
 struct CompanionCameraPresentation: Equatable {
@@ -8,7 +9,6 @@ struct CompanionCameraPresentation: Equatable {
         let code: String
         let connection: RemoteCameraConnectionState
         let step: CompanionPairingStep
-        /// The Mac asking to connect, once it has said hello. Older Mac apps do not send a name.
         let macName: String?
     }
 
@@ -24,30 +24,26 @@ struct CompanionCameraPresentation: Equatable {
     }
 
     let isMacConnected: Bool
+    let isStandaloneRecording: Bool
+    let isStandalonePaused: Bool
+    let standaloneMomentCount: Int
+    let cameraAuthorizationDenied: Bool
     let stage: Stage
     let macName: String?
     let captureFacts: String?
     let warning: String?
+    let statusBanner: String?
     let waitingClipCount: Int
+    let lastSavedClip: CameraPendingRecording?
+    let availableLenses: [RemoteCameraLens]
+    let selectedLens: RemoteCameraLens
+    let framingGuide: StandaloneFramingGuide
+    let supportsTorch: Bool
+    let isTorchOn: Bool
+    let teleprompter: StandaloneTeleprompterSettings
+    let isTeleprompterScrolling: Bool
+    let teleprompterResetToken: Int
     let studioHUD: RemoteCameraStudioHUD?
-
-    init(
-        isMacConnected: Bool,
-        stage: Stage,
-        macName: String?,
-        captureFacts: String?,
-        warning: String?,
-        waitingClipCount: Int,
-        studioHUD: RemoteCameraStudioHUD? = nil
-    ) {
-        self.isMacConnected = isMacConnected
-        self.stage = stage
-        self.macName = macName
-        self.captureFacts = captureFacts
-        self.warning = warning
-        self.waitingClipCount = waitingClipCount
-        self.studioHUD = studioHUD
-    }
 
     var isPairing: Bool {
         if case .pairing = stage { return true }
@@ -62,42 +58,50 @@ struct CompanionCameraPresentation: Equatable {
     }
 
     var isPaused: Bool {
-        isRecording && studioHUD?.isPaused == true
+        if isStandaloneRecording {
+            return isStandalonePaused
+        }
+        return isRecording && studioHUD?.isPaused == true
+    }
+
+    var effectiveTeleprompterText: String? {
+        if let macPrompt = studioHUD?.teleprompterText?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !macPrompt.isEmpty {
+            return macPrompt
+        }
+        if teleprompter.isEnabled {
+            let text = teleprompter.trimmedText
+            return text.isEmpty ? nil : text
+        }
+        return nil
+    }
+
+    var effectiveTeleprompterSize: RemoteCameraTeleprompterSize {
+        studioHUD?.teleprompterSize ?? teleprompter.size
     }
 }
 
 struct CompanionCameraActions {
+    let startRecording: () -> Void
+    let stop: () -> Void
+    let togglePause: () -> Void
+    let markMoment: () -> Void
+    let selectLens: (RemoteCameraLens) -> Void
+    let flipLens: () -> Void
+    let toggleTorch: () -> Void
+    let openTeleprompter: () -> Void
+    let toggleTeleprompterScroll: () -> Void
+    let resetTeleprompterScroll: () -> Void
+    let openCameraControls: () -> Void
+    let openClips: () -> Void
+    let saveLastClipToPhotos: () -> Void
+    let dismissLastClipBanner: () -> Void
+    let openSystemSettings: () -> Void
     let approveMac: () -> Void
     let useCode: () -> Void
     let declineMac: () -> Void
     let findMac: () -> Void
     let showDetails: () -> Void
-    let stop: () -> Void
-    let openClips: () -> Void
-    let markMoment: () -> Void
-    let togglePause: () -> Void
-
-    init(
-        approveMac: @escaping () -> Void,
-        useCode: @escaping () -> Void,
-        declineMac: @escaping () -> Void,
-        findMac: @escaping () -> Void,
-        showDetails: @escaping () -> Void,
-        stop: @escaping () -> Void,
-        openClips: @escaping () -> Void,
-        markMoment: @escaping () -> Void = {},
-        togglePause: @escaping () -> Void = {}
-    ) {
-        self.approveMac = approveMac
-        self.useCode = useCode
-        self.declineMac = declineMac
-        self.findMac = findMac
-        self.showDetails = showDetails
-        self.stop = stop
-        self.openClips = openClips
-        self.markMoment = markMoment
-        self.togglePause = togglePause
-    }
 }
 
 struct CompanionCameraOverlay: View {
@@ -108,60 +112,97 @@ struct CompanionCameraOverlay: View {
     private var isLandscape: Bool { verticalSizeClass == .compact }
 
     var body: some View {
-        ZStack {
-            if let cropRect = presentation.studioHUD?.cropRect, !presentation.isPairing {
-                CompanionSceneCropGuide(cropRect: cropRect)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-            if presentation.isRecording {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .strokeBorder(
-                        presentation.isPaused ? BlitzUI.warning : BlitzUI.recordRed,
-                        lineWidth: 4
-                    )
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            }
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    if !presentation.isPairing {
-                        statusBar
-                    }
-                    if let hud = presentation.studioHUD, !presentation.isPairing {
-                        CompanionMicMeterPill(
-                            level: hud.micLevel,
-                            isMuted: hud.isMicMuted,
-                            isClipping: hud.isMicClipping
+        GeometryReader { proxy in
+            ZStack {
+                if let cropRect = activeCropRect(for: proxy.size), !presentation.isPairing {
+                    CompanionSceneCropGuide(cropRect: cropRect)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                }
+                if presentation.isRecording {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .strokeBorder(
+                            presentation.isPaused ? BlitzUI.warning : BlitzUI.recordRed,
+                            lineWidth: 4
                         )
-                    }
-                    Spacer(minLength: 8)
-                    Button(action: actions.showDetails) {
-                        Image(systemName: "info.circle")
-                    }
-                    .blitzButton(.secondary)
-                    .accessibilityLabel("Connection details")
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
                 }
-                if let hud = presentation.studioHUD,
-                   let prompt = hud.teleprompterText,
-                   !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !presentation.isPairing {
-                    CompanionTeleprompterCard(
-                        text: prompt,
-                        size: hud.teleprompterSize ?? .regular
-                    )
-                    .frame(maxWidth: 460)
+                VStack(spacing: 10) {
+                    topBar
+                    if let prompt = presentation.effectiveTeleprompterText {
+                        CompanionTeleprompterCard(configuration: .init(
+                            text: prompt,
+                            size: presentation.effectiveTeleprompterSize,
+                            isScrolling: presentation.isTeleprompterScrolling,
+                            pointsPerSecond: presentation.teleprompter.speed.pointsPerSecond,
+                            resetToken: presentation.teleprompterResetToken,
+                            isMacManaged: presentation.studioHUD?.teleprompterText != nil,
+                            onToggleScroll: actions.toggleTeleprompterScroll,
+                            onReset: actions.resetTeleprompterScroll,
+                            onEdit: actions.openTeleprompter
+                        ))
+                        .frame(maxWidth: 520)
+                    }
+                    Spacer(minLength: 16)
+                    bottomContent
+                        .frame(maxWidth: 480)
+                        .frame(maxWidth: .infinity, alignment: isLandscape ? .trailing : .center)
                 }
-                Spacer(minLength: 16)
-                bottomContent
-                    .frame(maxWidth: 460)
-                    .frame(maxWidth: .infinity, alignment: isLandscape ? .trailing : .center)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 12)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 12)
         }
         .animation(.easeOut(duration: 0.15), value: presentation)
+    }
+
+    private func activeCropRect(for containerSize: CGSize) -> RemoteCameraNormalizedRect? {
+        if let macCrop = presentation.studioHUD?.cropRect {
+            return macCrop
+        }
+        return presentation.framingGuide.normalizedCropRect(for: containerSize)
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 6) {
+            statusBar
+                .lineLimit(1)
+                .layoutPriority(1)
+            if let hud = presentation.studioHUD, !presentation.isPairing {
+                CompanionMicMeterPill(
+                    level: hud.micLevel,
+                    isMuted: hud.isMicMuted,
+                    isClipping: hud.isMicClipping
+                )
+            }
+            Spacer(minLength: 4)
+            if !presentation.isRecording {
+                if presentation.supportsTorch {
+                    Button(action: actions.toggleTorch) {
+                        Image(systemName: presentation.isTorchOn ? "bolt" : "bolt.slash")
+                    }
+                    .blitzButton(presentation.isTorchOn ? .accent : .secondary)
+                    .accessibilityLabel(presentation.isTorchOn ? "Turn off camera light" : "Turn on camera light")
+                }
+                Button(action: actions.openTeleprompter) {
+                    Image(systemName: "text.alignleft")
+                }
+                .blitzButton(presentation.effectiveTeleprompterText != nil ? .accent : .secondary)
+                .accessibilityLabel("Teleprompter")
+
+                Button(action: actions.openCameraControls) {
+                    Image(systemName: "slider.horizontal.3")
+                }
+                .blitzButton(.secondary)
+                .accessibilityLabel("Camera controls")
+            }
+            Button(action: actions.showDetails) {
+                Image(systemName: presentation.isMacConnected ? "laptopcomputer.and.iphone" : "macbook")
+            }
+            .blitzButton(presentation.isMacConnected ? .accent : .secondary)
+            .accessibilityLabel(presentation.isMacConnected ? "Mac connected" : "Pair with Mac")
+        }
     }
 
     private var statusBar: some View {
@@ -177,9 +218,12 @@ struct CompanionCameraOverlay: View {
                 CompanionStatusLabel(text: "Starting", tone: .recording)
             default:
                 if presentation.isMacConnected {
-                    CompanionStatusLabel(text: presentation.macName ?? "Connected", tone: .live)
+                    CompanionStatusLabel(text: presentation.macName ?? "Mac Connected", tone: .live)
                 } else {
-                    CompanionStatusLabel(text: "Mac not connected", tone: .warning)
+                    CompanionStatusLabel(
+                        text: presentation.captureFacts ?? "Ready",
+                        tone: .ready
+                    )
                 }
             }
         }
@@ -198,24 +242,168 @@ struct CompanionCameraOverlay: View {
             CompanionPairingCard(pairing: pairing, actions: actions)
         case .recording:
             recordingControls
-        default:
+        case .preparing, .stopping, .sending, .saved, .failed:
             statusCard
+        case .ready:
+            readyControls
         }
+    }
+
+    private var readyControls: some View {
+        VStack(spacing: 12) {
+            if presentation.cameraAuthorizationDenied {
+                permissionDeniedCard
+            } else {
+                if let warning = presentation.warning {
+                    warningBanner(warning)
+                }
+                if let savedClip = presentation.lastSavedClip {
+                    savedClipToast(savedClip)
+                } else if let banner = presentation.statusBanner {
+                    infoBanner(banner)
+                }
+                lensBar
+                HStack(spacing: 10) {
+                    if presentation.waitingClipCount > 0 {
+                        Button(action: actions.openClips) {
+                            Label("\(presentation.waitingClipCount)", systemImage: BlitzSymbols.library)
+                        }
+                        .blitzButton(.secondary)
+                        .controlSize(.large)
+                        .accessibilityLabel("Open \(presentation.waitingClipCount) saved clips")
+                    }
+                    Button(action: actions.startRecording) {
+                        Label("Record", systemImage: "record.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .blitzButton(.record)
+                    .controlSize(.extraLarge)
+                    .accessibilityIdentifier("standalone-record-button")
+
+                    if presentation.availableLenses.contains(.frontWide), presentation.availableLenses.count > 1 {
+                        Button(action: actions.flipLens) {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera")
+                        }
+                        .blitzButton(.secondary)
+                        .controlSize(.large)
+                        .accessibilityLabel("Switch front and back camera")
+                    }
+                }
+                if presentation.isMacConnected, let macName = presentation.macName {
+                    Text("Paired with \(macName) · Record here or from your Mac")
+                        .font(BlitzType.caption)
+                        .foregroundStyle(BlitzUI.onMediaSecondaryText)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+    }
+
+    private var lensBar: some View {
+        HStack(spacing: 8) {
+            ForEach(presentation.availableLenses, id: \.self) { lens in
+                Button {
+                    actions.selectLens(lens)
+                } label: {
+                    Text(StandaloneCameraControlsSheet.shortLensTitle(lens))
+                        .frame(minWidth: 36)
+                }
+                .blitzButton(presentation.selectedLens == lens ? .accent : .secondary)
+                .controlSize(.small)
+            }
+            if presentation.framingGuide != .off {
+                Text(presentation.framingGuide.displayName)
+                    .font(BlitzType.captionEmphasis)
+                    .foregroundStyle(BlitzUI.onMediaSecondaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .blitzGlass(cornerRadius: BlitzUI.controlRadius)
+            }
+        }
+    }
+
+    private var permissionDeniedCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Camera Access Needed", systemImage: "exclamationmark.triangle.fill")
+                .font(BlitzType.title)
+                .foregroundStyle(BlitzUI.warning)
+            Text("Allow Camera access in iOS Settings to preview and record video takes on this device.")
+                .font(BlitzType.body)
+                .foregroundStyle(BlitzUI.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: actions.openSystemSettings) {
+                Label("Open Settings", systemImage: "gear")
+                    .frame(maxWidth: .infinity)
+            }
+            .blitzButton(.accent)
+            .controlSize(.large)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+    }
+
+    private func savedClipToast(_ clip: CameraPendingRecording) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Clip saved · \(clip.byteCountLabel)", systemImage: "checkmark.circle.fill")
+                    .font(BlitzType.label)
+                    .foregroundStyle(BlitzUI.accent)
+                Spacer()
+                Button(action: actions.dismissLastClipBanner) {
+                    Image(systemName: "xmark")
+                }
+                .blitzButton(.quiet)
+                .controlSize(.mini)
+                .accessibilityLabel("Dismiss")
+            }
+            HStack(spacing: 8) {
+                Button(action: actions.openClips) {
+                    Label("Open Clips", systemImage: BlitzSymbols.library)
+                        .frame(maxWidth: .infinity)
+                }
+                .blitzButton(.secondary)
+                .controlSize(.small)
+
+                Button(action: actions.saveLastClipToPhotos) {
+                    Label("Save to Photos", systemImage: BlitzSymbols.saveToMac)
+                        .frame(maxWidth: .infinity)
+                }
+                .blitzButton(.accent)
+                .controlSize(.small)
+            }
+        }
+        .padding(14)
+        .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+    }
+
+    private func warningBanner(_ warning: String) -> some View {
+        warningLine(warning)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+    }
+
+    private func infoBanner(_ message: String) -> some View {
+        Text(message)
+            .font(BlitzType.label)
+            .foregroundStyle(BlitzUI.primaryText)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
     }
 
     private var recordingControls: some View {
         VStack(spacing: 12) {
             if let warning = presentation.warning {
-                warningLine(warning)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+                warningBanner(warning)
             }
-            if presentation.isMacConnected {
+            if presentation.isStandaloneRecording || presentation.isMacConnected {
                 HStack(spacing: 10) {
                     Button(action: actions.markMoment) {
-                        Label("Mark moment", systemImage: "bookmark")
+                        Label(momentButtonTitle, systemImage: "bookmark")
                             .frame(maxWidth: .infinity)
                     }
                     .blitzButton(.secondary)
@@ -238,6 +426,13 @@ struct CompanionCameraOverlay: View {
             .blitzButton(.record)
             .controlSize(.extraLarge)
         }
+    }
+
+    private var momentButtonTitle: String {
+        if presentation.isStandaloneRecording, presentation.standaloneMomentCount > 0 {
+            return "Mark (\(presentation.standaloneMomentCount))"
+        }
+        return "Mark moment"
     }
 
     private var statusCard: some View {
@@ -295,14 +490,14 @@ struct CompanionCameraOverlay: View {
     private var cardActions: some View {
         switch presentation.stage {
         case .failed:
-            Button("See details", action: actions.showDetails)
-                .blitzButton(.secondary)
+            HStack(spacing: 8) {
+                Button("Record on Device", systemImage: "record.circle", action: actions.startRecording)
+                    .blitzButton(.accent)
+                Button("Connection Details", action: actions.showDetails)
+                    .blitzButton(.secondary)
+            }
         case .saved:
             Button("Open Clips", systemImage: BlitzSymbols.library, action: actions.openClips)
-                .blitzButton(.secondary)
-        case .ready where presentation.waitingClipCount > 0:
-            Button(Self.waitingTitle(presentation.waitingClipCount), systemImage: BlitzSymbols.library,
-                   action: actions.openClips)
                 .blitzButton(.secondary)
         default:
             EmptyView()
@@ -323,7 +518,7 @@ struct CompanionCameraOverlay: View {
         case .stopping: "Finishing the clip"
         case .sending(let fraction):
             (fraction ?? 0) >= 0.995 ? "Finishing on your Mac" : "Sending to your Mac"
-        case .saved: "Saved on this iPhone"
+        case .saved: "Saved on this device"
         case .failed: "Recording stopped"
         case .pairing, .recording: ""
         }
@@ -332,24 +527,19 @@ struct CompanionCameraOverlay: View {
     private var cardDetail: String? {
         switch presentation.stage {
         case .ready:
-            presentation.captureFacts ?? "Your Mac starts and stops each take."
+            presentation.captureFacts
         case .sending(let fraction):
             (fraction ?? 0) >= 0.995
                 ? "Verifying and importing the clip."
                 : "Keep BlitzRecorder open on both devices."
         case .saved:
-            "Your Mac imports it the next time it connects."
+            "Saved in Clips. Share, save to Photos, or let your Mac import it when connected."
         case .failed(let message):
             message
         default:
             presentation.captureFacts
         }
     }
-
-    static func waitingTitle(_ count: Int) -> String {
-        count == 1 ? "1 clip waiting to send" : "\(count) clips waiting to send"
-    }
-
 }
 
 private struct CompanionPairingCard: View {
@@ -374,14 +564,11 @@ private struct CompanionPairingCard: View {
             switch pairing.step {
             case .waitingForMac:
                 HStack(spacing: 10) {
-                    if Self.needsRetry(pairing.connection) {
-                        Button("Try again", systemImage: "arrow.clockwise", action: actions.findMac)
-                            .blitzButton(.secondary)
-                    }
+                    Button("Try again", systemImage: "arrow.clockwise", action: actions.findMac)
+                        .blitzButton(.secondary)
                     Spacer(minLength: 8)
-                    Link("No Mac app yet?", destination: BlitzRecorderProductIdentity.macInstallURL)
-                        .font(BlitzType.label)
-                        .foregroundStyle(BlitzUI.accent)
+                    Button("Use Standalone", action: actions.declineMac)
+                        .blitzButton(.quiet)
                 }
             case .approval:
                 Button(action: actions.approveMac) {
@@ -409,16 +596,21 @@ private struct CompanionPairingCard: View {
                     }
                 }
             case .code:
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(pairing.code)
                         .font(BlitzType.largeTitle.monospacedDigit())
                         .tracking(6)
                         .foregroundStyle(BlitzUI.primaryText)
                         .textSelection(.enabled)
                         .accessibilityLabel("Pairing code \(pairing.code.map(String.init).joined(separator: " "))")
-                    Text("Type it on your Mac when it asks.")
-                        .font(BlitzType.body)
-                        .foregroundStyle(BlitzUI.secondaryText)
+                    HStack {
+                        Text("Type it on your Mac when asked.")
+                            .font(BlitzType.body)
+                            .foregroundStyle(BlitzUI.secondaryText)
+                        Spacer()
+                        Button("Close", action: actions.declineMac)
+                            .blitzButton(.quiet)
+                    }
                 }
             }
         }
@@ -428,7 +620,7 @@ private struct CompanionPairingCard: View {
 
     private var title: String {
         switch pairing.step {
-        case .waitingForMac: "Open BlitzRecorder on your Mac"
+        case .waitingForMac: "Pair with BlitzRecorder on Mac"
         case .approval: pairing.macName.map { "Connect to \($0)?" } ?? "Connect to your Mac?"
         case .code: "Enter this code on your Mac"
         case .updateNeeded(let macIsOlder): macIsOlder ? "Update BlitzRecorder on your Mac" : "Update this app"
@@ -437,21 +629,12 @@ private struct CompanionPairingCard: View {
 
     private var subtitle: String {
         switch pairing.step {
-        case .waitingForMac: Self.needsRetry(pairing.connection)
-            ? "Can’t reach your Mac. Check that both are on the same Wi‑Fi, then try again."
-            : "Choose this iPhone as the camera. Same Wi‑Fi on both."
-        case .approval: "BlitzRecorder on this Mac wants to use your iPhone as its camera. It is remembered for next time."
+        case .waitingForMac: "Open BlitzRecorder on the same Wi‑Fi or USB‑C cable, or close to record standalone."
+        case .approval: "BlitzRecorder wants to use this camera. It reconnects automatically next time."
         case .code: "Only needed once. After that, your Mac connects on its own."
         case .updateNeeded(let macIsOlder): macIsOlder
-            ? "This iPhone app is newer than BlitzRecorder on your Mac. Update the Mac app, then try again."
+            ? "This app is newer than BlitzRecorder on your Mac. Update the Mac app, then try again."
             : "BlitzRecorder on your Mac is newer than this app. Update BlitzRecorder Camera from the App Store."
-        }
-    }
-
-    private static func needsRetry(_ connection: RemoteCameraConnectionState) -> Bool {
-        switch connection {
-        case .degraded, .disconnected, .unavailable: true
-        case .discovering, .pairing, .connected: false
         }
     }
 }
@@ -480,10 +663,10 @@ private struct CompanionMicMeterPill: View {
                             .frame(width: max(4, proxy.size.width * min(1, max(0, level))))
                     }
                 }
-                .frame(width: 54, height: 6)
+                .frame(width: 34, height: 6)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(minHeight: BlitzControlMetrics.height(.regular))
         .blitzGlass(cornerRadius: BlitzUI.cardRadius)
         .accessibilityElement(children: .combine)
@@ -492,33 +675,78 @@ private struct CompanionMicMeterPill: View {
 }
 
 private struct CompanionTeleprompterCard: View {
-    let text: String
-    let size: RemoteCameraTeleprompterSize
+    struct Configuration {
+        let text: String
+        let size: RemoteCameraTeleprompterSize
+        let isScrolling: Bool
+        let pointsPerSecond: Double
+        let resetToken: Int
+        let isMacManaged: Bool
+        let onToggleScroll: () -> Void
+        let onReset: () -> Void
+        let onEdit: () -> Void
+    }
+
+    let configuration: Configuration
     @State private var isCollapsed = false
+    @State private var scrollOffset: CGFloat = 0
+    @State private var textHeight: CGFloat = 0
 
     private var textFont: Font {
-        switch size {
+        switch configuration.size {
         case .compact: return BlitzType.caption
-        case .regular: return BlitzType.body
+        case .regular: return BlitzType.callout
         case .large: return BlitzType.title
         }
     }
 
     private var maxCardHeight: CGFloat {
-        switch size {
-        case .compact: return 96
-        case .regular: return 124
-        case .large: return 156
+        switch configuration.size {
+        case .compact: return 104
+        case .regular: return 138
+        case .large: return 172
         }
+    }
+
+    private var maxScrollOffset: CGFloat {
+        max(0, textHeight - maxCardHeight + 24)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label("Teleprompter", systemImage: "text.alignleft")
-                    .font(BlitzType.captionEmphasis)
-                    .foregroundStyle(BlitzUI.secondaryText)
-                Spacer(minLength: 8)
+                Label(
+                    configuration.isMacManaged ? "Studio Teleprompter" : "Teleprompter",
+                    systemImage: "text.alignleft"
+                )
+                .font(BlitzType.captionEmphasis)
+                .foregroundStyle(BlitzUI.secondaryText)
+                Spacer(minLength: 6)
+                if !configuration.isMacManaged, !isCollapsed {
+                    Button(action: configuration.onToggleScroll) {
+                        Image(systemName: configuration.isScrolling ? "pause.fill" : "play.fill")
+                    }
+                    .blitzButton(.quiet)
+                    .controlSize(.mini)
+                    .accessibilityLabel(configuration.isScrolling ? "Pause teleprompter scroll" : "Start teleprompter scroll")
+
+                    Button(action: {
+                        scrollOffset = 0
+                        configuration.onReset()
+                    }) {
+                        Image(systemName: "arrow.counterclockwise")
+                    }
+                    .blitzButton(.quiet)
+                    .controlSize(.mini)
+                    .accessibilityLabel("Reset teleprompter to top")
+
+                    Button(action: configuration.onEdit) {
+                        Image(systemName: BlitzSymbols.rename)
+                    }
+                    .blitzButton(.quiet)
+                    .controlSize(.mini)
+                    .accessibilityLabel("Edit teleprompter script")
+                }
                 Button {
                     isCollapsed.toggle()
                 } label: {
@@ -529,23 +757,53 @@ private struct CompanionTeleprompterCard: View {
                 .accessibilityLabel(isCollapsed ? "Show teleprompter" : "Hide teleprompter")
             }
             if !isCollapsed {
-                ScrollView(.vertical, showsIndicators: true) {
-                    Text(text)
+                if configuration.isMacManaged {
+                    Text(configuration.text)
                         .font(textFont)
                         .foregroundStyle(BlitzUI.primaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        Text(configuration.text)
+                            .font(textFont)
+                            .foregroundStyle(BlitzUI.primaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .multilineTextAlignment(.leading)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { newHeight in
+                                textHeight = newHeight
+                            }
+                            .offset(y: -min(scrollOffset, maxScrollOffset))
+                    }
+                    .frame(height: textHeight > 0 ? min(textHeight + 4, maxCardHeight) : nil)
+                    .frame(maxHeight: maxCardHeight)
+                    .clipped()
                 }
-                .frame(maxHeight: maxCardHeight)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .blitzGlass(cornerRadius: BlitzUI.surfaceRadius)
+        .onChange(of: configuration.resetToken) { _, _ in
+            scrollOffset = 0
+        }
+        .task(id: configuration.isScrolling) {
+            guard configuration.isScrolling else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled else { break }
+                if maxScrollOffset > 0 {
+                    scrollOffset = min(maxScrollOffset, scrollOffset + CGFloat(configuration.pointsPerSecond * 0.05))
+                }
+            }
+        }
     }
 }
 
-private struct CompanionSceneCropGuide: View {
+struct CompanionSceneCropGuide: View {
     let cropRect: RemoteCameraNormalizedRect
 
     var body: some View {
@@ -571,45 +829,29 @@ private struct CompanionSceneCropGuide: View {
     }
 }
 
-#Preview("Pairing") {
+#Preview("Standalone Ready") {
     CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .pairing(.init(code: "482913", connection: .pairing, step: .approval, macName: "Virgile’s MacBook Pro")), macName: nil,
-        captureFacts: nil, warning: nil, waitingClipCount: 0
-    ))
-}
-
-#Preview("Waiting") {
-    CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .pairing(.init(code: "482913", connection: .discovering, step: .waitingForMac, macName: nil)), macName: nil,
-        captureFacts: nil, warning: nil, waitingClipCount: 0
-    ))
-}
-
-#Preview("Ready") {
-    CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .ready, macName: "Virgile’s MacBook Pro",
-        captureFacts: "Wide · 4K · 30 fps", warning: nil, waitingClipCount: 2
-    ))
-}
-
-#Preview("Recording") {
-    CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .recording(elapsed: "12:31"), macName: "Virgile’s MacBook Pro",
-        captureFacts: "Wide · 4K · 30 fps", warning: "iPhone camera lens looks smudged; wipe it clean", waitingClipCount: 0
-    ))
-}
-
-#Preview("Sending") {
-    CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .sending(fraction: 0.42), macName: "Virgile’s MacBook Pro",
-        captureFacts: nil, warning: nil, waitingClipCount: 0
-    ))
-}
-
-#Preview("Failed") {
-    CompanionCameraPreviewHost(presentation: .init(
-        isMacConnected: true, stage: .failed(message: "The Mac disconnected during the take. The clip is saved on this iPhone."),
-        macName: "Virgile’s MacBook Pro", captureFacts: nil, warning: nil, waitingClipCount: 0
+        isMacConnected: false,
+        isStandaloneRecording: false,
+        isStandalonePaused: false,
+        standaloneMomentCount: 0,
+        cameraAuthorizationDenied: false,
+        stage: .ready,
+        macName: nil,
+        captureFacts: "Wide · 4K · 60 fps",
+        warning: nil,
+        statusBanner: nil,
+        waitingClipCount: 3,
+        lastSavedClip: nil,
+        availableLenses: [.ultraWide, .wide, .telephoto, .frontWide],
+        selectedLens: .wide,
+        framingGuide: .vertical9x16,
+        supportsTorch: true,
+        isTorchOn: false,
+        teleprompter: .init(isEnabled: true, scriptText: StandaloneTeleprompterSettings.sampleScript),
+        isTeleprompterScrolling: false,
+        teleprompterResetToken: 0,
+        studioHUD: nil
     ))
 }
 
@@ -618,10 +860,15 @@ private struct CompanionCameraPreviewHost: View {
 
     var body: some View {
         CompanionCameraOverlay(presentation: presentation, actions: .init(
-            approveMac: {}, useCode: {}, declineMac: {}, findMac: {}, showDetails: {}, stop: {}, openClips: {}
+            startRecording: {}, stop: {}, togglePause: {}, markMoment: {},
+            selectLens: { _ in }, flipLens: {}, toggleTorch: {},
+            openTeleprompter: {}, toggleTeleprompterScroll: {}, resetTeleprompterScroll: {},
+            openCameraControls: {}, openClips: {}, saveLastClipToPhotos: {},
+            dismissLastClipBanner: {}, openSystemSettings: {},
+            approveMac: {}, useCode: {}, declineMac: {}, findMac: {}, showDetails: {}
         ))
         .background {
-            LinearGradient(colors: [.indigo, .brown, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
+            LinearGradient(colors: [.indigo, .teal, .black], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)

@@ -7,19 +7,29 @@ struct CameraRecordingPlaybackView: View {
     let recording: CameraPendingRecording
     let retryImport: () -> Void
     let delete: () -> Void
+    var onClipsMutated: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("blitzreels.playbackCardDismissed") private var isBlitzReelsCardDismissed = false
     @State private var playback: CameraRecordingPlaybackModel
     @State private var zoomResetToken = 0
+    @State private var showsTrimSheet = false
+    @State private var isSavingToPhotos = false
+    @State private var isOpeningBlitzReels = false
+    @State private var hasSavedToPhotos = false
+    @State private var actionBanner: String?
+    @State private var actionError: String?
 
     init(
         recording: CameraPendingRecording,
         retryImport: @escaping () -> Void,
-        delete: @escaping () -> Void
+        delete: @escaping () -> Void,
+        onClipsMutated: @escaping (String) -> Void = { _ in }
     ) {
         self.recording = recording
         self.retryImport = retryImport
         self.delete = delete
+        self.onClipsMutated = onClipsMutated
         _playback = State(initialValue: CameraRecordingPlaybackModel(url: recording.url))
     }
 
@@ -29,7 +39,7 @@ struct CameraRecordingPlaybackView: View {
                 .ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 18) {
                     ZoomablePlayerSurface(player: playback.player, resetToken: zoomResetToken)
                         .frame(maxWidth: .infinity)
                         .aspectRatio(playback.displayAspectRatio, contentMode: .fit)
@@ -37,21 +47,65 @@ struct CameraRecordingPlaybackView: View {
                         .clipShape(RoundedRectangle(cornerRadius: BlitzUI.surfaceRadius, style: .continuous))
                         .accessibilityLabel("Recording preview")
 
+                    if let actionBanner {
+                        Label(actionBanner, systemImage: "checkmark.circle.fill")
+                            .font(BlitzType.label)
+                            .foregroundStyle(BlitzUI.accent)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background { BlitzSelectedBackground(cornerRadius: BlitzUI.cardRadius) }
+                    }
+                    if let actionError {
+                        Label(actionError, systemImage: "exclamationmark.triangle")
+                            .font(BlitzType.label)
+                            .foregroundStyle(BlitzUI.warning)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background { BlitzSelectedBackground(cornerRadius: BlitzUI.cardRadius) }
+                    }
+
                     playbackControls
+
+                    clipActionsCard
+
+                    if !isBlitzReelsCardDismissed {
+                        BlitzReelsPlaybackHandoffCard(configuration: .init(
+                            durationSeconds: playback.durationSeconds,
+                            isBusy: isOpeningBlitzReels,
+                            onOpen: {
+                                playback.pause()
+                                Task { await handoffToBlitzReels() }
+                            },
+                            onDismiss: {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    isBlitzReelsCardDismissed = true
+                                }
+                            }
+                        ))
+                    }
+
+                    if !recording.markedMomentsSeconds.isEmpty {
+                        markedMomentsSection
+                    }
 
                     metadata
                 }
                 .padding()
             }
         }
-        .navigationTitle("Recording")
+        .navigationTitle("Clip")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button("Send Again", systemImage: "arrow.clockwise") {
-                    retryImport()
+                ShareLink(item: recording.url) {
+                    Label("Share", systemImage: BlitzSymbols.export)
                 }
-                .disabled(recording.takeID == nil)
+
+                if recording.canSendToMac {
+                    Button("Send to Mac", systemImage: "arrow.clockwise") {
+                        retryImport()
+                    }
+                }
 
                 Button("Delete", systemImage: BlitzSymbols.delete, role: .destructive) {
                     playback.pause()
@@ -60,6 +114,17 @@ struct CameraRecordingPlaybackView: View {
                 }
             }
         }
+        .sheet(isPresented: $showsTrimSheet) {
+            CameraClipTrimSheet(configuration: .init(
+                recording: recording,
+                durationSeconds: playback.durationSeconds,
+                onFinished: { message in
+                    playback.reload()
+                    actionBanner = message
+                    onClipsMutated(message)
+                }
+            ))
+        }
         .onAppear {
             playback.start()
         }
@@ -67,6 +132,97 @@ struct CameraRecordingPlaybackView: View {
             playback.pause()
         }
         .tint(BlitzUI.accent)
+    }
+
+    private var clipActionsCard: some View {
+        VStack(spacing: 10) {
+            Button {
+                Task { await saveToPhotos() }
+            } label: {
+                Label(isSavingToPhotos ? "Saving..." : "Save to Photos", systemImage: BlitzSymbols.saveToMac)
+                    .frame(maxWidth: .infinity)
+            }
+            .blitzButton(.accent)
+            .controlSize(.large)
+            .disabled(isSavingToPhotos)
+
+            HStack(spacing: 10) {
+                ShareLink(item: recording.url) {
+                    Label("Share", systemImage: BlitzSymbols.export)
+                        .frame(maxWidth: .infinity)
+                }
+                .blitzButton(.secondary)
+                .controlSize(.large)
+
+                Button {
+                    playback.pause()
+                    showsTrimSheet = true
+                } label: {
+                    Label("Trim", systemImage: BlitzSymbols.edit)
+                        .frame(maxWidth: .infinity)
+                }
+                .blitzButton(.secondary)
+                .controlSize(.large)
+                .disabled(!playback.canSeek || playback.durationSeconds < 0.6)
+            }
+        }
+        .padding()
+        .background { BlitzSelectedBackground(cornerRadius: BlitzUI.surfaceRadius) }
+    }
+
+    private var markedMomentsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BlitzUI.sectionLabel("Marked Moments")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(recording.markedMomentsSeconds.enumerated()), id: \.offset) { index, seconds in
+                        Button {
+                            playback.jump(to: seconds)
+                        } label: {
+                            Label(
+                                "#\(index + 1)  \(CameraRecordingPlaybackModel.timeLabel(for: seconds))",
+                                systemImage: "bookmark"
+                            )
+                        }
+                        .blitzButton(.secondary)
+                        .controlSize(.small)
+                    }
+                }
+            }
+        }
+        .padding()
+        .background { BlitzSelectedBackground(cornerRadius: BlitzUI.surfaceRadius) }
+    }
+
+    private func saveToPhotos() async {
+        isSavingToPhotos = true
+        actionError = nil
+        actionBanner = nil
+        defer { isSavingToPhotos = false }
+        do {
+            try await CameraPhotoLibraryExporter.saveVideoToPhotos(at: recording.url)
+            hasSavedToPhotos = true
+            actionBanner = "Saved to your Photo Library"
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func handoffToBlitzReels() async {
+        isOpeningBlitzReels = true
+        actionError = nil
+        defer { isOpeningBlitzReels = false }
+        let outcome = await BlitzReelsCompanionHandoff.perform(.init(
+            clipURL: recording.url,
+            alreadySavedToPhotos: hasSavedToPhotos
+        ))
+        switch outcome {
+        case .openedInstalledApp(let saved), .presentedAppStore(let saved):
+            if saved {
+                hasSavedToPhotos = true
+                actionBanner = "Saved to Photos for BlitzReels"
+            }
+        }
     }
 
     private var playbackControls: some View {
@@ -79,8 +235,8 @@ struct CameraRecordingPlaybackView: View {
                         playback.isPlaying ? "Pause" : "Play",
                         systemImage: playback.isPlaying ? "pause.fill" : "play.fill"
                     )
-                        .labelStyle(.iconOnly)
-                        .frame(width: 22)
+                    .labelStyle(.iconOnly)
+                    .frame(width: 22)
                 }
                 .blitzButton(.accent)
 
@@ -127,7 +283,7 @@ struct CameraRecordingPlaybackView: View {
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 10) {
             LabeledContent("Created", value: recording.createdAtLabel)
-            LabeledContent("File", value: recording.fileName)
+            LabeledContent("Source", value: recording.isStandalone ? "Recorded on this device" : "Paired Mac take")
             LabeledContent("Size", value: recording.byteCountLabel)
             LabeledContent("Resolution", value: playback.resolutionLabel)
             LabeledContent("Codec", value: playback.codecLabel)
@@ -143,6 +299,7 @@ struct CameraRecordingPlaybackView: View {
 @MainActor
 @Observable
 private final class CameraRecordingPlaybackModel {
+    private let url: URL
     let player: AVPlayer
 
     var currentSeconds = 0.0
@@ -161,6 +318,7 @@ private final class CameraRecordingPlaybackModel {
     private var endObserver: NSObjectProtocol?
 
     init(url: URL) {
+        self.url = url
         player = AVPlayer(url: url)
         loadMetadata(from: url)
     }
@@ -204,6 +362,20 @@ private final class CameraRecordingPlaybackModel {
                 self?.didFinishPlayback()
             }
         }
+    }
+
+    func reload() {
+        tearDown()
+        let item = AVPlayerItem(url: url)
+        player.replaceCurrentItem(with: item)
+        currentSeconds = 0
+        loadMetadata(from: url)
+        start()
+    }
+
+    func jump(to seconds: Double) {
+        currentSeconds = clamped(seconds)
+        seek(to: currentSeconds)
     }
 
     func togglePlayback() {
@@ -326,7 +498,7 @@ private final class CameraRecordingPlaybackModel {
         return max(seconds, 0)
     }
 
-    private static func timeLabel(for seconds: Double) -> String {
+    static func timeLabel(for seconds: Double) -> String {
         guard seconds.isFinite else { return "--:--" }
         let totalSeconds = max(Int(seconds.rounded()), 0)
         let minutes = totalSeconds / 60

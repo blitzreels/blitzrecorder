@@ -41,32 +41,61 @@ final class CameraCompanionStore {
     }
     var transferProgressLabel = "Ready"
     var previewHealthLabel = "Waiting"
+    var isCameraTabActive = true {
+        didSet { refreshEnergyPolicy() }
+    }
+    var isStandaloneRecording = false {
+        didSet { refreshEnergyPolicy() }
+    }
+    var isStandalonePaused = false
+    var standaloneElapsedSeconds = 0
+    var standaloneMarkedMoments: [Double] = []
+    var standaloneTakeID: UUID?
+    var standaloneTimer: Timer?
+    var standaloneStatusBanner: String?
+    var lastSavedStandaloneClip: CameraPendingRecording?
+    var cameraAuthorizationDenied = false
+    var framingGuide: StandaloneFramingGuide = .off {
+        didSet {
+            UserDefaults.standard.set(framingGuide.rawValue, forKey: Key.framingGuide)
+        }
+    }
+    var teleprompter = StandaloneTeleprompterSettings() {
+        didSet {
+            guard teleprompter != oldValue, let data = try? JSONEncoder().encode(teleprompter) else { return }
+            UserDefaults.standard.set(data, forKey: Key.teleprompter)
+        }
+    }
+    var isTeleprompterScrolling = false {
+        didSet { refreshEnergyPolicy() }
+    }
+    var teleprompterResetToken = 0
     var hasCompletedPairing: Bool {
         isPairedWithMac
     }
     var hasPairedMac: Bool {
         isPairedWithMac || connectionSession.hasTrustedMac
     }
-    /// The preview stays on through a take even if the Mac drops: attaching a new preview layer to the session
-    /// mid-take ends the recording.
     var isLiveCameraPreviewEnabled: Bool {
-        (isPairedWithMac || isTakeInProgress) && camera.isPreviewRunning
+        camera.isPreviewRunning
     }
     var isTakeInProgress: Bool {
+        if isStandaloneRecording { return true }
         switch recordingPhase {
-        case .preparing, .recording, .stopping: true
-        case .idle, .transferring, .pendingImport, .failed: false
+        case .preparing, .recording, .stopping: return true
+        case .idle, .transferring, .pendingImport, .failed: return false
         }
     }
     var transferFraction: Double? {
         activeTransferProgress?.fraction
     }
+    var recordingPaused = false
     private var timer: Timer?
     private var keepAwakeTimer: Timer?
     private var previewHealthTimer: Timer?
-    private var activeRecordingURL: URL?
+    var activeRecordingURL: URL?
     private var activeTransferProgress: RemoteCameraTransferProgress?
-    private var isPairedWithMac = false
+    var isPairedWithMac = false
     private var settingsApplyTask: Task<Void, Never>?
     private var lastTelemeteredPreviewHealthState: CameraPreviewHealthTelemetryState?
     private var isSceneActive = true
@@ -231,12 +260,22 @@ final class CameraCompanionStore {
     private enum Key {
         static let cameraSettings = "remoteCamera.lastAppliedSettings"
         static let keepsRecordingsAfterMacImport = "remoteCamera.keepsRecordingsAfterMacImport"
+        static let framingGuide = "standaloneCamera.framingGuide"
+        static let teleprompter = "standaloneCamera.teleprompter"
     }
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Key.cameraSettings),
            let saved = try? JSONDecoder().decode(RemoteCameraSettings.self, from: data) {
             activeSettings = saved
+        }
+        if let rawGuide = UserDefaults.standard.string(forKey: Key.framingGuide),
+           let savedGuide = StandaloneFramingGuide(rawValue: rawGuide) {
+            framingGuide = savedGuide
+        }
+        if let data = UserDefaults.standard.data(forKey: Key.teleprompter),
+           let savedPrompt = try? JSONDecoder().decode(StandaloneTeleprompterSettings.self, from: data) {
+            teleprompter = savedPrompt
         }
         keepsRecordingsAfterMacImport = UserDefaults.standard.bool(forKey: Key.keepsRecordingsAfterMacImport)
     }
@@ -275,19 +314,36 @@ final class CameraCompanionStore {
         }
         camera.onRecordingFinishedUnexpectedly = { [weak self] result in
             Task { @MainActor in
-                self?.recordingRuntime.handleUnexpectedRecordingFinish(result)
+                guard let self else { return }
+                if self.isStandaloneRecording {
+                    self.handleUnexpectedStandaloneFinish(result)
+                } else {
+                    self.recordingRuntime.handleUnexpectedRecordingFinish(result)
+                }
             }
         }
         camera.onCaptureWarningChanged = { [weak self] _ in
             self?.sendTelemetry()
         }
+        camera.setMonitorPreviewDeliverySuspended(!isPairedWithMac)
         refreshPendingRecordings()
         hasStarted = true
+        #if targetEnvironment(simulator)
+        let isDemoScene = ProcessInfo.processInfo.arguments.contains("-blitzDemoScene")
+        if !isDemoScene {
+            connectionSession.start()
+        }
+        #else
         connectionSession.start()
+        #endif
         statusMessage = pendingRecordingCount > 0
             ? pendingImportLibrary.pendingImportStatus(pendingCount: pendingRecordingCount)
-            : "Waiting for Mac"
+            : "Ready"
         refreshEnergyPolicy()
+        await bootstrapDemoStateIfNeeded()
+        if UserDefaults.standard.bool(forKey: "onboarding.completed") {
+            await activateStandaloneCameraIfNeeded()
+        }
     }
 
     func setSceneActive(_ active: Bool) {
@@ -303,6 +359,9 @@ final class CameraCompanionStore {
                 || (becameActive && !isPairedWithMac && !isTakeInProgress)
             if hasStarted && needsRestart {
                 connectionSession.retry()
+            }
+            if hasStarted, isCameraTabActive, !isTakeInProgress, UserDefaults.standard.bool(forKey: "onboarding.completed") {
+                Task { await activateStandaloneCameraIfNeeded() }
             }
         }
         refreshEnergyPolicy()
@@ -363,8 +422,10 @@ final class CameraCompanionStore {
         CameraCompanionEnergyPolicy(
             isSceneActive: isSceneActive,
             isPairedWithMac: isPairedWithMac,
-            isCameraRecording: camera.isRecording,
-            recordingPhase: recordingPhase
+            isCameraRecording: camera.isRecording || isStandaloneRecording,
+            recordingPhase: recordingPhase,
+            isCameraTabActive: isCameraTabActive,
+            isTeleprompterScrolling: isTeleprompterScrolling
         )
     }
 
@@ -401,6 +462,11 @@ final class CameraCompanionStore {
     }
 
     private func startPreviewHealthHeartbeat() {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-blitzDemoScene") {
+            return
+        }
+        #endif
         guard previewHealthTimer == nil else { return }
         previewHealthTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -417,15 +483,27 @@ final class CameraCompanionStore {
     }
 
     func stopFromPhone() {
+        if isStandaloneRecording {
+            Task { await stopStandaloneRecording() }
+            return
+        }
         recordingRuntime.stopFromPhone()
     }
 
     func markMomentFromPhone() {
+        if isStandaloneRecording {
+            markStandaloneMoment()
+            return
+        }
         guard isPairedWithMac else { return }
         send(.studioAction(.markMoment))
     }
 
     func togglePauseFromPhone() {
+        if isStandaloneRecording {
+            toggleStandalonePause()
+            return
+        }
         guard isPairedWithMac else { return }
         send(.studioAction(.togglePause))
     }
@@ -476,7 +554,7 @@ final class CameraCompanionStore {
         connectionSession.retry()
     }
 
-    private func refreshDeviceState() {
+    func refreshDeviceState() {
         let thermalState = ProcessInfo.processInfo.thermalState
         thermalStateLabel = CameraDeviceStatus.phoneHeatLabel(for: thermalState)
 
@@ -485,7 +563,7 @@ final class CameraCompanionStore {
         }
     }
 
-    private func refreshPendingRecordings() {
+    func refreshPendingRecordings() {
         applyPendingImportSnapshot(pendingImportLibrary.refresh())
     }
 
@@ -498,7 +576,11 @@ final class CameraCompanionStore {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.elapsedSeconds += 1
+                guard let self, self.recordingPhase == .recording else { return }
+                let duration = self.camera.movieOutput.recordedDuration.seconds
+                if duration.isFinite, duration >= 0 {
+                    self.elapsedSeconds = Int(duration)
+                }
             }
         }
     }
@@ -509,6 +591,11 @@ final class CameraCompanionStore {
     }
 
     private func applyConnectionSnapshot(_ snapshot: CompanionConnectionSnapshot) {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-blitzDemoScene") {
+            return
+        }
+        #endif
         connectionState = snapshot.connectionState
         pairedMacName = snapshot.pairedMacName
         if !snapshot.isPairedWithMac,
@@ -525,6 +612,7 @@ final class CameraCompanionStore {
         isPairedWithMac = snapshot.isPairedWithMac
         if wasPaired != isPairedWithMac {
             monitorPreviewPipeline.reset()
+            camera.setMonitorPreviewDeliverySuspended(!isPairedWithMac)
             if isPairedWithMac {
                 camera.resetMonitorPreviewEncoder()
             }
@@ -534,7 +622,15 @@ final class CameraCompanionStore {
     }
 
     private func applyRecordingSnapshot(_ snapshot: CameraCompanionRecordingSnapshot) {
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-blitzDemoScene") {
+            return
+        }
+        #endif
         recordingPhase = snapshot.phase
+        if recordingPhase != .recording {
+            recordingPaused = false
+        }
         activeRecordingURL = snapshot.activeRecordingURL
         activeTransferProgress = snapshot.activeTransferProgress
         monitorPreviewPipeline.setTransferActive(snapshot.activeTransferProgress != nil)
@@ -581,10 +677,18 @@ final class CameraCompanionStore {
             }
         case .updateStudioHUD(let hud):
             guard isCommandAllowed() else { return }
+            if recordingPhase == .recording, hud.isRecording, recordingPaused != hud.isPaused {
+                recordingPaused = hud.isPaused
+                camera.setRecordingPaused(hud.isPaused)
+            }
             studioHUD = hud
             camera.setHighQualityMonitorPreferred(hud.highQualityMonitor)
         case .prepare, .start, .stop, .requestTransfer:
             guard isCommandAllowed() else { return }
+            if isStandaloneRecording {
+                send(.failed(takeID: nil, reason: "iPhone is currently recording a standalone take."))
+                return
+            }
             recordingRuntime.handle(command)
         case .transferAck, .cancel:
             recordingRuntime.handle(command)
@@ -651,7 +755,9 @@ final class CameraCompanionStore {
     }
 
     @discardableResult
-    private func ensureCameraActiveForMac() async -> Bool {
+    func ensureCameraActiveForMac() async -> Bool {
+        let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraAuthorizationDenied = (authStatus == .denied || authStatus == .restricted)
         if camera.isPreviewRunning, camera.capabilities != nil {
             refreshAvailableLenses()
             return true
@@ -659,20 +765,24 @@ final class CameraCompanionStore {
         guard !camera.captureSettingsAreLockedForRecording else { return false }
         statusMessage = "Getting camera ready"
         await camera.configure(lens: activeSettings.lens)
+        let postAuth = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraAuthorizationDenied = (postAuth == .denied || postAuth == .restricted)
         refreshAvailableLenses()
         if camera.isPreviewRunning, camera.capabilities != nil {
             activeSettings = await camera.apply(settings: activeSettings)
             if activeSettings.usesAutomaticRotation {
                 await applyAutomaticRotationIfNeeded(sendTelemetryWhenChanged: false)
             }
-            camera.requestMonitorPreviewKeyFrame()
+            if isPairedWithMac {
+                camera.requestMonitorPreviewKeyFrame()
+            }
             return true
         }
         statusMessage = camera.statusMessage
         return false
     }
 
-    private func refreshAvailableLenses() {
+    func refreshAvailableLenses() {
         guard let capabilities = camera.capabilities else { return }
         availableLenses = capabilities.supportedLenses.isEmpty ? [.wide] : capabilities.supportedLenses
         if !availableLenses.contains(activeSettings.lens), let firstLens = availableLenses.first {
@@ -680,7 +790,7 @@ final class CameraCompanionStore {
         }
     }
 
-    private func enqueueSettingsApplication(_ operation: @escaping @MainActor () async -> Void) {
+    func enqueueSettingsApplication(_ operation: @escaping @MainActor () async -> Void) {
         let previousSettingsApplyTask = settingsApplyTask
         settingsApplyTask = Task {
             await previousSettingsApplyTask?.value
@@ -696,7 +806,7 @@ final class CameraCompanionStore {
         }
     }
 
-    private func applyAutomaticRotationIfNeeded(sendTelemetryWhenChanged: Bool) async {
+    func applyAutomaticRotationIfNeeded(sendTelemetryWhenChanged: Bool) async {
         guard activeSettings.usesAutomaticRotation else {
             if automaticRotation.setWarning(nil), sendTelemetryWhenChanged {
                 sendTelemetry()

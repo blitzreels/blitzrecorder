@@ -373,12 +373,12 @@ check_screenshots() {
   if [[ "$TARGET" == "all" || "$TARGET" == "ios" ]]; then
     validate_screenshot_set \
       "iPhone 6.9-inch" \
-      "AppStore/ScreenshotAssets/iPhone-6.9" \
+      "AppStore/ScreenshotAssets/iOS/iPhone" \
       "1260x2736" "1290x2796" "1320x2868"
 
     validate_screenshot_set \
       "iPad 13-inch" \
-      "AppStore/ScreenshotAssets/iPad-13" \
+      "AppStore/ScreenshotAssets/iOS/iPad" \
       "2048x2732" "2064x2752"
   fi
 }

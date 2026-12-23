@@ -155,6 +155,13 @@ final class CameraCaptureController {
             statusMessage = "Allow camera access"
             return
         }
+        #if targetEnvironment(simulator)
+        if AVCaptureDevice.default(for: .video) == nil {
+            setCaptureSessionWarning(nil)
+            statusMessage = "Camera ready"
+            return
+        }
+        #endif
         await configureSession(lens: lens)
     }
 
@@ -369,7 +376,7 @@ final class CameraCaptureController {
     func movieOutputIsRecording() async -> Bool {
         let movieOutput = movieOutput
         return await runOnSessionQueue {
-            movieOutput.isRecording
+            movieOutput.isRecording || movieOutput.isRecordingPaused
         }
     }
 

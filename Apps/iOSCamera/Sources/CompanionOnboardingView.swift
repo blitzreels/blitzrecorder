@@ -2,7 +2,7 @@ import BlitzRecorderCore
 import BlitzRecorderDesign
 import SwiftUI
 
-/// Shown once, before pairing, for people who don't know the Mac app yet.
+/// Shown once on first launch, introducing standalone creator recording, teleprompter, and optional Mac Studio sync.
 struct CompanionOnboardingView: View {
     let finish: () -> Void
     @State private var page = 0
@@ -12,31 +12,23 @@ struct CompanionOnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             TabView(selection: $page) {
-                CompanionOnboardingPage(
-                    symbols: ["iphone", "arrow.right", "macbook"],
-                    title: "Turn your iPhone into your Mac’s best camera.",
-                    detail: "Film yourself in sharp, studio quality video while BlitzRecorder on your Mac runs the take."
-                )
+                CompanionOnboardingPage(configuration: .init(
+                    symbols: ["camera", "sparkles", "video"],
+                    title: "Shoot studio-quality creator takes anywhere.",
+                    detail: "Record crisp 4K video with pro lens switching, framing guides, Apple Log or ProRes, and live moment markers."
+                ))
                 .tag(0)
-                CompanionOnboardingPage(
-                    symbols: ["macbook"],
-                    title: "Get BlitzRecorder on your Mac.",
-                    detail: "It’s free. Your Mac starts each recording and keeps every file."
-                ) {
-                    ShareLink(item: BlitzRecorderProductIdentity.macInstallURL) {
-                        Label("Send the link to my Mac", systemImage: BlitzSymbols.export)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .blitzButton(.secondary)
-                    .controlSize(.large)
-                }
+                CompanionOnboardingPage(configuration: .init(
+                    symbols: ["text.alignleft", "eye"],
+                    title: "Read naturally with an eye-level teleprompter.",
+                    detail: "Keep your script right below the lens with adjustable text size and smooth auto-scroll so you never look away."
+                ))
                 .tag(1)
-                CompanionOnboardingPage(
-                    symbols: ["hand.tap"],
-                    title: "Pair with one tap.",
-                    detail: "Open BlitzRecorder, choose this iPhone as the camera, then tap Connect here. "
-                        + "Your Mac reconnects on its own after that."
-                )
+                CompanionOnboardingPage(configuration: .init(
+                    symbols: ["iphone", "arrow.left.and.right", "macbook"],
+                    title: "Save on device, or pair with BlitzRecorder on Mac.",
+                    detail: "Trim, save to Photos, and share clips right on your iPhone or iPad — or connect over Wi-Fi or USB-C as a wireless multi-cam source."
+                ))
                 .tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .always))
@@ -44,12 +36,12 @@ struct CompanionOnboardingView: View {
 
             VStack(spacing: 8) {
                 Button(action: advance) {
-                    Text(page == Self.lastPage ? "Start" : "Continue")
+                    Text(page == Self.lastPage ? "Open Camera" : "Continue")
                         .frame(maxWidth: .infinity)
                 }
                 .blitzButton(.accent)
                 .controlSize(.extraLarge)
-                Button(page == 1 ? "I already have it" : "Skip", action: page == 1 ? advance : finish)
+                Button("Skip", action: finish)
                     .blitzButton(.quiet)
                     .opacity(page == Self.lastPage ? 0 : 1)
                     .disabled(page == Self.lastPage)
@@ -70,43 +62,40 @@ struct CompanionOnboardingView: View {
     }
 }
 
-private struct CompanionOnboardingPage<Accessory: View>: View {
-    let symbols: [String]
-    let title: String
-    let detail: String
-    @ViewBuilder let accessory: Accessory
+private struct CompanionOnboardingPage: View {
+    struct Configuration {
+        let symbols: [String]
+        let title: String
+        let detail: String
+    }
+
+    let configuration: Configuration
 
     var body: some View {
         VStack(spacing: 28) {
             Spacer(minLength: 0)
             HStack(spacing: 18) {
-                ForEach(symbols, id: \.self) { symbol in
-                    BlitzSymbol(configuration: .init(name: symbol, size: symbol == "arrow.right" ? 22 : 52))
-                        .foregroundStyle(symbol == "arrow.right" ? BlitzUI.tertiaryText : BlitzUI.accent)
+                ForEach(configuration.symbols, id: \.self) { symbol in
+                    let isConnector = symbol == "arrow.left.and.right"
+                    BlitzSymbol(configuration: .init(name: symbol, size: isConnector ? 24 : 48))
+                        .foregroundStyle(isConnector ? BlitzUI.tertiaryText : BlitzUI.accent)
                 }
             }
             .frame(height: 120)
             VStack(spacing: 12) {
-                Text(title)
+                Text(configuration.title)
                     .font(BlitzType.largeTitle)
                     .foregroundStyle(BlitzUI.primaryText)
-                Text(detail)
+                Text(configuration.detail)
                     .font(BlitzType.callout)
                     .foregroundStyle(BlitzUI.secondaryText)
             }
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            accessory
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 28)
         .padding(.bottom, 40)
-    }
-}
-
-extension CompanionOnboardingPage where Accessory == EmptyView {
-    init(symbols: [String], title: String, detail: String) {
-        self.init(symbols: symbols, title: title, detail: detail) { EmptyView() }
     }
 }
 

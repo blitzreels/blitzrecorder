@@ -8,6 +8,13 @@ struct CameraPendingRecording: Identifiable, Equatable {
     let createdAtLabel: String
     let byteCount: Int64
     let byteCountLabel: String
+    let isStandalone: Bool
+    let markedMomentsSeconds: [Double]
+    let resolutionSummary: String?
+
+    var canSendToMac: Bool {
+        takeID != nil && !isStandalone
+    }
 }
 
 struct CameraPendingImportSnapshot: Equatable {
@@ -16,6 +23,10 @@ struct CameraPendingImportSnapshot: Equatable {
 
     var count: Int {
         recordings.count
+    }
+
+    var pendingMacCount: Int {
+        recordings.filter(\.canSendToMac).count
     }
 
     static let empty = CameraPendingImportSnapshot(recordings: [], byteCountLabel: "0 KB")
@@ -60,11 +71,11 @@ struct CameraPendingImportLibrary {
         for recording: CameraPendingRecording,
         isPairedWithMac: Bool
     ) -> CameraPendingImportRetryResult {
-        guard let takeID = recording.takeID else {
-            return .failure("This pending recording has no recoverable take ID.")
+        guard recording.canSendToMac, let takeID = recording.takeID else {
+            return .failure("This clip was recorded standalone on this device. Use Share or Save to Photos.")
         }
         guard isPairedWithMac else {
-            return .failure("Reconnect BlitzRecorder before retrying import.")
+            return .failure("Reconnect BlitzRecorder on your Mac before sending this take.")
         }
         return .success(CameraPendingImportRetryRequest(
             takeID: takeID,
@@ -84,9 +95,10 @@ struct CameraPendingImportLibrary {
             )
         }
         removeRecording(recording.url)
+        StandaloneClipMetadataStore.remove(for: recording.url)
         return CameraPendingImportMutationResult(
             snapshot: refresh(),
-            statusMessage: "Deleted pending recording."
+            statusMessage: "Deleted clip."
         )
     }
 
@@ -95,6 +107,7 @@ struct CameraPendingImportLibrary {
         let removableRecordings = recordings.filter { $0.url != activeRecordingURL }
         for recording in removableRecordings {
             removeRecording(recording.url)
+            StandaloneClipMetadataStore.remove(for: recording.url)
         }
         return CameraPendingImportMutationResult(
             snapshot: refresh(),
@@ -106,12 +119,12 @@ struct CameraPendingImportLibrary {
 
     func importCompletedStatus(pendingCount: Int) -> String {
         pendingCount > 0
-            ? "\(pendingCount) clip\(pendingCount == 1 ? "" : "s") ready to send to Mac"
+            ? "\(pendingCount) clip\(pendingCount == 1 ? "" : "s") saved on device"
             : "Sent to Mac"
     }
 
     func pendingImportStatus(pendingCount: Int) -> String {
-        "\(pendingCount) clip\(pendingCount == 1 ? "" : "s") ready to send to Mac"
+        "\(pendingCount) clip\(pendingCount == 1 ? "" : "s") saved"
     }
 
     private func makeSnapshot(recordings: [CameraPendingRecording]) -> CameraPendingImportSnapshot {
@@ -128,14 +141,24 @@ struct CameraPendingImportLibrary {
         let values = try? url.resourceValues(forKeys: [.creationDateKey, .fileSizeKey])
         let fileSize = Int64(values?.fileSize ?? 0)
         let createdAt = values?.creationDate
+        let meta = StandaloneClipMetadataStore.read(for: url)
+        let parsedTakeID = takeID(from: url)
+        let isStandalone = meta?.isStandalone ?? (parsedTakeID == nil)
+        let summaryParts: [String] = [
+            meta?.resolutionLabel,
+            meta?.frameRate.map { "\($0) fps" }
+        ].compactMap { $0 }
         return CameraPendingRecording(
             id: url.path,
-            takeID: takeID(from: url),
+            takeID: isStandalone ? nil : parsedTakeID,
             url: url,
             fileName: url.lastPathComponent,
             createdAtLabel: createdAt.map(shortDateTimeLabel) ?? "Unknown time",
             byteCount: fileSize,
-            byteCountLabel: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
+            byteCountLabel: ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file),
+            isStandalone: isStandalone,
+            markedMomentsSeconds: meta?.markedMomentsSeconds ?? [],
+            resolutionSummary: summaryParts.isEmpty ? nil : summaryParts.joined(separator: " · ")
         )
     }
 

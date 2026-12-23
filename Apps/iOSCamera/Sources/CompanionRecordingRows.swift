@@ -6,6 +6,20 @@ import UIKit
 struct RecordingLibraryRow: View {
     let recording: CameraPendingRecording
 
+    private var detailText: String {
+        let origin = recording.isStandalone ? "On device" : "Mac take"
+        let momentsCount = recording.markedMomentsSeconds.count
+        let momentsLabel = momentsCount > 0
+            ? "\(momentsCount) \(momentsCount == 1 ? "moment" : "moments")"
+            : nil
+        return [
+            origin,
+            recording.resolutionSummary,
+            momentsLabel,
+            recording.byteCountLabel
+        ].compactMap { $0 }.joined(separator: " · ")
+    }
+
     var body: some View {
         HStack(spacing: 12) {
             RecordingThumbnailView(url: recording.url)
@@ -16,11 +30,11 @@ struct RecordingLibraryRow: View {
                     .font(BlitzType.navigation)
                     .foregroundStyle(BlitzUI.primaryText)
                     .lineLimit(1)
-                Text([recording.fileName, recording.byteCountLabel].joined(separator: " · "))
+                Text(detailText)
                     .font(BlitzType.caption)
                     .foregroundStyle(BlitzUI.secondaryText)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .truncationMode(.tail)
             }
             Spacer(minLength: 0)
         }

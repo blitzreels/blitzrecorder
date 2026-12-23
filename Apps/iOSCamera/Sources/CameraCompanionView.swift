@@ -1,6 +1,7 @@
 import BlitzRecorderCore
 import BlitzRecorderDesign
 import SwiftUI
+import UIKit
 
 enum CameraCompanionTab: Hashable {
     case recordings
@@ -23,7 +24,10 @@ enum CameraCompanionTab: Hashable {
 struct CameraCompanionView: View {
     @Bindable var store: CameraCompanionStore
     @Binding var selectedTab: CameraCompanionTab
+    @Environment(\.openURL) private var openURL
     @State private var showsDiagnostics = false
+    @State private var showsTeleprompterEditor = false
+    @State private var showsCameraControls = false
     @AppStorage("onboarding.completed") private var hasCompletedOnboarding = false
 
     var body: some View {
@@ -33,7 +37,11 @@ struct CameraCompanionView: View {
                 cameraTab(presentation)
             }
             Tab("Clips", systemImage: BlitzSymbols.library, value: CameraCompanionTab.library) {
-                CameraMediaLibraryView(store: store)
+                CameraMediaLibraryView(
+                    store: store,
+                    onOpenCamera: { selectedTab = .recordings },
+                    onShowMacPairing: { showsDiagnostics = true }
+                )
             }
         }
         .tint(BlitzUI.accent)
@@ -41,29 +49,88 @@ struct CameraCompanionView: View {
         .sheet(isPresented: $showsDiagnostics) {
             ConnectionDiagnosticsView(store: store)
         }
+        .sheet(isPresented: $showsTeleprompterEditor) {
+            StandaloneTeleprompterEditorSheet(store: store)
+        }
+        .sheet(isPresented: $showsCameraControls) {
+            StandaloneCameraControlsSheet(store: store)
+        }
         .fullScreenCover(isPresented: Binding(
             get: { !hasCompletedOnboarding && !store.hasPairedMac && store.pairingStep == .waitingForMac },
-            set: { if !$0 { hasCompletedOnboarding = true } }
+            set: {
+                if !$0 {
+                    completeOnboarding()
+                }
+            }
         )) {
-            CompanionOnboardingView(finish: { hasCompletedOnboarding = true })
+            CompanionOnboardingView(finish: completeOnboarding)
+        }
+        .onChange(of: selectedTab) { _, nextTab in
+            store.setCameraTabVisible(nextTab == .recordings)
         }
         .onChange(of: presentation.isRecording) { _, isRecording in
             if isRecording { selectedTab = .recordings }
         }
     }
 
+    private func completeOnboarding() {
+        hasCompletedOnboarding = true
+        Task { await store.activateStandaloneCameraIfNeeded() }
+    }
+
     private func cameraTab(_ presentation: CompanionCameraPresentation) -> some View {
-        // The overlay stays inside the safe area; the camera fills behind it.
         CompanionCameraOverlay(presentation: presentation, actions: .init(
+            startRecording: { Task { await store.startStandaloneRecording() } },
+            stop: { store.stopFromPhone() },
+            togglePause: { store.togglePauseFromPhone() },
+            markMoment: { store.markMomentFromPhone() },
+            selectLens: { lens in store.selectStandaloneLens(lens) },
+            flipLens: { store.flipFrontRearLens() },
+            toggleTorch: { store.toggleStandaloneTorch() },
+            openTeleprompter: {
+                if store.teleprompter.trimmedText.isEmpty {
+                    showsTeleprompterEditor = true
+                } else if !store.teleprompter.isEnabled {
+                    store.teleprompter.isEnabled = true
+                } else {
+                    showsTeleprompterEditor = true
+                }
+            },
+            toggleTeleprompterScroll: {
+                store.isTeleprompterScrolling.toggle()
+            },
+            resetTeleprompterScroll: {
+                store.isTeleprompterScrolling = false
+                store.teleprompterResetToken += 1
+            },
+            openCameraControls: { showsCameraControls = true },
+            openClips: { selectedTab = .library },
+            saveLastClipToPhotos: {
+                guard let clip = store.lastSavedStandaloneClip else { return }
+                Task {
+                    do {
+                        try await CameraPhotoLibraryExporter.saveVideoToPhotos(at: clip.url)
+                        store.lastSavedStandaloneClip = nil
+                        store.standaloneStatusBanner = "Saved clip to Photos"
+                    } catch {
+                        store.standaloneStatusBanner = error.localizedDescription
+                    }
+                }
+            },
+            dismissLastClipBanner: {
+                store.lastSavedStandaloneClip = nil
+                store.standaloneStatusBanner = nil
+            },
+            openSystemSettings: {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            },
             approveMac: { store.approvePendingMac() },
             useCode: { store.pairPendingMacWithCode() },
             declineMac: { store.declinePendingMac() },
             findMac: { store.retryConnection() },
-            showDetails: { showsDiagnostics = true },
-            stop: { store.stopFromPhone() },
-            openClips: { selectedTab = .library },
-            markMoment: { store.markMomentFromPhone() },
-            togglePause: { store.togglePauseFromPhone() }
+            showDetails: { showsDiagnostics = true }
         ))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { cameraBackground }
@@ -86,8 +153,53 @@ struct CameraCompanionView: View {
             )
             .ignoresSafeArea()
         } else {
-            BlitzUI.canvasBackground
+            StudioViewfinderBackdrop()
                 .ignoresSafeArea()
+        }
+    }
+}
+
+private struct StudioViewfinderBackdrop: View {
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        BlitzUI.panelBackground,
+                        BlitzUI.canvasBackground
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                RadialGradient(
+                    colors: [
+                        BlitzUI.accent.opacity(0.22),
+                        BlitzUI.trackCamera.opacity(0.10),
+                        .clear
+                    ],
+                    center: .center,
+                    startRadius: 24,
+                    endRadius: 340
+                )
+                #if targetEnvironment(simulator)
+                let ratio = proxy.size.width / max(1, proxy.size.height)
+                let simName: String = if ratio > 1.05 {
+                    "creator_landscape.jpg"
+                } else if ratio > 0.66 {
+                    "creator_ipad.jpg"
+                } else {
+                    "creator_vertical.jpg"
+                }
+                if let uiImage = UIImage(contentsOfFile: "/private/tmp/blitz-sim-studio/\(simName)")
+                    ?? UIImage(contentsOfFile: "/tmp/blitz-sim-studio/\(simName)") {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                }
+                #endif
+            }
         }
     }
 }

@@ -109,6 +109,9 @@ struct CameraPreview: UIViewRepresentable {
 }
 
 final class PreviewView: UIView {
+    #if targetEnvironment(simulator)
+    private let simulatorBackdropLayer = CALayer()
+    #endif
     private let focusOverlayLayer = CALayer()
     private var focusCandidateLayers: [Int: CAShapeLayer] = [:]
     private var focusCandidates: [CameraCinematicFocusCandidate] = []
@@ -133,6 +136,9 @@ final class PreviewView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        #if targetEnvironment(simulator)
+        updateSimulatorBackdrop()
+        #endif
         focusOverlayLayer.frame = bounds
         updateFocusOverlay()
     }
@@ -144,10 +150,29 @@ final class PreviewView: UIView {
     }
 
     private func installFocusOverlayLayer() {
+        #if targetEnvironment(simulator)
+        simulatorBackdropLayer.frame = bounds
+        simulatorBackdropLayer.contentsGravity = .resizeAspectFill
+        simulatorBackdropLayer.masksToBounds = true
+        videoPreviewLayer.addSublayer(simulatorBackdropLayer)
+        #endif
         focusOverlayLayer.frame = bounds
         focusOverlayLayer.masksToBounds = true
         videoPreviewLayer.addSublayer(focusOverlayLayer)
     }
+
+    #if targetEnvironment(simulator)
+    private func updateSimulatorBackdrop() {
+        simulatorBackdropLayer.frame = bounds
+        let path = bounds.width > bounds.height * 0.72
+            ? "/tmp/blitz-sim-studio/creator_landscape.jpg"
+            : "/tmp/blitz-sim-studio/creator_vertical.jpg"
+        if simulatorBackdropLayer.contents == nil,
+           let image = UIImage(contentsOfFile: path)?.cgImage {
+            simulatorBackdropLayer.contents = image
+        }
+    }
+    #endif
 
     private func updateFocusOverlay() {
         CATransaction.begin()

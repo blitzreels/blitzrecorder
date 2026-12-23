@@ -5,17 +5,21 @@ struct CameraCompanionEnergyPolicy: Equatable {
     var isPairedWithMac: Bool
     var isCameraRecording: Bool
     var recordingPhase: RemoteCameraRecordingPhase
+    var isCameraTabActive: Bool = true
+    var isTeleprompterScrolling: Bool = false
 
     var keepsDeviceAwake: Bool {
         isSceneActive && needsHighEnergyMode
     }
 
     var shouldSuspendCameraSession: Bool {
-        !isPairedWithMac && !isCameraRecording && !recordingPhase.needsCameraSession
+        (!isSceneActive || (!isCameraTabActive && !isPairedWithMac))
+            && !isCameraRecording
+            && !recordingPhase.needsCameraSession
     }
 
     private var needsHighEnergyMode: Bool {
-        isPairedWithMac || isCameraRecording || recordingPhase.usesActiveDeviceResources
+        isPairedWithMac || isCameraRecording || isTeleprompterScrolling || recordingPhase.usesActiveDeviceResources
     }
 }
 
