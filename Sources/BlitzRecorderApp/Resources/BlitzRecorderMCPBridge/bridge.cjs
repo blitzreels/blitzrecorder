@@ -117,16 +117,32 @@ function startBridge({ input, output, diagnostics, forward }) {
   return new Promise(resolve => lines.on('close', () => pending.then(resolve)));
 }
 
-module.exports = { createForwarder, startBridge };
+function scenesOnly(forward) {
+  const names = new Set(['list_scenes', 'switch_scene', 'update_scene', 'set_scene_background', 'preview_scene']);
+  const methods = new Set(['initialize', 'notifications/initialized', 'notifications/cancelled', 'tools/list', 'ping']);
+  return async message => {
+    if (message.method === 'tools/call' ? !names.has(message.params?.name) : !methods.has(message.method)) {
+      throw new Error('This connection only controls BlitzRecorder scenes.');
+    }
+    const reply = await forward(message);
+    if (message.method === 'tools/list' && reply?.result?.tools) {
+      reply.result.tools = reply.result.tools.filter(tool => names.has(tool.name));
+    }
+    return reply;
+  };
+}
+
+module.exports = { createForwarder, startBridge, scenesOnly };
 
 if (require.main === module) {
   const cacheName = /^[\w.-]+$/.test(process.argv[2] ?? '') ? process.argv[2] : 'default';
   const cacheFile = path.join(os.homedir(), 'Library', 'Caches', 'BlitzRecorderMCPBridge', `${cacheName}.json`);
+  const forward = createForwarder({ url: endpoint, fetchRequest: fetch, cache: createFileCache(cacheFile) });
   startBridge({
     input: process.stdin,
     output: process.stdout,
     diagnostics: process.stderr,
-    forward: createForwarder({ url: endpoint, fetchRequest: fetch, cache: createFileCache(cacheFile) }),
+    forward: process.argv.includes('--scenes-only') ? scenesOnly(forward) : forward,
   }).catch(error => {
     process.stderr.write(`BlitzRecorder: ${error.message}\n`);
     process.exitCode = 1;

@@ -75,6 +75,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             previewStage: previewStage
         )
 
+        configuration.mcpServer.sceneViewModel = viewModel
         let window = NSWindow(
             contentRect: Self.initialContentRect(),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .resizable],
@@ -115,7 +116,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             self?.restartCameraPreview()
         }
         viewModel.onLivePreviewChanged = { [weak self] _ in
-            guard let self else { return }
+            guard let self, self.coordinator.state == .idle, !self.isLiveOutputOn else { return }
             self.syncIdleCaptureResources(for: self.viewModel.studioMode)
         }
         configureLiveOutput()
@@ -125,7 +126,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         coordinator.onAudioLevel = { [weak self] source, level in
             guard let self,
-                  self.coordinator.state != .idle || self.viewModel.isLivePreviewEnabled else { return }
+                  self.coordinator.state != .idle || self.viewModel.isLivePreviewEnabled || self.isLiveOutputOn else { return }
             self.viewModel.appendAudioLevel(level, source: source)
         }
         coordinator.onActiveMicrophoneChanged = { [weak self] deviceID in
@@ -133,7 +134,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         coordinator.onMicrophoneTrackLevel = { [weak self] deviceID, level in
             guard let self,
-                  self.coordinator.state != .idle || self.viewModel.isLivePreviewEnabled else { return }
+                  self.coordinator.state != .idle || self.viewModel.isLivePreviewEnabled || self.isLiveOutputOn else { return }
             self.viewModel.microphoneTrackLevels.append(level, deviceID: deviceID)
         }
         coordinator.onScreenCaptureConfigurationChanged = { [weak self] in

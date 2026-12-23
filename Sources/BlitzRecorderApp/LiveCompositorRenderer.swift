@@ -33,6 +33,7 @@ final class LiveCompositorRenderer: @unchecked Sendable {
     private let ciContext: CIContext
     private let cameraPopoutRenderer: CameraPopoutRenderer
     private typealias BackgroundFrame = (style: CanvasBackgroundStyle, size: CGSize, frameIndex: Int, image: CIImage)
+    private var videoLoop: CanvasVideoLoop?
     private var cachedBackground: BackgroundFrame?
     private var previousBackground: BackgroundFrame?
 
@@ -78,7 +79,7 @@ final class LiveCompositorRenderer: @unchecked Sendable {
 
     func render(_ request: LiveCompositorImageRenderRequest) -> Bool {
         guard request.screenFrame != nil || request.cameraFrame != nil || request.secondCameraFrame != nil
-                || request.scene.pauseMessage != nil else {
+                || request.scene.pauseMessage != nil || (request.settings.launchOverlay.visible && !request.overlays.isEmpty) else {
             return false
         }
 
@@ -200,6 +201,13 @@ final class LiveCompositorRenderer: @unchecked Sendable {
     }
 
     private func backgroundImage(style: CanvasBackgroundStyle, animationPhase: Double?, in canvasRect: CGRect) -> CIImage {
+        if let url = style.loopVideoURL, let phase = animationPhase {
+            let loop = videoLoop ?? CanvasVideoLoop()
+            videoLoop = loop
+            if let frame = loop.image(.init(url: url, phase: phase, canvas: canvasRect)) { return frame }
+        } else {
+            videoLoop = nil
+        }
         let frameIndex: Int
         if let phase = animationPhase {
             let wrapped = (phase.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)

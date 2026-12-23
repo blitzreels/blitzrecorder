@@ -41,6 +41,7 @@ final class PreviewStageView: NSView {
     typealias CanvasMaskKey = PreviewStagePassKeys.CanvasMaskKey
 
     var backgroundRenderTimer: Timer?
+    var backgroundVideoLoop: CanvasVideoLoop?
     var backgroundAnimationTimer: Timer?
     let backgroundAnimationQueue = DispatchQueue(label: "blitzrecorder.preview-background", qos: .userInitiated)
     var backgroundAnimationStart: CFTimeInterval = 0
@@ -61,6 +62,7 @@ final class PreviewStageView: NSView {
     }
     private var occlusionObserver: NSObjectProtocol?
     let safeZoneOverlay = SafeZoneOverlayView()
+    let launchCard = LaunchCardView()
     let pauseCard = PauseCardView()
     /// The "Be right back" scene's message, or nil in every other scene.
     var pauseMessage: String? {
@@ -276,7 +278,14 @@ final class PreviewStageView: NSView {
         didSet {
             guard oldValue != canvasBackgroundStyle else { return }
             invalidateCanvasBackgroundRender()
-            refreshCanvasBackground()
+            if oldValue.loopVideoURL != nil || canvasBackgroundStyle.loopVideoURL != nil {
+                backgroundAnimationTimer?.invalidate()
+                backgroundAnimationTimer = nil
+                backgroundVideoLoop = nil
+                updateBackgroundAnimation()
+            } else {
+                refreshCanvasBackground()
+            }
         }
     }
 
@@ -481,6 +490,7 @@ final class PreviewStageView: NSView {
         addSubview(secondCameraPreview)
         pauseCard.translatesAutoresizingMaskIntoConstraints = true
         addSubview(pauseCard)
+        addSubview(launchCard)
         addSubview(outlineOverlay)
         addSubview(safeZoneOverlay)
         addSubview(selectionOverlay)

@@ -33,6 +33,7 @@ final class ScreenPreviewView: NSView {
     private var isPaused = false
     /// Every screen picture this view receives, for BlitzRecorder Camera.
     var onLivePicture: ((CIImage) -> Void)?
+    var displaysLocalFrames = true
 
     /// Frames are arriving, so a still can come from the next one instead of a new screen capture.
     var showsLiveFrames: Bool { sampleBufferLayer != nil && !isPaused }
@@ -121,7 +122,7 @@ final class ScreenPreviewView: NSView {
             self.layer?.insertSublayer(layer, at: 0)
             syncLayerFrames()
         }
-        sampleBufferLayer?.enqueuePreviewFrame(sampleBuffer)
+        if displaysLocalFrames { sampleBufferLayer?.enqueuePreviewFrame(sampleBuffer) }
         isPaused = false
         hideUnavailableOverlay()
         deliverStill(sampleBuffer)

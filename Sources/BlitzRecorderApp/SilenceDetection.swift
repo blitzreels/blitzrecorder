@@ -46,10 +46,35 @@ enum SilenceDetection {
         }
         let first = Int(floor(range.start.seconds * windowsPerSecond))
         let count = max(1, Int(ceil(range.end.seconds * windowsPerSecond)) - first)
-        return try await readPart(.init(
-            url: request.audioURL, windows: first..<(first + count), sourceOffset: request.sourceOffset,
-            onProgress: request.onProgress ?? { _ in }
-        ))
+        let parts = max(1, min(min(6, ProcessInfo.processInfo.activeProcessorCount), count / shortestPart))
+        if parts == 1 {
+            return try await readPart(.init(
+                url: request.audioURL, windows: first..<(first + count), sourceOffset: request.sourceOffset,
+                onProgress: request.onProgress ?? { _ in }
+            ))
+        }
+        let perPart = (count + parts - 1) / parts
+        let progress = ScanProgress(.init(parts: parts, report: request.onProgress))
+        let url = request.audioURL
+        let sourceOffset = request.sourceOffset
+        let read: [[SilenceWindow]] = try await withThrowingTaskGroup(of: (Int, [SilenceWindow]).self) { group in
+            for part in 0..<parts {
+                let lower = first + part * perPart
+                let upper = min(first + count, lower + perPart)
+                guard upper > lower else { continue }
+                group.addTask {
+                    let windows = try await readPart(.init(
+                        url: url, windows: lower..<upper, sourceOffset: sourceOffset,
+                        onProgress: { progress.update(.init(part: part, fraction: $0)) }
+                    ))
+                    return (part, windows)
+                }
+            }
+            var result = [[SilenceWindow]](repeating: [], count: parts)
+            for try await (part, windows) in group { result[part] = windows }
+            return result
+        }
+        return read.flatMap { $0 }
     }
 
     /// What the direct decoder needs to know about a file before it is split into parts.
@@ -390,6 +415,16 @@ enum SilenceDetection {
                 ranges: ranges, windows: request.windows, configuration: config
             ))
         }
+        let sortedOverrides = config.overrides
+            .filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start }
+            .sorted { $0.start < $1.start }
+        let restoredCuts = config.previousCuts
+            .filter { cut in
+                cut.source == .automatic && !cut.isEnabled && cut.start.isFinite && cut.end.isFinite && cut.end > cut.start
+                    && !sortedOverrides.contains { $0.start <= cut.start && $0.end >= cut.end }
+            }
+            .sorted { $0.start < $1.start }
+        var restoredIndex = 0
         let detected = ranges.compactMap { range -> TimelineCut? in
             let tick = 1.0 / 600
             let startsAtOrigin = range.0 <= tick
@@ -398,9 +433,15 @@ enum SilenceDetection {
             let to = min(config.takeDuration, endsAtTake ? range.1 : range.1 - config.paddingBefore)
             let shortest = max(SilenceRemovalSettings.minimumDurationRange.lowerBound, config.minimumSilence)
             guard range.1 - range.0 >= shortest, to - from > 0.02 else { return nil }
-            let wasRestored = config.previousCuts.contains { cut in
-                cut.source == .automatic && !cut.isEnabled && cut.start < to && cut.end > from
-                    && !config.overrides.contains { $0.start <= cut.start && $0.end >= cut.end }
+            while restoredIndex < restoredCuts.count, restoredCuts[restoredIndex].end <= from { restoredIndex += 1 }
+            var check = restoredIndex
+            var wasRestored = false
+            while check < restoredCuts.count, restoredCuts[check].start < to {
+                if restoredCuts[check].end > from {
+                    wasRestored = true
+                    break
+                }
+                check += 1
             }
             return TimelineCut(start: from, end: to, kind: .silence, source: .automatic, isEnabled: !wasRestored)
         }
@@ -421,12 +462,14 @@ enum SilenceDetection {
         let speech = config.speechRanges.filter {
             $0.startTime.isFinite && $0.endTime.isFinite && $0.endTime > $0.startTime
         }.sorted { $0.startTime < $1.startTime }
-        let kept = config.previousCuts.filter { !$0.isEnabled }.map { ($0.start, $0.end) }
-            + config.overrides.filter { $0.classification == .sound }.map { ($0.start, $0.end) }
+        let kept = (config.previousCuts.filter { !$0.isEnabled }.map { ($0.start, $0.end) }
+            + config.overrides.filter { $0.classification == .sound }.map { ($0.start, $0.end) })
+            .sorted { $0.0 < $1.0 }
         let quietLimit = min(-30, config.thresholdDB + 12)
         let tick = 1.0 / 600
         var merged: [(Double, Double)] = []
         var speechIndex = 0
+        var keptIndex = 0
         var windowIndex = 0
         for range in request.ranges {
             guard let last = merged.last, range.0 - last.1 <= config.minimumAudio + tick else {
@@ -435,7 +478,16 @@ enum SilenceDetection {
             }
             while speechIndex < speech.count, speech[speechIndex].endTime <= last.1 { speechIndex += 1 }
             let containsSpeech = speechIndex < speech.count && speech[speechIndex].startTime < range.0
-            let containsKeptRange = kept.contains { $0.0 < range.1 && $0.1 > last.0 }
+            while keptIndex < kept.count, kept[keptIndex].1 <= last.0 { keptIndex += 1 }
+            var keptCheck = keptIndex
+            var containsKeptRange = false
+            while keptCheck < kept.count, kept[keptCheck].0 < range.1 {
+                if kept[keptCheck].1 > last.0 {
+                    containsKeptRange = true
+                    break
+                }
+                keptCheck += 1
+            }
             while windowIndex < request.windows.count, request.windows[windowIndex].end <= last.1 { windowIndex += 1 }
             var index = windowIndex
             var coveredUntil = last.1

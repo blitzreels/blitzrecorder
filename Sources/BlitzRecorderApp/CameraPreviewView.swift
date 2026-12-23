@@ -16,6 +16,15 @@ final class CameraPreviewView: NSView {
     private var displayedPicture: CVPixelBuffer?
     /// Every camera picture this view receives, ungraded and without black bars, for BlitzRecorder Camera.
     var onLivePicture: ((CIImage) -> Void)?
+    var displaysLocalFrames = true {
+        didSet {
+            guard oldValue != displaysLocalFrames else { return }
+            popoutRevision &+= 1
+            imageLayer.isHidden = !displaysLocalFrames
+            if !displaysLocalFrames { latestPopoutInput = nil }
+            refreshRenderedPicture()
+        }
+    }
     private var pendingStill: (@MainActor (CGImage?) -> Void)?
     var grade = CameraColorGrade.neutral {
         didSet {
@@ -111,7 +120,7 @@ final class CameraPreviewView: NSView {
         sampleBufferLayer?.removeFromSuperlayer()
         sampleBufferLayer = nil
         previewLayer = layer
-        layer.isHidden = usesRenderedPicture
+        layer.isHidden = !displaysLocalFrames || usesRenderedPicture
         popoutRevision &+= 1
         latestPopoutInput = nil
         previewLayerHasFrame = false
@@ -212,11 +221,11 @@ final class CameraPreviewView: NSView {
             sampleBufferLayer = layer
             self.layer?.insertSublayer(layer, at: 0)
         }
-        sampleBufferLayer?.isHidden = false
+        sampleBufferLayer?.isHidden = !displaysLocalFrames
         sourceAspectRatio = overrideAspectRatio ?? CGFloat(width) / max(1, CGFloat(height))
         syncPreviewLayerFrame()
         hideUnavailableOverlay()
-        sampleBufferLayer?.enqueuePreviewFrame(sampleBuffer)
+        if displaysLocalFrames { sampleBufferLayer?.enqueuePreviewFrame(sampleBuffer) }
     }
 
     func setSourceAspectRatio(_ aspectRatio: CGFloat) {
@@ -259,8 +268,8 @@ final class CameraPreviewView: NSView {
     }
 
     private func refreshRenderedPicture() {
-        previewLayer?.isHidden = usesRenderedPicture
-        sampleBufferLayer?.isHidden = usesRenderedPicture
+        previewLayer?.isHidden = !displaysLocalFrames || usesRenderedPicture
+        sampleBufferLayer?.isHidden = !displaysLocalFrames || usesRenderedPicture
         if !usesRenderedPicture {
             imageLayer.contents = nil
         } else if let latestPopoutInput {
@@ -269,6 +278,7 @@ final class CameraPreviewView: NSView {
     }
 
     private func renderPicture(_ image: CIImage) {
+        guard displaysLocalFrames else { return }
         latestPopoutInput = image
         guard !popoutIsRendering, usesRenderedPicture else { return }
         popoutIsRendering = true

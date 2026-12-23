@@ -8,7 +8,7 @@ extension SilenceEditingSession {
 
     var activity: Activity? {
         if loading { return .analyzingAudio }
-        if waitingForTranscript { return .analyzingSpeech }
+        if windows.isEmpty && waitingForTranscript { return .analyzingSpeech }
         if calculating { return .updatingSilences }
         if preparingPreview { return .preparingPreview }
         return nil

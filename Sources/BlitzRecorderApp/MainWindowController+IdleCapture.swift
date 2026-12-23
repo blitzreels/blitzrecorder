@@ -72,7 +72,7 @@ extension MainWindowController {
         let previousTask = studioModeCaptureResourceTask
         studioModeCaptureResourceTask = Task { [weak self] in
             _ = await previousTask?.result
-            guard let self, self.coordinator.state == .idle else { return }
+            guard let self, self.coordinator.state == .idle, !self.isLiveOutputOn else { return }
             await coordinator.suspendIdleCaptureResources()
         }
     }

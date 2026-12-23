@@ -342,9 +342,14 @@ enum FinalExportPlanning {
             duration: timeMap.outputDuration.cmTime
         )
 
+        let sortedSceneEvents = request.sceneEvents
+            .filter { $0.time.isFinite }
+            .sorted { $0.time < $1.time }
         var scenes: [RecordingScene] = []
         var ranges: [CMTimeRange] = []
         if uniqueBoundaries.count >= 2 {
+            scenes.reserveCapacity(uniqueBoundaries.count - 1)
+            ranges.reserveCapacity(uniqueBoundaries.count - 1)
             for index in 0..<(uniqueBoundaries.count - 1) {
                 let start = uniqueBoundaries[index]
                 let end = uniqueBoundaries[index + 1]
@@ -352,7 +357,7 @@ enum FinalExportPlanning {
                 let takeTime = timeMap.takeTime(forOutput: start)
                 scenes.append(RecordingSceneTimeline.scene(
                     at: takeTime.seconds,
-                    sceneEvents: request.sceneEvents,
+                    sortedSceneEvents: sortedSceneEvents,
                     fallbackScene: fallbackScene
                 ))
                 ranges.append(CMTimeRange(start: start, duration: CMTimeSubtract(end, start)))
@@ -363,7 +368,7 @@ enum FinalExportPlanning {
             ranges = [CMTimeRange(start: .zero, duration: timeMap.outputDuration.cmTime)]
         }
 
-        return ranges.indices.map { index in
+        let rawSegments = ranges.indices.map { index in
             let endScene = scenes.indices.contains(index + 1) ? scenes[index + 1] : scenes[index]
             let activeLayerOrder = activeLayerOrder(
                 startScene: scenes[index],
@@ -378,6 +383,36 @@ enum FinalExportPlanning {
                 activeLayerOrder: activeLayerOrder
             )
         }
+        return coalescedRenderSegments(rawSegments)
+    }
+
+    private static func coalescedRenderSegments(
+        _ segments: [FinalExportRenderSegment]
+    ) -> [FinalExportRenderSegment] {
+        guard var current = segments.first else { return [] }
+        var merged: [FinalExportRenderSegment] = []
+        merged.reserveCapacity(segments.count)
+        for segment in segments.dropFirst() {
+            let currentEnd = CMTimeRangeGetEnd(current.timeRange)
+            if segment.scene == current.scene,
+               segment.activeLayerOrder == current.activeLayerOrder,
+               CMTimeCompare(currentEnd, segment.timeRange.start) == 0 {
+                let newEnd = CMTimeRangeGetEnd(segment.timeRange)
+                current = FinalExportRenderSegment(
+                    timeRange: CMTimeRange(
+                        start: current.timeRange.start,
+                        duration: CMTimeSubtract(newEnd, current.timeRange.start)
+                    ),
+                    scene: current.scene,
+                    activeLayerOrder: current.activeLayerOrder
+                )
+            } else {
+                merged.append(current)
+                current = segment
+            }
+        }
+        merged.append(current)
+        return merged
     }
 
     private static func activeLayerOrder(
@@ -397,9 +432,32 @@ enum FinalExportPlanning {
             orderedKinds.append(kind)
         }
         return orderedKinds.filter { kind in
-            (insertionsByFeed[startScene.feed(for: kind, available: availableFeeds)] ?? [])
-                .contains { sourceIsActive($0, during: timeRange) }
+            guard let insertions = insertionsByFeed[startScene.feed(for: kind, available: availableFeeds)] else {
+                return false
+            }
+            return hasActiveInsertion(in: insertions, during: timeRange)
         }
+    }
+
+    private static func hasActiveInsertion(
+        in sortedInsertions: [FinalExportSourceInsertion],
+        during timeRange: CMTimeRange
+    ) -> Bool {
+        guard !sortedInsertions.isEmpty else { return false }
+        let rangeEnd = CMTimeRangeGetEnd(timeRange)
+        var lower = 0
+        var upper = sortedInsertions.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if CMTimeCompare(CMTimeRangeGetEnd(sortedInsertions[middle].timeRange), timeRange.start) <= 0 {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        guard lower < sortedInsertions.count else { return false }
+        let candidate = sortedInsertions[lower]
+        return CMTimeCompare(candidate.compositionStart, rangeEnd) < 0 && sourceIsActive(candidate, during: timeRange)
     }
 
     private static func sourceIsActive(

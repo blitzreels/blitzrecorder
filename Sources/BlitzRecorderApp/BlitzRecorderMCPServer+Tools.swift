@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import ImageIO
 import MCP
 
 extension BlitzRecorderMCPServer {
@@ -328,7 +329,7 @@ extension BlitzRecorderMCPServer {
             inputSchema: .object(["type": "object", "properties": .object([:]), "additionalProperties": false]),
             annotations: readOnlyAnnotations
         ),
-    ]
+    ] + sceneTools
 
     private struct ArgumentRequest {
         let key: String
@@ -666,3 +667,236 @@ struct LiveNotesResponse: Codable {
     }
 }
 
+
+extension BlitzRecorderMCPServer {
+    nonisolated static let sceneTools: [Tool] = {
+        let id: Value = .object(["type": "string", "format": "uuid"])
+        let flag: Value = .object(["type": "boolean", "description": "Set true only for an explicitly requested change during live output or recording."])
+        let target: Value = .object(["type": "object", "properties": .object([
+            "sceneId": id, "phase": .object(["type": "number", "minimum": 0, "maximum": 1,
+                                             "description": "Position within the loop. 0 and 1 are the same frame."])
+        ]),
+                                     "required": ["sceneId"], "additionalProperties": false])
+        let frame: Value = .object(["type": "array", "items": .object(["type": "number"]), "minItems": 4, "maxItems": 4])
+        return [
+            Tool(name: "list_scenes", description: "List saved scenes for every format and check active studio output.",
+                 inputSchema: .object(["type": "object", "properties": .object([:]), "additionalProperties": false]),
+                 annotations: readOnlyAnnotations),
+            Tool(name: "switch_scene", description: "Select a scene in the current format. This can change the picture on air.",
+                 inputSchema: .object(["type": "object", "properties": .object(["sceneId": id, "allowLive": flag]),
+                                       "required": ["sceneId"], "additionalProperties": false])),
+            Tool(name: "update_scene", description: "Adjust the selected scene. Frames are [x,y,width,height] in unit coordinates from bottom left. Editing the shared pause message restores the title overlay.",
+                 inputSchema: .object(["type": "object", "properties": .object([
+                    "sceneId": id, "allowLive": flag, "cameraFrame": frame, "screenFrame": frame,
+                    "pauseMessage": .object(["type": "string", "maxLength": 180])
+                 ]), "required": ["sceneId"], "additionalProperties": false])),
+            Tool(name: "set_scene_background", description: "Import a local PNG, JPEG or 8-second 30 fps MP4 loop (video only) for one scene without selecting it. Use includesPauseTitle for a finished break card. Use reset to restore the shared background.",
+                 inputSchema: .object(["type": "object", "properties": .object([
+                    "sceneId": id, "allowLive": flag, "path": .object(["type": "string"]),
+                    "includesPauseTitle": .object(["type": "boolean"]), "reset": .object(["type": "boolean"])
+                 ]), "required": ["sceneId"], "additionalProperties": false])),
+            Tool(name: "preview_scene", description: "Render a scene without switching. Screen and camera are represented by labeled placeholders. Pause cards include their final artwork.",
+                 inputSchema: target, annotations: readOnlyAnnotations)
+        ]
+    }()
+
+    private struct StudioState: Codable {
+        struct Item: Codable {
+            let format: String
+            let sceneId: UUID
+            let name: String
+            let selected: Bool
+            let pause: Bool
+            let hasArtwork: Bool
+            let animated: Bool
+            let includesPauseTitle: Bool
+            let screenFrame: [CGFloat]
+            let cameraFrame: [CGFloat]
+        }
+        let format: String
+        let liveOutput: Bool
+        let recordingState: String
+        let scenes: [Item]
+
+        @MainActor init(_ vm: RecorderViewModel) {
+            format = vm.settings.layout.rawValue
+            liveOutput = vm.isLiveOutputOn
+            recordingState = String(describing: vm.coordinator.state)
+            func values(_ f: CGRect) -> [CGFloat] { [f.minX, f.minY, f.width, f.height] }
+            scenes = vm.allScenes.map { scene in
+                let layout = vm.sceneLayout(scene)
+                return Item(format: scene.layout.rawValue, sceneId: scene.id, name: vm.sceneLabel(scene), selected: scene.id == vm.selectedSceneID,
+                            pause: scene.snapshot.selectedScenePreset == .pause, hasArtwork: scene.snapshot.sceneArtwork != nil,
+                            animated: scene.snapshot.sceneArtwork?.style.loopVideoURL != nil,
+                            includesPauseTitle: scene.snapshot.sceneArtwork?.includesPauseTitle == true,
+                            screenFrame: values(layout.screenFrame), cameraFrame: values(layout.cameraFrame))
+            }
+        }
+    }
+
+    func callSceneTool(_ request: CallTool.Parameters) -> CallTool.Result {
+        guard let vm = sceneViewModel else { return Self.errorResult("Open the BlitzRecorder studio first.") }
+        let args = request.arguments ?? [:]
+        do {
+            if request.name == "list_scenes" { return try Self.result(StudioState(vm)) }
+            guard let id = args["sceneId"]?.stringValue.flatMap(UUID.init(uuidString:)),
+                  let scene = vm.allScenes.first(where: { $0.id == id }) else {
+                return Self.errorResult("Unknown scene. Call list_scenes.")
+            }
+            let selected = id == vm.selectedSceneID
+            let pause = scene.snapshot.selectedScenePreset == .pause
+            if request.name == "preview_scene" {
+                var settings = selected ? vm.settings : scene.snapshot.applying(to: vm.settings)
+                settings.layout = scene.layout
+                let phase: Double
+                switch args["phase"] {
+                case .double(let n): phase = n
+                case .int(let n): phase = Double(n)
+                case nil: phase = 0
+                default: return Self.errorResult("Expected a numeric animation phase.")
+                }
+                guard (0...1).contains(phase) else { return Self.errorResult("Phase must be between 0 and 1.") }
+                return try Self.scenePreview(.init(settings: settings, phase: phase))
+            }
+            let allowLive = try Self.optionalBool(.init(key: "allowLive", arguments: args)) ?? false
+            guard vm.canSwitchScene else { return Self.errorResult("Scene changes are locked.") }
+            guard allowLive || (!vm.isLiveOutputOn && vm.coordinator.state == .idle) else {
+                return Self.errorResult("Live output or recording is active. Explicit allowLive required.")
+            }
+            switch request.name {
+            case "switch_scene":
+                guard scene.layout == vm.settings.layout else { return Self.errorResult("Choose a scene in the current format.") }
+                if !selected { vm.selectScene(id) }
+            case "set_scene_background":
+                let reset = try Self.optionalBool(.init(key: "reset", arguments: args)) ?? false
+                let title = try Self.optionalBool(.init(key: "includesPauseTitle", arguments: args)) ?? false
+                guard !title || (pause && !reset) else { return Self.errorResult("Only pause artwork can include a title.") }
+                let path = try Self.optionalString(.init(key: "path", arguments: args))
+                guard reset == (path == nil) else { return Self.errorResult("Provide either an image path or reset=true.") }
+                let artwork = try path.map { SceneArtwork(style: try Self.importArtwork($0), includesPauseTitle: title) }
+                let studio = vm.coordinator.studio
+                if selected {
+                    studio.settings.sceneArtwork = artwork
+                    studio.persist()
+                    studio.updateRecordingScene?(.cut)
+                    vm.syncSettings()
+                } else {
+                    var snapshot = scene.snapshot
+                    snapshot.sceneArtwork = artwork
+                    snapshot.canvasBackgroundStyle = artwork?.style ?? vm.settings.sharedBackgroundStyle
+                    snapshot.canvasBackgroundAnimated = artwork.map { $0.style.loopVideoURL != nil } ?? vm.settings.sharedBackgroundAnimated
+                    guard let index = studio.scenes(for: scene.layout).firstIndex(where: { $0.id == id }) else {
+                        return Self.errorResult("The scene no longer exists.")
+                    }
+                    studio.sceneLibrary.scenesByLayout[scene.layout]?[index].snapshot = snapshot
+                    studio.saveSceneLibrary()
+                }
+                vm.sceneLibraryRevision += 1
+            case "update_scene":
+                guard selected, vm.canEditScene else { return Self.errorResult("Select an editable scene first.") }
+                let message = try Self.optionalString(.init(key: "pauseMessage", arguments: args))
+                let camera = try args["cameraFrame"].map(Self.sceneFrame)
+                let screen = try args["screenFrame"].map(Self.sceneFrame)
+                if let message {
+                    guard pause, message.count <= 180, camera == nil, screen == nil else {
+                        return Self.errorResult("Provide only a pause message of up to 180 characters on a pause scene.")
+                    }
+                    vm.setPauseMessage(message)
+                } else {
+                    guard !pause, camera != nil || screen != nil else { return Self.errorResult("Provide a frame for a video scene.") }
+                    if let camera { vm.coordinator.setSceneLayer(.camera, frame: camera) }
+                    if let screen { vm.coordinator.setSceneLayer(.screen, frame: screen) }
+                    vm.syncSettingsAfterSceneChange()
+                }
+            default: return Self.errorResult("Unknown scene tool.")
+            }
+            return try Self.result(StudioState(vm))
+        } catch { return Self.errorResult(error.localizedDescription) }
+    }
+
+    private static func sceneFrame(_ value: Value) throws -> CGRect {
+        guard case .array(let array) = value, array.count == 4 else {
+            throw MCPToolArgumentError.invalid("Expected [x,y,width,height].")
+        }
+        let v = try array.map { number -> CGFloat in
+            switch number {
+            case .int(let n): return CGFloat(n)
+            case .double(let n): return CGFloat(n)
+            default: throw MCPToolArgumentError.invalid("Frame values must be numeric.")
+            }
+        }
+        guard v[0] >= 0, v[1] >= 0, v[2] >= SceneLayerResizing.minimumSize, v[3] >= SceneLayerResizing.minimumSize,
+              v[0] + v[2] <= 1, v[1] + v[3] <= 1 else { throw MCPToolArgumentError.invalid("Frame must fit the canvas.") }
+        return CGRect(x: v[0], y: v[1], width: v[2], height: v[3])
+    }
+
+    private static func importArtwork(_ path: String) throws -> CanvasBackgroundStyle {
+        let url = URL(fileURLWithPath: path)
+        if path.hasPrefix("/"), url.pathExtension.lowercased() == "mp4" {
+            guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
+                  let bytes = info.fileSize, bytes <= 64 * 1024 * 1024, CanvasVideoLoop.canImport(url) else {
+                throw MCPToolArgumentError.invalid("Use an 8-second, 30 fps, upright MP4 up to 64 MB.")
+            }
+            return try CanvasBackgroundLibrary.importImage(from: url)
+        }
+        guard path.hasPrefix("/"), ["png", "jpg", "jpeg"].contains(url.pathExtension.lowercased()),
+              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), info.isRegularFile == true,
+              let bytes = info.fileSize, bytes <= 32 * 1024 * 1024,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let type = CGImageSourceGetType(source) as String?, ["public.png", "public.jpeg"].contains(type),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+              (1...8192).contains(w), (1...8192).contains(h), w * h <= 32_000_000,
+              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
+            throw MCPToolArgumentError.invalid("Expected a readable local PNG or JPEG up to 32 MB and 32 megapixels.")
+        }
+        return try CanvasBackgroundLibrary.importImage(from: url)
+    }
+
+    private struct ScenePreviewRequest {
+        let settings: RecordingSettings
+        let phase: Double
+    }
+
+    private static func scenePreview(_ request: ScenePreviewRequest) throws -> CallTool.Result {
+        let settings = request.settings
+        let ratio = settings.layout.aspectRatio
+        let width = Int((1080 * max(1, ratio)).rounded())
+        let height = Int((1080 / min(1, ratio)).rounded())
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        let scene = RecordingScene(settings: settings)
+        guard let image = scene.canvasBackgroundStyle.appearance.renderCGImage(pixelWidth: width, pixelHeight: height, animationPhase: scene.canvasBackgroundAnimated ? request.phase : nil),
+              let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0), let context = NSGraphicsContext(bitmapImageRep: bitmap) else {
+            throw MCPToolArgumentError.invalid("Could not render the background.")
+        }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.cgContext.draw(image, in: rect)
+        if let message = scene.pauseMessage {
+            if let title = PauseCard.picture(.init(message: message, canvasSize: rect.size)) {
+                context.cgContext.draw(title, in: rect)
+            }
+        } else {
+            let geometry = SceneRenderGeometry(canvas: rect, scene: scene, origin: .lowerLeft)
+            for layer in geometry.activeLayerOrder {
+                let box = geometry.targetRect(for: layer)
+                (layer.isCamera ? NSColor.systemIndigo : NSColor.darkGray).setFill()
+                box.fill()
+                let label = NSAttributedString(string: layer.rawValue, attributes: [
+                    .foregroundColor: NSColor.white, .font: NSFont.systemFont(ofSize: 36, weight: .semibold)
+                ])
+                label.draw(at: CGPoint(x: box.midX - label.size().width / 2, y: box.midY - label.size().height / 2))
+            }
+        }
+        if let card = LaunchCard.shared.picture(settings.launchOverlay) {
+            context.cgContext.draw(card, in: settings.launchOverlay.frame(in: rect.size))
+        }
+        guard let data = bitmap.representation(using: .png, properties: [:]) else {
+            throw MCPToolArgumentError.invalid("Could not encode the preview.")
+        }
+        return .init(content: [.image(data: data.base64EncodedString(), mimeType: "image/png", annotations: nil, _meta: nil)], isError: false)
+    }
+}

@@ -13,7 +13,7 @@ final class VirtualCameraSink {
         case connected
     }
 
-    private let identity: VirtualCameraIdentity
+    private let deviceUID: String
     private var deviceID: CMIOObjectID?
     private var streamID: CMIOStreamID?
     private var queue: CMSimpleQueue?
@@ -21,8 +21,12 @@ final class VirtualCameraSink {
     private static let searchInterval = 2.0
     private(set) var state = State.searching
 
-    init(identity: VirtualCameraIdentity) {
-        self.identity = identity
+    init(deviceID: UUID) {
+        deviceUID = deviceID.uuidString
+    }
+
+    convenience init(identity: VirtualCameraIdentity) {
+        self.init(deviceID: identity.deviceID)
     }
 
     /// Sends one frame. Returns false while the camera is not installed or not approved yet.
@@ -53,7 +57,7 @@ final class VirtualCameraSink {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastSearch >= Self.searchInterval else { return nil }
         lastSearch = now
-        guard let device = Self.devices().first(where: { Self.uid(of: $0) == identity.deviceID.uuidString }),
+        guard let device = Self.devices().first(where: { Self.uid(of: $0) == deviceUID }),
               let stream = Self.sinkStream(of: device) else { return nil }
         var unmanagedQueue: Unmanaged<CMSimpleQueue>?
         let copyStatus = CMIOStreamCopyBufferQueue(stream, { _, _, _ in }, nil, &unmanagedQueue)
@@ -72,7 +76,7 @@ final class VirtualCameraSink {
         streamID = stream
         self.queue = queue
         state = .connected
-        virtualCameraLog.notice("connected to \(self.identity.deviceID.uuidString, privacy: .public) stream=\(stream)")
+        virtualCameraLog.notice("connected to \(self.deviceUID, privacy: .public) stream=\(stream)")
         return queue
     }
 

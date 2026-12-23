@@ -111,29 +111,12 @@ extension EditorTimelineView {
     }
 
     func ruler(_ request: RulerRequest) -> some View {
-        Canvas { context, size in
-            guard request.pxPerSecond > 0 else { return }
-            let interval = EditorTimelineRuler.interval(for: Double(request.pxPerSecond))
-            let minor = interval / 5
-            let first = max(0, Int(floor(Double(request.viewport.lowerBound / request.pxPerSecond) / minor)))
-            let last = Int(ceil(min(projection.duration, Double(request.viewport.upperBound / request.pxPerSecond)) / minor))
-            for index in first...max(first, last) {
-                let time = Double(index) * minor
-                let x = CGFloat(time) * request.pxPerSecond - request.viewport.lowerBound
-                let major = index % 5 == 0
-                context.fill(
-                    Path(CGRect(x: x, y: size.height - (major ? 7 : 3), width: 1, height: major ? 7 : 3)),
-                    with: .color(major ? BlitzUI.tertiaryText : BlitzUI.selectedFill)
-                )
-                if major {
-                    let title = EditorTimelineRuler.label(.init(time: time, interval: interval))
-                    let label = Text(title)
-                        .font(BlitzType.footnote.monospaced())
-                        .foregroundStyle(BlitzUI.secondaryText)
-                    context.draw(label, at: CGPoint(x: x + 5, y: 10), anchor: .leading)
-                }
-            }
-        }
+        EditorTimelineRulerCanvas(configuration: .init(
+            pxPerSecond: request.pxPerSecond,
+            viewport: request.viewport,
+            duration: projection.duration
+        ))
+        .equatable()
         .frame(width: request.viewport.width, height: rulerHeight)
         .offset(x: request.viewport.lowerBound)
         .frame(width: request.width, height: rulerHeight, alignment: .leading)
@@ -148,5 +131,41 @@ extension EditorTimelineView {
         .accessibilityLabel("Time ruler")
         .help("Click or drag to scrub")
         .contextMenu { timelineContextMenu }
+    }
+}
+
+private struct EditorTimelineRulerCanvas: View, Equatable {
+    struct Configuration: Equatable {
+        let pxPerSecond: CGFloat
+        let viewport: EditorTimelineViewport
+        let duration: Double
+    }
+
+    let configuration: Configuration
+
+    var body: some View {
+        Canvas { context, size in
+            guard configuration.pxPerSecond > 0 else { return }
+            let interval = EditorTimelineRuler.interval(for: Double(configuration.pxPerSecond))
+            let minor = interval / 5
+            let first = max(0, Int(floor(Double(configuration.viewport.lowerBound / configuration.pxPerSecond) / minor)))
+            let last = Int(ceil(min(configuration.duration, Double(configuration.viewport.upperBound / configuration.pxPerSecond)) / minor))
+            for index in first...max(first, last) {
+                let time = Double(index) * minor
+                let x = CGFloat(time) * configuration.pxPerSecond - configuration.viewport.lowerBound
+                let major = index % 5 == 0
+                context.fill(
+                    Path(CGRect(x: x, y: size.height - (major ? 7 : 3), width: 1, height: major ? 7 : 3)),
+                    with: .color(major ? BlitzUI.tertiaryText : BlitzUI.selectedFill)
+                )
+                if major {
+                    let title = EditorTimelineRuler.label(.init(time: time, interval: interval))
+                    let label = Text(title)
+                        .font(BlitzType.footnote.monospaced())
+                        .foregroundStyle(BlitzUI.secondaryText)
+                    context.draw(label, at: CGPoint(x: x + 5, y: 10), anchor: .leading)
+                }
+            }
+        }
     }
 }

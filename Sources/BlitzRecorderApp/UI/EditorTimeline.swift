@@ -63,7 +63,7 @@ struct EditorTimelineView: View {
     @State var scrollPosition = ScrollPosition(x: 0)
     @State var silenceSegments: [SilenceTimelineSegment] = []
     @State var selectableSilenceSegments: [SilenceTimelineSegment] = []
-    @State var hoveredClipRange: EditorTimeRange?
+    @State var clipHover = EditorTimelineClipHover()
     @State var hoveredChapterTime: Double?
     @State var selectionFocusTime: Double?
     @State var clipTrim = EditorClipTrimSession()

@@ -68,7 +68,10 @@ extension PreviewStageView {
         if shouldAnimate {
             guard backgroundAnimationTimer == nil else { return }
             backgroundAnimationStart = CACurrentMediaTime()
-            let timer = Timer(timeInterval: Self.animatedBackgroundFrameInterval, repeats: true) { [weak self] _ in
+            let video = canvasBackgroundStyle.loopVideoURL != nil
+            backgroundVideoLoop = video ? CanvasVideoLoop() : nil
+            let interval = video ? 1.0 / Double(CanvasVideoLoop.framesPerSecond) : Self.animatedBackgroundFrameInterval
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.renderAnimatedBackgroundFrame()
                 }
@@ -82,6 +85,7 @@ extension PreviewStageView {
             let wasAnimating = backgroundAnimationTimer != nil
             backgroundAnimationTimer?.invalidate()
             backgroundAnimationTimer = nil
+            backgroundVideoLoop = nil
             canvasBackgroundLayer.removeAnimation(forKey: "drift")
             if wasAnimating && canvasBackgroundAnimated { return }
             if wasAnimating { renderedBackgroundKey = nil }
@@ -104,20 +108,27 @@ extension PreviewStageView {
         let frameHeight = max(1, Int((CGFloat(pixelSize.height) / backingScale).rounded(.up)))
         let style = canvasBackgroundStyle
         let loop = CanvasAppearance.animationLoopDuration
-        let interval = Self.animatedBackgroundFrameInterval
+        let video = backgroundVideoLoop
+        let interval = video == nil ? Self.animatedBackgroundFrameInterval : 0
         let phase = ((CACurrentMediaTime() + interval - backgroundAnimationStart) / loop).truncatingRemainder(dividingBy: 1)
         isRenderingAnimatedFrame = true
         backgroundAnimationQueue.async { [weak self] in
-            let image = style.appearance.renderCGImage(pixelWidth: frameWidth, pixelHeight: frameHeight, animationPhase: phase)
+            let image: CGImage?
+            if let video, let url = style.loopVideoURL {
+                let canvas = CGRect(x: 0, y: 0, width: pixelSize.width, height: pixelSize.height)
+                image = video.picture(.init(url: url, phase: phase, canvas: canvas))
+            } else {
+                image = style.appearance.renderCGImage(pixelWidth: frameWidth, pixelHeight: frameHeight, animationPhase: phase)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isRenderingAnimatedFrame = false
-                guard self.canvasBackgroundAnimated,
+                guard image != nil, self.canvasBackgroundAnimated,
                       self.canvasBackgroundStyle == style,
                       self.canvasBackgroundStyle.supportsBackgroundAnimation else { return }
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
-                if let previous = self.canvasBackgroundLayer.contents {
+                if video == nil, let previous = self.canvasBackgroundLayer.contents {
                     let fade = CABasicAnimation(keyPath: "contents")
                     fade.fromValue = previous
                     fade.toValue = image

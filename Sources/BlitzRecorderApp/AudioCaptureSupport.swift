@@ -78,9 +78,7 @@ enum MicrophoneDeviceSelection {
 
     static func microphone(id: String) -> AVCaptureDevice? {
         guard let device = AVCaptureDevice(uniqueID: id),
-              device.isConnected,
-              !device.isSuspended,
-              device.hasMediaType(.audio) else { return nil }
+              CaptureDeviceCatalog.isMicrophoneInput(device) else { return nil }
         return device
     }
 
@@ -95,7 +93,7 @@ enum MicrophoneDeviceSelection {
     static func fallbackMicrophone(_ request: FallbackRequest) -> AVCaptureDevice? {
         let avoidsContinuity = usesIPhoneCompanion(request.settings)
         func usable(_ device: AVCaptureDevice) -> Bool {
-            !request.excludedIDs.contains(device.uniqueID) && device.isConnected && !device.isSuspended
+            !request.excludedIDs.contains(device.uniqueID) && CaptureDeviceCatalog.isMicrophoneInput(device)
                 && !(avoidsContinuity && isContinuityMicrophone(device))
         }
         if let device = AVCaptureDevice.default(for: .audio), usable(device) {

@@ -87,7 +87,10 @@ struct RecorderSceneStrip: View {
                 )
                 .frame(width: thumbnailSize.width, height: thumbnailSize.height)
                 .overlay {
-                    if scene.snapshot.selectedScenePreset == .pause {
+                    if scene.snapshot.isLaunchScene {
+                        LaunchMark()
+                            .accessibilityHidden(true)
+                    } else if scene.snapshot.selectedScenePreset == .pause {
                         Image(systemName: "pause.fill")
                             .font(BlitzType.symbol(9))
                             .foregroundStyle(BlitzUI.secondaryText)
@@ -138,6 +141,16 @@ struct RecorderSceneStrip: View {
         .keyboardShortcut(tile.shortcutDigit.map { KeyboardShortcut(KeyEquivalent($0), modifiers: .command) })
         .help(helpText(tile))
         .contextMenu {
+            if LaunchEvent.active != nil {
+                if scene.snapshot.isLaunchScene {
+                    Button("Remove Product Hunt Scene") { vm.setLaunchSceneListed(false) }
+                        .disabled(!vm.canSwitchScene)
+                } else if scene.snapshot.selectedScenePreset == .webcamFullscreen,
+                          !vm.currentScenes.contains(where: { $0.snapshot.isLaunchScene }) {
+                    Button("Restore Product Hunt Scene") { vm.setLaunchSceneListed(true) }
+                        .disabled(!vm.canSwitchScene)
+                }
+            }
             Button("Edit Layout") {
                 if !isSelected { vm.selectScene(scene.id) }
                 vm.selectLayoutInspector()

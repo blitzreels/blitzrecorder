@@ -21,6 +21,32 @@ final class RecorderCoordinatorFitSlotTests: XCTestCase {
         XCTAssertEqual(attempts, ScreenWindowFitRetry.maximumAttempts)
     }
 
+    func testWindowFitRetriesTransientUnresponsiveAccessibilityFailure() async throws {
+        var attempts = 0
+
+        let result: Int = try await ScreenWindowFitRetry.run {
+            attempts += 1
+            if attempts < ScreenWindowFitRetry.maximumAttempts {
+                throw ShortsWindowArrangerError.appNotRespondingToAccessibility("Google Chrome")
+            }
+            return 7
+        }
+
+        XCTAssertEqual(result, 7)
+        XCTAssertEqual(attempts, ScreenWindowFitRetry.maximumAttempts)
+    }
+
+    func testUnresponsiveAccessibilityErrorExplainsAppRatherThanSayingWindowClosed() {
+        let error = ShortsWindowArrangerError.appNotRespondingToAccessibility("Google Chrome")
+        XCTAssertEqual(
+            error.errorDescription,
+            "Google Chrome isn't responding to macOS window resizing. Reopen Google Chrome or resize the window manually."
+        )
+        XCTAssertTrue(ShortsWindowArranger.isUnresponsiveAccessibilityError(.cannotComplete))
+        XCTAssertTrue(ShortsWindowArranger.isUnresponsiveAccessibilityError(.apiDisabled))
+        XCTAssertFalse(ShortsWindowArranger.isUnresponsiveAccessibilityError(.success))
+    }
+
     func testSettingCurrentLayoutDoesNotResetCustomSceneFrames() {
         let defaults = temporaryDefaults()
         var settings = RecordingSettings()

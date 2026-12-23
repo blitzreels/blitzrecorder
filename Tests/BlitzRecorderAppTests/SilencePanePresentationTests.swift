@@ -7,8 +7,13 @@ import XCTest
 final class SilencePanePresentationTests: XCTestCase {
     func testPhasesFollowSessionState() {
         XCTAssertEqual(make(.init(loading: true, scanProgress: 0.42)).phase, .scanning(fraction: 0.42))
-        XCTAssertEqual(make(.init(waitingForTranscript: true, transcriptStatus: .transcribing)).phase,
+        XCTAssertEqual(make(.init(waitingForTranscript: true, transcriptStatus: .transcribing, hasAudio: false)).phase,
                        .analyzingSpeech(step: 3, title: "Finding words"))
+        let readyWhileTranscribing = make(.init(waitingForTranscript: true, transcriptStatus: .transcribing,
+                                                hasChanges: true, cuts: [2...4], canApply: true))
+        XCTAssertEqual(readyWhileTranscribing.phase, .proposed)
+        XCTAssertTrue(readyWhileTranscribing.isAnalyzingSpeechInBackground)
+        XCTAssertTrue(readyWhileTranscribing.canApply)
         XCTAssertEqual(make(.init(hasChanges: true, cuts: [2...4])).phase, .proposed)
         XCTAssertEqual(make(.init(hasRemovedSilence: true, pauseCount: 129)).phase, .applied)
         XCTAssertEqual(make(.init()).phase, .noPauses)
@@ -19,7 +24,7 @@ final class SilencePanePresentationTests: XCTestCase {
         let scanning = make(.init(loading: true, scanProgress: 0.25))
         XCTAssertEqual(scanning.progressLine(.init(elapsed: 10)), "About 30 s left")
         XCTAssertEqual(scanning.progressLine(.init(elapsed: 1)), "Reading microphone")
-        let speech = make(.init(waitingForTranscript: true, transcriptStatus: .diarizing))
+        let speech = make(.init(waitingForTranscript: true, transcriptStatus: .diarizing, hasAudio: false))
         XCTAssertEqual(speech.progressLine(.init(elapsed: 75)), "Step 4 of 4 · 1:15")
     }
 
@@ -33,7 +38,7 @@ final class SilencePanePresentationTests: XCTestCase {
         let cuts = stride(from: 6.0, to: 1290, by: 10.1).map { $0...($0 + 6.7) }
         let states: [(String, SilencePanePresentation)] = [
             ("scanning", make(.init(loading: true, scanProgress: 0.42))),
-            ("speech", make(.init(waitingForTranscript: true, transcriptStatus: .transcribing))),
+            ("speech", make(.init(waitingForTranscript: true, transcriptStatus: .transcribing, hasAudio: false))),
             ("proposed", make(.init(hasChanges: true, pauseCount: 128, cuts: cuts, canApply: true))),
             ("applied", make(.init(hasRemovedSilence: true, pauseCount: 128, cuts: cuts))),
             ("none", make(.init())),
@@ -119,7 +124,8 @@ private extension SilencePanePresentation {
         .init(phase: phase, originalDuration: originalDuration, editedDuration: originalDuration - removed,
               removedDuration: removed, pauseCount: count, newPauseCount: count, newRemovedDuration: removed,
               cutRanges: cutRanges, hasAppliedCuts: hasAppliedCuts,
-              isUpdating: isUpdating, previewEnabled: previewEnabled, strength: strength, canApply: canApply,
+              isUpdating: isUpdating, isAnalyzingSpeechInBackground: isAnalyzingSpeechInBackground,
+              previewEnabled: previewEnabled, strength: strength, canApply: canApply,
               warning: warning, sourceName: sourceName)
     }
 }

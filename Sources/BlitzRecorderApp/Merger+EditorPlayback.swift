@@ -8,7 +8,8 @@ extension Merger {
         take: RecordingTake,
         settings: RecordingSettings,
         sceneEvents: [RecordingSceneEvent],
-        cuts: [TimelineCut] = []
+        cuts: [TimelineCut] = [],
+        includesCombinedComposition: Bool = true
     ) async throws -> EditorPlaybackComposition {
         let videoSources = try await availableVideoSources(.init(
             take: take, settings: settings, sceneEvents: sceneEvents, loadsAllCameraAngles: true
@@ -48,11 +49,17 @@ extension Merger {
                 sourceEnd: input.duration
             ))
             guard let first = insertions.first, let last = insertions.last else { continue }
-            guard let compositionTrack = composition.addMutableTrack(
-                withMediaType: .video,
-                preferredTrackID: kCMPersistentTrackID_Invalid
-            ) else {
-                throw RecorderError.exportUnavailable
+            let compositionTrack: AVMutableCompositionTrack?
+            if includesCombinedComposition {
+                guard let track = composition.addMutableTrack(
+                    withMediaType: .video,
+                    preferredTrackID: kCMPersistentTrackID_Invalid
+                ) else {
+                    throw RecorderError.exportUnavailable
+                }
+                compositionTrack = track
+            } else {
+                compositionTrack = nil
             }
             let videoAsset = AVMutableComposition()
             guard let videoTrack = videoAsset.addMutableTrack(
@@ -62,11 +69,13 @@ extension Merger {
                 throw RecorderError.exportUnavailable
             }
             for insertion in insertions {
-                try insertMappedTimeRange(
-                    insertion,
-                    of: source.track,
-                    into: compositionTrack
-                )
+                if let compositionTrack {
+                    try insertMappedTimeRange(
+                        insertion,
+                        of: source.track,
+                        into: compositionTrack
+                    )
+                }
                 try insertMappedTimeRange(
                     insertion,
                     of: source.track,
@@ -81,7 +90,7 @@ extension Merger {
             }
             compositedSources.append(CompositedVideoSource(
                 source: source,
-                compositionTrack: compositionTrack,
+                compositionTrack: compositionTrack ?? videoTrack,
                 timeRange: CMTimeRange(start: first.compositionStart.cmTime, end: CMTimeAdd(last.compositionStart.cmTime, last.duration.cmTime))
             ))
         }

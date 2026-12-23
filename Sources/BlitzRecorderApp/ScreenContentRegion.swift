@@ -47,12 +47,17 @@ enum ScreenContentRegion {
     static func observe(_ sampleBuffer: CMSampleBuffer, frameSize: CGSize) -> Observation? {
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false)
                 as? [[SCStreamFrameInfo: Any]],
-              let value = attachments.first?[.contentRect],
+              let first = attachments.first,
+              let value = first[.contentRect],
               CFGetTypeID(value as CFTypeRef) == CFDictionaryGetTypeID(),
               let contentRect = CGRect(dictionaryRepresentation: value as! CFDictionary),
               contentRect.width > 0, contentRect.height > 0 else { return nil }
+        let rawScale = (first[.scaleFactor] as? NSNumber).map { CGFloat($0.doubleValue) } ?? 1
+        let scaleFactor = rawScale.isFinite && rawScale > 0 ? rawScale : 1
         return Observation(
-            normalizedRect: normalizedRect(.init(contentRect: contentRect, frameSize: frameSize)),
+            normalizedRect: normalizedRect(.init(
+                contentRect: contentRect, frameSize: frameSize, scaleFactor: scaleFactor
+            )),
             reportedContentRect: contentRect
         )
     }
@@ -60,16 +65,32 @@ enum ScreenContentRegion {
     struct ReportedRectRequest {
         let contentRect: CGRect
         let frameSize: CGSize
+        var scaleFactor: CGFloat = 1
     }
 
-    /// ScreenCaptureKit reports the picture in frame pixels. After a resize it can draw the window smaller than
-    /// the frame even at the frame's shape, so the rect itself counts, not only its shape.
+    /// ScreenCaptureKit reports `SCStreamFrameInfo.contentRect` in points in the surface and `scaleFactor` as
+    /// pixels per point (2 on Retina MacBooks, 1 on 1× displays). Convert to surface pixels before comparing
+    /// against the CVPixelBuffer's pixel `frameSize`.
     static func normalizedRect(_ request: ReportedRectRequest) -> CGRect? {
         let frame = request.frameSize
-        let rect = request.contentRect
         guard frame.width > 0, frame.height > 0 else { return nil }
-        guard rect.minX >= -1, rect.minY >= -1, rect.maxX <= frame.width + 1, rect.maxY <= frame.height + 1 else {
-            return normalizedRect(FitRequest(frameSize: frame, contentAspectRatio: rect.width / rect.height))
+        let scale = request.scaleFactor.isFinite && request.scaleFactor > 0 ? request.scaleFactor : 1
+        let scaledRect = scale == 1 ? request.contentRect : CGRect(
+            x: request.contentRect.minX * scale,
+            y: request.contentRect.minY * scale,
+            width: request.contentRect.width * scale,
+            height: request.contentRect.height * scale
+        )
+        let rect: CGRect
+        if fits(scaledRect, in: frame) {
+            rect = scaledRect
+        } else if scale != 1, fits(request.contentRect, in: frame) {
+            rect = request.contentRect
+        } else {
+            return normalizedRect(FitRequest(
+                frameSize: frame,
+                contentAspectRatio: request.contentRect.width / request.contentRect.height
+            ))
         }
         let normalized = CGRect(
             x: max(0, rect.minX / frame.width),
@@ -80,6 +101,10 @@ enum ScreenContentRegion {
         let fillsFrame = normalized.minX < tolerance && normalized.minY < tolerance
             && normalized.maxX > 1 - tolerance && normalized.maxY > 1 - tolerance
         return fillsFrame ? nil : normalized
+    }
+
+    private static func fits(_ rect: CGRect, in frame: CGSize) -> Bool {
+        rect.minX >= -1 && rect.minY >= -1 && rect.maxX <= frame.width + 1 && rect.maxY <= frame.height + 1
     }
 
     static func isSameRect(_ lhs: CGRect?, _ rhs: CGRect?) -> Bool {

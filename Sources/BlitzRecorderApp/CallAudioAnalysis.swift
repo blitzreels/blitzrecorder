@@ -1,4 +1,6 @@
+import Accelerate
 import AVFoundation
+import CoreML
 import FluidAudio
 import Foundation
 
@@ -7,6 +9,7 @@ enum CallAudioAnalysis {
         let tracks: [PreparedTranscriptionTrack]
         let intervals: [DiarizedInterval]
         let detector: VadManager
+        var detectorFactory: (@Sendable () -> VadManager)? = nil
     }
 
     struct Track: Sendable {
@@ -63,17 +66,83 @@ enum CallAudioAnalysis {
     }
 
     static func analyze(_ request: Request) async throws -> [Track] {
-        var tracks: [Track] = []
-        for track in request.tracks {
-            try Task.checkCancellation()
-            let samples = try readSamples(track.audioURL)
-            let speech = try await request.detector.segmentSpeech(samples, config: .init(
-                minSpeechDuration: 0.2, minSilenceDuration: 0.4, maxSpeechDuration: 20, speechPadding: 0.1
-            ))
-            tracks.append(Track(source: track.source, samples: samples,
-                                windows: speech.map { .init(startTime: $0.startTime, endTime: $0.endTime) }))
+        let factory = request.detectorFactory
+        let tracks: [Track] = try await withThrowingTaskGroup(of: (Int, Track).self) { group in
+            for (index, track) in request.tracks.enumerated() {
+                group.addTask {
+                    try Task.checkCancellation()
+                    let samples = try readSamples(track.audioURL)
+                    let windows = try await segmentSpeech(
+                        samples: samples,
+                        detector: index == 0 ? request.detector : (factory?() ?? request.detector),
+                        detectorFactory: factory
+                    )
+                    return (index, Track(source: track.source, samples: samples, windows: windows))
+                }
+            }
+            var ordered = [Track?](repeating: nil, count: request.tracks.count)
+            for try await (index, track) in group { ordered[index] = track }
+            return ordered.compactMap { $0 }
         }
         return removingLeakage(.init(tracks: tracks, intervals: request.intervals))
+    }
+
+    /// Runs VAD across parallel chunks on long tracks (> 3 min) when lightweight per-worker `VadManager` instances
+    /// sharing the same CoreML model are available.
+    private static func segmentSpeech(
+        samples: [Float],
+        detector: VadManager,
+        detectorFactory: (@Sendable () -> VadManager)?
+    ) async throws -> [RecordingTranscript.SpeechRange] {
+        let config = VadSegmentationConfig(
+            minSpeechDuration: 0.2, minSilenceDuration: 0.4, maxSpeechDuration: 20, speechPadding: 0.1
+        )
+        let rate = 16_000
+        let durationSeconds = Double(samples.count) / Double(rate)
+        guard let detectorFactory, durationSeconds > 180 else {
+            let speech = try await detector.segmentSpeech(samples, config: config)
+            return speech.map { .init(startTime: $0.startTime, endTime: $0.endTime) }
+        }
+        let workers = max(1, min(4, Int(durationSeconds / 180)))
+        guard workers > 1 else {
+            let speech = try await detector.segmentSpeech(samples, config: config)
+            return speech.map { .init(startTime: $0.startTime, endTime: $0.endTime) }
+        }
+        let samplesPerWorker = (samples.count + workers - 1) / workers
+        let overlap = 2 * rate
+        let chunks: [[RecordingTranscript.SpeechRange]] = try await withThrowingTaskGroup(
+            of: (Int, [RecordingTranscript.SpeechRange]).self
+        ) { group in
+            for worker in 0..<workers {
+                let coreStart = worker * samplesPerWorker
+                let coreEnd = min(samples.count, coreStart + samplesPerWorker)
+                guard coreEnd > coreStart else { continue }
+                let sliceStart = max(0, coreStart - (worker > 0 ? overlap : 0))
+                let sliceEnd = min(samples.count, coreEnd + (worker + 1 < workers ? overlap : 0))
+                let slice = Array(samples[sliceStart..<sliceEnd])
+                let offset = Double(sliceStart) / Double(rate)
+                let workerDetector = worker == 0 ? detector : detectorFactory()
+                group.addTask {
+                    try Task.checkCancellation()
+                    let speech = try await workerDetector.segmentSpeech(slice, config: config)
+                    return (worker, speech.map {
+                        .init(startTime: offset + $0.startTime, endTime: offset + $0.endTime)
+                    })
+                }
+            }
+            var ordered = [[RecordingTranscript.SpeechRange]](repeating: [], count: workers)
+            for try await (worker, ranges) in group { ordered[worker] = ranges }
+            return ordered
+        }
+        var merged: [RecordingTranscript.SpeechRange] = []
+        for range in chunks.flatMap({ $0 }).sorted(by: { $0.startTime < $1.startTime }) {
+            if let last = merged.last, range.startTime <= last.endTime + 0.05 {
+                merged[merged.count - 1] = .init(startTime: last.startTime, endTime: max(last.endTime, range.endTime))
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 
     struct LeakageRequest {
@@ -98,29 +167,36 @@ enum CallAudioAnalysis {
 
     static func decodingWindows(_ request: DecodingRequest) -> [RecordingTranscript.SpeechRange] {
         let native = nativeIntervals(request)
-        return request.track.decodingWindows.flatMap { window -> [RecordingTranscript.SpeechRange] in
-            let relevant = native.filter { $0.startTime < window.endTime && $0.endTime > window.startTime }
-            guard Set(relevant.map(\.speakerID)).count > 1 else { return [window] }
-            let hasOverlap = relevant.indices.contains { index in
-                relevant.dropFirst(index + 1).contains {
-                    $0.speakerID != relevant[index].speakerID && $0.startTime < relevant[index].endTime
-                }
+        return request.track.decodingWindows.flatMap { window in
+            splitDecodingWindow(window, native: native)
+        }
+    }
+
+    static func splitDecodingWindow(
+        _ window: RecordingTranscript.SpeechRange,
+        native: [DiarizedInterval]
+    ) -> [RecordingTranscript.SpeechRange] {
+        let relevant = native.filter { $0.startTime < window.endTime && $0.endTime > window.startTime }
+        guard Set(relevant.map(\.speakerID)).count > 1 else { return [window] }
+        let hasOverlap = relevant.indices.contains { index in
+            relevant.dropFirst(index + 1).contains {
+                $0.speakerID != relevant[index].speakerID && $0.startTime < relevant[index].endTime
             }
-            guard !hasOverlap else { return [window] }
-            var turns: [(id: String, start: Double, end: Double)] = []
-            for interval in relevant {
-                if let previous = turns.last, previous.id == interval.speakerID {
-                    turns[turns.count - 1].end = max(previous.end, interval.endTime)
-                } else {
-                    turns.append((interval.speakerID, interval.startTime, interval.endTime))
-                }
+        }
+        guard !hasOverlap else { return [window] }
+        var turns: [(id: String, start: Double, end: Double)] = []
+        for interval in relevant {
+            if let previous = turns.last, previous.id == interval.speakerID {
+                turns[turns.count - 1].end = max(previous.end, interval.endTime)
+            } else {
+                turns.append((interval.speakerID, interval.startTime, interval.endTime))
             }
-            return turns.compactMap { turn in
-                let start = max(window.startTime, turn.start - 0.4)
-                let end = min(window.endTime, turn.end + 0.1)
-                guard end - start >= 0.15 else { return nil }
-                return .init(startTime: start, endTime: end)
-            }
+        }
+        return turns.compactMap { turn in
+            let start = max(window.startTime, turn.start - 0.4)
+            let end = min(window.endTime, turn.end + 0.1)
+            guard end - start >= 0.15 else { return nil }
+            return .init(startTime: start, endTime: end)
         }
     }
 
@@ -231,7 +307,12 @@ enum CallAudioAnalysis {
         let start = max(0, min(request.samples.count, Int(request.range.startTime * 16_000)))
         let end = max(start, min(request.samples.count, Int(request.range.endTime * 16_000)))
         guard end > start else { return 0 }
-        return request.samples[start..<end].reduce(0.0) { $0 + Double($1) * Double($1) } / Double(end - start)
+        var sumSquares: Float = 0
+        request.samples.withUnsafeBufferPointer { pointer in
+            guard let base = pointer.baseAddress else { return }
+            vDSP_svesq(base.advanced(by: start), 1, &sumSquares, vDSP_Length(end - start))
+        }
+        return Double(sumSquares) / Double(end - start)
     }
 
     static func readSamples(_ url: URL) throws -> [Float] {

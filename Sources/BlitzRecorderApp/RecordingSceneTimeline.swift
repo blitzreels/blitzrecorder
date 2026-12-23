@@ -86,6 +86,14 @@ enum RecordingSceneTimeline {
         let sortedEvents = sceneEvents
             .filter { $0.time.isFinite }
             .sorted { $0.time < $1.time }
+        return scene(at: time, sortedSceneEvents: sortedEvents, fallbackScene: fallbackScene)
+    }
+
+    static func scene(
+        at time: TimeInterval,
+        sortedSceneEvents: [RecordingSceneEvent],
+        fallbackScene: RecordingScene
+    ) -> RecordingScene {
         var currentScene = fallbackScene
         var activeTransition: (
             startTime: TimeInterval,
@@ -93,7 +101,7 @@ enum RecordingSceneTimeline {
             startScene: RecordingScene,
             targetScene: RecordingScene
         )?
-        for event in sortedEvents {
+        for event in sortedSceneEvents {
             guard event.time <= time + switchTolerance else {
                 break
             }

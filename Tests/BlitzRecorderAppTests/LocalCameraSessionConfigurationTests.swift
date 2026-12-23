@@ -8,13 +8,41 @@ final class LocalCameraSessionConfigurationTests: XCTestCase {
         let devices = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.external], mediaType: .video, position: .unspecified
         ).devices
-        guard let output = devices.first(where: { $0.modelID == "BlitzRecorder Camera" }) else {
-            throw XCTSkip("Virtual output is not installed")
+        let outputs = devices.filter { $0.modelID.hasPrefix("BlitzRecorder Camera") }
+        guard !outputs.isEmpty else { throw XCTSkip("Virtual output is not published") }
+        for output in outputs {
+            XCTAssertFalse(CaptureDeviceCatalog.localCameraOptions().contains { $0.id == output.uniqueID })
+            var settings = RecordingSettings()
+            settings.selectedCameraID = output.uniqueID
+            XCTAssertNil(LocalCameraSessionConfiguration.selectedCamera(settings: settings, fallbackToDefault: false))
+            XCTAssertNotEqual(LocalCameraSessionConfiguration.selectedCamera(settings: settings)?.uniqueID, output.uniqueID)
         }
-        XCTAssertFalse(CaptureDeviceCatalog.localCameraOptions().contains { $0.id == output.uniqueID })
+    }
+
+    func testOnlyRecorderOutputsAreExcluded() {
+        for name in ["BlitzRecorder Camera", "BlitzRecorder Camera (16:9)", "BlitzRecorder Camera (9:16)"] {
+            XCTAssertTrue(CaptureDeviceCatalog.isRecorderOutput(("camera", name, "Renamed")))
+            XCTAssertTrue(CaptureDeviceCatalog.isRecorderOutput(("camera", "Unknown", name)))
+        }
+        XCTAssertTrue(CaptureDeviceCatalog.isRecorderOutput(("mic", "", "BlitzRecorder Microphone")))
+        XCTAssertTrue(CaptureDeviceCatalog.isRecorderOutput((VirtualMicrophoneOutput.uid, "", "Renamed")))
+        XCTAssertFalse(CaptureDeviceCatalog.isRecorderOutput(("camera", "OBS Camera Extension", "OBS Virtual Camera")))
+        XCTAssertFalse(CaptureDeviceCatalog.isRecorderOutput(("mic", "USB", "USB Microphone")))
+    }
+
+    func testStoredVirtualMicIsNotRestoredAsInput() throws {
+        let suite = "VirtualInputs.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         var settings = RecordingSettings()
-        settings.selectedCameraID = output.uniqueID
-        XCTAssertNotEqual(LocalCameraSessionConfiguration.selectedCamera(settings: settings)?.uniqueID, output.uniqueID)
+        settings.selectedMicrophoneID = VirtualMicrophoneOutput.uid
+        settings.selectedMicrophoneName = "BlitzRecorder Microphone"
+        settings.extraMicrophoneIDs = ["USB", VirtualMicrophoneOutput.uid]
+        RecordingSettingsStore.save(settings, defaults: defaults)
+        let restored = RecordingSettingsStore.load(defaults: defaults)
+        XCTAssertNil(restored.selectedMicrophoneID)
+        XCTAssertNil(restored.selectedMicrophoneName)
+        XCTAssertEqual(restored.extraMicrophoneIDs, ["USB"])
     }
 
     func testSamePhoneHasDistinctProviderLabels() {
@@ -32,7 +60,7 @@ final class LocalCameraSessionConfigurationTests: XCTestCase {
             settings: RecordingSettings()
         )
 
-        if systemDefault.modelID == "BlitzRecorder Camera" {
+        if !CaptureDeviceCatalog.isCameraInput(systemDefault) {
             XCTAssertNotEqual(selected?.uniqueID, systemDefault.uniqueID)
         } else {
             XCTAssertEqual(selected?.uniqueID, systemDefault.uniqueID)

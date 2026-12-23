@@ -81,7 +81,7 @@ struct RecordingSettingsPage: View {
                 ) {
                     SettingsRowLabel(.init(
                         title: "Live preview",
-                        detail: "Preview camera, screen and audio before you start recording."
+                        detail: "Show the local preview. Hiding it keeps recording and virtual camera output running."
                     ))
                 }
                 .toggleStyle(.blitzSwitch)
@@ -90,7 +90,6 @@ struct RecordingSettingsPage: View {
                 }
             }
             .settingsRow()
-            .disabled(!canEdit)
 
             SettingsRowDivider()
 

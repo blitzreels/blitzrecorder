@@ -26,6 +26,10 @@ extension AppDelegate {
         Task { await library.refresh(.init(settings: settings, includesLatestWrites: false)) }
     }
 
+    @objc private func toggleVirtualMicrophoneMute() {
+        coordinator.studio.liveMicrophone.toggleMute()
+    }
+
     private func populateStatusMenu(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.autoenablesItems = false
@@ -63,10 +67,17 @@ extension AppDelegate {
         if coordinator.state == .recording || coordinator.state == .paused {
             addRecordingControlsItems(to: menu)
         }
-        if coordinator.state == .idle {
-            let livePreview = menu.addItem(withTitle: "Live Preview", action: #selector(toggleLivePreview), keyEquivalent: "")
-            livePreview.state = LivePreviewPreference().isEnabled ? .on : .off
+        let microphone = coordinator.studio.liveMicrophone
+        if microphone.isRunning {
+            let mute = menu.addItem(
+                withTitle: microphone.mix.onBreak ? "BRB · Live audio muted" : (microphone.mix.muted ? "Unmute Live Audio" : "Mute Live Audio"),
+                action: #selector(toggleVirtualMicrophoneMute), keyEquivalent: ""
+            )
+            mute.target = self
+            mute.isEnabled = !microphone.mix.onBreak
         }
+        let livePreview = menu.addItem(withTitle: "Live Preview", action: #selector(toggleLivePreview), keyEquivalent: "")
+        livePreview.state = coordinator.livePreviewPreference.isEnabled ? .on : .off
         menu.addItem(withTitle: "Show BlitzRecorder", action: #selector(showWindow), keyEquivalent: "")
         let agents = menu.addItem(
             withTitle: "AI Agents: \(mcpServer.status.title)", action: #selector(showAgentSettings), keyEquivalent: ""
@@ -132,10 +143,6 @@ extension AppDelegate {
 
     @objc private func showAgentSettings() {
         windowController?.presentSettings(selecting: .agents)
-    }
-
-    @objc private func quitApplication() {
-        NSApp.terminate(nil)
     }
 
     private func recordingStatusTitle() -> String {

@@ -173,9 +173,7 @@ final class CameraGradePreview {
                     let grade = box.grade
                     let source = request.sourceImage
                     var image = grade.applied(to: grade.cameraInput(from: source))
-                    if let segment = box.popouts.first(where: {
-                        CMTimeRangeContainsTime($0.range, time: request.compositionTime)
-                    }) {
+                    if let segment = Self.popoutSegment(at: request.compositionTime, in: box.popouts) {
                         let renderer = box.isInMotion ? liveRenderer : stillRenderer
                         image = renderer.image(.init(image: image, style: segment.style))
                     }
@@ -213,5 +211,24 @@ final class CameraGradePreview {
                 self.redraw(entry)
             }
         }
+    }
+
+    nonisolated private static func popoutSegment(
+        at time: CMTime,
+        in segments: [PopoutSegment]
+    ) -> PopoutSegment? {
+        guard !segments.isEmpty else { return nil }
+        var lower = 0
+        var upper = segments.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if CMTimeCompare(CMTimeRangeGetEnd(segments[middle].range), time) <= 0 {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        guard lower < segments.count, CMTimeRangeContainsTime(segments[lower].range, time: time) else { return nil }
+        return segments[lower]
     }
 }

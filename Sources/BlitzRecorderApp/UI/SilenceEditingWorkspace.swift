@@ -94,7 +94,7 @@ final class SilenceEditingSession {
     var hasChanges: Bool { metrics.hasChanges || (hasSettingsChanges && !hasRemovedSilence) }
 
     var canApply: Bool {
-        active && !waitingForTranscript && !loading && !calculating && !preparingPreview && error == nil && !windows.isEmpty && hasChanges
+        active && !loading && !calculating && !preparingPreview && error == nil && !windows.isEmpty && hasChanges
             && metrics.outputDuration >= 0.1
     }
 
@@ -165,23 +165,29 @@ final class SilenceEditingSession {
             }
             return config
         }
+        let shouldSuggestThreshold = automaticThreshold
         analysisTask = Task {
             do {
                 let task = Task.detached(priority: .userInitiated) {
                     var tracks: [[SilenceWindow]] = []
                     for config in configs { tracks.append(try await SilenceDetection.cachedWindows(config)) }
-                    return SilenceDetection.combinedWindows(tracks)
+                    let combined = SilenceDetection.combinedWindows(tracks)
+                    let suggested = shouldSuggestThreshold ? SilenceDetection.suggestedThreshold(combined) : nil
+                    return (windows: combined, suggested: suggested)
                 }
                 let result = try await withTaskCancellationHandler(
                     operation: { try await task.value }, onCancel: { task.cancel() })
                 guard !Task.isCancelled, currentGeneration == generation else { return }
-                windows = result
+                windows = result.windows
                 loading = false
                 scanProgress = nil
-                if automaticThreshold { threshold = SilenceDetection.suggestedThreshold(result) }
-                refreshTranscriptCuts()
-                if usesSavedSilenceCuts { updateMetrics() }
-                else { recalculate() }
+                if automaticThreshold, let suggested = result.suggested { threshold = suggested }
+                if usesSavedSilenceCuts {
+                    refreshTranscriptCuts()
+                    updateMetrics()
+                } else {
+                    recalculate()
+                }
             } catch {
                 guard !Task.isCancelled, currentGeneration == generation else { return }
                 loading = false

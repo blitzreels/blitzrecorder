@@ -11,6 +11,46 @@ final class EditorTimelineScrollOffset {
 
 @MainActor
 @Observable
+final class EditorTimelineClipHover {
+    var range: EditorTimeRange?
+
+    func update(_ next: EditorTimeRange?) {
+        if range != next { range = next }
+    }
+}
+
+struct EditorTimelineClipHoverOverlay: View {
+    struct Configuration {
+        let hover: EditorTimelineClipHover
+        let isTrimming: Bool
+        let selectedRanges: [EditorTimeRange]
+        let projection: EditorTimelineProjection
+        let pixelsPerSecond: CGFloat
+        let height: CGFloat
+    }
+
+    let configuration: Configuration
+
+    var body: some View {
+        if let range = configuration.hover.range,
+            !configuration.isTrimming,
+            !SilenceTimelineSegments.contains(range, in: configuration.selectedRanges)
+        {
+            let start = CGFloat(configuration.projection.displayTime(range.start)) * configuration.pixelsPerSecond
+            let end = CGFloat(configuration.projection.displayTime(range.end)) * configuration.pixelsPerSecond
+            Rectangle()
+                .fill(BlitzUI.controlFill)
+                .overlay { Rectangle().strokeBorder(BlitzUI.tertiaryText, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+                .frame(width: max(1, end - start), height: max(0, configuration.height))
+                .offset(x: start)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+@MainActor
+@Observable
 final class EditorTimelineRulerHover {
     var position: CGFloat?
 
@@ -68,9 +108,7 @@ struct EditorTimelinePlayhead: View {
         let projection: EditorTimelineProjection
         let scrollOffset: EditorTimelineScrollOffset
         let pixelsPerSecond: CGFloat
-        let playbackTime: Double
-        let liveTime: () -> Double
-        let isPlaying: Bool
+        let playback: EditorPlaybackController
         let isInteractive: Bool
         let rulerHeight: CGFloat
         let viewportWidth: CGFloat
@@ -82,8 +120,9 @@ struct EditorTimelinePlayhead: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !configuration.isPlaying)) { _ in
-            let time = configuration.isPlaying ? configuration.liveTime() : configuration.playbackTime
+        let isPlaying = configuration.playback.isPlaying
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { _ in
+            let time = isPlaying ? configuration.playback.displayTime() : configuration.playback.currentTime
             let displayTime = configuration.projection.displayTime(time)
             let rawX = 8 + CGFloat(displayTime) * configuration.pixelsPerSecond - configuration.scrollOffset.value
             let x = (rawX * displayScale).rounded() / displayScale

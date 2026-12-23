@@ -6,21 +6,48 @@ import QuartzCore
 
 extension RecorderViewModel {
     func setLivePreviewEnabled(_ enabled: Bool) {
-        guard state == .idle, isLivePreviewEnabled != enabled else { return }
+        guard isLivePreviewEnabled != enabled else { return }
         isLivePreviewEnabled = enabled
-        LivePreviewPreference().setEnabled(enabled)
-        if !enabled {
-            micLevels.clear()
-            sysLevels.clear()
+        coordinator.livePreviewPreference.setEnabled(enabled)
+        syncLocalPreviewVisibility()
+        if state == .idle && !isLiveOutputOn {
+            if !enabled {
+                micLevels.clear()
+                sysLevels.clear()
+            }
+            onLivePreviewChanged?(enabled)
         }
-        onLivePreviewChanged?(enabled)
         NotificationCenter.default.post(name: .livePreviewChanged, object: nil)
+    }
+
+    func syncLocalPreviewVisibility() {
+        previewStage.screenPreview.displaysLocalFrames = isLivePreviewEnabled
+        previewStage.cameraPreview.displaysLocalFrames = isLivePreviewEnabled
+        previewStage.secondCameraPreview.displaysLocalFrames = isLivePreviewEnabled
+        remoteCameraPreviewSurface.displaysLocalFrames = isLivePreviewEnabled
+        if !isLivePreviewEnabled { scenePictures.reset() }
+    }
+
+    var previewOffDetail: String {
+        switch state {
+        case .recording:
+            return isLiveOutputOn ? "Recording and virtual camera output continue." : "Recording continues."
+        case .paused:
+            return isLiveOutputOn ? "Recording is paused. Virtual camera output continues." : "Recording is paused."
+        case .starting: return "Preparing to record."
+        case .finishing: return "Finishing the recording."
+        case .idle:
+            return isLiveOutputOn ? "Virtual camera output continues." : "You can record or use the virtual camera with the preview off."
+        }
     }
 
     func setLiveOutputOn(_ isOn: Bool) {
         guard canGoLive, isLiveOutputOn != isOn else { return }
         isLiveOutputOn = isOn
-        if !isOn { liveOutputNotice = nil }
+        if !isOn {
+            liveOutputNotice = nil
+            coordinator.studio.liveMicrophone.stop()
+        }
         onLiveOutputToggled?(isOn)
     }
 
@@ -203,6 +230,7 @@ extension RecorderViewModel {
             SceneLayout.screenSplitLayout(screenHeight: CGFloat($0))
         } ?? sideSplitPreviewLayout ?? coordinator.settings.sceneLayout
         previewStage.enabledSources = coordinator.settings.visibleSources
+        previewStage.launchCard.overlay = coordinator.settings.launchOverlay
         previewStage.pauseMessage = RecordingScene(settings: coordinator.settings).pauseMessage
         previewStage.fillsCanvasWhenOnlyVideoSource =
             coordinator.settings.enabledSources.intersection([.screen, .camera]).count == 1

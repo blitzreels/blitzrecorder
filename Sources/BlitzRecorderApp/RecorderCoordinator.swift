@@ -132,6 +132,7 @@ final class RecorderCoordinator {
     }
 
     private let defaults: UserDefaults
+    var livePreviewPreference: LivePreviewPreference { LivePreviewPreference(defaults: defaults) }
     private enum TeleprompterPreferenceKey {
         static let enabled = "remoteCamera.teleprompter.enabled"
         static let text = "remoteCamera.teleprompter.text"
@@ -339,7 +340,10 @@ final class RecorderCoordinator {
 
     func stopScreenPreview() async { await capture.stopScreenPreview() }
     func stopCameraPreview() async { await capture.stopCameraPreview() }
-    func shutdown() async { await capture.shutdown() }
+    func shutdown() async {
+        studio.liveMicrophone.stop()
+        await capture.shutdown()
+    }
     func suspendIdleCaptureResources() async { await capture.suspendIdleCaptureResources() }
     func resumeIdleAudioLevelMonitoring() async { await capture.resumeIdleAudioLevelMonitoring() }
 
@@ -559,7 +563,11 @@ extension RecorderCoordinator {
     /// When it stops, the moments marked during the call become chapters of the project.
     func bindLiveNotes() {
         capture.onTakeStarted = { [weak self] active in
-            guard let self, self.transcription.isLiveNotesEnabled else { return }
+            guard let self else { return }
+            guard self.transcription.isLiveNotesEnabled else {
+                self.capture.onTakeStopping = nil
+                return
+            }
             let sources = active.settings.enabledSources
             LiveCallSession.shared.start(.init(
                 takeDirectory: active.take.scratchDirectory,

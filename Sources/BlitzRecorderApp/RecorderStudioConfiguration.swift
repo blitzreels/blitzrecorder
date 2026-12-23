@@ -3,7 +3,10 @@ import Foundation
 
 @MainActor
 final class RecorderStudioConfiguration {
-    var settings: RecordingSettings
+    let liveMicrophone = LiveMicrophone()
+    var settings: RecordingSettings {
+        didSet { liveMicrophone.follow(settings) }
+    }
     var sceneLibrary: SceneLibrary
     let screenSourceSelection = ScreenSourceSelection()
     var currentPickedScreenSourceAspectRatio: CGFloat?

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { PassThrough } = require('node:stream');
-const { createForwarder, startBridge } = require('../Sources/BlitzRecorderApp/Resources/BlitzRecorderMCPBridge/bridge.cjs');
+const { createForwarder, startBridge, scenesOnly } = require('../Sources/BlitzRecorderApp/Resources/BlitzRecorderMCPBridge/bridge.cjs');
 
 test('bridge forwards lifecycle headers and keeps notifications off stdout', async () => {
   const requests = [];
@@ -54,4 +54,13 @@ test('connection failures explain recovery and never retry a tool call', async (
   const response = JSON.parse(text);
   assert.equal(response.id, 9);
   assert.match(response.error.message, /Open BlitzRecorder/);
+});
+
+test('scene bridge restricts both discovery and calls', async () => {
+  const forward = scenesOnly(async () => ({ result: { tools: [{ name: 'project_get' }, { name: 'list_scenes' }] } }));
+  const reply = await forward({ method: 'tools/list' });
+  assert.deepEqual(reply.result.tools, [{ name: 'list_scenes' }]);
+  await assert.rejects(forward({ method: 'tools/call', params: { name: 'project_get' } }), /only controls/);
+  await assert.rejects(forward({ method: 'resources/read' }), /only controls/);
+  await forward({ method: 'tools/call', params: { name: 'switch_scene' } });
 });

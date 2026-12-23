@@ -271,8 +271,8 @@ private struct SelectedClipFixture: View {
                     layout: .init(.init(projection: projection, splits: [4])),
                     viewport: .init(lowerBound: 0, upperBound: 220), pixelsPerSecond: 20,
                     width: 220, height: 64, edits: .empty, duration: 10,
-                    selectedRanges: [.init(start: 0, end: 4)], hoveredRange: nil, trimOrigin: nil,
-                    onSelect: { _ in }, onHover: { _ in }, onBeginTrim: { _ in }, onTrim: { _ in },
+                    selectedRanges: [.init(start: 0, end: 4)], clipHover: EditorTimelineClipHover(), trimOrigin: nil,
+                    onSelect: { _ in }, onBeginTrim: { _ in }, onTrim: { _ in },
                     onEndTrim: {}, onCancelTrim: {}))
                     .frame(width: 220, height: 64)
             }

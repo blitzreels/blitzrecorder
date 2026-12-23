@@ -49,9 +49,9 @@ struct SilenceSummaryCard: View {
                 Text("No audio to scan").foregroundStyle(BlitzUI.supportingText)
             }
             Spacer(minLength: 0)
-            if presentation.isUpdating && presentation.hasResult {
+            if (presentation.isUpdating || presentation.isAnalyzingSpeechInBackground) && presentation.hasResult {
                 ProgressView().controlSize(.mini)
-                    .accessibilityLabel("Updating cuts")
+                    .accessibilityLabel(presentation.isUpdating ? "Updating cuts" : "Analyzing speech in background")
             }
         }
         .font(BlitzType.captionEmphasis)
@@ -105,9 +105,10 @@ struct SilenceSummaryCard: View {
 
     private var resultLine: String {
         let total = ClockDuration.label(presentation.originalDuration)
-        guard presentation.pauseCount > 0 else { return "No long pauses in \(total)" }
+        let suffix = presentation.isAnalyzingSpeechInBackground ? " · Analyzing speech" : ""
+        guard presentation.pauseCount > 0 else { return "No long pauses in \(total)\(suffix)" }
         let pauses = presentation.pauseCount == 1 ? "1 pause" : "\(presentation.pauseCount) pauses"
-        return presentation.phase == .applied ? "\(pauses) cut from \(total)" : "\(pauses) found in \(total)"
+        return (presentation.phase == .applied ? "\(pauses) cut from \(total)" : "\(pauses) found in \(total)") + suffix
     }
 }
 

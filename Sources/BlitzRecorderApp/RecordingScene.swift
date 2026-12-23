@@ -64,10 +64,14 @@ struct RecordingScene: Equatable {
         )
         secondCameraCropAmount = settings.secondCameraCropAmount
         secondCameraCropPosition = settings.secondCameraCropPosition
-        pauseMessage = settings.selectedScenePreset == .pause
-            ? (settings.pauseMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? PauseCard.defaultMessage : settings.pauseMessage)
-            : nil
+        if settings.selectedScenePreset == .pause {
+            let text = settings.pauseMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasTitle = settings.sceneArtwork?.includesPauseTitle == true
+                && settings.canvasBackgroundStyle.customImageURL.map { FileManager.default.fileExists(atPath: $0.path) } == true
+            pauseMessage = hasTitle ? "" : (text.isEmpty ? PauseCard.defaultMessage : settings.pauseMessage)
+        } else {
+            pauseMessage = nil
+        }
     }
 
     init(

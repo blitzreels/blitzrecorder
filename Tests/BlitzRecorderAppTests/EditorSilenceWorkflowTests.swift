@@ -260,10 +260,10 @@ final class EditorSilenceWorkflowTests: XCTestCase {
         session.selectPacing(.natural)
         try await settle(session)
         session.setTranscriptLoading(true)
-        XCTAssertEqual(session.activity, .analyzingSpeech)
+        XCTAssertTrue(session.waitingForTranscript)
+        XCTAssertNil(session.activity)
         XCTAssertTrue(session.showsActionsFooter)
-        XCTAssertFalse(session.canApply)
-        XCTAssertFalse(session.apply())
+        XCTAssertTrue(session.canApply)
         XCTAssertEqual(try Data(contentsOf: fixture.take.projectURL), originalData)
         session.setTranscript(RecordingTranscriptAssembler.assemble(.init(
             mediaPath: "/recording", generatedAt: Date(timeIntervalSince1970: 0), duration: 10,

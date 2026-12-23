@@ -111,6 +111,12 @@ struct EditorVideoClipLayout: Equatable {
         clips = result
     }
 
+    func previous(before clip: Clip) -> Clip? {
+        guard clips.indices.contains(clip.index), clips[clip.index].id == clip.id,
+            clip.index > 0 else { return nil }
+        return clips[clip.index - 1]
+    }
+
     func next(after clip: Clip) -> Clip? {
         guard clips.indices.contains(clip.index), clips[clip.index].id == clip.id,
             clip.index + 1 < clips.count else { return nil }
@@ -144,6 +150,44 @@ struct EditorVideoClipLayout: Equatable {
         }
         return runs
     }
+    struct TrimmableRequest {
+        let runs: [Run]
+        let selectedRanges: [EditorTimeRange]
+        let hoveredRange: EditorTimeRange?
+        let trimHandleRun: Run?
+        let isTrimming: Bool
+        var minimumWidth: CGFloat = EditorTimelineClipPointer.handleWidth * 2
+    }
+
+    /// Only wide enough clips, the hovered clip, or a small selection get live trim handle views.
+    /// On a long timeline with 1,000+ silence cuts, building handles for every 1-3 px sliver freezes SwiftUI.
+    static func trimmableRuns(_ request: TrimmableRequest) -> [Run] {
+        if request.isTrimming, let trimHandleRun = request.trimHandleRun {
+            return [trimHandleRun]
+        }
+        let includeSmallSelection = request.selectedRanges.count <= 4
+        return request.runs.filter { run in
+            if run.width >= request.minimumWidth { return true }
+            if let hovered = request.hoveredRange,
+                abs(run.clip.range.start - hovered.start) <= 1.0 / 600 { return true }
+            if includeSmallSelection, containsStart(run.clip.range.start, in: request.selectedRanges) {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func containsStart(_ start: Double, in sortedRanges: [EditorTimeRange]) -> Bool {
+        guard !sortedRanges.isEmpty else { return false }
+        let tolerance = 1.0 / 600
+        var lower = 0
+        var upper = sortedRanges.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if sortedRanges[middle].start < start - tolerance { lower = middle + 1 } else { upper = middle }
+        }
+        return sortedRanges.indices.contains(lower) && abs(sortedRanges[lower].start - start) <= tolerance
+    }
 }
 
 struct EditorVideoClipStrip: View {
@@ -156,10 +200,9 @@ struct EditorVideoClipStrip: View {
         let edits: TimelineEdits
         let duration: Double
         let selectedRanges: [EditorTimeRange]
-        let hoveredRange: EditorTimeRange?
+        let clipHover: EditorTimelineClipHover
         let trimOrigin: EditorClipTrimSession.Origin?
         let onSelect: (EditorTimelineRangeClick) -> Void
-        let onHover: (EditorTimeRange?) -> Void
         let onBeginTrim: (EditorClipTrimSession.Origin) -> Void
         let onTrim: (CGFloat) -> Void
         let onEndTrim: () -> Void
@@ -226,9 +269,9 @@ struct EditorVideoClipStrip: View {
                 ))
                 if pointer != target { pointer = target }
                 let range = configuration.layout.clip(at: Double(location.x / configuration.pixelsPerSecond))?.range
-                if range != configuration.hoveredRange { configuration.onHover(range) }
+                configuration.clipHover.update(range)
             case .ended:
-                configuration.onHover(nil)
+                configuration.clipHover.update(nil)
                 if configuration.trimOrigin == nil { pointer = .arrow }
             }
         }
@@ -278,19 +321,22 @@ struct EditorVideoClipStrip: View {
     }
 
     private func isSelected(_ run: EditorVideoClipLayout.Run) -> Bool {
-        configuration.selectedRanges.contains { abs($0.start - run.clip.range.start) <= 1.0 / 600 }
+        EditorVideoClipLayout.containsStart(run.clip.range.start, in: configuration.selectedRanges)
     }
 
     private func isHovered(_ run: EditorVideoClipLayout.Run) -> Bool {
-        guard let hovered = configuration.hoveredRange else { return false }
+        guard let hovered = configuration.clipHover.range else { return false }
         return abs(run.clip.range.start - hovered.start) <= 1.0 / 600
     }
 
     private func trimmableRuns(_ runs: [EditorVideoClipLayout.Run]) -> [EditorVideoClipLayout.Run] {
-        if configuration.trimOrigin != nil, let trimHandleRun {
-            return [trimHandleRun]
-        }
-        return runs
+        EditorVideoClipLayout.trimmableRuns(.init(
+            runs: runs,
+            selectedRanges: configuration.selectedRanges,
+            hoveredRange: configuration.clipHover.range,
+            trimHandleRun: trimHandleRun,
+            isTrimming: configuration.trimOrigin != nil
+        ))
     }
 
     private func nextClipStart(_ clip: EditorVideoClipLayout.Clip) -> Double? {
@@ -315,7 +361,7 @@ struct EditorVideoClipStrip: View {
             ? (selected?.start ?? run.clip.range.start) - run.clip.range.start
             : (selected?.end ?? run.clip.range.end) - run.clip.range.end) : 0
         let time = (edge == .left ? run.clip.start : run.clip.end) + shift
-        let previousEnd = configuration.layout.clips.last { $0.range.end <= run.clip.range.start }?.range.end
+        let previousEnd = configuration.layout.previous(before: run.clip)?.range.end
         return EditorTimelineGrip(tint: BlitzUI.accent, isActive: isActive)
         .opacity(showsHandle ? 1 : 0)
         .frame(width: EditorTimelineClipPointer.handleWidth, height: configuration.height)
@@ -353,7 +399,7 @@ struct EditorVideoClipStrip: View {
 
     private func cancelTrim() {
         configuration.onCancelTrim()
-        configuration.onHover(nil)
+        configuration.clipHover.update(nil)
         hoveredHandle = nil
         trimHandleRun = nil
         pointer = .arrow

@@ -69,6 +69,7 @@ final class BlitzRecorderMCPServer {
 
     private static let enabledDefaultsKey = "agents.mcpServer.enabled.v1"
 
+    weak var sceneViewModel: RecorderViewModel?
     private let projectService: MCPProjectService
     private let defaults: UserDefaults
     private var httpServer: LoopbackMCPHTTPServer?
@@ -190,7 +191,11 @@ final class BlitzRecorderMCPServer {
             .init(tools: Self.tools)
             #endif
         }
-        await server.withMethodHandler(CallTool.self) { [weak projectService] parameters in
+        await server.withMethodHandler(CallTool.self) { [weak self, weak projectService] parameters in
+            if Self.sceneTools.contains(where: { $0.name == parameters.name }) {
+                guard let self else { return Self.errorResult("Studio is unavailable.") }
+                return await self.callSceneTool(parameters)
+            }
             #if DEBUG
             if let result = await Self.callDebugTool(parameters) { return result }
             #endif

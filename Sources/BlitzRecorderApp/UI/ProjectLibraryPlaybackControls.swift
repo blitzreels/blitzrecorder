@@ -14,40 +14,43 @@ struct ProjectLibraryPlaybackControls: View {
         return output > 0 ? output : configuration.controller.duration
     }
 
-    private var displayedTime: Double {
-        configuration.controller.nowPlayingTime
-    }
-
     var body: some View {
+        let isPlaying = configuration.controller.isPlaying
+        let pausedTime = isPlaying ? 0 : configuration.controller.nowPlayingTime
         HStack(spacing: 10) {
             Button {
                 configuration.controller.togglePlayback()
             } label: {
-                Image(systemName: configuration.controller.isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                     .font(BlitzType.glyph(12))
                     .foregroundStyle(BlitzUI.inverseText)
-                    .offset(x: configuration.controller.isPlaying ? 0 : 1.5)
+                    .offset(x: isPlaying ? 0 : 1.5)
                     .frame(width: 34, height: 34)
                     .background(BlitzUI.primaryText, in: .circle)
                     .shadow(color: BlitzUI.elevationShadow, radius: 6, y: 2)
             }
             .buttonStyle(BlitzPressButtonStyle())
             .keyboardShortcut(.space, modifiers: [])
-            .accessibilityLabel(configuration.controller.isPlaying ? "Pause" : "Play")
-            .help(configuration.controller.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(isPlaying ? "Pause" : "Play")
+            .help(isPlaying ? "Pause" : "Play")
 
-            timecode(displayedTime)
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { _ in
+                let displayedTime = isPlaying ? configuration.controller.displayOutputTime() : pausedTime
+                HStack(spacing: 10) {
+                    timecode(displayedTime)
 
-            ProjectPlaybackWaveform(
-                samples: configuration.waveformSamples,
-                currentTime: displayedTime,
-                duration: displayedDuration,
-                onScrub: { time in
-                    configuration.controller.scrubToOutput(time)
-                },
-                onScrubEnd: configuration.controller.endScrub
-            )
-            .frame(height: 30)
+                    ProjectPlaybackWaveform(
+                        samples: configuration.waveformSamples,
+                        currentTime: displayedTime,
+                        duration: displayedDuration,
+                        onScrub: { time in
+                            configuration.controller.scrubToOutput(time)
+                        },
+                        onScrubEnd: configuration.controller.endScrub
+                    )
+                    .frame(height: 30)
+                }
+            }
 
             timecode(displayedDuration)
 

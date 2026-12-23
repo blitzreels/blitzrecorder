@@ -34,6 +34,20 @@ struct CaptureCommandBar: View {
             }
             StudioOutputCapsule(vm: vm)
             HStack(spacing: 4) {
+                if LaunchEvent.active != nil {
+                    Button {
+                        vm.toggleLaunchOverlay()
+                    } label: {
+                        LaunchMark()
+                            .opacity(vm.settings.launchOverlay.visible ? 1 : 0.5)
+                            .frame(width: 26, height: 28)
+                    }
+                    .blitzButton(vm.settings.launchOverlay.visible ? .secondary : .quiet)
+                    .controlSize(.small)
+                    .disabled(!vm.canSwitchScene)
+                    .accessibilityLabel(vm.settings.launchOverlay.visible ? "Hide Product Hunt" : "Show Product Hunt")
+                    .help("Show or hide Product Hunt in this scene. Click the overlay to edit it.")
+                }
                 RecordingProfiles(vm: vm, compact: true)
                 GuidesChip(vm: vm)
                 RecorderVisibilityMenu(vm: vm)

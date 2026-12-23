@@ -113,8 +113,8 @@ struct ScenePicturesModifier: ViewModifier {
 
     private var refresh: Refresh {
         let recording = vm.state == .recording
-        let active = vm.isStudioOnScreen && !vm.showsFirstRunOnboarding
-            && (recording || (vm.state == .idle && vm.isLivePreviewEnabled))
+        let active = vm.showsLocalPreview && !vm.showsFirstRunOnboarding
+            && (recording || vm.state == .idle)
         return Refresh(
             binding: vm.settings.screenSourceBinding,
             cameraID: vm.settings.selectedCameraID,

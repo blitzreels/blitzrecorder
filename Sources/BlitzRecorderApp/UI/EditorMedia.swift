@@ -227,14 +227,18 @@ final class EditorMediaLibrary {
     struct AssetLoadRequest {
         let assets: [EditorAsset]
         let purpose: LoadPurpose
+        var includesVideoWaveforms: Bool = false
     }
 
     private struct MediaLoadRequest {
         let asset: EditorAsset
         let purpose: LoadPurpose
+        let loadsWaveform: Bool
     }
 
     @ObservationIgnored private var loadedPurposes: [String: LoadPurpose] = [:]
+    @ObservationIgnored private var loadedVideoWaveforms: Set<String> = []
+    @ObservationIgnored private var checkedFilmstripCache: Set<String> = []
     @ObservationIgnored private var loadTokens: [String: UUID] = [:]
     @ObservationIgnored private var activityTokens: [String: UUID] = [:]
     @ObservationIgnored private let analyzeAudio: @Sendable (EditorAsset) async throws -> [EditorTimeRange]
@@ -285,15 +289,17 @@ final class EditorMediaLibrary {
         waveforms[source.assetID] = waveform.overview
     }
 
-    func loadAssets(_ assets: [EditorAsset]) async {
-        await loadAssets(.init(assets: assets, purpose: .editor))
+    func loadAssets(_ assets: [EditorAsset], includesVideoWaveforms: Bool = false) async {
+        await loadAssets(.init(assets: assets, purpose: .editor, includesVideoWaveforms: includesVideoWaveforms))
     }
 
     func loadAssets(_ request: AssetLoadRequest) async {
         guard !Task.isCancelled else { return }
-        let pending = request.assets.filter {
-            $0.exists && $0.isPlayable
-                && (loadedPurposes[$0.id]?.rawValue ?? -1) < request.purpose.rawValue
+        let pending = request.assets.filter { asset in
+            guard asset.exists && asset.isPlayable else { return false }
+            if (loadedPurposes[asset.id]?.rawValue ?? -1) < request.purpose.rawValue { return true }
+            return request.purpose == .editor && request.includesVideoWaveforms && asset.isVideo
+                && !loadedVideoWaveforms.contains(asset.id)
         }
         let token = UUID()
         let concurrency = request.purpose == .editor ? 2 : 1
@@ -305,8 +311,11 @@ final class EditorMediaLibrary {
                 nextIndex += 1
                 loadingIDs.insert(asset.id)
                 loadTokens[asset.id] = token
+                let loadsWaveform = asset.isAudio
+                    ? (request.purpose == .editor || request.purpose == .library)
+                    : (request.purpose == .editor && request.includesVideoWaveforms)
                 group.addTask(priority: .utility) {
-                    await Self.load(.init(asset: asset, purpose: request.purpose))
+                    await Self.load(.init(asset: asset, purpose: request.purpose, loadsWaveform: loadsWaveform))
                 }
             }
             for _ in 0..<concurrency { enqueueNext() }
@@ -320,6 +329,9 @@ final class EditorMediaLibrary {
                     if let waveform = loaded.waveform {
                         waveforms[loaded.id] = waveform.overview
                         timelineWaveforms[loaded.id] = waveform
+                    }
+                    if request.purpose == .editor && request.includesVideoWaveforms {
+                        loadedVideoWaveforms.insert(loaded.id)
                     }
                 }
                 enqueueNext()
@@ -358,14 +370,31 @@ final class EditorMediaLibrary {
         }
 
         let cells = Self.filmstripCells(frameCount: request.frameCount)
+        let cacheKey = MediaFileFingerprint(url: request.url).map(EditorFilmstripCache.Key.init)
+        if let cacheKey, !checkedFilmstripCache.contains(request.assetID) {
+            checkedFilmstripCache.insert(request.assetID)
+            if let diskFrames = await EditorFilmstripCache.shared.load(cacheKey), !Task.isCancelled {
+                var merged = filmstripGrid[request.assetID] ?? [:]
+                merged.merge(diskFrames) { kept, _ in kept }
+                filmstripGrid[request.assetID] = merged
+            }
+        }
+        guard !Task.isCancelled else { return }
         let cached = filmstripGrid[request.assetID] ?? [:]
-        let decoded = await Self.loadFilmstripFrames(.init(
-            url: request.url, cells: cells.filter { cached[$0] == nil }, frameCount: request.frameCount
+        let missing = cells.filter { cached[$0] == nil }
+        let decoded = missing.isEmpty ? [:] : await Self.loadFilmstripFrames(.init(
+            url: request.url, cells: missing, frameCount: request.frameCount
         ))
         guard !Task.isCancelled else { return }
         var grid = filmstripGrid[request.assetID] ?? [:]
         grid.merge(decoded) { kept, _ in kept }
         filmstripGrid[request.assetID] = grid
+        if let cacheKey, !decoded.isEmpty {
+            let snapshot = grid
+            Task.detached(priority: .utility) {
+                await EditorFilmstripCache.shared.save(.init(key: cacheKey, frames: snapshot))
+            }
+        }
         let frames = cells.compactMap { grid[$0] }
         guard frames.count > (filmstrips[request.assetID]?.count ?? 0) else { return }
         filmstrips[request.assetID] = frames
@@ -422,7 +451,7 @@ final class EditorMediaLibrary {
             }
         }
         guard !Task.isCancelled else { return nil }
-        if request.purpose == .editor || (asset.isAudio && request.purpose == .library) {
+        if request.loadsWaveform {
             waveform = await EditorAudioWaveform.load(.init(asset: avAsset, duration: seconds))
         }
 
@@ -436,6 +465,13 @@ final class EditorMediaLibrary {
         )
     }
 
+    /// Allows long-GOP phone videos (1-2 s between IDR keyframes) to snap to nearby keyframes when filmstrip
+    /// thumbnails are seconds apart, avoiding 60+ 4K frame decodes per thumbnail while keeping short clips exact.
+    nonisolated static func filmstripTimeTolerance(step: Double) -> Double {
+        guard step.isFinite, step > 0 else { return 1.0 / 120.0 }
+        return min(2.5, max(1.0 / 120.0, step * 0.45))
+    }
+
     nonisolated private static func loadFilmstripFrames(_ request: FilmstripFramesRequest) async -> [Int: CGImage] {
         guard !request.cells.isEmpty, request.frameCount > 0 else { return [:] }
         let avAsset = AVURLAsset(url: request.url)
@@ -447,7 +483,7 @@ final class EditorMediaLibrary {
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 0, height: 120)
         let step = seconds / Double(request.frameCount)
-        let tolerance = min(0.5, max(1.0 / 120.0, step * 0.2))
+        let tolerance = Self.filmstripTimeTolerance(step: step)
         generator.requestedTimeToleranceBefore = CMTime(seconds: tolerance, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = CMTime(seconds: tolerance, preferredTimescale: 600)
 

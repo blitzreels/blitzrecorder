@@ -317,7 +317,11 @@ struct RemoteCameraPage: View {
                 Color.black
                 CameraPreviewRepresentable(view: vm.remoteCameraPreviewSurface)
                     .aspectRatio(vm.remoteCameraPreview.remoteCameraPreviewAspectRatio, contentMode: .fit)
-                if !vm.remoteCameraPreview.hasRemoteCameraPreviewImage {
+                    .opacity(vm.isLivePreviewEnabled ? 1 : 0)
+                    .accessibilityHidden(!vm.isLivePreviewEnabled)
+                if !vm.isLivePreviewEnabled {
+                    LivePreviewOffPlaceholder(vm: vm)
+                } else if !vm.remoteCameraPreview.hasRemoteCameraPreviewImage {
                     VStack(spacing: 10) {
                         Image(systemName: "iphone.gen3")
                             .font(BlitzType.glyph(28))

@@ -22,6 +22,36 @@ struct AssemblyCapture: Codable {
 }
 
 final class LocalTranscriptionQualityTests: XCTestCase {
+    func testParakeetConfigurationSkipsPerWindowDualDecodeArbitration() {
+        XCTAssertFalse(LocalTranscriptionEngine.recognitionConfiguration.dualDecodeArbitration)
+        XCTAssertGreaterThanOrEqual(LocalTranscriptionEngine.workerCount, 1)
+        XCTAssertLessThanOrEqual(LocalTranscriptionEngine.workerCount, 4)
+    }
+
+    func testSplitDecodingWindowMatchesFullDecodingWindows() {
+        let track = CallAudioAnalysis.Track(
+            source: .mixed,
+            samples: [Float](repeating: 0, count: 16_000 * 20),
+            windows: [.init(startTime: 1, endTime: 15)]
+        )
+        let singleSpeaker = [
+            DiarizedInterval(speakerID: "s1", startTime: 1, endTime: 15, embedding: [])
+        ]
+        let baseWindow = try! XCTUnwrap(track.decodingWindows.first)
+        XCTAssertEqual(
+            CallAudioAnalysis.splitDecodingWindow(baseWindow, native: singleSpeaker),
+            [baseWindow]
+        )
+
+        let twoSpeakers = [
+            DiarizedInterval(speakerID: "s1", startTime: 1, endTime: 6, embedding: []),
+            DiarizedInterval(speakerID: "s2", startTime: 7, endTime: 15, embedding: [])
+        ]
+        let split = CallAudioAnalysis.splitDecodingWindow(baseWindow, native: twoSpeakers)
+        XCTAssertEqual(split.count, 2)
+        XCTAssertEqual(split, CallAudioAnalysis.decodingWindows(.init(track: track, intervals: twoSpeakers)))
+    }
+
     func testAutomaticWhisperLanguageEnablesDetection() {
         let options = LocalTranscriptionEngine.whisperDecodingOptions(.init(language: .automatic, promptTokens: nil))
         XCTAssertTrue(options.detectLanguage)

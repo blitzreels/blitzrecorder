@@ -6,13 +6,19 @@ import os
 
 let cameraLog = Logger(subsystem: "dev.blitzreels.blitzrecorder.camera-extension", category: "camera")
 
-/// Identity of the camera, read from the extension's Info.plist. BlitzRecorder reads the same keys from the
-/// copy it embeds, so both sides find each other without sharing code.
-struct CameraExtensionConfiguration {
+/// Identity of one virtual camera device published by the extension.
+struct CameraDeviceConfiguration {
     let deviceName: String
     let deviceID: UUID
     let sourceStreamID: UUID
     let sinkStreamID: UUID
+    let frameSizes: [CMVideoDimensions]
+}
+
+/// Identity of the camera devices, read from the extension's Info.plist. BlitzRecorder reads the same keys from the
+/// copy it embeds, so both sides find each other without sharing code.
+struct CameraExtensionConfiguration {
+    let devices: [CameraDeviceConfiguration]
 
     static func fromBundle() -> CameraExtensionConfiguration {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -22,27 +28,103 @@ struct CameraExtensionConfiguration {
             }
             return identifier
         }
-        return CameraExtensionConfiguration(
-            deviceName: info["BlitzRecorderCameraName"] as? String ?? "BlitzRecorder Camera",
+        func optionalIdentifier(_ key: String) -> UUID? {
+            (info[key] as? String).flatMap(UUID.init(uuidString:))
+        }
+
+        let verticalIDs: (device: UUID, source: UUID, sink: UUID)? = {
+            guard let device = optionalIdentifier("BlitzRecorderVerticalCameraDeviceID"),
+                  let source = optionalIdentifier("BlitzRecorderVerticalCameraSourceStreamID"),
+                  let sink = optionalIdentifier("BlitzRecorderVerticalCameraSinkStreamID") else { return nil }
+            return (device, source, sink)
+        }()
+
+        let primary = CameraDeviceConfiguration(
+            deviceName: info["BlitzRecorderCameraName"] as? String
+                ?? (verticalIDs == nil ? "BlitzRecorder Camera" : "BlitzRecorder Camera (16:9)"),
             deviceID: identifier("BlitzRecorderCameraDeviceID"),
             sourceStreamID: identifier("BlitzRecorderCameraSourceStreamID"),
-            sinkStreamID: identifier("BlitzRecorderCameraSinkStreamID")
+            sinkStreamID: identifier("BlitzRecorderCameraSinkStreamID"),
+            frameSizes: verticalIDs == nil ? CameraFrameSize.all : [CameraFrameSize.horizontal]
         )
+
+        var devices = [primary]
+        if let verticalIDs {
+            devices.append(CameraDeviceConfiguration(
+                deviceName: info["BlitzRecorderVerticalCameraName"] as? String ?? "BlitzRecorder Camera (9:16)",
+                deviceID: verticalIDs.device,
+                sourceStreamID: verticalIDs.source,
+                sinkStreamID: verticalIDs.sink,
+                frameSizes: [CameraFrameSize.vertical]
+            ))
+        }
+        return CameraExtensionConfiguration(devices: devices)
     }
 }
 
 final class CameraProviderSource: NSObject, CMIOExtensionProviderSource {
     private(set) var provider: CMIOExtensionProvider!
-    private var deviceSource: CameraDeviceSource!
+    private let configuration: CameraExtensionConfiguration
+    private var deviceSources: [UUID: CameraDeviceSource] = [:]
+    private var expiry: DispatchSourceTimer?
+    private var pulseName: String { "dev.blitzreels.camera.\(configuration.devices[0].deviceID).live" }
 
     init(configuration: CameraExtensionConfiguration) {
+        self.configuration = configuration
         super.init()
         provider = CMIOExtensionProvider(source: self, clientQueue: nil)
-        deviceSource = CameraDeviceSource(configuration: configuration)
-        do {
-            try provider.addDevice(deviceSource.device)
-        } catch {
-            fatalError("BlitzRecorder Camera could not publish its device: \(error.localizedDescription)")
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        CFNotificationCenterAddObserver(center, observer, { _, observer, _, _, _ in
+            guard let observer else { return }
+            Unmanaged<CameraProviderSource>.fromOpaque(observer).takeUnretainedValue().publish()
+        }, pulseName as CFString, nil, .deliverImmediately)
+        CFNotificationCenterAddObserver(center, observer, { _, observer, _, _, _ in
+            guard let observer else { return }
+            Unmanaged<CameraProviderSource>.fromOpaque(observer).takeUnretainedValue().withdraw()
+        }, (pulseName + ".stop") as CFString, nil, .deliverImmediately)
+    }
+
+    deinit {
+        expiry?.cancel()
+        CFNotificationCenterRemoveEveryObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), Unmanaged.passUnretained(self).toOpaque()
+        )
+    }
+
+    private func publish() {
+        for item in configuration.devices where deviceSources[item.deviceID] == nil {
+            let source = CameraDeviceSource(configuration: item)
+            do {
+                try provider.addDevice(source.device)
+                deviceSources[item.deviceID] = source
+            } catch {
+                cameraLog.error("Could not publish camera: \(error.localizedDescription)")
+            }
+        }
+        if expiry == nil {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.setEventHandler { [weak self] in self?.withdraw() }
+            expiry = timer
+            timer.resume()
+        }
+        expiry?.schedule(deadline: .now() + .seconds(4))
+    }
+
+    private func withdraw() {
+        for (id, source) in deviceSources {
+            do {
+                try provider.removeDevice(source.device)
+                deviceSources[id] = nil
+            } catch {
+                cameraLog.error("Could not remove camera: \(error.localizedDescription)")
+            }
+        }
+        if deviceSources.isEmpty {
+            expiry?.cancel()
+            expiry = nil
+        } else {
+            expiry?.schedule(deadline: .now() + .seconds(1))
         }
     }
 
@@ -70,7 +152,9 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private(set) var device: CMIOExtensionDevice!
     private var sourceStream: CameraStreamSource!
     private var sinkStream: CameraStreamSource!
-    private let queue = DispatchQueue(label: "dev.blitzreels.blitzrecorder.camera-extension.frames", qos: .userInteractive)
+    private let deviceName: String
+    private let frameSizes: [CMVideoDimensions]
+    private let queue: DispatchQueue
     private let program = ProgramFrames()
     private var outputTimer: DispatchSourceTimer?
     private var sinkTimer: DispatchSourceTimer?
@@ -78,7 +162,13 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     private var isConsuming = false
     private var formatDescriptions: [CMVideoDimensions: CMVideoFormatDescription] = [:]
 
-    init(configuration: CameraExtensionConfiguration) {
+    init(configuration: CameraDeviceConfiguration) {
+        deviceName = configuration.deviceName
+        frameSizes = configuration.frameSizes
+        queue = DispatchQueue(
+            label: "dev.blitzreels.blitzrecorder.camera-extension.frames.\(configuration.deviceID.uuidString)",
+            qos: .userInteractive
+        )
         super.init()
         device = CMIOExtensionDevice(
             localizedName: configuration.deviceName,
@@ -86,7 +176,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
             legacyDeviceID: nil,
             source: self
         )
-        let formats = CameraFrameSize.all.compactMap { size -> CMIOExtensionStreamFormat? in
+        let formats = frameSizes.compactMap { size -> CMIOExtensionStreamFormat? in
             var description: CMVideoFormatDescription?
             CMVideoFormatDescriptionCreate(
                 allocator: kCFAllocatorDefault,
@@ -137,7 +227,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
             deviceProperties.transportType = CameraFrameSize.virtualTransportType
         }
         if properties.contains(.deviceModel) {
-            deviceProperties.model = "BlitzRecorder Camera"
+            deviceProperties.model = deviceName
         }
         return deviceProperties
     }
@@ -178,7 +268,7 @@ final class CameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     }
 
     private func sendFrame() {
-        let size = CameraFrameSize.all[min(sourceStream.activeFormatIndex, CameraFrameSize.all.count - 1)]
+        let size = frameSizes[min(sourceStream.activeFormatIndex, frameSizes.count - 1)]
         guard let description = formatDescriptions[size],
               let pixelBuffer = program.frame(size: size) else { return }
         let now = CMClockGetTime(CMClockGetHostTimeClock())

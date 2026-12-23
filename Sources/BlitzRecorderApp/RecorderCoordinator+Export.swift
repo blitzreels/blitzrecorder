@@ -13,8 +13,13 @@ extension RecorderCaptureRuntime {
             return
         }
 
+        guard recordingSession.beginExport() else {
+            onMessage?("An export is already running.")
+            return
+        }
         onExportFailure?(nil)
         Task {
+            defer { recordingSession.finishExport() }
             do {
                 let outputAccess = try takeFileStore.prepareOutputDirectory(settings: settings)
                 defer { outputAccess.stop() }

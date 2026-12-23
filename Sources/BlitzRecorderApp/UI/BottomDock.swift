@@ -11,6 +11,10 @@ struct BottomDock: View {
                 RecoveryAvailableView(vm: vm, recovery: recovery)
                     .floatingRecordingNotice()
             }
+            if vm.coordinator.studio.liveMicrophone.isRunning {
+                LiveMuteButton(mic: vm.coordinator.studio.liveMicrophone)
+                    .controlSize(.small)
+            }
             if vm.isLiveOutputOn, let notice = vm.liveOutputNotice {
                 LiveOutputNotice(text: notice)
                     .floatingRecordingNotice()
@@ -115,7 +119,10 @@ private struct RecordingActionRow: View {
                             transportStatus
                             RecordButton(vm: vm)
                         }
-                        screenSwitchButton
+                        HStack(spacing: 8) {
+                            screenSwitchButton
+                            LiveOutputButton(vm: vm)
+                        }
                     }
                 }
             case .finishing:

@@ -2,8 +2,9 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-enum ShortsWindowArrangerError: LocalizedError {
+enum ShortsWindowArrangerError: LocalizedError, Equatable {
     case accessibilityPermissionRequired
+    case appNotRespondingToAccessibility(String)
     case displayUnavailable
     case noWindowFound
     case windowListUnavailable
@@ -14,6 +15,9 @@ enum ShortsWindowArrangerError: LocalizedError {
         switch self {
         case .accessibilityPermissionRequired:
             return "Allow BlitzRecorder in Accessibility, then try again."
+        case .appNotRespondingToAccessibility(let appName):
+            let name = appName.isEmpty ? "This app" : appName
+            return "\(name) isn't responding to macOS window resizing. Reopen \(name) or resize the window manually."
         case .displayUnavailable:
             return "Selected display is not available."
         case .noWindowFound:
@@ -26,6 +30,16 @@ enum ShortsWindowArrangerError: LocalizedError {
             return "This app does not allow window resizing. Use Adjust crop instead."
         }
     }
+
+    var isTransientRetryable: Bool {
+        switch self {
+        case .windowMoveFailed, .appNotRespondingToAccessibility:
+            return true
+        case .accessibilityPermissionRequired, .displayUnavailable, .noWindowFound,
+             .windowListUnavailable, .windowNotResizable:
+            return false
+        }
+    }
 }
 
 enum ScreenWindowFitRetry {
@@ -35,7 +49,8 @@ enum ScreenWindowFitRetry {
         for attempt in 1...maximumAttempts {
             do {
                 return try await operation()
-            } catch ShortsWindowArrangerError.windowMoveFailed where attempt < maximumAttempts {
+            } catch let error as ShortsWindowArrangerError
+                        where error.isTransientRetryable && attempt < maximumAttempts {
                 try? await Task.sleep(for: .milliseconds(150))
             }
         }

@@ -168,6 +168,7 @@ extension RecorderViewModel {
     }
 
     func prepareForWindowClose() {
+        if !isLiveOutputOn { coordinator.studio.liveMicrophone.stop() }
         cancelCountdown()
         cancelScheduledTargetWindowFit()
         cancelPendingPermissionRequests()

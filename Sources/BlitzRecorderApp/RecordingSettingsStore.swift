@@ -163,6 +163,15 @@ enum RecordingSettingsStore {
         settings.extraMicrophoneIDs = defaults.stringArray(forKey: Key.extraMicrophoneIDs) ?? []
         settings.selectedMicrophoneID = defaults.string(forKey: Key.selectedMicrophoneID)
         settings.selectedMicrophoneName = defaults.string(forKey: Key.selectedMicrophoneName)
+        if let id = settings.selectedCameraID, CaptureDeviceCatalog.isCameraOutputID(id) {
+            settings.selectedCameraID = nil
+        }
+        settings.extraCameraAngleIDs.removeAll(where: CaptureDeviceCatalog.isCameraOutputID)
+        if let id = settings.selectedMicrophoneID, VirtualMicrophoneOutput.isOutputID(id) {
+            settings.selectedMicrophoneID = nil
+            settings.selectedMicrophoneName = nil
+        }
+        settings.extraMicrophoneIDs.removeAll(where: VirtualMicrophoneOutput.isOutputID)
         settings.trustedRemoteCameraServiceIDs = Set(defaults.stringArray(forKey: Key.trustedRemoteCameraServiceIDs) ?? [])
         settings.remoteCameraSettingsByServiceID = remoteCameraSettingsByServiceID(defaults: defaults)
         settings.screenCrop = rect(for: Key.screenCrop, defaults: defaults)
@@ -402,8 +411,8 @@ enum RecordingSettingsStore {
         defaults.set(string(from: settings.cameraCropPosition), forKey: Key.cameraCropPosition)
         defaults.set(string(from: settings.secondCameraCropAmount), forKey: Key.secondCameraCropAmount)
         defaults.set(string(from: settings.secondCameraCropPosition), forKey: Key.secondCameraCropPosition)
-        defaults.set(settings.canvasBackgroundStyle.rawValue, forKey: Key.canvasBackgroundStyle)
-        defaults.set(settings.canvasBackgroundAnimated, forKey: Key.canvasBackgroundAnimated)
+        defaults.set(settings.sharedBackgroundStyle.rawValue, forKey: Key.canvasBackgroundStyle)
+        defaults.set(settings.sharedBackgroundAnimated, forKey: Key.canvasBackgroundAnimated)
         defaults.set(settings.pauseMessage, forKey: Key.pauseMessage)
         defaults.set(CaptureValueClamps.canvasPadding(settings.canvasPadding), forKey: Key.canvasPadding)
         defaults.set(settings.screenContentMode.rawValue, forKey: Key.screenContentMode)

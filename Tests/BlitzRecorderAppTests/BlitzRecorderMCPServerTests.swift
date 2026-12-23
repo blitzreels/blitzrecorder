@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MCP
 import XCTest
@@ -29,7 +30,8 @@ final class BlitzRecorderMCPServerTests: XCTestCase {
         XCTAssertEqual(tools.compactMap { $0["name"] as? String }.filter { !$0.hasPrefix("debug_") },
                        ["projects_list", "project_get", "project_transcript", "project_mistakes", "project_edit",
                         "project_frame", "projects_export_as_is", "export_status",
-                        "live_transcript", "live_notes"])
+                        "live_transcript", "live_notes", "list_scenes", "switch_scene", "update_scene",
+                        "set_scene_background", "preview_scene"])
 
         let call = try await send(.init(server: server, body: #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"projects_list","arguments":{"limit":1}}}"#))
         let result = try XCTUnwrap(call["result"] as? [String: Any], "\(call)")
@@ -150,5 +152,50 @@ final class BlitzRecorderMCPServerTests: XCTestCase {
         let staleResp = try await send(.init(server: server, body: #"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"project_edit","arguments":{"projectId":"\#(id)","baseRevision":\#(project.editRevision),"operations":[{"type":"restore_range","startSeconds":4.5,"endSeconds":5.5}]}}}"#))
         let staleResult = try XCTUnwrap(staleResp["result"] as? [String: Any])
         XCTAssertEqual(staleResult["isError"] as? Bool, true)
+    }
+}
+
+extension BlitzRecorderMCPServerTests {
+    @MainActor
+    func testSceneToolsProtectLiveOutputAndKeepImportedArtworkLocalToOneScene() async throws {
+        let suite = "MCPStudio.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let coordinator = RecorderCoordinator(accessController: AccessController(defaults: defaults), defaults: defaults)
+        let server = BlitzRecorderMCPServer(coordinator: coordinator)
+        let vm = RecorderViewModel(coordinator: coordinator, previewStage: PreviewStageView())
+        server.sceneViewModel = vm
+        let original = try XCTUnwrap(vm.selectedSceneID)
+        let pause = try XCTUnwrap(vm.currentScenes.first { $0.snapshot.selectedScenePreset == .pause })
+        let switchRequest = Request(server: server, body: #"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"switch_scene","arguments":{"sceneId":"\#(pause.id)"}}}"#)
+        vm.isLiveOutputOn = true
+        let denied = try await send(switchRequest)
+        XCTAssertEqual((denied["result"] as? [String: Any])?["isError"] as? Bool, true)
+        XCTAssertEqual(vm.selectedSceneID, original)
+        vm.isLiveOutputOn = false
+        let image = try XCTUnwrap(CanvasBackgroundStyle.graphite.appearance.renderCGImage(pixelWidth: 32, pixelHeight: 32))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        try png.write(to: file)
+        _ = try await send(.init(server: server, body: #"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"set_scene_background","arguments":{"sceneId":"\#(pause.id)","path":"\#(file.path)","includesPauseTitle":true}}}"#))
+        XCTAssertEqual(vm.selectedSceneID, original)
+        XCTAssertNil(coordinator.settings.sceneArtwork)
+        let saved = try XCTUnwrap(vm.currentScenes.first { $0.id == pause.id }?.snapshot.sceneArtwork)
+        let url = try XCTUnwrap(saved.style.customImageURL)
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertNotEqual(url, file)
+        _ = try await send(switchRequest)
+        XCTAssertEqual(vm.selectedSceneID, pause.id)
+        XCTAssertEqual(RecordingScene(settings: coordinator.settings).pauseMessage, "")
+        let reopened = RecorderStudioConfiguration(defaults: defaults)
+        XCTAssertEqual(reopened.settings.sceneArtwork, saved)
+        reopened.selectScene(id: original)
+        XCTAssertNil(reopened.settings.sceneArtwork)
+        XCTAssertEqual(reopened.settings.canvasBackgroundStyle, .black)
+        reopened.selectScene(id: pause.id)
+        XCTAssertEqual(reopened.settings.sceneArtwork, saved)
+        reopened.setPauseMessage("Back in a minute")
+        XCTAssertEqual(RecordingScene(settings: reopened.settings).pauseMessage, "Back in a minute")
     }
 }

@@ -52,6 +52,9 @@ struct RecorderLayerInspector: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
+                if LaunchEvent.active != nil {
+                    LaunchControls(vm: vm)
+                }
                 if vm.selectedScenePreset == .pause {
                     PauseMessageSection(vm: vm)
                 }
@@ -756,7 +759,7 @@ private struct PauseMessageSection: View {
         EditorInspectorSection(configuration: .init(title: "Message") {
             VStack(alignment: .leading, spacing: 6) {
                 TextField(PauseCard.defaultMessage, text: Binding(
-                    get: { vm.settings.pauseMessage },
+                    get: { vm.settings.sceneArtwork?.includesPauseTitle == true ? "" : vm.settings.pauseMessage },
                     set: { vm.setPauseMessage($0) }
                 ))
                 .textFieldStyle(.roundedBorder)

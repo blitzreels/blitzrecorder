@@ -8,6 +8,22 @@ private let installerLog = Logger(subsystem: "dev.blitzreels.blitzrecorder", cat
 struct VirtualCameraIdentity: Equatable {
     let extensionBundleIdentifier: String
     let deviceID: UUID
+    let verticalDeviceID: UUID?
+
+    init(extensionBundleIdentifier: String, deviceID: UUID, verticalDeviceID: UUID? = nil) {
+        self.extensionBundleIdentifier = extensionBundleIdentifier
+        self.deviceID = deviceID
+        self.verticalDeviceID = verticalDeviceID
+    }
+
+    func signalLive(_ isLive: Bool) {
+        let name = "dev.blitzreels.camera.\(deviceID).live" + (isLive ? "" : ".stop")
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(name as CFString), nil, nil, true
+        )
+    }
+
+    var supportsDualOrientation: Bool { verticalDeviceID != nil }
 
     static func embedded(in bundle: Bundle) -> VirtualCameraIdentity? {
         let folder = bundle.bundleURL.appendingPathComponent("Contents/Library/SystemExtensions", isDirectory: true)
@@ -17,7 +33,13 @@ struct VirtualCameraIdentity: Equatable {
               let identifier = extensionBundle.bundleIdentifier,
               let text = extensionBundle.object(forInfoDictionaryKey: "BlitzRecorderCameraDeviceID") as? String,
               let deviceID = UUID(uuidString: text) else { return nil }
-        return VirtualCameraIdentity(extensionBundleIdentifier: identifier, deviceID: deviceID)
+        let verticalDeviceID = (extensionBundle.object(forInfoDictionaryKey: "BlitzRecorderVerticalCameraDeviceID") as? String)
+            .flatMap(UUID.init(uuidString:))
+        return VirtualCameraIdentity(
+            extensionBundleIdentifier: identifier,
+            deviceID: deviceID,
+            verticalDeviceID: verticalDeviceID
+        )
     }
 }
 
@@ -29,6 +51,7 @@ final class VirtualCameraInstaller: NSObject, OSSystemExtensionRequestDelegate {
         case installing
         case needsApproval
         case installed
+        case restartRequired
         case failed(String)
     }
 
@@ -62,7 +85,7 @@ final class VirtualCameraInstaller: NSObject, OSSystemExtensionRequestDelegate {
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
         installerLog.notice("camera extension request finished result=\(result.rawValue)")
-        update(.installed)
+        update(result == .willCompleteAfterReboot ? .restartRequired : .installed)
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {

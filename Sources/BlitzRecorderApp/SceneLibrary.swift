@@ -35,6 +35,7 @@ struct SceneLibrary: Codable, Equatable {
     struct SceneSpec: Equatable {
         let preset: ScenePreset
         let cameraFeeds: CameraFeeds
+        var isLaunchScene = false
     }
 
     /// The base scenes, then for each added camera angle its full-frame scene and its scene with the screen,
@@ -54,7 +55,8 @@ struct SceneLibrary: Codable, Equatable {
                 SceneSpec(preset: layout == .vertical ? .screenTop50 : .webcamLeft, cameraFeeds: feeds)
             ]
         }
-        return base + angles + twoCameras
+        let launch = LaunchEvent.active?.isListed != true ? [] : [SceneSpec(preset: .webcamFullscreen, cameraFeeds: .main, isLaunchScene: true)]
+        return base + angles + twoCameras + launch
     }
 
     /// Scene names number the cameras only once a second camera exists, so one-camera setups keep "Camera".
@@ -94,7 +96,7 @@ struct SceneLibrary: Codable, Equatable {
             let scenes = Self.sceneSpecs(for: layout, cameraAngleCount: cameraAngleCount).map { spec in
                 let fresh = Self.makeScene(.init(layout: layout, spec: spec, numbersCameras: cameraAngleCount > 0))
                 let matches = existing.filter {
-                    $0.snapshot.selectedScenePreset == spec.preset && $0.snapshot.cameraFeeds == spec.cameraFeeds
+                    Self.spec(of: $0) == spec
                 }
                 let selectedMatch = matches.first { $0.id == selectedSceneIDsByLayout[layout] }
                 guard let match = selectedMatch ?? matches.first else {
@@ -115,13 +117,14 @@ struct SceneLibrary: Codable, Equatable {
             scenesByLayout[layout] = scenes
             selectedSceneIDsByLayout[layout] = (scenes.first { $0.id == selectedSceneIDsByLayout[layout] }
                 ?? scenes.first { Self.spec(of: $0) == selectedSpec }
+                ?? (selectedSpec?.isLaunchScene == true ? scenes.first { $0.snapshot.selectedScenePreset == .webcamFullscreen } : nil)
                 ?? scenes.first)?.id
         }
         return self != original
     }
 
     private static func spec(of scene: RecordingSceneDefinition) -> SceneSpec? {
-        scene.snapshot.selectedScenePreset.map { SceneSpec(preset: $0, cameraFeeds: scene.snapshot.cameraFeeds) }
+        scene.snapshot.selectedScenePreset.map { SceneSpec(preset: $0, cameraFeeds: scene.snapshot.cameraFeeds, isLaunchScene: scene.snapshot.isLaunchScene) }
     }
 
     private static func migratingLegacySideBySideWidth(_ sceneLayout: SceneLayout, layout: CaptureLayout) -> SceneLayout {
@@ -177,6 +180,7 @@ struct SceneLibrary: Codable, Equatable {
             .map { $0.union(snapshot.hiddenVideoSources) }
             ?? scenes[index].snapshot.hiddenVideoSources
         snapshot.selectedScenePreset = preset
+        snapshot.isLaunchScene = scenes[index].snapshot.isLaunchScene
         snapshot.cameraFeeds = scenes[index].snapshot.cameraFeeds
         scenes[index].snapshot = snapshot
         scenesByLayout[layout] = scenes
@@ -197,6 +201,8 @@ struct SceneLibrary: Codable, Equatable {
         var settings = RecordingSettings()
         settings.layout = request.layout
         settings.selectedScenePreset = preset
+        settings.isLaunchScene = request.spec.isLaunchScene
+        settings.launchOverlay.visible = request.spec.isLaunchScene
         settings.cameraFeeds = request.spec.cameraFeeds
         settings.sceneLayout = SceneLayout.presetLayout(preset, for: request.layout)
         settings.enabledSources.formUnion([.screen, .camera])
@@ -204,7 +210,7 @@ struct SceneLibrary: Codable, Equatable {
         settings.hiddenSources.formUnion(presetHiddenVideoSources(preset))
 
         return RecordingSceneDefinition(
-            name: name(for: request.spec, numbersCameras: request.numbersCameras),
+            name: request.spec.isLaunchScene ? "Product Hunt" : name(for: request.spec, numbersCameras: request.numbersCameras),
             layout: request.layout,
             snapshot: RecordingSceneSnapshot(settings: settings)
         )
@@ -244,6 +250,9 @@ struct RecordingSceneSnapshot: Codable, Equatable {
     var cameraCropPosition: CGPoint
     var secondCameraCropAmount: CGPoint
     var secondCameraCropPosition: CGPoint
+    var isLaunchScene: Bool
+    var launchOverlay: LaunchOverlay
+    var sceneArtwork: SceneArtwork?
     var canvasBackgroundStyle: CanvasBackgroundStyle
     var canvasBackgroundAnimated: Bool
     var canvasPadding: CGFloat
@@ -272,6 +281,9 @@ struct RecordingSceneSnapshot: Codable, Equatable {
         cameraCropPosition = settings.cameraCropPosition
         secondCameraCropAmount = settings.secondCameraCropAmount
         secondCameraCropPosition = settings.secondCameraCropPosition
+        isLaunchScene = settings.isLaunchScene
+        launchOverlay = settings.launchOverlay
+        sceneArtwork = settings.sceneArtwork
         canvasBackgroundStyle = settings.canvasBackgroundStyle
         canvasBackgroundAnimated = settings.canvasBackgroundAnimated
         canvasPadding = settings.canvasPadding
@@ -296,6 +308,9 @@ struct RecordingSceneSnapshot: Codable, Equatable {
         settings.hiddenSources = settings.hiddenSources
             .subtracting(Self.videoSources)
             .union(hiddenVideoSources)
+        settings.isLaunchScene = isLaunchScene
+        settings.launchOverlay = launchOverlay
+        settings.sceneArtwork = sceneArtwork
         settings.sceneLayout = sceneLayout
         settings.cameraFeeds = cameraFeeds
         settings.selectedScenePreset = selectedScenePreset
@@ -330,6 +345,10 @@ struct RecordingSceneSnapshot: Codable, Equatable {
         cameraCropPosition = try container.decode(CGPoint.self, forKey: .cameraCropPosition)
         secondCameraCropAmount = try container.decodeIfPresent(CGPoint.self, forKey: .secondCameraCropAmount) ?? .zero
         secondCameraCropPosition = try container.decodeIfPresent(CGPoint.self, forKey: .secondCameraCropPosition) ?? .zero
+        isLaunchScene = try container.decodeIfPresent(Bool.self, forKey: .isLaunchScene) ?? false
+        launchOverlay = try container.decodeIfPresent(LaunchOverlay.self, forKey: .launchOverlay)
+            ?? LaunchOverlay(visible: isLaunchScene)
+        sceneArtwork = try container.decodeIfPresent(SceneArtwork.self, forKey: .sceneArtwork)
         canvasBackgroundStyle = try container.decode(CanvasBackgroundStyle.self, forKey: .canvasBackgroundStyle)
         canvasBackgroundAnimated = try container.decodeIfPresent(Bool.self, forKey: .canvasBackgroundAnimated) ?? false
         canvasPadding = try container.decode(CGFloat.self, forKey: .canvasPadding)
@@ -352,6 +371,8 @@ struct RecordingSceneSnapshot: Codable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case enabledVideoSources, hiddenVideoSources, usesPickedScreenContent, pickedScreenContentSelectionID
         case screenSourceBinding, selectedDisplayID, selectedCameraID, screenCrop, screenSourceAspectRatio
+        case sceneArtwork, launchOverlay
+        case isLaunchScene = "showsLaunch"
         case cameraCropAmount, cameraCropPosition, canvasBackgroundStyle, canvasBackgroundAnimated, canvasPadding
         case screenCornerRadius, screenShadowEnabled, screenWindowZoom, screenContentMode, cameraContentMode
         case cameraFramePadding, cameraShadowEnabled, sceneLayout, cameraFeeds, selectedScenePreset
@@ -377,6 +398,9 @@ struct RecordingSceneSnapshot: Codable, Equatable {
             try container.encode(secondCameraCropAmount, forKey: .secondCameraCropAmount)
             try container.encode(secondCameraCropPosition, forKey: .secondCameraCropPosition)
         }
+        if isLaunchScene || launchOverlay != LaunchOverlay() { try container.encode(launchOverlay, forKey: .launchOverlay) }
+        if isLaunchScene { try container.encode(true, forKey: .isLaunchScene) }
+        try container.encodeIfPresent(sceneArtwork, forKey: .sceneArtwork)
         try container.encode(canvasBackgroundStyle, forKey: .canvasBackgroundStyle)
         try container.encode(canvasBackgroundAnimated, forKey: .canvasBackgroundAnimated)
         try container.encode(canvasPadding, forKey: .canvasPadding)

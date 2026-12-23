@@ -160,10 +160,61 @@ struct VideoProjectImporter {
         let onFraction: @Sendable (Double) async -> Void
     }
 
+    /// Filters out duplicate companion tracks (such as an iPhone's Spatial Audio / APAC alternate track) so
+    /// single-source phone videos stay on `AVAssetExportPresetPassthrough` instead of re-encoding an hour of audio,
+    /// while distinct multi-track recordings (e.g. mic + desktop audio) still mix together.
+    struct AudioTrackDescriptor: Equatable {
+        let isEnabled: Bool
+        let alternateGroupID: Int
+        let mediaSubType: FourCharCode
+    }
+
+    static let appleSpatialAudioSubType: FourCharCode = 0x6170_6163 // 'apac'
+
+    static func selectedAudioTrackIndices(_ tracks: [AudioTrackDescriptor]) -> [Int] {
+        guard tracks.count > 1 else { return Array(tracks.indices) }
+        let enabled = tracks.indices.filter { tracks[$0].isEnabled }
+        var indices = enabled.isEmpty ? Array(tracks.indices) : enabled
+        var seenGroups: Set<Int> = []
+        indices = indices.filter { index in
+            let group = tracks[index].alternateGroupID
+            if group == 0 { return true }
+            return seenGroups.insert(group).inserted
+        }
+        if indices.count > 1 {
+            let nonSpatial = indices.filter { tracks[$0].mediaSubType != appleSpatialAudioSubType }
+            if !nonSpatial.isEmpty { indices = nonSpatial }
+        }
+        return indices
+    }
+
     static func extractAudio(_ request: AudioRequest) async throws {
         let composition = AVMutableComposition()
         let allTracks = try await request.asset.loadTracks(withMediaType: .audio)
-        let tracks = request.tracks == .first ? Array(allTracks.prefix(1)) : allTracks
+        let tracks: [AVAssetTrack]
+        if request.tracks == .first {
+            tracks = Array(allTracks.prefix(1))
+        } else if allTracks.count > 1 {
+            let trackGroups = (try? await request.asset.load(.trackGroups)) ?? []
+            var groupByTrackID: [CMPersistentTrackID: Int] = [:]
+            for (groupIndex, group) in trackGroups.enumerated() where group.trackIDs.count > 1 {
+                for id in group.trackIDs {
+                    groupByTrackID[CMPersistentTrackID(id.int32Value)] = groupIndex + 1
+                }
+            }
+            var descriptors: [AudioTrackDescriptor] = []
+            descriptors.reserveCapacity(allTracks.count)
+            for track in allTracks {
+                let isEnabled = (try? await track.load(.isEnabled)) ?? true
+                let group = groupByTrackID[track.trackID] ?? 0
+                let formats = (try? await track.load(.formatDescriptions)) ?? []
+                let subType = formats.first.map(CMFormatDescriptionGetMediaSubType) ?? 0
+                descriptors.append(.init(isEnabled: isEnabled, alternateGroupID: group, mediaSubType: subType))
+            }
+            tracks = selectedAudioTrackIndices(descriptors).map { allTracks[$0] }
+        } else {
+            tracks = allTracks
+        }
         let skipped = CMTime(seconds: max(0, request.skippedSeconds), preferredTimescale: 48_000)
         for track in tracks {
             guard let destination = composition.addMutableTrack(withMediaType: .audio,

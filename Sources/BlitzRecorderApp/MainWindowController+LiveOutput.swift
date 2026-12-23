@@ -8,6 +8,8 @@ final class LiveOutputSession {
     let output: LiveProgramOutput
     let installer = VirtualCameraInstaller()
     private var settingsTimer: Timer?
+    private let publicationQueue = DispatchQueue(label: "dev.blitzreels.camera.publication")
+    private var publicationTimer: DispatchSourceTimer?
     private var openedApprovalSettings = false
 
     init(identity: VirtualCameraIdentity) {
@@ -16,11 +18,19 @@ final class LiveOutputSession {
     }
 
     /// Scene switches reach the camera within a frame or two of the change.
-    func followSettings(_ settings: @escaping @MainActor () -> RecordingSettings) {
-        settingsTimer?.invalidate()
+    func followSettings(_ state: @escaping @MainActor () -> (settings: RecordingSettings, sceneLibrary: SceneLibrary)) {
+        stopFollowingSettings()
+        let pulse = DispatchSource.makeTimerSource(queue: publicationQueue)
+        pulse.schedule(deadline: .now(), repeating: .seconds(1))
+        pulse.setEventHandler { [identity] in identity.signalLive(true) }
+        publicationTimer = pulse
+        pulse.resume()
         let output = output
         let timer = Timer(timeInterval: 1.0 / 20, repeats: true) { _ in
-            MainActor.assumeIsolated { output.update(settings: settings()) }
+            MainActor.assumeIsolated {
+                let current = state()
+                output.update(settings: current.settings, sceneLibrary: current.sceneLibrary)
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         settingsTimer = timer
@@ -29,6 +39,11 @@ final class LiveOutputSession {
     func stopFollowingSettings() {
         settingsTimer?.invalidate()
         settingsTimer = nil
+        if let publicationTimer {
+            publicationTimer.cancel()
+            self.publicationTimer = nil
+            publicationQueue.sync { identity.signalLive(false) }
+        }
     }
 
     func openApprovalSettingsOnce() {
@@ -55,6 +70,7 @@ extension MainWindowController {
         }
         session.output.onConnectionChange = { [weak self] connected in
             guard let self, self.isLiveOutputOn else { return }
+            if self.liveOutput?.installer.status == .restartRequired { return }
             if connected {
                 self.viewModel.liveOutputNotice = nil
             } else if self.liveOutput?.installer.status == .installed {
@@ -73,8 +89,10 @@ extension MainWindowController {
             previewStage.screenPreview.onLivePicture = { output.note(.init(source: .screen, image: $0)) }
             previewStage.cameraPreview.onLivePicture = { output.note(.init(source: .camera, image: $0)) }
             previewStage.secondCameraPreview.onLivePicture = { output.note(.init(source: .secondCamera, image: $0)) }
-            output.start(settings: coordinator.settings)
-            session.followSettings { [weak self] in self?.coordinator.settings ?? RecordingSettings() }
+            output.start(settings: coordinator.settings, sceneLibrary: coordinator.sceneLibrary)
+            session.followSettings { [weak self] in
+                (self?.coordinator.settings ?? RecordingSettings(), self?.coordinator.sceneLibrary ?? SceneLibrary.defaultLibrary())
+            }
             viewModel.liveOutputNotice = "Starting BlitzRecorder Camera"
             session.installer.activate(session.identity)
             if coordinator.state == .idle {
@@ -142,6 +160,8 @@ extension MainWindowController {
         case .needsApproval:
             viewModel.liveOutputNotice = "Allow BlitzRecorder Camera in System Settings > Login Items & Extensions"
             liveOutput?.openApprovalSettingsOnce()
+        case .restartRequired:
+            viewModel.liveOutputNotice = "Restart your Mac to finish updating BlitzRecorder Camera."
         case .installed:
             if viewModel.liveOutputNotice?.hasPrefix("Allow") == true
                 || viewModel.liveOutputNotice?.hasPrefix("Installing") == true {

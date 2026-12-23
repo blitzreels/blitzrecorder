@@ -73,7 +73,7 @@ enum BlitzCommandCatalog {
                   run: vm.chooseVideoToImport))
         add(.init(id: "live-preview", group: .actions,
                   title: vm.isLivePreviewEnabled ? "Turn Off Live Preview" : "Turn On Live Preview",
-                  detail: "Camera, microphone and screen previews while idle", symbol: "eye",
+                  detail: "Show or hide the local studio preview", symbol: "eye",
                   keywords: ["preview", "pause", "camera", "privacy"], shortcut: "⌥⌘L",
                   run: { vm.setLivePreviewEnabled(!vm.isLivePreviewEnabled) }))
 

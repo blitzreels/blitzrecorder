@@ -5,7 +5,11 @@ extension EditorPlaybackController {
 
     var nowPlayingDuration: Double { outputDuration }
 
-    var nowPlayingTime: Double { timeMap.outputSeconds(forTakeSeconds: currentTime) }
+    var nowPlayingTime: Double { displayOutputTime() }
+
+    func displayOutputTime() -> Double {
+        timeMap.outputSeconds(forTakeSeconds: displayTime())
+    }
 
     func playFromOutput(_ seconds: Double) {
         play(from: timeMap.takeSeconds(forOutputSeconds: seconds))

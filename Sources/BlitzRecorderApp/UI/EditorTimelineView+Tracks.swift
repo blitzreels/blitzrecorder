@@ -91,7 +91,7 @@ extension EditorTimelineView {
 
     func segmentsTrack(_ lane: LaneRequest) -> some View {
         let events = sceneEvents
-        let activeIndex = activeSegmentIndex
+        let eventTimes = events.map(\.time)
         let pxPerSecond = lane.pxPerSecond
 
         return ZStack(alignment: .topLeading) {
@@ -104,7 +104,7 @@ extension EditorTimelineView {
                 let visibleStart = projection.displayTime(start)
                 let visibleEnd = projection.displayTime(end)
                 if visibleEnd > visibleStart, lane.shows((visibleStart, visibleEnd)) {
-                    segmentClip(.init(index: index, start: projection.takeTime(visibleStart), isActive: activeIndex == index))
+                    segmentClip(.init(index: index, start: projection.takeTime(visibleStart), eventTimes: eventTimes))
                         .frame(width: max(1, CGFloat(visibleEnd - visibleStart) * pxPerSecond - gap), height: segmentsRowHeight)
                         .clipped()
                         .offset(x: CGFloat(visibleStart) * pxPerSecond)
@@ -121,7 +121,7 @@ extension EditorTimelineView {
     private struct SegmentClipRequest {
         let index: Int
         let start: Double
-        let isActive: Bool
+        let eventTimes: [Double]
     }
 
     private func segmentClip(_ request: SegmentClipRequest) -> some View {
@@ -135,11 +135,13 @@ extension EditorTimelineView {
             draftEventIndex: draftSceneEventIndex
         ))
         let isSelected = selection == .segment(index)
-        return EditorSceneTimelineItem(
+        return EditorTimelineActiveSegmentItem(
             scene: scene,
             canvasAspectRatio: captureLayout.aspectRatio,
             isSelected: isSelected,
-            isActive: request.isActive
+            index: index,
+            eventTimes: request.eventTimes,
+            playback: playback
         )
         .contentShape(.rect(cornerRadius: BlitzUI.controlRadius))
         .onTapGesture {
@@ -312,12 +314,12 @@ extension EditorTimelineView {
             case .active(let location):
                 guard isInteractive, request.pxPerSecond > 0 else { return }
                 let range = clipLayout.clip(at: Double(location.x / request.pxPerSecond))?.range
-                if hoveredClipRange != range { hoveredClipRange = range }
+                clipHover.update(range)
             case .ended:
-                hoveredClipRange = nil
+                clipHover.update(nil)
             }
         }
-        .onDisappear { hoveredClipRange = nil }
+        .onDisappear { clipHover.update(nil) }
         .gesture(SpatialTapGesture().onEnded { event in
             if let clip = clipLayout.clip(at: Double(event.location.x / request.pxPerSecond)) {
                 clickVideoClip(.init(range: clip.range, modifiers: NSEvent.modifierFlags))
@@ -428,5 +430,29 @@ extension EditorTimelineView {
                     .disabled(transcriptionStatus.isRunning)
             }
         }
+    }
+}
+
+/// Observes `playback.currentTime` only for the scene tile's active highlight so scrubbing never redraws the
+/// full timeline.
+private struct EditorTimelineActiveSegmentItem: View {
+    let scene: RecordingScene
+    let canvasAspectRatio: CGFloat
+    let isSelected: Bool
+    let index: Int
+    let eventTimes: [Double]
+    let playback: EditorPlaybackController
+
+    var body: some View {
+        let activeIndex = EditorSceneTimelineActiveIndexResolver.index(request: .init(
+            eventTimes: eventTimes,
+            playbackTime: playback.currentTime
+        ))
+        EditorSceneTimelineItem(
+            scene: scene,
+            canvasAspectRatio: canvasAspectRatio,
+            isSelected: isSelected,
+            isActive: activeIndex == index
+        )
     }
 }

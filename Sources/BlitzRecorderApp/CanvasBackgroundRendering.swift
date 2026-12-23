@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreImage
 import ImageIO
 import SwiftUI
@@ -64,6 +65,10 @@ struct CanvasAppearance {
         let w = max(1, pixelWidth)
         let h = max(1, pixelHeight)
 
+        if let url = style.loopVideoURL {
+            return CanvasVideoLoop().picture(.init(url: url, phase: animationPhase ?? 0,
+                                                   canvas: CGRect(x: 0, y: 0, width: w, height: h)))
+        }
         if let wallpaper = style.systemWallpaperImage(pixelWidth: w, pixelHeight: h) {
             return wallpaper
         }
@@ -201,7 +206,14 @@ struct CanvasAppearance {
 extension CanvasBackgroundStyle {
     var appearance: CanvasAppearance { CanvasAppearance(style: self) }
 
-    var supportsBackgroundAnimation: Bool { !isImageBased && base != .black && solidColor == nil && !Self.folds.contains(base) }
+    var loopVideoURL: URL? {
+        guard let url = customImageURL, url.pathExtension.lowercased() == "mp4" else { return nil }
+        return url
+    }
+
+    var supportsBackgroundAnimation: Bool {
+        loopVideoURL != nil || (!isImageBased && base != .black && solidColor == nil && !Self.folds.contains(base))
+    }
 
     var isImageBased: Bool { isSystemWallpaper || customImageURL != nil }
 
@@ -315,5 +327,86 @@ enum CanvasBackgroundSwatchCache {
         }
         cache[style] = image
         return image
+    }
+}
+
+final class CanvasVideoLoop: @unchecked Sendable {
+    static let framesPerSecond = 30
+    static let frameCount = Int(CanvasAppearance.animationLoopDuration) * framesPerSecond
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+    private let lock = NSLock()
+    private var reader: AVAssetReader?
+    private var output: AVAssetReaderTrackOutput?
+    private var source: URL?
+    private var lastIndex = -1
+    private var lastImage: CIImage?
+
+    struct Request {
+        let url: URL
+        let phase: Double
+        let canvas: CGRect
+    }
+
+    static func canImport(_ url: URL) -> Bool {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .video).first,
+              track.preferredTransform.isIdentity,
+              abs(track.nominalFrameRate - Float(framesPerSecond)) < 0.01,
+              abs(track.timeRange.duration.seconds - CanvasAppearance.animationLoopDuration) < 0.001,
+              track.naturalSize.width > 0, track.naturalSize.height > 0,
+              max(track.naturalSize.width, track.naturalSize.height) <= 4096 else { return false }
+        let loop = CanvasVideoLoop()
+        let rect = CGRect(origin: .zero, size: track.naturalSize)
+        return loop.image(.init(url: url, phase: 0, canvas: rect)) != nil
+            && loop.image(.init(url: url, phase: 1 - 1 / Double(frameCount), canvas: rect)) != nil
+    }
+
+    func picture(_ request: Request) -> CGImage? {
+        guard let image = image(request) else { return nil }
+        return Self.context.createCGImage(image, from: request.canvas)
+    }
+
+    func image(_ request: Request) -> CIImage? {
+        guard request.phase.isFinite, !request.canvas.isEmpty else { return nil }
+        let phase = request.phase - floor(request.phase)
+        let index = min(Self.frameCount - 1, Int(phase * Double(Self.frameCount) + 0.000001))
+        return lock.withLock {
+            if source != request.url || index < lastIndex || index - lastIndex > 12 || output == nil {
+                reader?.cancelReading()
+                output = nil
+                lastImage = nil
+                let asset = AVURLAsset(url: request.url)
+                guard let track = asset.tracks(withMediaType: .video).first,
+                      let next = try? AVAssetReader(asset: asset) else { return nil }
+                let video = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+                ])
+                video.alwaysCopiesSampleData = false
+                guard next.canAdd(video) else { return nil }
+                next.add(video)
+                let offset = CMTime(value: Int64(index), timescale: CMTimeScale(Self.framesPerSecond))
+                next.timeRange = CMTimeRange(start: track.timeRange.start + offset, duration: .positiveInfinity)
+                guard next.startReading() else { return nil }
+                reader = next
+                output = video
+                source = request.url
+                lastIndex = index - 1
+            }
+            while lastIndex < index {
+                guard let sample = output?.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) else {
+                    output = nil
+                    return nil
+                }
+                lastIndex += 1
+                lastImage = CIImage(cvPixelBuffer: buffer)
+            }
+            guard let image = lastImage else { return nil }
+            let target = request.canvas
+            let scale = max(target.width / image.extent.width, target.height / image.extent.height)
+            let transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+                                              tx: target.midX - image.extent.midX * scale,
+                                              ty: target.midY - image.extent.midY * scale)
+            return image.transformed(by: transform).cropped(to: target)
+        }
     }
 }

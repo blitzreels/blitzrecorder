@@ -78,6 +78,7 @@ extension RecorderStudioConfiguration {
 
     func setPauseMessage(_ message: String) {
         guard sceneChangeIsAllowed() else { return }
+        settings.sceneArtwork?.includesPauseTitle = false
         settings.pauseMessage = message
         persist()
         updateRecordingScene?(.cut)

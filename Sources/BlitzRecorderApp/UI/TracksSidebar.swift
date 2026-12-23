@@ -16,6 +16,9 @@ struct SourcesSidebar: View {
                     CameraInputBlock(vm: vm)
                     MicrophoneInputBlock(vm: vm)
                     SystemAudioInputBlock(vm: vm)
+                    #if DIRECT_DISTRIBUTION
+                    if LiveMicrophone.isAvailable { LiveMicrophoneControls(vm: vm) }
+                    #endif
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 16)

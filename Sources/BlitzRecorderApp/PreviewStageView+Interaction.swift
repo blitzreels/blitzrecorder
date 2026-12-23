@@ -10,6 +10,7 @@ extension PreviewStageView {
             cameraPreview.isHidden = !hasCamera
             safeZoneOverlay.frame = canvasFrame
             pauseCard.frame = canvasFrame
+            launchCard.frame = canvasFrame
             updateSafeZoneOverlayVisibility()
             selectionOverlay.isHidden = false
             selectionOverlay.frame = bounds

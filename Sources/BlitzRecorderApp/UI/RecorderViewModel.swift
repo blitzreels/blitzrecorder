@@ -46,7 +46,8 @@ final class RecorderViewModel {
     var remoteCameraTeleprompterSize: RemoteCameraTeleprompterSize = .regular
     var screenWindowFitMessage: String?
     var showsScreenSourcePicker = false
-    var isLivePreviewEnabled = LivePreviewPreference().isEnabled
+    var isLivePreviewEnabled: Bool
+    var showsLocalPreview: Bool { isStudioOnScreen && isLivePreviewEnabled }
     /// The studio scene is published as BlitzRecorder Camera, with or without a take recording.
     var isLiveOutputOn = false
     /// What BlitzRecorder Camera is waiting for, or nil once other apps receive the scene.
@@ -324,6 +325,7 @@ final class RecorderViewModel {
         self.coordinator = coordinator
         self.accessController = coordinator.accessController
         self.previewStage = previewStage
+        self.isLivePreviewEnabled = coordinator.livePreviewPreference.isEnabled
         self.settings = coordinator.settings
         self.isRemoteCameraTeleprompterEnabled = coordinator.isRemoteCameraTeleprompterEnabled
         self.remoteCameraTeleprompterText = coordinator.remoteCameraTeleprompterText
@@ -349,11 +351,14 @@ final class RecorderViewModel {
             self?.session.elapsedSeconds = elapsedSeconds
         }
 
+        syncLocalPreviewVisibility()
         remoteCameraPreviewSurface.setMessage("Waiting for iPhone preview")
         if let selectedLayer = inspectorSelection.sceneLayer {
             previewStage.selectedLayer = selectedLayer
         }
 
+        previewStage.launchCard.onEdit = { [weak self] edit in self?.editLaunchOverlay(edit) }
+        previewStage.launchCard.onInspect = { [weak self] in self?.showsStudioInspector = true }
         previewStage.onInspectSelection = { [weak self] in
             self?.showsStudioInspector = true
         }

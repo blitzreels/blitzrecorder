@@ -93,7 +93,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BlitzRecorderAppTests",
-            dependencies: ["BlitzRecorderApp"]
+            dependencies: ["BlitzRecorderApp", "BlitzRecorderCameraExtension"]
         )
     ]
 )

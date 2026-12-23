@@ -414,7 +414,8 @@ final class EditorPlaybackController: NowPlayingPlayback {
                 take: take,
                 settings: settings,
                 sceneEvents: sceneEvents,
-                cuts: request.cuts
+                cuts: request.cuts,
+                includesCombinedComposition: false
             )
             let cursor = await loadedCursor
             guard isCurrentLoad(generation) else { return }
@@ -530,10 +531,21 @@ final class EditorPlaybackController: NowPlayingPlayback {
     }
 
     private func buildAudioPlayer(playback: EditorPlaybackComposition) {
-        guard let audio = Self.audioComposition(for: playback.audioInputs) else { return }
-        audioComposition = audio.composition
-        audioMixTracks = audio.tracks
-        let item = AVPlayerItem(asset: audio.composition)
+        let asset: AVComposition
+        let tracks: [AudioMixTrack]
+        if let reusable = Self.reusableAudioComposition(for: playback.audioInputs, owning: rebuiltAudioSource ?? playback.composition) {
+            asset = reusable.composition
+            tracks = reusable.tracks
+            audioComposition = nil
+        } else if let audio = Self.audioComposition(for: playback.audioInputs) {
+            asset = audio.composition
+            tracks = audio.tracks
+            audioComposition = audio.composition
+        } else {
+            return
+        }
+        audioMixTracks = tracks
+        let item = AVPlayerItem(asset: asset)
         item.audioMix = audioMix()
         let player = Self.makePlayer(item)
         player.volume = Float(playbackVolume)
@@ -549,9 +561,10 @@ final class EditorPlaybackController: NowPlayingPlayback {
         let observations = request.players.map { player in
             player.observe(\.status, options: [.initial, .new]) { _, _ in continuation.yield(()) }
         }
+        let timeoutSeconds = request.players.count > 2 || (playback?.cuts.count ?? 0) > 100 ? 30 : 10
         let timeout = Task {
             do {
-                try await Task.sleep(for: .seconds(10))
+                try await Task.sleep(for: .seconds(timeoutSeconds))
                 continuation.finish()
             } catch {}
         }
@@ -718,6 +731,9 @@ final class EditorPlaybackController: NowPlayingPlayback {
 
     private func pausePlayback() {
         pauseAll()
+        if isReady, isPlaying, !isScrubbing {
+            syncCurrentTimeFromMasterPlayer()
+        }
         isPlaying = false
     }
 
@@ -748,6 +764,13 @@ final class EditorPlaybackController: NowPlayingPlayback {
         let time: CMTime
     }
 
+    /// Long or cut-heavy recordings (especially 4K long-GOP phone videos) snap to nearby keyframes while actively
+    /// scrubbing, then `endScrub()` performs an exact zero-tolerance seek when the drag finishes.
+    nonisolated static func scrubToleranceSeconds(duration: Double, cutCount: Int) -> Double {
+        if duration > 900 || cutCount > 200 { return 0.5 }
+        return 0.1
+    }
+
     private func scrubSeek(_ request: ScrubSeek) {
         let id = ObjectIdentifier(request.player)
         guard !scrubSeeksInFlight.contains(id) else {
@@ -755,10 +778,15 @@ final class EditorPlaybackController: NowPlayingPlayback {
             return
         }
         scrubSeeksInFlight.insert(id)
+        let toleranceSeconds = Self.scrubToleranceSeconds(
+            duration: duration,
+            cutCount: playback?.cuts.count ?? 0
+        )
+        let tolerance = CMTime(seconds: toleranceSeconds, preferredTimescale: 600)
         request.player.seek(
             to: request.time,
-            toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600),
-            toleranceAfter: CMTime(seconds: 0.1, preferredTimescale: 600)
+            toleranceBefore: tolerance,
+            toleranceAfter: tolerance
         ) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }

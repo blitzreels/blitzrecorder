@@ -3,6 +3,8 @@ import AppKit
 extension PreviewStageView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard isStudioOnScreen, super.hitTest(point) != nil else { return nil }
+        if !isCameraCropEditingEnabled, !isScreenCropEditingEnabled,
+           launchCard.containsBadge(convert(point, from: superview)) { return launchCard }
         return self
     }
 
@@ -234,6 +236,7 @@ extension PreviewStageView {
     }
 
     func cursor(at point: CGPoint) -> NSCursor {
+        if !isCameraCropEditingEnabled, !isScreenCropEditingEnabled, launchCard.containsBadge(point) { return .openHand }
         switch interactionHit(at: point) {
         case .screenCrop(let mode), .cameraCrop(let mode):
             return PreviewStageCursors.cursor(for: mode)

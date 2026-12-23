@@ -37,6 +37,7 @@ extension EditorPlaybackController {
 
     static func makePlayer(_ item: AVPlayerItem) -> AVPlayer {
         item.audioTimePitchAlgorithm = .timeDomain
+        item.preferredForwardBufferDuration = 1.0
         let player = AVPlayer(playerItem: item)
         player.automaticallyWaitsToMinimizeStalling = false
         return player
@@ -50,6 +51,23 @@ extension EditorPlaybackController {
         }
         guard let index = EditorPlaybackClockSelection.index(for: durations) else { return nil }
         return candidates[index]
+    }
+
+    /// Reuses an audio-only composition directly so 1,000+ cut segments do not have to be copied into a second
+    /// `AVMutableComposition` just to build the audio player.
+    static func reusableAudioComposition(
+        for inputs: [EditorPlaybackComposition.AudioInput],
+        owning composition: AVComposition
+    ) -> (composition: AVComposition, tracks: [AudioMixTrack])? {
+        guard !inputs.isEmpty,
+              composition.tracks(withMediaType: .video).isEmpty,
+              inputs.allSatisfy({ $0.track.asset === composition }) else { return nil }
+        let tracks: [AudioMixTrack] = inputs.compactMap { input in
+            guard CMTimeCompare(input.track.timeRange.duration, .zero) > 0 else { return nil }
+            return (input.source, input.track, input.volume, input.version)
+        }
+        guard !tracks.isEmpty else { return nil }
+        return (composition, tracks)
     }
 
     static func audioComposition(

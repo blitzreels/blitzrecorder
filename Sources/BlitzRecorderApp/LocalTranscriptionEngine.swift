@@ -29,7 +29,21 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         let system: OfflineDiarizerManager
         let count: TranscriptionSpeakerCount
         let speech: [CallAudioAnalysis.Track]
+        var reportProgress: Bool = true
         let onUpdate: @Sendable (TranscriptionEngineUpdate) -> Void
+    }
+
+    private struct SendableBox<Value>: @unchecked Sendable {
+        let value: Value
+    }
+
+    private struct DiarizationJob: Sendable {
+        let index: Int
+        let total: Int
+        let source: RecordingTranscriptAssembler.WordSource
+        let prefix: String
+        let samples: [Float]
+        let diarizer: SendableBox<OfflineDiarizerManager>
     }
 
     private struct ManagerRequest {
@@ -42,11 +56,19 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         let folder: URL
     }
 
+    nonisolated static var workerCount: Int {
+        min(4, max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
+    }
+
     var asrManager: AsrManager?
+    private var asrModels: AsrModels?
+    private var asrWorkerPool: [AsrManager] = []
     var whisperManager: WhisperKit?
     var loadedWhisperModel: TranscriptionSpeechModel?
+    private var diarizerModels: OfflineDiarizerModels?
     private var microphoneDiarizers: [TranscriptionSpeakerCount: OfflineDiarizerManager] = [:]
     private var systemDiarizer: OfflineDiarizerManager?
+    private var speechDetectorModel: MLModel?
     private var speechDetector: VadManager?
     private var constrainedDiarizers: [Int: OfflineDiarizerManager] = [:]
     let workGate = TranscriptionWorkGate()
@@ -102,6 +124,7 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
                 ))
             }
         )
+        self.diarizerModels = diarizerModels
         for count in [TranscriptionSpeakerCount.automatic, .two] {
             let microphoneDiarizer = OfflineDiarizerManager(config: Self.microphoneDiarizerConfiguration(count))
             microphoneDiarizer.initialize(models: diarizerModels)
@@ -113,7 +136,9 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
 
         try await ModelHub.download(.vad, to: modelStore.speechDetectionDirectory)
         try modelStore.validateSpeechDetector()
-        speechDetector = try makeSpeechDetector()
+        let vadModel = try Self.loadSpeechDetectorModel(modelStore)
+        speechDetectorModel = vadModel
+        speechDetector = VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: vadModel)
         if request.model == .parakeet {
             try modelStore.markInstalled()
         } else if let downloadedWhisper {
@@ -134,45 +159,123 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         defer { for track in prepared.tracks { try? FileManager.default.removeItem(at: track.audioURL) } }
         request.onUpdate(TranscriptionEngineUpdate(stage: .loadingModels))
         let managers = try await loadedManagers(.init(model: request.model, speakerCount: request.speakerCount))
+        let detectorBundle = try loadedSpeechDetectorBundle()
         let speech = try await CallAudioAnalysis.analyze(.init(
-            tracks: prepared.tracks, intervals: [], detector: loadedSpeechDetector()
-        ))
-        let intervals = try await diarizedIntervals(.init(
-            tracks: prepared.tracks, microphone: managers.microphone, system: managers.system,
-            count: request.speakerCount, speech: speech, onUpdate: request.onUpdate
-        ))
-        let tracks = CallAudioAnalysis.removingLeakage(.init(tracks: speech, intervals: intervals))
-        let languageCodes = try await recognitionLanguages(.init(
-            tracks: tracks, requested: request.language, whisper: managers.whisper
+            tracks: prepared.tracks, intervals: [],
+            detector: detectorBundle.detector,
+            detectorFactory: detectorBundle.factory
         ))
         let profiles = (try? await SpeakerVoiceStore.shared.profiles()) ?? []
         let vocabulary = TranscriptionVocabulary.prompt(profiles.map(\.name))
         let promptTokens = vocabulary.isEmpty ? nil : managers.whisper?.tokenizer.map {
             Array($0.encode(text: vocabulary).suffix(160))
         }
-        var recognitions: [WindowRecognition] = []
-        for (index, track) in tracks.enumerated() {
-            let decoding = CallAudioAnalysis.DecodingRequest(track: track, intervals: intervals)
-            let voices = Set(CallAudioAnalysis.nativeIntervals(decoding).map(\.speakerID)).count
-            for window in CallAudioAnalysis.decodingWindows(decoding) {
-                try Task.checkCancellation()
-                request.onUpdate(.init(stage: .transcribing))
-                let recognized = try await recognizeWindow(.init(
-                    track: track, window: window, model: request.model, language: languageCodes[index],
-                    promptTokens: promptTokens, asr: managers.asr, whisper: managers.whisper,
-                    attempt: .initial, allowsContextExpansion: voices <= 1
-                ))
-                recognitions.append(.init(trackIndex: index, window: window, recognized: recognized))
+
+        let intervals: [DiarizedInterval]
+        let tracks: [CallAudioAnalysis.Track]
+        let languageCodes: [Int: String]
+        var recognitions: [WindowRecognition]
+
+        if speech.count == 1 && request.speakerCount == .automatic {
+            // Single-track automatic takes have no inter-track leakage, so run diarization and multi-worker ASR
+            // concurrently and only re-decode any windows where diarization finds a speaker change.
+            tracks = speech
+            languageCodes = try await recognitionLanguages(.init(
+                tracks: tracks, requested: request.language, whisper: managers.whisper
+            ))
+            let diarizationJobs = try await prepareDiarizationJobs(.init(
+                tracks: prepared.tracks, microphone: managers.microphone, system: managers.system,
+                count: request.speakerCount, speech: speech, reportProgress: false, onUpdate: request.onUpdate
+            ))
+            let baseWindows = speech[0].decodingWindows
+            let initialJobs = baseWindows.map { window in
+                WindowRecognitionJob(
+                    trackIndex: 0, track: speech[0], window: window,
+                    language: languageCodes[0], allowsContextExpansion: true
+                )
             }
+            async let diarizedTask = Self.runDiarizationJobs(
+                diarizationJobs, reportProgress: false, onUpdate: request.onUpdate
+            )
+            async let recognizedTask = Self.recognizeWindows(.init(
+                jobs: initialJobs, model: request.model, promptTokens: promptTokens,
+                asrWorkers: managers.asrWorkers, whisper: managers.whisper, onUpdate: request.onUpdate
+            ))
+            intervals = try await diarizedTask
+            recognitions = try await recognizedTask
+
+            let native = CallAudioAnalysis.nativeIntervals(.init(track: speech[0], intervals: intervals))
+            if Set(native.map(\.speakerID)).count > 1 {
+                var replacementJobs: [WindowRecognitionJob] = []
+                var replacementMap: [(baseIndex: Int, count: Int)] = []
+                for (baseIndex, baseWindow) in baseWindows.enumerated() {
+                    let split = CallAudioAnalysis.splitDecodingWindow(baseWindow, native: native)
+                    let needsRedecode = split != [baseWindow] || recognitions[baseIndex].recognized.usedContextExpansion
+                    if needsRedecode {
+                        replacementMap.append((baseIndex, split.count))
+                        for subWindow in split {
+                            replacementJobs.append(.init(
+                                trackIndex: 0, track: speech[0], window: subWindow,
+                                language: languageCodes[0], allowsContextExpansion: false
+                            ))
+                        }
+                    }
+                }
+                if !replacementJobs.isEmpty {
+                    let replacements = try await Self.recognizeWindows(.init(
+                        jobs: replacementJobs, model: request.model, promptTokens: promptTokens,
+                        asrWorkers: managers.asrWorkers, whisper: managers.whisper, onUpdate: request.onUpdate
+                    ))
+                    var rebuilt: [WindowRecognition] = []
+                    rebuilt.reserveCapacity(recognitions.count + replacements.count)
+                    var repCursor = 0
+                    var mapCursor = 0
+                    for baseIndex in recognitions.indices {
+                        if mapCursor < replacementMap.count && replacementMap[mapCursor].baseIndex == baseIndex {
+                            let count = replacementMap[mapCursor].count
+                            rebuilt.append(contentsOf: replacements[repCursor..<(repCursor + count)])
+                            repCursor += count
+                            mapCursor += 1
+                        } else {
+                            rebuilt.append(recognitions[baseIndex])
+                        }
+                    }
+                    recognitions = rebuilt
+                }
+            }
+        } else {
+            intervals = try await diarizedIntervals(.init(
+                tracks: prepared.tracks, microphone: managers.microphone, system: managers.system,
+                count: request.speakerCount, speech: speech, onUpdate: request.onUpdate
+            ))
+            tracks = CallAudioAnalysis.removingLeakage(.init(tracks: speech, intervals: intervals))
+            languageCodes = try await recognitionLanguages(.init(
+                tracks: tracks, requested: request.language, whisper: managers.whisper
+            ))
+            var jobs: [WindowRecognitionJob] = []
+            for (index, track) in tracks.enumerated() {
+                let decoding = CallAudioAnalysis.DecodingRequest(track: track, intervals: intervals)
+                let voices = Set(CallAudioAnalysis.nativeIntervals(decoding).map(\.speakerID)).count
+                for window in CallAudioAnalysis.decodingWindows(decoding) {
+                    jobs.append(.init(
+                        trackIndex: index, track: track, window: window,
+                        language: languageCodes[index], allowsContextExpansion: voices <= 1
+                    ))
+                }
+            }
+            recognitions = try await Self.recognizeWindows(.init(
+                jobs: jobs, model: request.model, promptTokens: promptTokens,
+                asrWorkers: managers.asrWorkers, whisper: managers.whisper, onUpdate: request.onUpdate
+            ))
         }
         var takeLanguages = Set(languageCodes.values)
-        if request.model == .parakeet, let asr = managers.asr,
+        if request.model == .parakeet, !managers.asrWorkers.isEmpty,
            let language = request.language.whisperCode ?? TranscriptionLanguageRepair.dominantLanguage(
                recognitions.map { $0.recognized.words.map(\.text).joined(separator: " ") }
            ) {
             takeLanguages = [language]
             let repair = try await repairingLanguage(.init(
-                recognitions: recognitions, tracks: tracks, language: language, asr: asr
+                recognitions: recognitions, tracks: tracks, language: language, asrWorkers: managers.asrWorkers
             ))
             recognitions = repair.recognitions
             CaptureLog.note("Transcription: take language \(language), \(repair.repaired) windows decoded again in it")
@@ -219,16 +322,15 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         return prepared
     }
 
-    private func makeSpeechDetector() throws -> VadManager {
-        try Self.loadSpeechDetector(modelStore)
-    }
-
-    nonisolated static func loadSpeechDetector(_ store: LocalTranscriptionModelStore) throws -> VadManager {
+    nonisolated static func loadSpeechDetectorModel(_ store: LocalTranscriptionModelStore) throws -> MLModel {
         try store.validateSpeechDetector()
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuAndNeuralEngine
-        let model = try MLModel(contentsOf: store.speechDetectorURL, configuration: configuration)
-        return VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: model)
+        return try MLModel(contentsOf: store.speechDetectorURL, configuration: configuration)
+    }
+
+    nonisolated static func loadSpeechDetector(_ store: LocalTranscriptionModelStore) throws -> VadManager {
+        VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: try loadSpeechDetectorModel(store))
     }
 
     nonisolated static func loadRecognizer(_ store: LocalTranscriptionModelStore) async throws -> AsrManager {
@@ -237,11 +339,23 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         return AsrManager(config: recognitionConfiguration, models: asrModels)
     }
 
-    private func loadedSpeechDetector() throws -> VadManager {
-        if let speechDetector { return speechDetector }
-        let detector = try makeSpeechDetector()
-        speechDetector = detector
-        return detector
+    private func loadedSpeechDetectorBundle() throws -> (detector: VadManager, factory: @Sendable () -> VadManager) {
+        let model: MLModel
+        if let existingModel = speechDetectorModel {
+            model = existingModel
+        } else {
+            model = try Self.loadSpeechDetectorModel(modelStore)
+            speechDetectorModel = model
+        }
+        let detector: VadManager
+        if let existingDetector = speechDetector {
+            detector = existingDetector
+        } else {
+            detector = VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: model)
+            speechDetector = detector
+        }
+        let boxedModel = SendableBox(value: model)
+        return (detector, { VadManager(config: VadConfig(defaultThreshold: 0.6), vadModel: boxedModel.value) })
     }
 
     private func requireInstalledModel() throws {
@@ -265,8 +379,11 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         let transcript = try artifactStore.load(from: preparedAudio.artifactLocations.jsonURL)
         request.onUpdate(TranscriptionEngineUpdate(stage: .loadingModels))
         let diarizers = try await loadedDiarizers(request.speakerCount)
+        let detectorBundle = try loadedSpeechDetectorBundle()
         let speech = try await CallAudioAnalysis.analyze(.init(
-            tracks: preparedAudio.tracks, intervals: [], detector: loadedSpeechDetector()
+            tracks: preparedAudio.tracks, intervals: [],
+            detector: detectorBundle.detector,
+            detectorFactory: detectorBundle.factory
         ))
         let intervals = try await diarizedIntervals(DiarizationRequest(
             tracks: preparedAudio.tracks,
@@ -337,15 +454,13 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         ))
     }
 
-    private func diarizedIntervals(_ request: DiarizationRequest) async throws -> [DiarizedInterval] {
-        request.onUpdate(TranscriptionEngineUpdate(stage: .diarizing))
+    private func prepareDiarizationJobs(_ request: DiarizationRequest) async throws -> [DiarizationJob] {
         let mixedTrackCount = request.tracks.filter { $0.source == .mixed }.count
         var mixedIndex = 0
-        var intervals: [DiarizedInterval] = []
+        var jobs: [DiarizationJob] = []
+        jobs.reserveCapacity(request.tracks.count)
         for (index, track) in request.tracks.enumerated() {
             try Task.checkCancellation()
-            request.onUpdate(TranscriptionEngineUpdate(.init(stage: .diarizing,
-                source: track.source, index: index, total: request.tracks.count)))
             let prefix: String
             var diarizer: OfflineDiarizerManager
             switch track.source {
@@ -357,30 +472,99 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
                 diarizer = request.system
             case .mixed:
                 prefix = mixedTrackCount > 1 ? "mix\(mixedIndex)-" : ""
+                if mixedIndex > 0 {
+                    let extra = OfflineDiarizerManager(config: Self.systemDiarizerConfiguration)
+                    extra.initialize(models: try await loadedDiarizerModels())
+                    diarizer = extra
+                } else {
+                    diarizer = request.system
+                }
                 mixedIndex += 1
-                diarizer = request.system
             }
             if let count = CallAudioAnalysis.speakerLimit(.init(
                 count: request.count, tracks: request.speech, source: track.source
             )) {
                 if constrainedDiarizers[count] == nil {
                     let constrained = OfflineDiarizerManager(config: OfflineDiarizerConfig.default.withSpeakers(exactly: count))
-                    constrained.initialize(models: try await OfflineDiarizerModels.load(from: modelStore.diarizationDirectory))
+                    constrained.initialize(models: try await loadedDiarizerModels())
                     constrainedDiarizers[count] = constrained
                 }
                 if let constrained = constrainedDiarizers[count] { diarizer = constrained }
             }
+            // Reuse samples already loaded in RAM by CallAudioAnalysis instead of re-reading the WAV/CAF from disk.
+            let samples: [Float]
+            if request.speech.indices.contains(index), request.speech[index].source == track.source {
+                samples = request.speech[index].samples
+            } else {
+                samples = try CallAudioAnalysis.readSamples(track.audioURL)
+            }
+            jobs.append(.init(
+                index: index,
+                total: request.tracks.count,
+                source: track.source,
+                prefix: prefix,
+                samples: samples,
+                diarizer: SendableBox(value: diarizer)
+            ))
+        }
+        return jobs
+    }
+
+    private nonisolated static func runDiarizationJobs(
+        _ jobs: [DiarizationJob],
+        reportProgress: Bool,
+        onUpdate: @escaping @Sendable (TranscriptionEngineUpdate) -> Void
+    ) async throws -> [DiarizedInterval] {
+        guard !jobs.isEmpty else { return [] }
+        if reportProgress {
+            onUpdate(TranscriptionEngineUpdate(stage: .diarizing))
+        }
+        if jobs.count == 1, let job = jobs.first {
+            try Task.checkCancellation()
+            if reportProgress {
+                onUpdate(TranscriptionEngineUpdate(.init(
+                    stage: .diarizing, source: job.source, index: job.index, total: job.total
+                )))
+            }
             do {
-                let diarizationResult = try await diarizer.process(
-                    audio: CallAudioAnalysis.readSamples(track.audioURL)
-                )
+                let diarizationResult = try await job.diarizer.value.process(audio: job.samples)
                 try Task.checkCancellation()
-                intervals.append(contentsOf: Self.intervals(diarizationResult.segments, prefix: prefix))
+                return Self.intervals(diarizationResult.segments, prefix: job.prefix)
             } catch OfflineDiarizationError.noSpeechDetected {
-                continue
+                return []
             }
         }
-        return intervals
+        return try await withThrowingTaskGroup(of: (Int, [DiarizedInterval]).self) { group in
+            for job in jobs {
+                group.addTask {
+                    try Task.checkCancellation()
+                    if reportProgress {
+                        onUpdate(TranscriptionEngineUpdate(.init(
+                            stage: .diarizing, source: job.source, index: job.index, total: job.total
+                        )))
+                    }
+                    do {
+                        let diarizationResult = try await job.diarizer.value.process(audio: job.samples)
+                        try Task.checkCancellation()
+                        return (job.index, Self.intervals(diarizationResult.segments, prefix: job.prefix))
+                    } catch OfflineDiarizationError.noSpeechDetected {
+                        return (job.index, [])
+                    }
+                }
+            }
+            var ordered = [[DiarizedInterval]](repeating: [], count: jobs.count)
+            for try await (index, trackIntervals) in group {
+                ordered[index] = trackIntervals
+            }
+            return ordered.flatMap { $0 }
+        }
+    }
+
+    private func diarizedIntervals(_ request: DiarizationRequest) async throws -> [DiarizedInterval] {
+        let jobs = try await prepareDiarizationJobs(request)
+        return try await Self.runDiarizationJobs(
+            jobs, reportProgress: request.reportProgress, onUpdate: request.onUpdate
+        )
     }
 
     func removeModels(_ model: TranscriptionSpeechModel) async throws {
@@ -388,7 +572,10 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         defer { Task { await workGate.release() } }
         try Task.checkCancellation()
         switch model {
-        case .parakeet: asrManager = nil
+        case .parakeet:
+            asrManager = nil
+            asrModels = nil
+            asrWorkerPool = []
         case .whisperMedium, .whisperLargeTurbo, .whisperLarge:
             if loadedWhisperModel == model {
                 whisperManager = nil
@@ -397,16 +584,25 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         }
         try modelStore.removeModels(model)
         if !TranscriptionSpeechModel.allCases.contains(where: { modelStore.isInstalled($0) }) {
+            diarizerModels = nil
             microphoneDiarizers = [:]
             systemDiarizer = nil
             constrainedDiarizers = [:]
+            speechDetectorModel = nil
             speechDetector = nil
             try modelStore.removeDiarizationModels()
         }
     }
 
     private func loadParakeet() async throws {
-        asrManager = try await Self.loadRecognizer(modelStore)
+        try modelStore.validateParakeetModels()
+        let models = try await AsrModels.load(from: modelStore.asrDirectory, version: .v3)
+        let pool = (0..<Self.workerCount).map { _ in
+            AsrManager(config: Self.recognitionConfiguration, models: models)
+        }
+        asrModels = models
+        asrWorkerPool = pool
+        asrManager = pool.first
     }
 
     private func loadWhisper(_ request: WhisperLoadRequest) async throws {
@@ -423,6 +619,7 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
 
     private func loadedManagers(_ request: ManagerRequest) async throws -> (
         asr: AsrManager?,
+        asrWorkers: [AsrManager],
         whisper: WhisperKit?,
         microphone: OfflineDiarizerManager,
         system: OfflineDiarizerManager
@@ -430,7 +627,7 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         guard modelStore.isInstalled(request.model) else {
             throw LocalTranscriptionError.modelNotInstalled
         }
-        if request.model == .parakeet && asrManager == nil {
+        if request.model == .parakeet && asrWorkerPool.isEmpty {
             try await loadParakeet()
         }
         if request.model.whisperVariant != nil && loadedWhisperModel != request.model {
@@ -441,7 +638,14 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
             try await loadWhisper(.init(model: request.model, folder: folder))
         }
         let diarizers = try await loadedDiarizers(request.speakerCount)
-        return (asrManager, whisperManager, diarizers.microphone, diarizers.system)
+        return (asrManager, asrWorkerPool, whisperManager, diarizers.microphone, diarizers.system)
+    }
+
+    private func loadedDiarizerModels() async throws -> OfflineDiarizerModels {
+        if let diarizerModels { return diarizerModels }
+        let models = try await OfflineDiarizerModels.load(from: modelStore.diarizationDirectory)
+        diarizerModels = models
+        return models
     }
 
     private func loadedDiarizers(_ speakerCount: TranscriptionSpeakerCount) async throws -> (
@@ -449,7 +653,7 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
         system: OfflineDiarizerManager
     ) {
         if microphoneDiarizers[speakerCount] == nil || systemDiarizer == nil {
-            let models = try await OfflineDiarizerModels.load(from: modelStore.diarizationDirectory)
+            let models = try await loadedDiarizerModels()
             let microphone = OfflineDiarizerManager(
                 config: Self.microphoneDiarizerConfiguration(speakerCount)
             )
@@ -468,7 +672,7 @@ actor LocalTranscriptionEngine: LocalTranscriptionEngineServing {
     }
 
     nonisolated static var recognitionConfiguration: ASRConfig {
-        ASRConfig(melChunkContext: false, dualDecodeArbitration: true)
+        ASRConfig(melChunkContext: false, dualDecodeArbitration: false)
     }
 
     nonisolated static func microphoneDiarizerConfiguration(

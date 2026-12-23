@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
     lazy var updateController = AppUpdateController()
     lazy var mcpServer = BlitzRecorderMCPServer(coordinator: coordinator)
     private var terminationTask: Task<Void, Never>?
+    private var showingQuitAlert = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppSession.begin()
@@ -196,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard terminationTask == nil else { return .terminateLater }
         guard confirmsQuit() else { return .terminateCancel }
+        windowController?.viewModel.setLiveOutputOn(false)
         coordinator.permissionGate.stopRequestingPermissions()
         windowController?.cancelPendingPermissionRequests()
         terminationTask = Task { [weak self, weak sender] in
@@ -213,35 +215,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         return .terminateLater
     }
 
-    private struct QuitWarning {
-        let title: String
-        let detail: String
-        let stayTitle: String
-        let quitTitle: String
-    }
-
-    /// Quit reaches the app from the menu, the Dock, an update, a script or a shutdown, and none of them should end
-    /// a take or an export by accident. A take that is being saved needs no question: quitting waits for it.
-    private var quitWarning: QuitWarning? {
-        if coordinator.state.endsOnQuit {
-            return QuitWarning(title: "You are recording.", detail: "Quitting stops the recording and saves it.",
-                               stayTitle: "Keep Recording", quitTitle: "Stop and Quit")
-        }
-        if coordinator.isExporting {
-            return QuitWarning(title: "A video is exporting.", detail: "Quitting stops the export.",
-                               stayTitle: "Keep Exporting", quitTitle: "Stop and Quit")
-        }
-        return nil
+    @objc func quitApplication() {
+        guard !showingQuitAlert, terminationTask == nil else { return }
+        NSApp.terminate(self)
     }
 
     private func confirmsQuit() -> Bool {
-        guard let warning = quitWarning else { return true }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = warning.title
-        alert.informativeText = warning.detail
-        alert.addButton(withTitle: warning.stayTitle)
-        alert.addButton(withTitle: warning.quitTitle)
+        guard !showingQuitAlert else { return false }
+        var context = QuitConfirmation.Context(state: coordinator.state)
+        if coordinator.isExporting { context.work.insert(.export) }
+        if coordinator.studio.liveMicrophone.isRunning { context.work.insert(.live) }
+        if HostedVideoShareController.shared.isRunning { context.work.insert(.sharing) }
+        if coordinator.selectedRemoteCameraTelemetry()?.phase == .transferring { context.work.insert(.importing) }
+        if coordinator.transcription.jobStatuses.values.contains(where: { $0 != .queued && $0.isRunning }) {
+            context.work.insert(.transcription)
+        }
+        for case let window? in [windowController?.viewModel, editorWindowController?.viewModel] {
+            context.include(window)
+        }
+        guard let confirmation = QuitConfirmation(context) else { return true }
+        showingQuitAlert = true
+        defer { showingQuitAlert = false }
+        let alert = confirmation.makeAlert()
+        let escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.charactersIgnoringModifiers == "\u{1b}", NSApp.modalWindow === alert.window else { return event }
+            NSApp.abortModal()
+            return nil
+        }
+        defer { if let escape { NSEvent.removeMonitor(escape) } }
         NSApp.activate()
         return alert.runModal() == .alertSecondButtonReturn
     }
@@ -391,5 +392,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
             NSRect(x: x.rounded(), y: y.rounded(), width: width.rounded(), height: height.rounded()),
             display: true
         )
+    }
+}
+
+struct QuitConfirmation {
+    enum Work: String, CaseIterable {
+        case recording = "Quitting stops and saves your recording."
+        case countdown = "Quitting cancels the recording countdown."
+        case export = "Quitting stops the export."
+        case live = "Live output to other apps will stop."
+        case sharing = "Quitting interrupts sharing."
+        case importing = "Quitting interrupts the video import."
+        case transcription = "Quitting interrupts transcription."
+        case saving = "BlitzRecorder will finish saving your recording before it closes."
+    }
+
+    struct Context {
+        var work: Set<Work> = []
+
+        init(state: RecordingState) {
+            if state.endsOnQuit { work.insert(.recording) }
+            if state == .finishing { work.insert(.saving) }
+        }
+
+        @MainActor
+        mutating func include(_ vm: RecorderViewModel) {
+            if vm.session.countdownRemaining != nil { work.insert(.countdown) }
+            if vm.isExporting || vm.libraryActions.folderExportStatus != nil { work.insert(.export) }
+            if vm.isLiveOutputOn { work.insert(.live) }
+            if vm.libraryActions.videoImportTask != nil || vm.libraryActions.videoImportProgress != nil {
+                work.insert(.importing)
+            }
+        }
+    }
+
+    let detail: String
+    let stayTitle: String
+    let quitTitle: String
+    let destructive: Bool
+
+    init?(_ context: Context) {
+        let work = context.work
+        guard !work.isEmpty else { return nil }
+        detail = Work.allCases.filter(work.contains).map(\.rawValue).joined(separator: " ")
+        destructive = work != [.saving]
+        if work.contains(.recording) {
+            stayTitle = "Keep Recording"
+        } else if work.contains(.export) {
+            stayTitle = "Keep Exporting"
+        } else if work.contains(.saving) {
+            stayTitle = "Keep Saving"
+        } else {
+            stayTitle = "Stay Open"
+        }
+        quitTitle = destructive ? "Stop and Quit" : "Quit After Saving"
+    }
+
+    @MainActor
+    func makeAlert() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = destructive ? .warning : .informational
+        alert.messageText = "Quit BlitzRecorder?"
+        alert.informativeText = detail
+        let stay = alert.addButton(withTitle: stayTitle)
+        let quit = alert.addButton(withTitle: quitTitle)
+        quit.hasDestructiveAction = destructive
+        quit.keyEquivalent = ""
+        stay.keyEquivalent = "\r"
+        return alert
     }
 }

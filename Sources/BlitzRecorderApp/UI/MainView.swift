@@ -56,8 +56,8 @@ struct MainView: View {
         .onChange(of: vm.studioMode, initial: true) { _, mode in
             if mode == .edit { retainsEditor = true }
         }
-        .onChange(of: vm.isStudioOnScreen, initial: true) { _, onScreen in
-            vm.previewStage.isStudioOnScreen = onScreen
+        .onChange(of: vm.showsLocalPreview, initial: true) { _, visible in
+            vm.previewStage.isStudioOnScreen = visible
         }
         .disabled(vm.showsFirstRunOnboarding && !vm.isShowingSettings)
         .accessibilityHidden(vm.showsFirstRunOnboarding && !vm.isShowingSettings)
@@ -155,25 +155,27 @@ struct MainView: View {
                             .accessibilityAction(named: "Edit screen") { vm.selectSource(.screen); vm.showsStudioInspector = true }
                             .accessibilityAction(named: "Edit camera") { vm.selectSource(.camera); vm.showsStudioInspector = true }
                             .accessibilityAction(named: "Edit background") { vm.selectBackgroundLayer(); vm.showsStudioInspector = true }
+                            .opacity(vm.isLivePreviewEnabled ? 1 : 0)
+                            .allowsHitTesting(vm.isLivePreviewEnabled)
+                            .accessibilityHidden(!vm.isLivePreviewEnabled)
 
-                        if vm.screenNeedsPicking {
-                            ScreenPickPromptOverlay(vm: vm)
+                        if vm.isLivePreviewEnabled {
+                            if vm.screenNeedsPicking {
+                                ScreenPickPromptOverlay(vm: vm)
+                            }
+                            SplitDividerOverlay(vm: vm)
+                            SideSplitDividerOverlay(vm: vm)
+                            CropToolbarOverlay(vm: vm)
+                            ShortFormSafeZoneOverlay(vm: vm)
+                        } else {
+                            LivePreviewOffPlaceholder(vm: vm)
                         }
-
-                        SplitDividerOverlay(vm: vm)
-                        SideSplitDividerOverlay(vm: vm)
-                        CropToolbarOverlay(vm: vm)
-                        ShortFormSafeZoneOverlay(vm: vm)
 
                         if let remaining = vm.session.countdownRemaining {
                             RecordingCountdownOverlay(configuration: .init(
                                 remaining: remaining,
                                 onCancel: vm.cancelCountdown
                             ))
-                        }
-
-                        if vm.state == .idle && !vm.isLivePreviewEnabled {
-                            livePreviewOffPlaceholder
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -192,7 +194,16 @@ struct MainView: View {
         .frame(maxHeight: .infinity)
     }
 
-    private var livePreviewOffPlaceholder: some View {
+    private var backgroundLayer: some View {
+        BlitzUI.canvasBackground
+            .ignoresSafeArea()
+    }
+}
+
+struct LivePreviewOffPlaceholder: View {
+    let vm: RecorderViewModel
+
+    var body: some View {
         BlitzUI.canvasBackground
             .overlay {
                 VStack(spacing: 12) {
@@ -201,7 +212,7 @@ struct MainView: View {
                         .foregroundStyle(BlitzUI.accent)
                     Text("Live preview is off")
                         .font(BlitzType.title)
-                    Text("Mac camera, microphone, screen, and system audio start when you record.")
+                    Text(vm.previewOffDetail)
                         .font(BlitzType.body)
                         .foregroundStyle(BlitzUI.secondaryText)
                         .multilineTextAlignment(.center)
@@ -213,11 +224,6 @@ struct MainView: View {
                 }
                 .padding(24)
             }
-    }
-
-    private var backgroundLayer: some View {
-        BlitzUI.canvasBackground
-            .ignoresSafeArea()
     }
 }
 

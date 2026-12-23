@@ -64,7 +64,7 @@ struct StudioLivePreviewControl: View {
                 Text("Live preview")
                     .font(BlitzType.navigation)
                     .foregroundStyle(BlitzUI.supportingText)
-                Text(isLive ? "On · ⌥⌘L" : "Paused · ⌥⌘L")
+                Text(isLive ? "On · ⌥⌘L" : "Off · ⌥⌘L")
                     .font(BlitzType.caption)
                     .foregroundStyle(isLive ? BlitzUI.tertiaryText : BlitzUI.warning)
             }
@@ -78,11 +78,8 @@ struct StudioLivePreviewControl: View {
             ))
             .toggleStyle(.blitzSwitchOnly)
             .controlSize(.small)
-            .disabled(vm.state != .idle)
         }
         .frame(minHeight: 32)
-        .help(isLive
-              ? "Camera, mic and screen previews are on (⌥⌘L). Recording works either way."
-              : "Camera, mic and screen previews are paused (⌥⌘L). Recording still works.")
+        .help("Show or hide the local preview (⌥⌘L). Recording and virtual camera output continue.")
     }
 }

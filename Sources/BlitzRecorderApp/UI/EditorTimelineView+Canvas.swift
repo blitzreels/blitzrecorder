@@ -44,10 +44,9 @@ extension EditorTimelineView {
                                         width: contentWidth, height: clipRowHeight,
                                         edits: project?.edits ?? .empty, duration: duration,
                                         selectedRanges: selection?.rangeSelection?.ranges ?? [],
-                                        hoveredRange: hoveredClipRange,
+                                        clipHover: clipHover,
                                         trimOrigin: clipTrim.origin,
                                         onSelect: clickVideoClip,
-                                        onHover: { hoveredClipRange = $0 },
                                         onBeginTrim: { origin in
                                             if !clipTrim.isActive {
                                                 playback.pauseForEditing()
@@ -113,10 +112,10 @@ extension EditorTimelineView {
                                         .offset(x: viewport.lowerBound)
                                 }
                                 linkedSegmentOverlay(pxPerSecond)
-                                if let range = hoveredClipRange, clipTrim.origin == nil,
-                                    selection?.rangeSelection?.ranges.contains(range) != true {
-                                    hoverOverlay(.init(range: range, pxPerSecond: pxPerSecond))
-                                }
+                                EditorTimelineClipHoverOverlay(configuration: .init(
+                                    hover: clipHover, isTrimming: clipTrim.origin != nil,
+                                    selectedRanges: selection?.rangeSelection?.ranges ?? [],
+                                    projection: projection, pixelsPerSecond: pxPerSecond, height: contentHeight))
                                 if let selected = selection?.rangeSelection {
                                     if selected.ranges.count == 1 {
                                         rangeOverlay(.init(range: selected.bounds, pxPerSecond: pxPerSecond))
@@ -199,8 +198,7 @@ extension EditorTimelineView {
                             .zIndex(0)
                         EditorTimelinePlayhead(configuration: .init(
                             projection: projection, scrollOffset: rulerScrollOffset, pixelsPerSecond: pxPerSecond,
-                            playbackTime: playback.currentTime, liveTime: { playback.displayTime() },
-                            isPlaying: playback.isPlaying,
+                            playback: playback,
                             isInteractive: isInteractive, rulerHeight: rulerHeight, viewportWidth: trackViewport + 16,
                             onSeek: onSeek, onSeekEnded: onSeekEnded))
                             .frame(width: trackViewport + 16)
@@ -281,19 +279,6 @@ extension EditorTimelineView {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    private func hoverOverlay(_ request: RangeOverlayRequest) -> some View {
-        let start = CGFloat(projection.displayTime(request.range.start)) * request.pxPerSecond
-        let end = CGFloat(projection.displayTime(request.range.end)) * request.pxPerSecond
-        let top: CGFloat = 0
-        return Rectangle()
-            .fill(BlitzUI.controlFill)
-            .overlay { Rectangle().strokeBorder(BlitzUI.tertiaryText, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-            .frame(width: max(1, end - start), height: max(0, contentHeight - top))
-            .offset(x: start, y: top)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     private func rangeOverlay(_ request: RangeOverlayRequest) -> some View {

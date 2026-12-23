@@ -69,37 +69,44 @@ extension ShortsWindowArranger {
 
     static func accessibilityWindow(for candidate: WindowCandidate) throws -> AXUIElement {
         let app = AXUIElementCreateApplication(candidate.ownerPID)
-        guard let windowsValue = copyAttribute(kAXWindowsAttribute, from: app),
-              let windows = windowsValue as? [AXUIElement] else {
-            throw ShortsWindowArrangerError.noWindowFound
+        let lookup = accessibilityWindows(for: app)
+        let movable = lookup.windows.filter { isMovableWindow($0) }
+        if movable.isEmpty, lookup.failedToReadAccessibility {
+            throw ShortsWindowArrangerError.appNotRespondingToAccessibility(candidate.ownerName)
         }
-        let movable = windows.filter { isMovableWindow($0) }
         let identified = movable.map { (window: $0, id: Self.windowID(of: $0)) }
-        if let windowID = candidate.windowID, identified.contains(where: { $0.id != nil }) {
-            guard let exact = identified.first(where: { $0.id == windowID }) else {
+        if let windowID = candidate.windowID {
+            if let exact = identified.first(where: { $0.id == windowID }) {
+                return exact.window
+            }
+            if identified.contains(where: { $0.id != nil }) {
+                let unidentified = identified.filter { $0.id == nil }.map(\.window)
+                if let matched = matchUnidentifiedWindow(unidentified, to: candidate) {
+                    return matched
+                }
+                if lookup.failedToReadAccessibility {
+                    throw ShortsWindowArrangerError.appNotRespondingToAccessibility(candidate.ownerName)
+                }
                 throw ShortsWindowArrangerError.noWindowFound
             }
-            return exact.window
         }
-        if let matched = movable.first(where: { window($0, matches: candidate) }) {
+        if let matched = matchUnidentifiedWindow(movable, to: candidate) {
             return matched
         }
-        let titleMatches = movable.filter { title(of: $0) == candidate.title && candidate.title?.isEmpty == false }
-        if titleMatches.count == 1, let match = titleMatches.first {
-            return match
+        if lookup.failedToReadAccessibility {
+            throw ShortsWindowArrangerError.appNotRespondingToAccessibility(candidate.ownerName)
         }
         throw ShortsWindowArrangerError.noWindowFound
     }
 
     static func primaryAccessibilityWindow(ownerPID: pid_t, on screen: NSScreen) throws -> AXUIElement {
         let app = AXUIElementCreateApplication(ownerPID)
-
-        guard let windowsValue = copyAttribute(kAXWindowsAttribute, from: app) else {
-            throw ShortsWindowArrangerError.noWindowFound
+        let lookup = accessibilityWindows(for: app)
+        let movableWindows = lookup.windows.filter { isMovableWindow($0) }
+        if movableWindows.isEmpty, lookup.failedToReadAccessibility {
+            let appName = NSRunningApplication(processIdentifier: ownerPID)?.localizedName ?? "This app"
+            throw ShortsWindowArrangerError.appNotRespondingToAccessibility(appName)
         }
-        let windows = windowsValue as? [AXUIElement] ?? []
-
-        let movableWindows = windows.filter { isMovableWindow($0) }
         let screenAXFrame = accessibilityFrame(for: screen.visibleFrame, on: screen)
         let visibleOnTargetScreen = movableWindows.filter {
             frame(of: $0)?.intersects(screenAXFrame) == true
@@ -204,11 +211,76 @@ extension ShortsWindowArranger {
         copyAttribute(attribute, from: element) as? String
     }
 
+    private static func matchUnidentifiedWindow(
+        _ windows: [AXUIElement],
+        to candidate: WindowCandidate
+    ) -> AXUIElement? {
+        if let matched = windows.first(where: { window($0, matches: candidate) }) {
+            return matched
+        }
+        let titleMatches = windows.filter { title(of: $0) == candidate.title && candidate.title?.isEmpty == false }
+        return titleMatches.count == 1 ? titleMatches.first : nil
+    }
+
+    private struct AccessibilityWindowLookup {
+        let windows: [AXUIElement]
+        let failedToReadAccessibility: Bool
+    }
+
+    static func isUnresponsiveAccessibilityError(_ error: AXError) -> Bool {
+        switch error {
+        case .cannotComplete, .apiDisabled, .notImplemented, .failure:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func accessibilityWindows(for app: AXUIElement) -> AccessibilityWindowLookup {
+        AXUIElementSetMessagingTimeout(app, 2.0)
+        var windows: [AXUIElement] = []
+        var sawUnresponsiveError = false
+
+        let listResult = copyAttributeResult(kAXWindowsAttribute, from: app)
+        if let listed = listResult.value as? [AXUIElement] {
+            windows.append(contentsOf: listed)
+        } else if isUnresponsiveAccessibilityError(listResult.error) {
+            sawUnresponsiveError = true
+        }
+
+        for fallbackAttribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            let result = copyAttributeResult(fallbackAttribute, from: app)
+            guard let element = result.value,
+                  CFGetTypeID(element) == AXUIElementGetTypeID() else {
+                if isUnresponsiveAccessibilityError(result.error) {
+                    sawUnresponsiveError = true
+                }
+                continue
+            }
+            let window = element as! AXUIElement
+            if !windows.contains(where: { CFEqual($0, window) }) {
+                windows.append(window)
+            }
+        }
+
+        return AccessibilityWindowLookup(
+            windows: windows,
+            failedToReadAccessibility: sawUnresponsiveError
+        )
+    }
+
     private static func copyAttribute(_ attribute: String, from element: AXUIElement) -> AnyObject? {
+        let result = copyAttributeResult(attribute, from: element)
+        return result.error == .success ? result.value : nil
+    }
+
+    private static func copyAttributeResult(
+        _ attribute: String,
+        from element: AXUIElement
+    ) -> (value: AnyObject?, error: AXError) {
         var value: CFTypeRef?
         let error = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard error == .success else { return nil }
-        return value
+        return (error == .success ? value : nil, error)
     }
 
     struct WindowCandidate {

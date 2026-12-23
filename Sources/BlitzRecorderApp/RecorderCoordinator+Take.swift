@@ -347,6 +347,9 @@ extension RecorderCaptureRuntime {
         usesLiveCompositor: Bool
     ) {
         recordingSession.markRecordingStarted()
+        if !usesLiveCompositor, recordedScreenPicture != nil {
+            _ = updateRecordingSceneTimeline(transition: .cut)
+        }
         if let take = recordingSession.lastTake {
             onTakeStarted?(RecordingSessionActiveTake(take: take, settings: recordingSettings))
         }

@@ -195,4 +195,30 @@ final class ProjectLibraryPlaybackPresentationTests: XCTestCase {
         XCTAssertFalse(store.needsLoad(entry))
     }
 
+    @MainActor
+    func testCompositionPlaybackAdvancesOutputTimeInsideSingleSceneAndSyncsOnPause() async throws {
+        let fixture = try SyntheticRecording()
+        try await fixture.writeVideo(.init(url: fixture.take.screenURL, frames: 90))
+        let project = try TakeFileStore().loadRecordingProject(at: fixture.take.projectURL)
+        let playback = EditorPlaybackController()
+        defer { playback.teardown() }
+
+        await playback.load(project: project, baseSettings: fixture.settings)
+        XCTAssertTrue(playback.isReady, playback.loadError ?? "Playback did not become ready")
+        _ = playback.scene(at: 0)
+
+        playback.togglePlayback()
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertTrue(playback.isPlaying)
+        XCTAssertEqual(playback.currentTime, 0, accuracy: 0.01)
+        let liveOutputTime = playback.displayOutputTime()
+        XCTAssertGreaterThan(liveOutputTime, 0.1)
+        XCTAssertEqual(playback.nowPlayingTime, liveOutputTime, accuracy: 0.05)
+
+        playback.togglePlayback()
+        XCTAssertFalse(playback.isPlaying)
+        XCTAssertGreaterThan(playback.currentTime, 0.1)
+        XCTAssertGreaterThan(playback.displayOutputTime(), 0.1)
+    }
+
 }

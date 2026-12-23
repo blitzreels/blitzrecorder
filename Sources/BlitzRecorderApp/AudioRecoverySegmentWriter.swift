@@ -234,7 +234,7 @@ final class AudioRecoverySegmentWriter: @unchecked Sendable {
         NSLog("Audio recovery segment failed: %@", failure.error.localizedDescription)
     }
 
-    private static func pcmBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
+    static func pcmBuffer(from sampleBuffer: CMSampleBuffer) -> AVAudioPCMBuffer? {
         let frameCount = CMSampleBufferGetNumSamples(sampleBuffer)
         guard CMSampleBufferDataIsReady(sampleBuffer), frameCount > 0,
               let description = CMSampleBufferGetFormatDescription(sampleBuffer) else { return nil }

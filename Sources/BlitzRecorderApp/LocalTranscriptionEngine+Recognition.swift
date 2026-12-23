@@ -59,12 +59,107 @@ extension LocalTranscriptionEngine {
         let allowsContextExpansion: Bool
     }
 
-    struct RecognizedWindow {
+    struct RecognizedWindow: Sendable {
         let words: [TranscriptWord]
         let issues: [TranscriptionQuality.Issue]
+        var usedContextExpansion: Bool = false
     }
 
-    func recognizeWindow(_ request: RecognitionWindowRequest) async throws -> RecognizedWindow {
+    struct WindowRecognitionJob: Sendable {
+        let trackIndex: Int
+        let track: CallAudioAnalysis.Track
+        let window: RecordingTranscript.SpeechRange
+        let language: String?
+        let allowsContextExpansion: Bool
+    }
+
+    struct BatchRecognitionRequest {
+        let jobs: [WindowRecognitionJob]
+        let model: TranscriptionSpeechModel
+        let promptTokens: [Int]?
+        let asrWorkers: [AsrManager]
+        let whisper: WhisperKit?
+        let onUpdate: @Sendable (TranscriptionEngineUpdate) -> Void
+    }
+
+    nonisolated static func recognizeWindows(_ request: BatchRecognitionRequest) async throws -> [WindowRecognition] {
+        guard !request.jobs.isEmpty else { return [] }
+        let concurrency: Int
+        if request.model == .parakeet {
+            guard !request.asrWorkers.isEmpty else { throw LocalTranscriptionError.modelNotInstalled }
+            concurrency = min(request.asrWorkers.count, request.jobs.count)
+        } else {
+            guard request.whisper != nil else { throw LocalTranscriptionError.modelNotInstalled }
+            concurrency = min(Self.workerCount, request.jobs.count)
+        }
+        request.onUpdate(.init(stage: .transcribing))
+        if concurrency <= 1 {
+            var ordered: [WindowRecognition] = []
+            ordered.reserveCapacity(request.jobs.count)
+            let asr = request.asrWorkers.first
+            for job in request.jobs {
+                try Task.checkCancellation()
+                let recognized = try await recognizeWindow(.init(
+                    track: job.track, window: job.window, model: request.model, language: job.language,
+                    promptTokens: request.promptTokens, asr: asr, whisper: request.whisper,
+                    attempt: .initial, allowsContextExpansion: job.allowsContextExpansion
+                ))
+                ordered.append(.init(trackIndex: job.trackIndex, window: job.window, recognized: recognized))
+            }
+            return ordered
+        }
+
+        let jobs = request.jobs
+        let model = request.model
+        let promptTokens = request.promptTokens
+        let asrWorkers = request.asrWorkers
+        let whisper = request.whisper
+        return try await withThrowingTaskGroup(of: (Int, Int, WindowRecognition).self) { group in
+            var nextJob = 0
+            for workerIndex in 0..<concurrency {
+                let jobIndex = nextJob
+                nextJob += 1
+                let job = jobs[jobIndex]
+                let asr = model == .parakeet ? asrWorkers[workerIndex] : nil
+                group.addTask {
+                    try Task.checkCancellation()
+                    let recognized = try await recognizeWindow(.init(
+                        track: job.track, window: job.window, model: model, language: job.language,
+                        promptTokens: promptTokens, asr: asr, whisper: whisper,
+                        attempt: .initial, allowsContextExpansion: job.allowsContextExpansion
+                    ))
+                    return (jobIndex, workerIndex, WindowRecognition(
+                        trackIndex: job.trackIndex, window: job.window, recognized: recognized
+                    ))
+                }
+            }
+
+            var ordered = [WindowRecognition?](repeating: nil, count: jobs.count)
+            for try await (jobIndex, workerIndex, recognition) in group {
+                ordered[jobIndex] = recognition
+                if nextJob < jobs.count {
+                    let queuedIndex = nextJob
+                    nextJob += 1
+                    let job = jobs[queuedIndex]
+                    let asr = model == .parakeet ? asrWorkers[workerIndex] : nil
+                    group.addTask {
+                        try Task.checkCancellation()
+                        let recognized = try await recognizeWindow(.init(
+                            track: job.track, window: job.window, model: model, language: job.language,
+                            promptTokens: promptTokens, asr: asr, whisper: whisper,
+                            attempt: .initial, allowsContextExpansion: job.allowsContextExpansion
+                        ))
+                        return (queuedIndex, workerIndex, WindowRecognition(
+                            trackIndex: job.trackIndex, window: job.window, recognized: recognized
+                        ))
+                    }
+                }
+            }
+            return ordered.compactMap { $0 }
+        }
+    }
+
+    nonisolated static func recognizeWindow(_ request: RecognitionWindowRequest) async throws -> RecognizedWindow {
         let samples = request.track.audio(request.window)
         let duration = Double(samples.count) / 16_000
         let raw: [TranscriptWord]
@@ -123,12 +218,15 @@ extension LocalTranscriptionEngine {
             let padding = request.allowsContextExpansion ? 1.0 : 0
             let window = RecordingTranscript.SpeechRange(startTime: max(0, request.window.startTime - padding),
                                                          endTime: min(trackDuration, request.window.endTime + padding))
-            let recovery = try await recognizeWindow(.init(
+            var recovery = try await recognizeWindow(.init(
                 track: request.track, window: window, model: request.model, language: request.language,
                 promptTokens: nil, asr: request.asr, whisper: request.whisper, attempt: .recovery,
                 allowsContextExpansion: request.allowsContextExpansion
             ))
-            if recovery.issues.count < issues.count || words.isEmpty && !recovery.words.isEmpty { return recovery }
+            if recovery.issues.count < issues.count || words.isEmpty && !recovery.words.isEmpty {
+                recovery.usedContextExpansion = padding > 0
+                return recovery
+            }
         }
         return RecognizedWindow(words: words, issues: issues)
     }

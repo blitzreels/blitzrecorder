@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreVideo
 @testable import BlitzRecorderApp
@@ -296,5 +297,57 @@ final class LiveCompositorRendererTests: XCTestCase {
         let row = baseAddress.advanced(by: clampedY * bytesPerRow).assumingMemoryBound(to: UInt8.self)
         let offset = clampedX * 4
         return (red: Int(row[offset + 2]), green: Int(row[offset + 1]), blue: Int(row[offset]))
+    }
+}
+
+extension LiveCompositorRendererTests {
+    func testPauseMovieRendersWithoutSourcesAndWraps() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let writer = try AVAssetWriter(outputURL: file, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let red = try makePixelBuffer(width: 64, height: 64, color: (0, 0, 255, 255))
+        let blue = try makePixelBuffer(width: 64, height: 64, color: (255, 0, 0, 255))
+        let deadline = ProcessInfo.processInfo.systemUptime + 15
+        for index in 0..<240 {
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, ProcessInfo.processInfo.systemUptime < deadline else {
+                    throw writer.error ?? RecorderError.writerNotReady
+                }
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            let time = CMTime(value: Int64(index), timescale: 30)
+            XCTAssertTrue(adaptor.append(index < 120 ? red : blue, withPresentationTime: time))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        XCTAssertTrue(CanvasVideoLoop.canImport(file))
+        let style = try CanvasBackgroundLibrary.importImage(from: file)
+        let copy = try XCTUnwrap(style.customImageURL)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        var settings = RecordingSettings()
+        settings.layout = .vertical
+        settings.outputResolution = .p1080
+        settings.enabledSources = []
+        settings.selectedScenePreset = .pause
+        settings.sceneArtwork = SceneArtwork(style: style, includesPauseTitle: true)
+        let scene = RecordingScene(settings: settings)
+        XCTAssertTrue(scene.hasAnimatedBackground)
+        XCTAssertEqual(scene.pauseMessage, "")
+        let output = try makePixelBuffer(width: 1080, height: 1920, color: (0, 0, 0, 255))
+        let renderer = LiveCompositorRenderer(popoutMasks: CameraPopoutMaskCache(detail: .live))
+        for index in [0, 1, 119, 120, 121, 239, 240, 241, 400, 480] {
+            XCTAssertTrue(renderer.render(screenBuffer: nil, cameraBuffer: nil, scene: scene, settings: settings,
+                                          backgroundPhase: Double(index) / 240, to: output))
+            let pixel = sample(output, x: 540, y: 960)
+            XCTAssertGreaterThan(index % 240 < 120 ? pixel.red : pixel.blue, 215, "frame \(index)")
+        }
     }
 }

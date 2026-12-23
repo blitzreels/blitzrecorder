@@ -8,6 +8,11 @@ struct RecordingStorageLocation: Codable, Equatable {
     let bookmarkData: Data?
 }
 
+struct SceneArtwork: Codable, Equatable {
+    let style: CanvasBackgroundStyle
+    var includesPauseTitle: Bool
+}
+
 struct RecordingSettings {
     var voiceCleanup: VoiceCleanupSettings = .disabled
     var audioVolumeRegions: [EditorAudioVolumeRegion] = []
@@ -57,8 +62,22 @@ struct RecordingSettings {
     /// Camera 2's own crop in two-camera scenes.
     var secondCameraCropAmount: CGPoint = .zero
     var secondCameraCropPosition: CGPoint = .zero
-    var canvasBackgroundStyle: CanvasBackgroundStyle = .black
-    var canvasBackgroundAnimated: Bool = false
+    var isLaunchScene = false
+    var launchOverlay = LaunchOverlay()
+    var sceneArtwork: SceneArtwork?
+    var sharedBackgroundStyle: CanvasBackgroundStyle = .black
+    var sharedBackgroundAnimated = false
+    var canvasBackgroundStyle: CanvasBackgroundStyle {
+        get { sceneArtwork?.style ?? sharedBackgroundStyle }
+        set {
+            sceneArtwork = nil
+            sharedBackgroundStyle = newValue
+        }
+    }
+    var canvasBackgroundAnimated: Bool {
+        get { sceneArtwork.map { $0.style.loopVideoURL != nil } ?? sharedBackgroundAnimated }
+        set { sharedBackgroundAnimated = newValue }
+    }
     var canvasPadding: CGFloat = 0
     var screenCornerRadius: CGFloat = 0
     var screenShadowEnabled: Bool = false

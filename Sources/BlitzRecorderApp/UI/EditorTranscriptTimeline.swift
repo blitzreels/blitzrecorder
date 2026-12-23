@@ -44,9 +44,7 @@ enum EditorTranscriptTimeline {
         let speech = merged(speechSource).map {
             EditorTimeRange(start: max(0, $0.start - request.paddingBefore), end: min(request.duration, $0.end + request.paddingAfter))
         }
-        let sounds = merged(request.windows.filter { $0.decibels > request.threshold }.map {
-            .init(start: max(0, $0.start - 0.06), end: min(request.duration, $0.end + 0.06))
-        })
+        let sounds = mergedLoudWindows(request.windows, threshold: request.threshold, duration: request.duration)
         var speechIndex = 0
         for sound in sounds {
             var cursor = sound.start
@@ -114,6 +112,29 @@ enum EditorTranscriptTimeline {
         }
     }
 
+    /// Linear-time merge for the 20 ms silence window grid (up to ~180k windows per hour), avoiding a full sort
+    /// when windows are already ordered by start time.
+    private static func mergedLoudWindows(
+        _ windows: [SilenceWindow], threshold: Double, duration: Double
+    ) -> [EditorTimeRange] {
+        var result: [EditorTimeRange] = []
+        var lastStart = -Double.infinity
+        var needsSort = false
+        for window in windows where window.decibels > threshold && window.start.isFinite && window.end.isFinite {
+            let start = max(0, window.start - 0.06)
+            let end = min(duration, window.end + 0.06)
+            guard end > start else { continue }
+            if start < lastStart { needsSort = true }
+            lastStart = start
+            if !needsSort, let last = result.last, start <= last.end {
+                result[result.count - 1] = .init(start: last.start, end: max(last.end, end))
+            } else {
+                result.append(.init(start: start, end: end))
+            }
+        }
+        return needsSort ? merged(result) : result
+    }
+
     static func merged(_ ranges: [EditorTimeRange]) -> [EditorTimeRange] {
         var result: [EditorTimeRange] = []
         for range in ranges.filter({ $0.start.isFinite && $0.end.isFinite && $0.end > $0.start })
@@ -164,6 +185,7 @@ struct EditorTranscriptStrip: View {
                                    lineWidth: hovered ? 2 : 1)
                 }
                 guard run.width >= 28 else { continue }
+                guard run.kind == .nonDialogue || CGFloat(run.characterCount) * 4 <= rect.width - 8 else { continue }
                 let label = context.resolve(Text(run.text).font(BlitzType.captionEmphasis)
                     .foregroundStyle(selected && !isSilence ? BlitzUI.primaryText : tint))
                 if label.measure(in: CGSize(width: .infinity, height: rect.height)).width <= rect.width - 8 {
@@ -210,9 +232,16 @@ struct EditorTranscriptStrip: View {
     }
 
     private func isSelected(_ run: EditorTranscriptLayout.DisplayRun, in selectedRanges: [EditorTimeRange]) -> Bool {
+        guard !selectedRanges.isEmpty else { return false }
         let start = run.items[0].source.range.start
         let end = run.items[run.items.count - 1].source.range.end
-        return selectedRanges.contains { $0.start < end && $0.end > start }
+        var lower = 0
+        var upper = selectedRanges.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if selectedRanges[middle].end <= start { lower = middle + 1 } else { upper = middle }
+        }
+        return lower < selectedRanges.count && selectedRanges[lower].start < end
     }
 
     private func accessibleWord(_ run: EditorTranscriptLayout.DisplayRun) -> some View {

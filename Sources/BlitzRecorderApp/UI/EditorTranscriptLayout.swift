@@ -70,6 +70,7 @@ struct EditorTranscriptLayout: Equatable {
         let items: [Item]
         let x: CGFloat
         let width: CGFloat
+        let characterCount: Int
         var id: Int { items[0].source.id }
         var kind: EditorTranscriptItem.Kind { items[0].source.kind }
         var text: String {
@@ -82,22 +83,28 @@ struct EditorTranscriptLayout: Equatable {
         let raw = runs(request)
         guard let first = raw.first else { return [] }
         var result: [DisplayRun] = []
-        var current = DisplayRun(items: [first.item], x: first.x, width: first.width)
+        var items = [first.item]
+        var x = first.x
+        var width = first.width
+        var characterCount = first.item.source.text.count
+        var kind = first.item.source.kind
         for run in raw.dropFirst() {
-            let gap = run.x - (current.x + current.width)
-            let unreadablySmall = current.width < readableWidth || run.width < readableWidth
-            if run.item.source.kind == current.kind, unreadablySmall, gap <= 6 {
-                current = DisplayRun(
-                    items: current.items + [run.item],
-                    x: current.x,
-                    width: run.x + run.width - current.x
-                )
+            let gap = run.x - (x + width)
+            let unreadablySmall = width < readableWidth || run.width < readableWidth
+            if run.item.source.kind == kind, unreadablySmall, gap <= 6 {
+                items.append(run.item)
+                width = run.x + run.width - x
+                if kind != .nonDialogue { characterCount += 1 + run.item.source.text.count }
             } else {
-                result.append(current)
-                current = DisplayRun(items: [run.item], x: run.x, width: run.width)
+                result.append(DisplayRun(items: items, x: x, width: width, characterCount: characterCount))
+                items = [run.item]
+                x = run.x
+                width = run.width
+                characterCount = run.item.source.text.count
+                kind = run.item.source.kind
             }
         }
-        result.append(current)
+        result.append(DisplayRun(items: items, x: x, width: width, characterCount: characterCount))
         return result
     }
 }

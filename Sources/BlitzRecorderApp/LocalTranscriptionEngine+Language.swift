@@ -58,7 +58,7 @@ enum TranscriptionLanguageRepair {
 }
 
 extension LocalTranscriptionEngine {
-    struct WindowRecognition {
+    struct WindowRecognition: Sendable {
         let trackIndex: Int
         let window: RecordingTranscript.SpeechRange
         var recognized: RecognizedWindow
@@ -68,7 +68,7 @@ extension LocalTranscriptionEngine {
         let recognitions: [WindowRecognition]
         let tracks: [CallAudioAnalysis.Track]
         let language: String
-        let asr: AsrManager
+        let asrWorkers: [AsrManager]
     }
 
     struct LanguageRepair {
@@ -77,29 +77,78 @@ extension LocalTranscriptionEngine {
     }
 
     func repairingLanguage(_ request: LanguageRepairRequest) async throws -> LanguageRepair {
+        guard !request.asrWorkers.isEmpty else {
+            return LanguageRepair(recognitions: request.recognitions, repaired: 0)
+        }
         var recognitions = request.recognitions
-        let texts = recognitions.map { $0.recognized.words.map(\.text).joined(separator: " ") }
+        let snapshot = request.recognitions
+        let texts = snapshot.map { $0.recognized.words.map(\.text).joined(separator: " ") }
         let shares = texts.map { TranscriptionLanguageRepair.share(.init(text: $0, language: request.language)) }
-        var repaired = 0
-        for index in recognitions.indices where !texts[index].isEmpty
-            && shares[index] < TranscriptionLanguageRepair.offLanguageShare {
-            try Task.checkCancellation()
-            let primers = recognitions.indices.filter {
-                $0 != index && shares[$0] >= TranscriptionLanguageRepair.primerShare
-                    && recognitions[$0].recognized.words.count >= TranscriptionLanguageRepair.primerWords
+        let offLanguageIndices = snapshot.indices.filter {
+            !texts[$0].isEmpty && shares[$0] < TranscriptionLanguageRepair.offLanguageShare
+        }
+        guard !offLanguageIndices.isEmpty else {
+            return LanguageRepair(recognitions: recognitions, repaired: 0)
+        }
+        let primerPool = snapshot.indices.filter {
+            shares[$0] >= TranscriptionLanguageRepair.primerShare
+                && snapshot[$0].recognized.words.count >= TranscriptionLanguageRepair.primerWords
+        }
+        let tracks = request.tracks
+        let language = request.language
+        let workers = request.asrWorkers
+        let concurrency = min(workers.count, offLanguageIndices.count)
+
+        let candidateRepairs: [(Int, [TranscriptWord]?)] = try await withThrowingTaskGroup(
+            of: (Int, Int, [TranscriptWord]?).self
+        ) { group in
+            var nextPos = 0
+            for workerIndex in 0..<concurrency {
+                let targetIndex = offLanguageIndices[nextPos]
+                nextPos += 1
+                let asr = workers[workerIndex]
+                let primers = primerPool.filter { $0 != targetIndex }
+                group.addTask {
+                    try Task.checkCancellation()
+                    let words = try await Self.primedWords(.init(
+                        target: snapshot[targetIndex], recognitions: snapshot, primers: primers,
+                        tracks: tracks, language: language, asr: asr
+                    ))
+                    return (targetIndex, workerIndex, words)
+                }
             }
-            guard let words = try await primedWords(.init(
-                target: recognitions[index], recognitions: recognitions, primers: primers,
-                tracks: request.tracks, language: request.language, asr: request.asr
-            )) else { continue }
+            var results: [(Int, [TranscriptWord]?)] = []
+            results.reserveCapacity(offLanguageIndices.count)
+            for try await (targetIndex, workerIndex, words) in group {
+                results.append((targetIndex, words))
+                if nextPos < offLanguageIndices.count {
+                    let queuedIndex = offLanguageIndices[nextPos]
+                    nextPos += 1
+                    let asr = workers[workerIndex]
+                    let primers = primerPool.filter { $0 != queuedIndex }
+                    group.addTask {
+                        try Task.checkCancellation()
+                        let words = try await Self.primedWords(.init(
+                            target: snapshot[queuedIndex], recognitions: snapshot, primers: primers,
+                            tracks: tracks, language: language, asr: asr
+                        ))
+                        return (queuedIndex, workerIndex, words)
+                    }
+                }
+            }
+            return results
+        }
+
+        var repaired = 0
+        for (index, maybeWords) in candidateRepairs {
+            guard let words = maybeWords, !words.isEmpty else { continue }
             let text = words.map(\.text).joined(separator: " ")
-            let original = recognitions[index].recognized.words
-            guard !words.isEmpty,
-                  Double(words.count) >= Double(original.count) * TranscriptionLanguageRepair.keptWordShare,
+            let original = snapshot[index].recognized.words
+            guard Double(words.count) >= Double(original.count) * TranscriptionLanguageRepair.keptWordShare,
                   Self.average(words.map(\.confidence)) >= Self.average(original.map(\.confidence)),
-                  TranscriptionLanguageRepair.share(.init(text: text, language: request.language)) > shares[index]
+                  TranscriptionLanguageRepair.share(.init(text: text, language: language)) > shares[index]
             else { continue }
-            recognitions[index].recognized = RecognizedWindow(words: words, issues: recognitions[index].recognized.issues)
+            recognitions[index].recognized = RecognizedWindow(words: words, issues: snapshot[index].recognized.issues)
             repaired += 1
         }
         return LanguageRepair(recognitions: recognitions, repaired: repaired)
@@ -117,7 +166,7 @@ extension LocalTranscriptionEngine {
     /// Decodes the window after the nearest clear speech before it, preferring the same voice, and keeps only the
     /// words that fall inside the window. Speech after the window is used only when nothing comes before it:
     /// context on both sides changes how the window's last words are cut.
-    private func primedWords(_ request: PrimedRequest) async throws -> [TranscriptWord]? {
+    private nonisolated static func primedWords(_ request: PrimedRequest) async throws -> [TranscriptWord]? {
         let target = request.target
         let sameTrack = request.primers.filter { request.recognitions[$0].trackIndex == target.trackIndex }
         let pool = sameTrack.isEmpty ? request.primers : sameTrack

@@ -198,7 +198,9 @@ struct MicrophoneSourcePickerModel {
 
     /// The macOS default first, then every connected microphone, then a preferred one that is unplugged.
     private var microphoneItems: [BlitzSourcePickerItem] {
-        let systemDefault = AVCaptureDevice.default(for: .audio)?.localizedName
+        let systemDefault = MicrophoneDeviceSelection.fallbackMicrophone(
+            .init(settings: vm.settings, excludedIDs: [])
+        )?.localizedName
         let defaultItem = BlitzSourcePickerItem(
             id: "microphone:default",
             title: "Default microphone",

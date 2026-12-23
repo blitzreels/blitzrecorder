@@ -97,11 +97,13 @@ extension RecorderCaptureRuntime {
             guard let self else { return }
             if await self.switchToReplacementWindow(.init(binding: binding, zoom: zoom, revision: revision)) { return }
             do {
-                guard let arrangement = try await self.screenSourceWindowArrangement(
-                    for: binding,
-                    zoom: zoom,
-                    revision: revision
-                ) else { return }
+                guard let arrangement = try await ScreenWindowFitRetry.run({
+                    try await self.screenSourceWindowArrangement(
+                        for: binding,
+                        zoom: zoom,
+                        revision: revision
+                    )
+                }) else { return }
                 guard self.isCurrentScreenSourceWindowFit(revision, binding: binding) else { return }
                 self.applyFittedScreenWindowArrangement(arrangement, shouldUpdateCapture: true)
                 self.publishWindowFitMessage(arrangement.resizedMessage)

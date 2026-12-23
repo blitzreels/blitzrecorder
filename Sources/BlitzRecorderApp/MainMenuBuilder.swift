@@ -61,7 +61,7 @@ final class MainMenuBuilder {
         submenu.addItem(hideOthers)
         submenu.addItem(menuItem("Show All", action: #selector(NSApplication.unhideAllApplications(_:)), target: NSApp))
         submenu.addItem(.separator())
-        submenu.addItem(menuItem("Quit BlitzRecorder", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q", target: NSApp))
+        submenu.addItem(menuItem("Quit BlitzRecorder", action: #selector(MenuActionsTarget.quitApplication), keyEquivalent: "q"))
         item.submenu = submenu
         return item
     }
@@ -185,8 +185,7 @@ final class MainMenuBuilder {
         submenu.addItem(.separator())
         let livePreview = menuItem("Live Preview", action: #selector(MenuActionsTarget.toggleLivePreview), keyEquivalent: "l")
         livePreview.keyEquivalentModifierMask = [.command, .option]
-        livePreview.state = LivePreviewPreference().isEnabled ? .on : .off
-        livePreview.isEnabled = (coordinator?.state ?? .idle) == .idle
+        livePreview.state = (coordinator?.livePreviewPreference ?? LivePreviewPreference()).isEnabled ? .on : .off
         submenu.addItem(livePreview)
         submenu.addItem(menuItem("Toggle Framing Guide", action: #selector(MenuActionsTarget.toggleRuleOfThirds)))
         submenu.addItem(.separator())
@@ -322,6 +321,7 @@ final class MainMenuBuilder {
 
 @MainActor
 @objc protocol MenuActionsTarget: AnyObject {
+    func quitApplication()
     func showAbout()
     func showEditorWindow()
     func showRecorderWindow()

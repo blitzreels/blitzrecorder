@@ -156,6 +156,7 @@ extension RecorderCaptureRuntime {
     }
 
     func handleCaptureDeviceConnected(_ device: AVCaptureDevice) {
+        guard !CaptureDeviceCatalog.isRecorderOutput(device) else { return }
         let actions = CaptureDeviceEvent.connected(
             hasAudio: device.hasMediaType(.audio),
             hasVideo: device.hasMediaType(.video),
@@ -171,6 +172,7 @@ extension RecorderCaptureRuntime {
     }
 
     func handleCaptureDeviceDisconnected(_ device: AVCaptureDevice) {
+        guard !CaptureDeviceCatalog.isRecorderOutput(device) else { return }
         if state == .recording || state == .paused,
            let index = (committedRecordingSettings ?? settings).recordedExtraMicrophoneIDs.firstIndex(of: device.uniqueID) {
             let name = NumberedSourceTracks.microphones.displayName(index: index + 1)

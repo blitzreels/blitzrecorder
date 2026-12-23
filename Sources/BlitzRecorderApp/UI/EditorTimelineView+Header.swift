@@ -48,14 +48,16 @@ extension EditorTimelineView {
 
     private func editActions(compact: Bool) -> some View {
         HStack(spacing: 6) {
-            Button(action: onSplit) {
-                Label("Split", systemImage: BlitzSymbols.edit)
-                    .labelStyle(EditorHeaderLabelStyle(compact: compact))
-            }
-                .blitzButton(.secondary)
-                .disabled(!isInteractive || !canSplitSelection)
-                .help(selectedPlacedItem == nil ? "Split the clip at the playhead. All sources stay linked (⌘B)."
-                      : "Split the selected item at the playhead (⌘B).")
+            EditorTimelineSplitButton(configuration: .init(
+                compact: compact,
+                isInteractive: isInteractive,
+                selectedPlacedItem: selectedPlacedItem.flatMap { id in
+                    placedTracks.flatMap(\.items).first { $0.id == id }
+                },
+                hasPlacedSelection: selectedPlacedItem != nil,
+                playback: playback,
+                onSplit: onSplit
+            ))
             Button(action: onDeleteSelection) {
                 Label(deleteAction == .toggleAsset ? "Hide" : "Delete",
                       systemImage: deleteAction == .toggleAsset ? "eye.slash.fill" : "trash.fill")
@@ -206,13 +208,10 @@ extension EditorTimelineView {
     }
 
     private var playbackControls: some View {
-        EditorPlaybackControls(configuration: .init(
-            time: projection.displayTime(playback.currentTime),
-            liveTime: { [playback, projection] in projection.displayTime(playback.displayTime()) },
-            duration: projection.duration,
-            isPlaying: playback.isPlaying,
+        EditorTimelineTransportControls(configuration: .init(
+            playback: playback,
+            projection: projection,
             isEnabled: isInteractive,
-            rate: playback.playbackRate,
             onSeek: { seekAndSettle(to: projection.takeTime($0)) },
             onTogglePlayback: onTogglePlayback,
             onRateChange: onPlaybackRateChange
@@ -303,5 +302,69 @@ struct EditorHeaderLabelStyle: LabelStyle {
         } else {
             TitleAndIconLabelStyle().makeBody(configuration: configuration)
         }
+    }
+}
+
+/// Reads `playback.currentTime`, `isPlaying`, and `playbackRate` in isolation so scrubbing or play/pause
+/// never invalidates the entire `EditorTimelineView`.
+private struct EditorTimelineTransportControls: View {
+    struct Configuration {
+        let playback: EditorPlaybackController
+        let projection: EditorTimelineProjection
+        let isEnabled: Bool
+        let onSeek: (Double) -> Void
+        let onTogglePlayback: () -> Void
+        let onRateChange: (EditorPlaybackRate) -> Void
+    }
+
+    let configuration: Configuration
+
+    var body: some View {
+        let playback = configuration.playback
+        let projection = configuration.projection
+        EditorPlaybackControls(configuration: .init(
+            time: projection.displayTime(playback.currentTime),
+            liveTime: { [playback, projection] in projection.displayTime(playback.displayTime()) },
+            duration: projection.duration,
+            isPlaying: playback.isPlaying,
+            isEnabled: configuration.isEnabled,
+            rate: playback.playbackRate,
+            onSeek: configuration.onSeek,
+            onTogglePlayback: configuration.onTogglePlayback,
+            onRateChange: configuration.onRateChange
+        ))
+    }
+}
+
+private struct EditorTimelineSplitButton: View {
+    struct Configuration {
+        let compact: Bool
+        let isInteractive: Bool
+        let selectedPlacedItem: EditorPlacedItem?
+        let hasPlacedSelection: Bool
+        let playback: EditorPlaybackController
+        let onSplit: () -> Void
+    }
+
+    let configuration: Configuration
+
+    private var canSplit: Bool {
+        guard configuration.hasPlacedSelection else { return true }
+        guard let item = configuration.selectedPlacedItem else { return false }
+        let time = configuration.playback.currentTime
+        return item.canChangeTiming && !item.isPoint
+            && time > item.timing.start + 0.05 && time < item.timing.end - 0.05
+    }
+
+    var body: some View {
+        Button(action: configuration.onSplit) {
+            Label("Split", systemImage: BlitzSymbols.edit)
+                .labelStyle(EditorHeaderLabelStyle(compact: configuration.compact))
+        }
+        .blitzButton(.secondary)
+        .disabled(!configuration.isInteractive || !canSplit)
+        .help(!configuration.hasPlacedSelection
+              ? "Split the clip at the playhead. All sources stay linked (⌘B)."
+              : "Split the selected item at the playhead (⌘B).")
     }
 }

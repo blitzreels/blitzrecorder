@@ -47,6 +47,8 @@ final class GlobalHotKey {
         RegisterEventHotKey(combination.keyCode, combination.modifiers, identifier, GetApplicationEventTarget(), 0, &hotKey)
     }
 
+    var isRegistered: Bool { hotKey != nil }
+
     func unregister() {
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }

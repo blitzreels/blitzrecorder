@@ -109,8 +109,12 @@ final class LiveCallSession {
     static let markMergeSeconds = 3.0
 
     func start(_ request: StartRequest) {
-        worker?.cancel()
+        let previousWorker = worker
+        worker = nil
+        previousWorker?.cancel()
         notesTask?.cancel()
+        notesTask = nil
+        let previousGeneration = generation
         generation += 1
         self.request = request
         lines = []
@@ -134,11 +138,13 @@ final class LiveCallSession {
         guard transcriber.isAvailable() else {
             status = .unavailable("Download a transcription model in Settings → Transcription to see the call live.")
             notesStatus = .waiting
+            Task { [transcriber] in await transcriber.end(generation: previousGeneration) }
             return
         }
         if let reason = request.unavailableReason {
             status = .unavailable(reason)
             notesStatus = .waiting
+            Task { [transcriber] in await transcriber.end(generation: previousGeneration) }
             return
         }
         switch LiveNotesWriter.availability() {
@@ -153,8 +159,11 @@ final class LiveCallSession {
         ].compactMap { $0 }
         let generation = generation
         let requestedLanguage = request.language.whisperCode
-        worker = Task { [weak self, transcriber] in
-            await transcriber.begin(.init(tracks: tracks, language: requestedLanguage))
+        let beginTask = Task { [transcriber] in
+            await transcriber.begin(.init(generation: generation, tracks: tracks, language: requestedLanguage))
+        }
+        worker = Task { [weak self] in
+            await beginTask.value
             while !Task.isCancelled {
                 await self?.tick(.init(generation: generation, isFinal: false))
                 try? await Task.sleep(for: .seconds(Self.tickSeconds))
@@ -169,12 +178,18 @@ final class LiveCallSession {
         guard status == .listening else { return [] }
         status = .finishing
         markShortcut.unregister()
-        worker?.cancel()
+        let activeWorker = worker
         worker = nil
+        activeWorker?.cancel()
         let generation = generation
+        await activeWorker?.value
+        guard generation == self.generation else { return [] }
         await tick(.init(generation: generation, isFinal: true))
-        await transcriber.end()
+        guard generation == self.generation else { return [] }
+        await transcriber.end(generation: generation)
+        guard generation == self.generation else { return [] }
         await notesTask?.value
+        guard generation == self.generation else { return [] }
         if lines.count > notedLineCount { await updateNotes(generation: generation) }
         guard generation == self.generation else { return [] }
         status = .finished
@@ -270,26 +285,30 @@ final class LiveCallSession {
     private func tick(_ tick: Tick) async {
         guard tick.generation == generation, let request else { return }
         do {
-            let progress = try await transcriber.advance(.init(isFinal: tick.isFinal))
+            let progress = try await transcriber.advance(.init(generation: tick.generation, isFinal: tick.isFinal))
             guard tick.generation == generation else { return }
             if language == nil, let decided = progress.language { language = decided }
             receive(.init(progress: progress, isFinal: tick.isFinal, now: request.timelineSeconds()))
+        } catch is CancellationError {
+            return
         } catch {
             CaptureLog.note("Live transcript: \(error.localizedDescription)")
         }
+        guard !Task.isCancelled, tick.generation == generation else { return }
         let now = request.timelineSeconds()
         if request.readsScreen, !tick.isFinal, now - lastGlanceAt >= Self.glanceEverySeconds, now != lastGlanceTimeline {
             lastGlanceAt = now
             lastGlanceTimeline = now
             await glance(.init(generation: tick.generation, time: now))
         }
+        guard !Task.isCancelled, tick.generation == generation else { return }
         if !tick.isFinal, notesTask == nil, now - lastNotesAt >= Self.notesEverySeconds,
            newWordCount >= Self.notesMinimumNewWords {
             lastNotesAt = now
             let generation = tick.generation
             notesTask = Task { [weak self] in
                 await self?.updateNotes(generation: generation)
-                self?.notesTask = nil
+                if self?.generation == generation { self?.notesTask = nil }
             }
         }
     }
@@ -368,9 +387,10 @@ final class LiveCallSession {
     }
 
     private func updateNotes(generation: Int) async {
-        guard case .available = LiveNotesWriter.availability() else { return }
+        guard generation == self.generation, case .available = LiveNotesWriter.availability() else { return }
         let lineCount = lines.count
         let momentCount = screenMoments.count
+        guard notedLineCount <= lineCount, notedMomentCount <= momentCount else { return }
         let transcript = Self.text(Array(lines[notedLineCount..<lineCount]))
         let screen = screenMoments[notedMomentCount..<momentCount].map(Self.text).joined(separator: "\n")
         guard !transcript.isEmpty else { return }

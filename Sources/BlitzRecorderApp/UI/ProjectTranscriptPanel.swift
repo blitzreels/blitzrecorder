@@ -187,17 +187,21 @@ extension ProjectLibraryView {
         let speakerIndex = request.transcript.speakers.firstIndex {
             $0.id == request.segment.speakerID
         } ?? 0
+        let isPlaying = projectPlayback.isPlaying
         return HStack(alignment: .top, spacing: 18) {
-            TranscriptTimestampButton(
-                timestamp: durationLabel(request.segment.startTime),
-                isEnabled: playbackProjectID == selectedProject?.id && projectPlayback.isReady,
-                isActive: projectPlayback.isPlaying
-                    && projectPlayback.nowPlayingTime >= request.segment.startTime
-                    && projectPlayback.nowPlayingTime < request.segment.endTime,
-                action: {
-                    projectPlayback.playFromOutput(request.segment.startTime)
-                }
-            )
+            TimelineView(.animation(minimumInterval: 0.1, paused: !isPlaying)) { _ in
+                let time = isPlaying ? projectPlayback.displayOutputTime() : 0
+                TranscriptTimestampButton(
+                    timestamp: durationLabel(request.segment.startTime),
+                    isEnabled: playbackProjectID == selectedProject?.id && projectPlayback.isReady,
+                    isActive: isPlaying
+                        && time >= request.segment.startTime
+                        && time < request.segment.endTime,
+                    action: {
+                        projectPlayback.playFromOutput(request.segment.startTime)
+                    }
+                )
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 if request.showsSpeaker {

@@ -220,17 +220,23 @@ fi
 # must be notarized first, and the camera stays off until the Mac restarts
 # (the old version is "waiting to uninstall on reboot"). App-only changes keep the
 # version and need neither.
-CAMERA_EXTENSION_VERSION="${CAMERA_EXTENSION_VERSION:-2}"
+CAMERA_EXTENSION_VERSION="${CAMERA_EXTENSION_VERSION:-4}"
 if [[ "$PRODUCT_BUNDLE_IDENTIFIER" == *.debug ]]; then
   CAMERA_EXTENSION_PROFILE="${CAMERA_EXTENSION_PROFILE:-$ROOT/.local/signing/BlitzRecorderDev.provisionprofile}"
   CAMERA_DEVICE_ID="B45DEF61-64D7-466B-8303-B1EED7A6E327"
   CAMERA_SOURCE_STREAM_ID="9E4ADCC2-479A-457B-A0A4-8363C0A276CF"
   CAMERA_SINK_STREAM_ID="552E84C6-6AD6-4D0C-B527-125148DA13DF"
+  VERTICAL_CAMERA_DEVICE_ID="C8A3F210-9B4E-4D17-A625-3F7E19C4B802"
+  VERTICAL_CAMERA_SOURCE_STREAM_ID="D41B7E93-2C68-4F0A-8E51-7A9C30E5D114"
+  VERTICAL_CAMERA_SINK_STREAM_ID="E75C4A29-8D13-4B62-9F04-2B8E61A7C326"
 else
   CAMERA_EXTENSION_PROFILE="${CAMERA_EXTENSION_PROFILE:-$ROOT/.local/signing/BlitzRecorder.provisionprofile}"
   CAMERA_DEVICE_ID="454B71A5-945E-4754-936C-EF1D97D88323"
   CAMERA_SOURCE_STREAM_ID="2BB6F65F-F240-403C-AD52-56259F9186F5"
   CAMERA_SINK_STREAM_ID="859E5E71-F197-445D-A058-F9CF7585BDEC"
+  VERTICAL_CAMERA_DEVICE_ID="7A2E91C4-5D83-4B1F-90E6-4C1A82F5D938"
+  VERTICAL_CAMERA_SOURCE_STREAM_ID="8B3F02D5-6E94-4C20-A1F7-5D2B9306E049"
+  VERTICAL_CAMERA_SINK_STREAM_ID="9C4013E6-7FA5-4D31-B208-6E3CA417F15A"
 fi
 CAMERA_EXTENSION=""
 if [[ -n "$SIGN_IDENTITY" && -f "$CAMERA_EXTENSION_PROFILE" ]]; then
@@ -271,10 +277,14 @@ if [[ -n "$SIGN_IDENTITY" && -f "$CAMERA_EXTENSION_PROFILE" ]]; then
   </dict>
   <key>NSSystemExtensionUsageDescription</key>
   <string>BlitzRecorder Camera shows your BlitzRecorder scene in LIVE Studio, OBS, Zoom and other camera apps.</string>
-  <key>BlitzRecorderCameraName</key><string>BlitzRecorder Camera</string>
+  <key>BlitzRecorderCameraName</key><string>BlitzRecorder Camera (16:9)</string>
   <key>BlitzRecorderCameraDeviceID</key><string>$CAMERA_DEVICE_ID</string>
   <key>BlitzRecorderCameraSourceStreamID</key><string>$CAMERA_SOURCE_STREAM_ID</string>
   <key>BlitzRecorderCameraSinkStreamID</key><string>$CAMERA_SINK_STREAM_ID</string>
+  <key>BlitzRecorderVerticalCameraName</key><string>BlitzRecorder Camera (9:16)</string>
+  <key>BlitzRecorderVerticalCameraDeviceID</key><string>$VERTICAL_CAMERA_DEVICE_ID</string>
+  <key>BlitzRecorderVerticalCameraSourceStreamID</key><string>$VERTICAL_CAMERA_SOURCE_STREAM_ID</string>
+  <key>BlitzRecorderVerticalCameraSinkStreamID</key><string>$VERTICAL_CAMERA_SINK_STREAM_ID</string>
 </dict>
 </plist>
 PLIST
@@ -315,6 +325,10 @@ if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
 fi
 
 if [[ "$DIRECT_DISTRIBUTION" == "1" ]]; then
+  if [[ ( "$CONFIG" == "debug" && "${SKIP_UNSIGNED_MICROPHONE_PKG:-0}" != "1" ) || -n "${MICROPHONE_INSTALLER_IDENTITY:-}" ]]; then
+    SIGN_IDENTITY="$SIGN_IDENTITY" "$ROOT/Scripts/package-virtual-microphone.sh" \
+      "$APP/Contents/Resources/BlitzRecorderMicrophone.pkg" >&2
+  fi
   FRAMEWORK="$APP/Contents/Frameworks/Sparkle.framework"
   SPARKLE="$FRAMEWORK/Versions/Current"
   for service in "$SPARKLE"/XPCServices/*.xpc; do

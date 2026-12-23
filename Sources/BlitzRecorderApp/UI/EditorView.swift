@@ -203,7 +203,9 @@ struct EditorView: View {
         .sheet(isPresented: $showsOutputs) {
             outputsPane
         }
-        .task(id: assets) { await library.loadAssets(assets) }
+        .task(id: "\(assets.map(\.id).joined(separator: "|"))#\(project?.isMulticam == true)") {
+            await library.loadAssets(assets, includesVideoWaveforms: project?.isMulticam == true)
+        }
         .task(id: vm.lastExportedSourceTakeURL) {
             vm.refreshLastExportedProject()
             reloadTask?.cancel()

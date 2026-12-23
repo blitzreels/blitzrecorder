@@ -80,6 +80,7 @@ struct SilencePanePresentation: Equatable {
     let cutRanges: [ClosedRange<Double>]
     let hasAppliedCuts: Bool
     let isUpdating: Bool
+    var isAnalyzingSpeechInBackground: Bool = false
     let previewEnabled: Bool
     let strength: SilenceStrength?
     let canApply: Bool
@@ -158,7 +159,7 @@ struct SilencePanePresentation: Equatable {
         var warning = request.error
         if request.loading {
             phase = .scanning(fraction: request.scanProgress ?? 0)
-        } else if request.waitingForTranscript {
+        } else if !request.hasAudio, request.waitingForTranscript {
             phase = speechPhase(request.transcriptStatus)
         } else if !request.hasAudio {
             phase = .unavailable(request.error ?? "Silence removal needs a recording with a readable audio track.")
@@ -194,6 +195,7 @@ struct SilencePanePresentation: Equatable {
             cutRanges: cutRanges,
             hasAppliedCuts: request.hasRemovedSilence,
             isUpdating: request.isUpdating,
+            isAnalyzingSpeechInBackground: request.hasAudio && request.waitingForTranscript,
             previewEnabled: request.previewEnabled,
             strength: strength,
             canApply: request.canApply,

@@ -2,8 +2,31 @@ import AVFoundation
 import Foundation
 
 enum CaptureDeviceCatalog {
+    private static let cameraIdentity = VirtualCameraIdentity.embedded(in: .main)
+    private static let cameraNames: Set<String> = [
+        "BlitzRecorder Camera", "BlitzRecorder Camera (16:9)", "BlitzRecorder Camera (9:16)"
+    ]
+
+    static func isCameraOutputID(_ id: String) -> Bool {
+        guard let uuid = UUID(uuidString: id), let cameraIdentity else { return false }
+        return uuid == cameraIdentity.deviceID || uuid == cameraIdentity.verticalDeviceID
+    }
+
+    static func isRecorderOutput(_ device: AVCaptureDevice) -> Bool {
+        isRecorderOutput((device.uniqueID, device.modelID, device.localizedName))
+    }
+
+    static func isRecorderOutput(_ info: (id: String, model: String, name: String)) -> Bool {
+        isCameraOutputID(info.id) || cameraNames.contains(info.model) || cameraNames.contains(info.name)
+            || VirtualMicrophoneOutput.isOutputID(info.id) || info.name == "BlitzRecorder Microphone"
+    }
+
     static func isCameraInput(_ device: AVCaptureDevice) -> Bool {
-        device.modelID != "BlitzRecorder Camera" && device.isConnected && !device.isSuspended
+        device.isConnected && !device.isSuspended && device.hasMediaType(.video) && !isRecorderOutput(device)
+    }
+
+    static func isMicrophoneInput(_ device: AVCaptureDevice) -> Bool {
+        device.isConnected && !device.isSuspended && device.hasMediaType(.audio) && !isRecorderOutput(device)
     }
 
     static func defaultCamera() -> AVCaptureDevice? {
@@ -52,7 +75,7 @@ enum CaptureDeviceCatalog {
             deviceTypes: [.microphone, .external],
             mediaType: .audio,
             position: .unspecified
-        ).devices.map { SourceOption(id: $0.uniqueID, name: $0.localizedName) }
+        ).devices.filter(isMicrophoneInput).map { SourceOption(id: $0.uniqueID, name: $0.localizedName) }
     }
 
     static func microphoneName(settings: RecordingSettings) -> String {
