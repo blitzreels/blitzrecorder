@@ -513,6 +513,9 @@ final class RemoteCameraTransferManager {
             onTransferFinished(takeID)
             guard let continuation = continuations.removeValue(forKey: takeID) else {
                 onMessage("Recovered Remote iPhone camera import: \(transfer.destinationURL.path)")
+                deliverLateClip(.init(
+                    takeDirectory: transfer.destinationURL.deletingLastPathComponent(), settings: settings
+                ))
                 return
             }
             continuation.resume(returning: .wrote(transfer.destinationURL))
@@ -531,6 +534,21 @@ final class RemoteCameraTransferManager {
             if let continuation = continuations.removeValue(forKey: takeID) {
                 continuation.resume(throwing: error)
             }
+        }
+    }
+
+    /// The take this clip belongs to was saved without waiting for it, so its project has to be told.
+    private func deliverLateClip(_ request: LateCameraClip.Request) {
+        Task { [onMessage] in
+            let isAdded = await Task.detached(priority: .utility) {
+                let access = OutputDirectoryAccess(locations: request.settings.projectLibraries)
+                defer { access.stop() }
+                let isAdded = Result { try LateCameraClip.deliver(request) }
+                    .noted(as: "Adding the iPhone clip to \(request.takeDirectory.lastPathComponent)") ?? false
+                await TakeLengthCheck.recheckReplacedTracks(in: request.takeDirectory)
+                return isAdded
+            }.value
+            if isAdded { onMessage("The iPhone clip was added to its recording.") }
         }
     }
 }

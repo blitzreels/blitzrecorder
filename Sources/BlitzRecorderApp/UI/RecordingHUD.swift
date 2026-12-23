@@ -81,10 +81,13 @@ private final class RecordingHUDPanel: NSPanel {
 }
 
 extension RecorderViewModel {
-    /// A warning about the screen being recorded: shown even when the recording controls are hidden.
+    /// A warning about the screen being recorded or a disk about to fill: shown even when the recording controls
+    /// are hidden. A disk that is only getting low waits until they are shown.
     var hasRecordingControlsPrompt: Bool {
         unavailableScreenSourceNotice != nil || screenSource.autoSwitchNotice != nil
             || (screenSource.suggestedScreenSource != nil && state == .recording)
+            || session.diskSpaceNotice?.isUrgent == true
+            || (session.diskSpaceNotice != nil && RecordingControls.shared.mode != .hidden)
     }
 }
 

@@ -132,6 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, MenuAc
         coordinator.onCaptureStopProgress = { [weak self] progress in
             self?.windowController?.updateCaptureStopProgress(progress)
         }
+        coordinator.onDiskSpaceNotice = { [weak self] notice in
+            self?.windowController?.viewModel.session.applyDiskSpaceNotice(notice)
+        }
         coordinator.onExportProgress = { [weak self] progress in
             self?.windowController?.viewModel.exports.exportProgress = min(1, max(0, progress))
             self?.editorWindowController?.viewModel.exports.exportProgress = min(1, max(0, progress))

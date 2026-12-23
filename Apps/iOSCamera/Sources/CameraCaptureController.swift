@@ -101,6 +101,7 @@ final class CameraCaptureController {
     var onMonitorFrameDropped: (@Sendable () -> Void)?
     var onRecordingFinishedUnexpectedly: (@Sendable (Result<CameraRecordingResult, Error>) -> Void)?
     var onCaptureWarningChanged: (@MainActor @Sendable (String?) -> Void)?
+    var onSystemPressureChanged: (@MainActor () -> Void)?
 
     var captureWarning: String? {
         var warnings: [String] = []

@@ -218,6 +218,8 @@ struct RecordingHUDView: View {
                     BlitzSourcePicker(model: ScreenCaptureSourcePickerModel(vm: vm, enabled: vm.canAdjustScreenCapture).model)
                 }
             }
+        } else if let notice = vm.session.diskSpaceNotice, notice.isUrgent {
+            diskSpacePrompt(notice)
         } else if let notice = vm.screenSource.autoSwitchNotice {
             promptRow {
                 RecordingSourceAppIcon(binding: notice)
@@ -231,6 +233,30 @@ struct RecordingHUDView: View {
                 compactSuggestion(suggestion)
             } else {
                 expandedSuggestion(suggestion)
+            }
+        } else if let notice = vm.session.diskSpaceNotice {
+            diskSpacePrompt(notice)
+        }
+    }
+
+    private func diskSpacePrompt(_ notice: RecordingDiskSpace.Notice) -> some View {
+        promptRow {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .foregroundStyle(BlitzUI.warning)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.text).foregroundStyle(BlitzUI.primaryText)
+                Text("It stops and saves before the disk is full.")
+                    .font(BlitzType.caption)
+                    .foregroundStyle(BlitzUI.secondaryText)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if !notice.isUrgent {
+                Button("OK", action: vm.session.dismissDiskSpaceNotice)
+                    .blitzButton(.quiet)
+                    .controlSize(.small)
+                    .help("Hide this until the disk is nearly full")
             }
         }
     }

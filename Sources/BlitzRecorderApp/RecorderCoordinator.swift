@@ -97,6 +97,9 @@ final class RecorderCoordinator {
     var onCaptureStopProgress: ((CaptureStopProgress?) -> Void)? {
         didSet { capture.onCaptureStopProgress = onCaptureStopProgress }
     }
+    var onDiskSpaceNotice: ((RecordingDiskSpace.Notice?) -> Void)? {
+        didSet { capture.onDiskSpaceNotice = onDiskSpaceNotice }
+    }
     var onRenderProgress: ((Double) -> Void)? {
         didSet { capture.onRenderProgress = onRenderProgress }
     }

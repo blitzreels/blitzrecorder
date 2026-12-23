@@ -22,7 +22,11 @@ final class CameraCompanionStore {
             UserDefaults.standard.set(data, forKey: Key.cameraSettings)
         }
     }
-    var studioHUD: RemoteCameraStudioHUD?
+    var studioHUD: RemoteCameraStudioHUD? {
+        didSet {
+            if studioHUD?.teleprompterText != oldValue?.teleprompterText { refreshEnergyPolicy() }
+        }
+    }
     var statusMessage = "Waiting for Mac"
     var elapsedSeconds: Int = 0
     var freeStorageLabel = "Checking space"
@@ -99,6 +103,7 @@ final class CameraCompanionStore {
     private var settingsApplyTask: Task<Void, Never>?
     private var lastTelemeteredPreviewHealthState: CameraPreviewHealthTelemetryState?
     private var isSceneActive = true
+    private var brightnessBeforeDimming: CGFloat?
     private var hasStarted = false
     private var lastTelemetrySentAt = Date.distantPast
     private var verificationWarning: String?
@@ -325,6 +330,9 @@ final class CameraCompanionStore {
         camera.onCaptureWarningChanged = { [weak self] _ in
             self?.sendTelemetry()
         }
+        camera.onSystemPressureChanged = { [weak self] in
+            self?.refreshEnergyPolicy()
+        }
         camera.setMonitorPreviewDeliverySuspended(!isPairedWithMac)
         refreshPendingRecordings()
         hasStarted = true
@@ -425,13 +433,32 @@ final class CameraCompanionStore {
             isCameraRecording: camera.isRecording || isStandaloneRecording,
             recordingPhase: recordingPhase,
             isCameraTabActive: isCameraTabActive,
-            isTeleprompterScrolling: isTeleprompterScrolling
+            isTeleprompterScrolling: isTeleprompterScrolling,
+            isCameraWarm: camera.isWarm,
+            isScreenInUse: activeSettings.lens == .frontWide || studioHUD?.teleprompterText?.isEmpty == false
+                || (teleprompter.isEnabled && !teleprompter.trimmedText.isEmpty)
         )
+    }
+
+    private static let dimmedBrightness: CGFloat = 0.25
+
+    private func setDimsScreen(_ dims: Bool) {
+        guard let screen = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.screen }).first else {
+            return
+        }
+        if dims, brightnessBeforeDimming == nil, screen.brightness > Self.dimmedBrightness {
+            brightnessBeforeDimming = screen.brightness
+            screen.brightness = Self.dimmedBrightness
+        } else if !dims, let previous = brightnessBeforeDimming {
+            brightnessBeforeDimming = nil
+            screen.brightness = previous
+        }
     }
 
     private func refreshEnergyPolicy() {
         let policy = energyPolicy
         setKeepsDeviceAwake(policy.keepsDeviceAwake)
+        setDimsScreen(policy.dimsScreen)
         if policy.shouldSuspendCameraSession {
             Task { @MainActor in
                 await suspendCameraSessionIfIdle()

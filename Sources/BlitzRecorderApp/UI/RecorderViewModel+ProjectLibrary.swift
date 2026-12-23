@@ -145,12 +145,21 @@ extension RecorderViewModel {
 
     /// Opens Recordings with this recording selected, clearing any folder, search or filter that could hide it.
     func showInLibrary(projectID: UUID) {
+        showAllRecordings(sortedBy: .newest)
+        projectLibraryNavigation.selectedProjectIDs = [projectID]
+    }
+
+    /// Opens Recordings with the ones that take the most disk space first.
+    func showLargestRecordings() {
+        showAllRecordings(sortedBy: .largest)
+    }
+
+    private func showAllRecordings(sortedBy sort: ProjectLibraryFilters.Sort) {
         projectLibraryNavigation.section = .recordings
         projectLibraryNavigation.folderScope = nil
         projectLibraryNavigation.searchText = ""
         projectLibraryNavigation.stage = .all
-        projectLibraryNavigation.filters = ProjectLibraryFilters()
-        projectLibraryNavigation.selectedProjectIDs = [projectID]
+        projectLibraryNavigation.filters = ProjectLibraryFilters(sort: sort)
         showProjects()
     }
 

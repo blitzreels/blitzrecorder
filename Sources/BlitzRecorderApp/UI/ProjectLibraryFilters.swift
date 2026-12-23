@@ -47,7 +47,7 @@ struct ProjectLibraryFilters: Equatable {
 
     enum Sort: String, CaseIterable {
         case newest = "Newest first", oldest = "Oldest first", longest = "Longest first"
-        case shortest = "Shortest first", title = "Title A–Z"
+        case shortest = "Shortest first", largest = "Largest first", title = "Title A–Z"
 
         var isChronological: Bool { self == .newest || self == .oldest }
     }
@@ -106,10 +106,15 @@ struct ProjectLibraryFilters: Equatable {
                     return sort == .newest ? lhs.recordedAt > rhs.recordedAt : lhs.recordedAt < rhs.recordedAt
                 }
             case .longest, .shortest:
-                let left = request.metadata[lhs.id]?.durationSeconds
-                let right = request.metadata[rhs.id]?.durationSeconds
-                if let left, let right, left != right { return sort == .longest ? left > right : left < right }
-                if (left == nil) != (right == nil) { return left != nil }
+                if let order = Self.order(.init(
+                    left: request.metadata[lhs.id]?.durationSeconds, right: request.metadata[rhs.id]?.durationSeconds,
+                    isDescending: sort == .longest
+                )) { return order }
+            case .largest:
+                if let order = Self.order(.init(
+                    left: request.metadata[lhs.id]?.sizeBytes, right: request.metadata[rhs.id]?.sizeBytes,
+                    isDescending: true
+                )) { return order }
             case .title:
                 let order = lhs.displayTitle.localizedStandardCompare(rhs.displayTitle)
                 if order != .orderedSame { return order == .orderedAscending }
@@ -117,6 +122,21 @@ struct ProjectLibraryFilters: Equatable {
             if lhs.recordedAt != rhs.recordedAt { return lhs.recordedAt > rhs.recordedAt }
             return lhs.id.uuidString < rhs.id.uuidString
         }
+    }
+
+    private struct Pair<Value: Comparable> {
+        let left: Value?
+        let right: Value?
+        let isDescending: Bool
+    }
+
+    /// Whether the left recording comes first, or nil when they are level. Unknown values go last.
+    private static func order<Value>(_ pair: Pair<Value>) -> Bool? {
+        guard let left = pair.left, let right = pair.right else {
+            return (pair.left == nil) == (pair.right == nil) ? nil : pair.left != nil
+        }
+        guard left != right else { return nil }
+        return pair.isDescending ? left > right : left < right
     }
 }
 

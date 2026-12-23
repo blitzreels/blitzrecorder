@@ -93,4 +93,23 @@ final class RecordingSessionUIState {
     var countdownSeconds = RecordingCountdownPreference().seconds
     var countdownTask: Task<Void, Never>?
     var pendingMicrophoneFallback: MissingPreferredMicrophone?
+    private(set) var diskSpaceNotice: RecordingDiskSpace.Notice?
+    @ObservationIgnored private var isLowDiskNoticeDismissed = false
+
+    func applyDiskSpaceNotice(_ notice: RecordingDiskSpace.Notice?) {
+        let shown = notice?.isUrgent == false && isLowDiskNoticeDismissed ? nil : notice
+        guard shown != diskSpaceNotice else { return }
+        diskSpaceNotice = shown
+    }
+
+    func dismissDiskSpaceNotice() {
+        isLowDiskNoticeDismissed = true
+        diskSpaceNotice = nil
+    }
+
+    /// A new take warns again.
+    func resetDiskSpaceNotice() {
+        isLowDiskNoticeDismissed = false
+        diskSpaceNotice = nil
+    }
 }

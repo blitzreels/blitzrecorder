@@ -130,13 +130,15 @@ public struct RemoteCameraRecordingWarningAccumulator: Equatable, Sendable {
         warnings.forEach { record($0) }
     }
 
+    /// The camera reports every warning it has at once, so a joined text is recorded one warning at a time.
     public mutating func record(_ warning: String?) {
-        guard let warning = Self.normalizedWarning(warning),
-              !warnings.contains(warning) else {
-            return
+        for part in warning?.components(separatedBy: Self.separator) ?? [] {
+            guard let part = Self.normalizedWarning(part), !warnings.contains(part) else { continue }
+            warnings.append(part)
         }
-        warnings.append(warning)
     }
+
+    private static let separator = ". "
 
     public mutating func recordingWarning(including currentWarning: String?) -> String? {
         record(currentWarning)
@@ -145,20 +147,13 @@ public struct RemoteCameraRecordingWarningAccumulator: Equatable, Sendable {
 
     public var captureWarning: String? {
         guard !warnings.isEmpty else { return nil }
-        return warnings.joined(separator: ". ")
+        return warnings.joined(separator: Self.separator)
     }
 
     public static func mergedWarning(_ existingWarning: String?, _ updateWarning: String?) -> String? {
-        guard let existing = normalizedWarning(existingWarning) else {
-            return normalizedWarning(updateWarning)
-        }
-        guard let update = normalizedWarning(updateWarning) else {
-            return existing
-        }
-        if existing == update || existing.contains(update) {
-            return existing
-        }
-        return [existing, update].joined(separator: ". ")
+        var accumulator = Self()
+        accumulator.record(existingWarning)
+        return accumulator.recordingWarning(including: updateWarning)
     }
 
     private static func normalizedWarning(_ warning: String?) -> String? {

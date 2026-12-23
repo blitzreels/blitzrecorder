@@ -295,7 +295,8 @@ extension ProjectLibraryView {
             detail: [request.context, request.groupsByDay
                 ? project.recordedAt.formatted(date: .omitted, time: .shortened)
                 : project.recordedAt.formatted(date: .abbreviated, time: .omitted),
-                metadata.videoQuality?.label.components(separatedBy: " · ").first
+                vm.projectLibraryNavigation.filters.sort == .largest ? metadata.sizeLabel
+                    : metadata.videoQuality?.label.components(separatedBy: " · ").first
             ].compactMap { $0 }.joined(separator: " · "),
             match: transcriptMatches[project.id]?.first.map { "\(ProjectLibraryMetadata.durationLabel($0.time)) · \($0.text)" },
             isShared: request.isShared,

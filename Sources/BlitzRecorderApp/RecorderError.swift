@@ -16,6 +16,7 @@ enum RecorderError: LocalizedError {
     case speechUnavailable
     case noSourcesSelected
     case outputDirectoryUnavailable(String)
+    case notEnoughDiskSpace(String)
     case screenCapturePermissionRequired
     case screenSourceUnavailable(String)
     case screenSelectionCancelled
@@ -60,6 +61,8 @@ enum RecorderError: LocalizedError {
             "Select at least one source before recording."
         case .outputDirectoryUnavailable(let reason):
             "Export folder is not writable: \(reason)"
+        case .notEnoughDiskSpace(let space):
+            "Not enough disk space. \(space) Free up space or choose another folder in Settings › Files & Quality."
         case .screenCapturePermissionRequired:
             "Screen & System Audio Recording permission is required. Enable BlitzRecorder in Privacy settings, then quit and reopen the app."
         case .screenSourceUnavailable(let name):

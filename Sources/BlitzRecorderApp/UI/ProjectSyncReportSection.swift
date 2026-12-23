@@ -15,6 +15,7 @@ struct ProjectSyncReportSection: View {
 
     private static func load(_ directory: URL) async -> TakeSyncReport? {
         await Task.detached(priority: .utility) {
+            await TakeLengthCheck.recheckReplacedTracks(in: directory)
             let events = TakeSyncJournal.events(in: directory)
             return events.isEmpty ? nil : TakeSyncReport(events: events)
         }.value

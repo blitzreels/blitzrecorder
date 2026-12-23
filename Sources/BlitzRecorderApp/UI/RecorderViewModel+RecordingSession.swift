@@ -70,6 +70,7 @@ extension RecorderViewModel {
         case .starting:
             session.stoppedDuration = 0
             session.savedRecording = nil
+            session.resetDiskSpaceNotice()
             exports.isEditorExportPresented = false
             exports.renderProgress = 0
             detailMessage = RecordingStartCopy.preparing

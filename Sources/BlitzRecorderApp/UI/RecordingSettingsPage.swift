@@ -333,6 +333,10 @@ struct RecordingSettingsPage: View {
                 detail: "Each recording keeps its original tracks in your library. Exported videos are saved separately."
             ))
             .settingsRow()
+
+            SettingsRowDivider()
+
+            RecordingStorageUseRows(vm: vm, canEdit: canEdit)
         }
         .settingsSection(.init(
             title: "Files",

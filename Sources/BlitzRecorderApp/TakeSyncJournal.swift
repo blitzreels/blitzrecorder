@@ -96,17 +96,17 @@ struct TakeSyncReport: Equatable {
 
     init(events: [TakeSyncJournal.Event]) {
         var lines: [Line] = []
-        for event in events {
+        for (index, event) in events.enumerated() {
             let name = Self.trackName(event.track)
             let outcome = events.last { $0.track == event.track && Self.audioOutcomes.contains($0.kind) }?.kind
             switch event.kind {
             case .audioGap:
-                let repaired = outcome == .audioBuilt || outcome == .audioRebuilt
-                lines.append(.init(
-                    text: "\(name) had no sound for \(Self.seconds(event.seconds))\(Self.at(event.at))"
-                        + (repaired ? "; silence fills the gap, so it stays in sync" : " and may play early after it"),
-                    isOpen: !repaired
-                ))
+                let isSameTrackGap = { (other: TakeSyncJournal.Event) in other.track == event.track && other.kind == .audioGap }
+                guard events.firstIndex(where: isSameTrackGap) == index else { continue }
+                lines.append(Self.line(for: .init(
+                    name: name, events: events.filter(isSameTrackGap),
+                    isFilled: outcome == .audioBuilt || outcome == .audioRebuilt
+                )))
             case .audioRebuilt:
                 guard !events.contains(where: { $0.track == event.track && $0.kind == .audioGap }) else { continue }
                 lines.append(.init(text: "\(name) was incomplete and was rebuilt from its backup", isOpen: false))
@@ -125,7 +125,8 @@ struct TakeSyncReport: Equatable {
                     isOpen: false
                 ))
             case .trackLength:
-                guard let seconds = event.seconds, abs(seconds) > TakeLengthCheck.toleratedSeconds else { continue }
+                guard events.lastIndex(where: { $0.track == event.track && $0.kind == .trackLength }) == index,
+                      let seconds = event.seconds, abs(seconds) > TakeLengthCheck.toleratedSeconds else { continue }
                 lines.append(.init(
                     text: "\(name) is \(Self.seconds(abs(seconds))) \(seconds > 0 ? "longer" : "shorter") than the recording",
                     isOpen: true
@@ -146,6 +147,28 @@ struct TakeSyncReport: Equatable {
     ]
 
     var hasContent: Bool { !lines.isEmpty || isInSync }
+
+    /// Silence keeps the track in time, but past this much lost sound the recording is missing something.
+    static let noticeableLossSeconds = 5.0
+
+    private struct Gaps {
+        let name: String
+        let events: [TakeSyncJournal.Event]
+        let isFilled: Bool
+    }
+
+    /// One line per track: a microphone that keeps cutting out leaves over a thousand gaps.
+    private static func line(for gaps: Gaps) -> Line {
+        let lost = gaps.events.reduce(0) { $0 + ($1.seconds ?? 0) }
+        let first = at(gaps.events.first?.at)
+        let isSingle = gaps.events.count == 1
+        let loss = isSingle ? "\(gaps.name) had no sound for \(seconds(lost))\(first)"
+            : "\(gaps.name) lost \(seconds(lost)) of sound in \(gaps.events.count) places, starting\(first)"
+        let result = gaps.isFilled
+            ? "; silence fills the \(isSingle ? "gap" : "gaps"), so it stays in sync"
+            : " and may play early after \(isSingle ? "it" : "that")"
+        return .init(text: loss + result, isOpen: !gaps.isFilled || lost >= noticeableLossSeconds)
+    }
 
     static func trackName(_ fileName: String) -> String {
         let base = (fileName as NSString).deletingPathExtension

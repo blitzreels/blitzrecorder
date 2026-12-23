@@ -101,6 +101,8 @@ final class RecorderCaptureRuntime {
     var onPostRecordingProject: ((PostRecordingProjectOutput) -> Void)?
     var onRecordingRecovery: ((RecordingRecoveryOutput) -> Void)?
     var onCaptureStopProgress: ((CaptureStopProgress?) -> Void)?
+    var onDiskSpaceNotice: ((RecordingDiskSpace.Notice?) -> Void)?
+    let diskSpaceMonitor = RecordingDiskSpaceMonitor()
     var onRenderProgress: ((Double) -> Void)?
     var onExportProgress: ((Double) -> Void)?
     var onExportProjectChanged: ((URL?) -> Void)?

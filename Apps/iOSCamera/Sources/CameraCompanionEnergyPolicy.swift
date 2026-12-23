@@ -7,6 +7,9 @@ struct CameraCompanionEnergyPolicy: Equatable {
     var recordingPhase: RemoteCameraRecordingPhase
     var isCameraTabActive: Bool = true
     var isTeleprompterScrolling: Bool = false
+    var isCameraWarm: Bool = false
+    /// The person is reading a script on the phone, or the screen lights their face for the front camera.
+    var isScreenInUse: Bool = false
 
     var keepsDeviceAwake: Bool {
         isSceneActive && needsHighEnergyMode
@@ -16,6 +19,11 @@ struct CameraCompanionEnergyPolicy: Equatable {
         (!isSceneActive || (!isCameraTabActive && !isPairedWithMac))
             && !isCameraRecording
             && !recordingPhase.needsCameraSession
+    }
+
+    /// While the Mac runs the take nobody has to look at the phone, and its screen is heat it can do without.
+    var dimsScreen: Bool {
+        isSceneActive && isPairedWithMac && isCameraWarm && !isScreenInUse && recordingPhase == .recording
     }
 
     private var needsHighEnergyMode: Bool {

@@ -339,6 +339,24 @@ extension TakeFileStore {
         ))
     }
 
+    struct LateCamera: Sendable {
+        let projectURL: URL
+        let baseSettings: RecordingSettings
+    }
+
+    /// Shows an iPhone clip that reached the take folder after its project was saved. Returns false when the
+    /// project already shows it.
+    func addLateCamera(_ late: LateCamera) throws -> Bool {
+        Self.projectWriteLock.lock()
+        defer { Self.projectWriteLock.unlock() }
+        var project = try loadRecordingProject(at: late.projectURL)
+        guard !project.sources.contains(where: { $0.role == "camera" && $0.exists }) else { return false }
+        let camera = CaptureSource.camera.rawValue
+        if !project.settings.enabledSources.contains(camera) { project.settings.enabledSources.append(camera) }
+        _ = try rewriteProject(.init(project: project, projectURL: late.projectURL, baseSettings: late.baseSettings))
+        return true
+    }
+
     struct ProjectEditGuard {
         let projectURL: URL
         let expectedEditRevision: Int

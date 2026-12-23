@@ -15,20 +15,13 @@ struct RecordingStorageStatus: Equatable {
             return .init(text: "Folder access needs renewal. Choose the folder again.", isWarning: true)
         }
         do {
-            let values = try url.resourceValues(forKeys: [
-                .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeNameKey
-            ])
-            let attributes = try? FileManager.default.attributesOfFileSystem(forPath: url.path)
-            guard let available = TakeFileStore.availableCapacityForRecording(
-                importantUsageCapacity: values.volumeAvailableCapacityForImportantUsage,
-                fallbackCapacity: values.volumeAvailableCapacity.map(Int64.init),
-                fileSystemCapacity: (attributes?[.systemFreeSize] as? NSNumber)?.int64Value
-            ) else {
+            guard let available = try RecordingDiskSpace.availableBytes(at: url) else {
                 return .init(text: "Available space could not be checked.")
             }
             let capacity = ByteCountFormatter.string(fromByteCount: available, countStyle: .file)
-            let isLow = available < TakeFileStore.minimumAvailableCapacityBytes
-            return .init(text: "On \(values.volumeName ?? "this disk") · \(capacity) free\(isLow ? " · Low disk space" : "")",
+            let isLow = available < RecordingDiskSpace.lowBytes
+            let volumeName = try url.resourceValues(forKeys: [.volumeNameKey]).volumeName
+            return .init(text: "On \(volumeName ?? "this disk") · \(capacity) free\(isLow ? " · Low disk space" : "")",
                          isWarning: isLow)
         } catch {
             return .unavailable

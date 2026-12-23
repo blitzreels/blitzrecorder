@@ -50,10 +50,10 @@ extension CameraCaptureController {
 
     private nonisolated static func systemPressureWarning(for state: AVCaptureDevice.SystemPressureState) -> String? {
         switch state.level {
-        case .nominal:
+        // Fair is the normal state of a phone that films for a few minutes: nothing is lost yet, and the preview
+        // already gets lighter, so it is not worth a warning on the recording.
+        case .nominal, .fair:
             return nil
-        case .fair:
-            return "iPhone camera is warming; quality may drop"
         case .serious:
             return "iPhone is hot; camera quality may drop"
         case .critical:
@@ -82,7 +82,10 @@ extension CameraCaptureController {
         setSystemPressureWarning(state.flatMap(Self.systemPressureWarning(for:)))
         systemPressurePreviewLoadProfile = state.map(Self.monitorPreviewLoadProfile(for:)) ?? .highQuality
         applyMonitorPreviewLoadProfile()
+        onSystemPressureChanged?()
     }
+
+    var isWarm: Bool { systemPressurePreviewLoadProfile > .highQuality }
 
     func setHighQualityMonitorPreferred(_ preferred: Bool) {
         let desired: CameraMonitorPreviewLoadProfile = preferred ? .highQuality : .normal

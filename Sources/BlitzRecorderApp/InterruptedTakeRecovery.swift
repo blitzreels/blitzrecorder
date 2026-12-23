@@ -26,6 +26,8 @@ struct InterruptedTakeRecovery {
         let staging: URL
         let settings: RecordingSettings
         let journal: TakeRecoveryJournalContents
+        /// The take's camera clip is still on the iPhone and arrives when the iPhone connects.
+        let awaitsPhoneClip: Bool
     }
 
     private struct SourceEnd {
@@ -42,6 +44,8 @@ struct InterruptedTakeRecovery {
         var hasAudio = false
     }
 
+    static let awaitsPhoneNote = "The camera clip is still on the iPhone. It is added when the iPhone connects."
+
     private static let maximumAttempts = 3
     private static let reportedLossSeconds = 0.5
     private static let reportedSilenceSeconds = 0.25
@@ -50,8 +54,18 @@ struct InterruptedTakeRecovery {
 
     private let store = TakeFileStore()
 
+    /// Where a crashed take was rebuilt, or nil when it was not.
+    static func recoveredProjectURL(takeDirectory: URL) throws -> URL? {
+        let marker = TakeRecoveryFiles.recoveredMarker(takeDirectory: takeDirectory)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return nil }
+        return URL(fileURLWithPath: try TakeFileStore.projectDecoder().decode(Marker.self, from: Data(contentsOf: marker)).projectPath)
+    }
+
     func recoverAll(_ request: Request) async -> [Outcome] {
         var outcomes: [Outcome] = []
+        let foldersAwaitingPhone = Set(RemoteCameraPendingImportStore().all(settings: request.settings)
+            .filter { $0.phase != .failedUnrecoverable }
+            .map { $0.scratchDirectory.standardizedFileURL.path })
         for location in request.settings.projectLibraries {
             let access = OutputDirectoryAccess(locations: [location])
             defer { access.stop() }
@@ -63,7 +77,10 @@ struct InterruptedTakeRecovery {
                 at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             )) ?? []
             for folder in folders.sorted(by: { $0.path < $1.path }) {
-                if let outcome = await recoverIfInterrupted(.init(folder: folder, root: root, settings: settings)) {
+                if let outcome = await recoverIfInterrupted(.init(
+                    folder: folder, root: root, settings: settings,
+                    awaitsPhoneClip: foldersAwaitingPhone.contains(folder.standardizedFileURL.path)
+                )) {
                     outcomes.append(outcome)
                 }
             }
@@ -75,6 +92,7 @@ struct InterruptedTakeRecovery {
         let folder: URL
         let root: URL
         let settings: RecordingSettings
+        let awaitsPhoneClip: Bool
     }
 
     private func recoverIfInterrupted(_ candidate: Candidate) async -> Outcome? {
@@ -89,12 +107,14 @@ struct InterruptedTakeRecovery {
             return nil
         }
         defer { withExtendedLifetime(lock) {} }
-        guard registerAttempt(folder: folder) else { return nil }
+        // Waiting for the iPhone is not a failed attempt: the take is tried again at every launch until it connects.
+        guard candidate.awaitsPhoneClip || registerAttempt(folder: folder) else { return nil }
         let staging = candidate.root.appendingPathComponent(".recovering-\(folder.lastPathComponent)", isDirectory: true)
         defer { try? fileManager.removeItem(at: staging) }
         do {
             return try await recover(.init(
-                folder: folder, root: candidate.root, staging: staging, settings: candidate.settings, journal: journal
+                folder: folder, root: candidate.root, staging: staging, settings: candidate.settings, journal: journal,
+                awaitsPhoneClip: candidate.awaitsPhoneClip
             ))
         } catch {
             NSLog("Recovery of %@ failed: %@", folder.path, error.localizedDescription)
@@ -127,6 +147,9 @@ struct InterruptedTakeRecovery {
         await checkVideo(stagingTake, into: &media)
         guard media.hasVideo else {
             guard media.hasAudio else { return nil }
+            guard !job.awaitsPhoneClip else {
+                throw RecorderError.mediaWriteFailed("Its video is still on the iPhone. Connect the iPhone, then reopen BlitzRecorder.")
+            }
             throw RecorderError.mediaWriteFailed("No video from this recording could be read.")
         }
         settings.enabledSources = media.enabledSources
@@ -142,10 +165,16 @@ struct InterruptedTakeRecovery {
             let events = store.sceneEvents(from: job.journal.sceneEvents.isEmpty ? original.sceneEvents : job.journal.sceneEvents)
             try store.writeSourceTakeManifest(for: take, settings: settings, finalVideoURL: nil)
             try store.writeRecordingProject(for: take, settings: settings, sceneEvents: events, finalVideoURL: nil)
-            let notes = media.notes + Self.lossNotes(media.ends)
+            let cameraLost = Self.lostNote(CaptureSource.camera.rawValue)
+            let notes = media.notes.map { job.awaitsPhoneClip && $0 == cameraLost ? Self.awaitsPhoneNote : $0 }
+                + Self.lossNotes(media.ends)
             let project = try store.loadRecordingProject(at: take.projectURL)
             try writeMarker(.init(date: Date(), projectPath: project.projectPath, notes: notes), folder: job.folder)
             store.hideRecoveredOriginal(.init(project: original, settings: job.settings))
+            if job.awaitsPhoneClip {
+                Result { try LateCameraClip.deliver(.init(takeDirectory: job.folder, settings: job.settings)) }
+                    .noted(as: "Adding the iPhone clip to the recovered \(job.folder.lastPathComponent)")
+            }
             return .recovered(entry: .init(project), notes: notes)
         } catch {
             try? fileManager.removeItem(at: directory)
@@ -156,7 +185,7 @@ struct InterruptedTakeRecovery {
     private func copyTakeFiles(_ job: Job) throws {
         let skipped: Set<String> = ["recovery", Self.projectFileName, Self.manifestFileName]
         let items = try FileManager.default.contentsOfDirectory(at: job.folder, includingPropertiesForKeys: nil)
-        for item in items where !skipped.contains(item.lastPathComponent) {
+        for item in items where !skipped.contains(item.lastPathComponent) && item.pathExtension != "partial" {
             try FileManager.default.copyItem(at: item, to: job.staging.appendingPathComponent(item.lastPathComponent))
         }
     }
@@ -216,7 +245,7 @@ struct InterruptedTakeRecovery {
             if CMTimeCompare(audio.timelineOffset, .zero) > 0 { media.offsets[note.source] = audio.timelineOffset }
         } else if note.isEnabled {
             media.enabledSources.remove(note.source)
-            media.notes.append("\(note.source.rawValue) could not be recovered.")
+            media.notes.append(Self.lostNote(note.source.rawValue))
         }
     }
 
@@ -296,9 +325,9 @@ struct InterruptedTakeRecovery {
             try? FileManager.default.removeItem(at: item.url)
             if let source = item.source, enabled.contains(source) {
                 media.enabledSources.remove(source)
-                media.notes.append("\(item.name) could not be recovered.")
+                media.notes.append(Self.lostNote(item.name))
             } else if item.source == nil, wasRecorded {
-                media.notes.append("\(item.name) could not be recovered.")
+                media.notes.append(Self.lostNote(item.name))
             }
         }
     }
@@ -309,6 +338,8 @@ struct InterruptedTakeRecovery {
             "\($0.name) stops \(seconds(takeEnd - $0.end)) before the end."
         }
     }
+
+    private static func lostNote(_ name: String) -> String { "\(name) could not be recovered." }
 
     private static func seconds(_ value: Double) -> String {
         value < 60 ? "\(max(1, Int(value.rounded()))) s" : ClockDuration.label(value)

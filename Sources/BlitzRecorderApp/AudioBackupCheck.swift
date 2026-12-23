@@ -145,6 +145,22 @@ enum AudioBackupCheck {
         return outcome
     }
 
+    /// Whether the audio file plays for as long as its backup, so the backup holds no sound the file lacks.
+    static func fileCoversBackup(_ audioURL: URL) async -> Bool {
+        let segments = AudioRecoverySegment.finished(in: TakeRecoveryFiles.audioSegments(audioURL: audioURL))
+        guard let first = segments.first, let last = segments.last else { return false }
+        let lastSeconds = seconds(of: last.url)
+        guard lastSeconds > 0,
+              let fileSeconds = await MediaFileDuration.playable(.init(url: audioURL, mediaType: .audio))
+        else { return false }
+        let backup = Span(start: first.timelineSeconds,
+                          duration: last.timelineSeconds + lastSeconds - first.timelineSeconds)
+        if case .rebuild = decide(.init(fileSeconds: fileSeconds, backup: [backup], backupIsComplete: true)) {
+            return false
+        }
+        return true
+    }
+
     private struct JournalRequest {
         let audioURL: URL
         let outcome: Outcome

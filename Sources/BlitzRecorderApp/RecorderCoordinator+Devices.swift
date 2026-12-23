@@ -80,6 +80,19 @@ extension RecorderCaptureRuntime {
         onMessage?(warning)
     }
 
+    func applyDiskSpace(_ status: RecordingDiskSpace.Status) {
+        guard state == .recording || state == .paused else { return }
+        guard status == .full else {
+            onDiskSpaceNotice?(status.notice)
+            return
+        }
+        CaptureLog.note("The recording disk is full; stopping the take to save it")
+        activeCaptureWarnings.append(RecordingDiskSpace.Copy.stopped)
+        stop()
+        onRequestForeground?()
+        onMessage?(RecordingDiskSpace.Copy.stopped)
+    }
+
     func setLocalCameraRuntimeState(_ state: LocalCameraRuntimeState) {
         localCameraRuntimeState = state
     }

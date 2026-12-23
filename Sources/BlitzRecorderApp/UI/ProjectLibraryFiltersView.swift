@@ -7,7 +7,7 @@ struct ProjectLibraryFiltersView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             row(.init(title: "Sort", picker: AnyView(BlitzSegmentedPicker(configuration: .init(
-                title: "Sort", options: [.newest, .oldest, .longest, .title],
+                title: "Sort", options: [.newest, .oldest, .longest, .largest, .title],
                 selection: $filters.sort, label: { $0.shortTitle }
             )))))
             row(.init(title: "Recorded", picker: AnyView(segments(.init(
@@ -20,7 +20,7 @@ struct ProjectLibraryFiltersView: View {
             }
         }
         .padding(14)
-        .frame(width: 380)
+        .frame(width: 420)
         .background(BlitzUI.panelBackground)
         .controlSize(.mini)
     }
@@ -64,6 +64,7 @@ extension ProjectLibraryFilters.Sort {
         case .oldest: "Oldest"
         case .longest: "Longest"
         case .shortest: "Shortest"
+        case .largest: "Largest"
         case .title: "A–Z"
         }
     }

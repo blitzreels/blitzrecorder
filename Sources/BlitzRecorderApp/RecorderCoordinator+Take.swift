@@ -231,6 +231,8 @@ extension RecorderCaptureRuntime {
 
     func stop() {
         guard let stopContext = recordingSession.beginFinishing() else { return }
+        diskSpaceMonitor.stop()
+        onDiskSpaceNotice?(nil)
         onTakeStopping?()
         let activeCaptureWarning = RecordingWarning.combined(activeCaptureWarnings.map(Optional.some))
         activeCaptureWarnings = []
@@ -352,6 +354,10 @@ extension RecorderCaptureRuntime {
         }
         if let take = recordingSession.lastTake {
             onTakeStarted?(RecordingSessionActiveTake(take: take, settings: recordingSettings))
+            diskSpaceMonitor.start(.init(
+                directory: usesLiveCompositor ? recordingSettings.outputDirectory : take.scratchDirectory,
+                onStatus: { [weak self] in self?.applyDiskSpace($0) }
+            ))
         }
         noteActiveCaptureDevices(settings: recordingSettings)
         committedRecordingSettings = settings

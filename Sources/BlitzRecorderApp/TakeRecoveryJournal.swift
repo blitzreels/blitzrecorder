@@ -42,12 +42,24 @@ enum TakeRecoveryFiles {
         FileManager.default.fileExists(atPath: directory.appendingPathComponent(keptMarkerName).path)
     }
 
+    /// The audio backups a saved take keeps, one folder per track, named like the track's file.
+    static func keptAudioSegments(takeRecoveryDirectory directory: URL) -> [URL] {
+        let audio = directory.appendingPathComponent(audioFolderName, isDirectory: true)
+        return ((try? FileManager.default.contentsOfDirectory(at: audio, includingPropertiesForKeys: nil)) ?? [])
+            .filter { isKept(audioSegments: $0) }
+    }
+
+    /// Removes a take's recovery folders once nothing is left in them.
+    static func removeEmptyFolders(takeRecoveryDirectory directory: URL) {
+        rmdir(directory.appendingPathComponent(audioFolderName, isDirectory: true).path)
+        rmdir(directory.path)
+    }
+
     /// Deletes a saved take's recovery files, except audio backups marked as kept.
     static func removeRecovery(takeRecoveryDirectory directory: URL) {
         let fileManager = FileManager.default
         let audio = directory.appendingPathComponent(audioFolderName, isDirectory: true)
-        let kept = ((try? fileManager.contentsOfDirectory(at: audio, includingPropertiesForKeys: nil)) ?? [])
-            .filter { isKept(audioSegments: $0) }
+        let kept = keptAudioSegments(takeRecoveryDirectory: directory)
         guard !kept.isEmpty else {
             try? fileManager.removeItem(at: directory)
             return

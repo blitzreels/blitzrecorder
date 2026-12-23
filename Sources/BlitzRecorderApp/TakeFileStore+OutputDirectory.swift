@@ -16,7 +16,11 @@ extension TakeFileStore {
 
         do {
             for location in locations {
-                try prepareWritableDirectory(location.url)
+                try prepareWritableDirectory(.init(
+                    url: location.url,
+                    minimumBytes: location == settings.sourceStorage
+                        ? RecordingDiskSpace.minimumToStartBytes : Self.minimumAvailableCapacityBytes
+                ))
             }
 
             let fileManager = FileManager.default
@@ -37,21 +41,23 @@ extension TakeFileStore {
         }
     }
 
-    private func prepareWritableDirectory(_ url: URL) throws {
+    private struct WritableDirectory {
+        let url: URL
+        let minimumBytes: Int64
+    }
+
+    private func prepareWritableDirectory(_ directory: WritableDirectory) throws {
+        let url = directory.url
         do {
             let fileManager = FileManager.default
             try fileManager.createDirectory(at: url, withIntermediateDirectories: true)
             let probeURL = url.appendingPathComponent(".write-test-\(UUID().uuidString)")
             try Data().write(to: probeURL, options: .atomic)
             try fileManager.removeItem(at: probeURL)
-            let values = try url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-            let capacity = Self.availableCapacityForRecording(
-                importantUsageCapacity: values.volumeAvailableCapacityForImportantUsage,
-                fallbackCapacity: values.volumeAvailableCapacity.map(Int64.init),
-                fileSystemCapacity: Self.fileSystemAvailableCapacity(for: url))
-            if let capacity, capacity < Self.minimumAvailableCapacityBytes {
-                throw RecorderError.outputDirectoryUnavailable(
-                    "\(url.lastPathComponent): \(Self.formattedByteCount(capacity)) available; at least 512 MB required")
+            if let capacity = try RecordingDiskSpace.availableBytes(at: url), capacity < directory.minimumBytes {
+                throw RecorderError.notEnoughDiskSpace(
+                    "\(url.lastPathComponent) has \(Self.formattedByteCount(capacity)) free "
+                        + "and needs at least \(Self.formattedByteCount(directory.minimumBytes)).")
             }
         } catch let error as RecorderError {
             throw error
@@ -91,13 +97,6 @@ extension TakeFileStore {
             return capacity
         }
         return importantUsageCapacity ?? fallbackCapacity ?? fileSystemCapacity
-    }
-
-    private static func fileSystemAvailableCapacity(for url: URL) -> Int64? {
-        guard let value = try? FileManager.default.attributesOfFileSystem(forPath: url.path)[.systemFreeSize] else {
-            return nil
-        }
-        return (value as? NSNumber)?.int64Value
     }
 
     private static func formattedByteCount(_ byteCount: Int64) -> String {
