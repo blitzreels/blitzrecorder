@@ -192,6 +192,12 @@ final class RecorderCaptureRuntime {
         return try await cameraRecorder.makePreviewLayer(settings: settings)
     }
 
+    func setCameraMirrored(_ mirrored: Bool) {
+        cameraRecorder.setMirrored(mirrored)
+        cameraAngles.setMirrored(mirrored)
+        cameraCutoutPreviewer.setMirrored(mirrored)
+    }
+
     func prewarmLocalCameraPreviewIfAuthorized() {
         guard permissionGate.cameraAuthorizationStatus == .authorized,
               settings.enabledSources.contains(.camera),

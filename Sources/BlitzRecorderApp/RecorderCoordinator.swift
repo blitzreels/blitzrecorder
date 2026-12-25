@@ -337,6 +337,14 @@ final class RecorderCoordinator {
         capture.prewarmLocalCameraPreviewIfAuthorized()
     }
 
+    /// Mirroring changes the recorded camera file, so it only changes between takes.
+    func setMirrorsCamera(_ mirrored: Bool) {
+        guard state == .idle, settings.mirrorsCamera != mirrored else { return }
+        settings.mirrorsCamera = mirrored
+        persistSettings(saveSceneSnapshot: false)
+        capture.setCameraMirrored(mirrored)
+    }
+
     func startScreenPreview(frameHandler: @escaping ScreenPreviewer.FrameHandler) async throws {
         try await capture.startScreenPreview(frameHandler: frameHandler)
     }

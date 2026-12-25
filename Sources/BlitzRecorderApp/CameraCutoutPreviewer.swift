@@ -49,6 +49,10 @@ final class CameraCutoutPreviewer: NSObject, AVCaptureVideoDataOutputSampleBuffe
         }
     }
 
+    func setMirrored(_ mirrored: Bool) {
+        queue.async { LocalCameraSessionConfiguration.applyMirroring(mirrored, to: self.session) }
+    }
+
     func stop() async {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -121,6 +125,7 @@ final class CameraCutoutPreviewer: NSObject, AVCaptureVideoDataOutputSampleBuffe
             throw RecorderError.noCamera
         }
         session.addOutput(output)
+        LocalCameraSessionConfiguration.applyMirroring(settings.mirrorsCamera, to: session)
         session.commitConfiguration()
     }
 

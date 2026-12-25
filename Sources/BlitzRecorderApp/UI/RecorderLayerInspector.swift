@@ -170,6 +170,15 @@ struct RecorderLayerInspector: View {
         Group {
             EditorInspectorSection(configuration: .init(title: "Framing") {
                 CameraCropControls(vm: vm, layer: .camera)
+                if !vm.isRemoteCameraSelected {
+                    Toggle("Flip horizontally", isOn: Binding(
+                        get: { vm.settings.mirrorsCamera },
+                        set: { vm.setMirrorsCamera($0) }
+                    ))
+                    .toggleStyle(.blitzSwitch)
+                    .disabled(vm.state != .idle || !vm.isSourceConfigured(.camera))
+                    .help("Flip the camera left to right, like a mirror. Applies to the preview and the recording.")
+                }
             })
             EditorInspectorSection(configuration: .init(title: "Effects") {
                 CameraSourceInspector(vm: vm, enabled: vm.isSourceConfigured(.camera))

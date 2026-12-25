@@ -40,6 +40,17 @@ enum LocalCameraSessionConfiguration {
         return true
     }
 
+    /// Mirrors every video connection of the session, its preview layer's included.
+    static func applyMirroring(_ mirrored: Bool, to session: AVCaptureSession) {
+        session.connections.forEach { applyMirroring(mirrored, to: $0) }
+    }
+
+    static func applyMirroring(_ mirrored: Bool, to connection: AVCaptureConnection?) {
+        guard let connection, connection.isVideoMirroringSupported else { return }
+        connection.automaticallyAdjustsVideoMirroring = false
+        connection.isVideoMirrored = mirrored
+    }
+
     static func holdBestFormat(_ request: LocalCameraDeviceConfigurationRequest) -> Bool {
         do {
             try request.device.lockForConfiguration()
