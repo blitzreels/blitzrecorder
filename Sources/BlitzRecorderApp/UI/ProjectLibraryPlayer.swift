@@ -70,6 +70,7 @@ enum ProjectLibraryPlaybackReloadPolicy {
 @MainActor
 struct ProjectLibraryPlayerSurface: View {
     struct Configuration {
+        let title: String
         let controller: EditorPlaybackController
         let isCurrentProject: Bool
         let fallbackThumbnail: NSImage?
@@ -80,6 +81,7 @@ struct ProjectLibraryPlayerSurface: View {
 
     let configuration: Configuration
     @State private var readyForDisplayPlayer: ObjectIdentifier?
+    @State private var isFullScreen = false
 
     /// Wide players carry their transport inside the frame; narrow (portrait) ones keep it underneath.
     private var overlaysTransport: Bool { playerLayout.videoSize.width >= 520 }
@@ -111,11 +113,7 @@ struct ProjectLibraryPlayerSurface: View {
             videoSurface
                 .overlay(alignment: .bottom) {
                     if overlaysTransport, isPlaybackReady {
-                        transport
-                            .padding(.leading, 7)
-                            .padding(.trailing, 10)
-                            .frame(height: 48)
-                            .blitzGlass(cornerRadius: BlitzUI.surfaceRadius - 2)
+                        ProjectLibraryFloatingTransport(configuration: transportConfiguration)
                             .padding(12)
                     }
                 }
@@ -124,22 +122,41 @@ struct ProjectLibraryPlayerSurface: View {
             }
         }
         .frame(width: playerLayout.transportWidth)
+        .background(BlitzFullScreenCover(configuration: .init(
+            isPresented: $isFullScreen,
+            title: configuration.title,
+            content: ProjectLibraryFullScreenPlayer(configuration: .init(
+                controller: configuration.controller,
+                waveformSamples: configuration.waveformSamples,
+                onExit: { isFullScreen = false }
+            ))
+        )).frame(width: 0, height: 0).accessibilityHidden(true))
+        .onChange(of: isPlaybackReady) { _, isReady in
+            if !isReady { isFullScreen = false }
+        }
+        .onChange(of: isFullScreen) { readyForDisplayPlayer = nil }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Project playback")
     }
 
-    private var transport: some View {
-        ProjectLibraryPlaybackControls(configuration: .init(
+    private var transportConfiguration: ProjectLibraryPlaybackControls.Configuration {
+        .init(
             controller: configuration.controller,
-            waveformSamples: configuration.waveformSamples
-        ))
+            waveformSamples: configuration.waveformSamples,
+            isFullScreen: false,
+            onToggleFullScreen: { isFullScreen = true }
+        )
+    }
+
+    private var transport: some View {
+        ProjectLibraryFloatingTransport(configuration: transportConfiguration)
         .opacity(isPlaybackReady ? 1 : 0)
         .disabled(!isPlaybackReady)
         .accessibilityHidden(!isPlaybackReady)
     }
 
     private var showsPoster: Bool {
-        guard isPlaybackReady else { return true }
+        guard isPlaybackReady, !isFullScreen else { return true }
         return !ProjectLibraryPosterPolicy.hasVisibleVideo(.init(
             exportedPlayerIsReadyForDisplay: configuration.controller.filePlayer.map {
                 readyForDisplayPlayer == ObjectIdentifier($0)
@@ -151,29 +168,24 @@ struct ProjectLibraryPlayerSurface: View {
         ZStack {
             Color.black
 
-            if isPlaybackReady {
-                if let player = configuration.controller.filePlayer {
-                    ProjectLibraryExportedPlayer(configuration: .init(
-                        player: player,
-                        onReadyForDisplay: { isReady in
-                            readyForDisplayPlayer = isReady ? ObjectIdentifier(player) : nil
-                        }
-                    ))
-                    .allowsHitTesting(false)
-                } else {
-                    EditorCompositedPlayer(
-                        controller: configuration.controller,
-                        renderSize: configuration.controller.renderSize,
-                        previewSceneRevision: configuration.controller.previewSceneRevision,
-                        cropDraft: nil
-                    )
-                    .allowsHitTesting(false)
-                }
+            if isPlaybackReady, !isFullScreen {
+                ProjectLibraryVideo(configuration: .init(
+                    controller: configuration.controller,
+                    onReadyForDisplay: { readyForDisplayPlayer = $0 }
+                ))
+                .allowsHitTesting(false)
             }
 
             poster
                 .opacity(showsPoster ? 1 : 0)
                 .allowsHitTesting(false)
+
+            if isPlaybackReady {
+                ProjectLibraryVideoClickArea(configuration: .init(
+                    controller: configuration.controller,
+                    onToggleFullScreen: { isFullScreen = true }
+                ))
+            }
 
             if !isPlaybackReady {
                 if configuration.fallbackThumbnail != nil, configuration.loadError == nil {
@@ -240,6 +252,35 @@ struct ProjectLibraryPlayerSurface: View {
         .background(.black.opacity(0.62), in: .rect(cornerRadius: BlitzUI.cardRadius))
     }
 
+}
+
+/// The moving picture: the exported file when there is one, else the recording drawn with its edits.
+struct ProjectLibraryVideo: View {
+    struct Configuration {
+        let controller: EditorPlaybackController
+        /// The exported file's player once its first frame can be shown.
+        let onReadyForDisplay: (ObjectIdentifier?) -> Void
+    }
+
+    let configuration: Configuration
+
+    var body: some View {
+        if let player = configuration.controller.filePlayer {
+            ProjectLibraryExportedPlayer(configuration: .init(
+                player: player,
+                onReadyForDisplay: { isReady in
+                    configuration.onReadyForDisplay(isReady ? ObjectIdentifier(player) : nil)
+                }
+            ))
+        } else {
+            EditorCompositedPlayer(
+                controller: configuration.controller,
+                renderSize: configuration.controller.renderSize,
+                previewSceneRevision: configuration.controller.previewSceneRevision,
+                cropDraft: nil
+            )
+        }
+    }
 }
 
 struct ProjectLibraryPosterRequest {

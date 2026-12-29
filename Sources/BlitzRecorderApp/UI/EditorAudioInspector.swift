@@ -10,9 +10,11 @@ struct EditorAudioInspector<Music: View>: View {
 
     let configuration: Configuration
     @State private var error: String?
+    @State private var suggestedLevel: VoiceCleanupLevel?
     private var settings: VoiceCleanupSettings { configuration.vm.lastExportedProject?.edits.voiceCleanup ?? .disabled }
-    private var hasMicrophone: Bool {
-        configuration.vm.lastExportedProject?.sources.contains { $0.role == "microphone" && $0.exists } == true
+    private var microphoneURL: URL? {
+        configuration.vm.lastExportedProject?.sources.first { $0.role == "microphone" && $0.exists }
+            .map { URL(fileURLWithPath: $0.path) }
     }
     private var volumeSources: [CaptureSource] {
         [CaptureSource.microphone, .systemAudio].filter { configuration.playback.muteableSources.contains($0) }
@@ -30,7 +32,7 @@ struct EditorAudioInspector<Music: View>: View {
                     }
                 }))
             }
-            if hasMicrophone {
+            if microphoneURL != nil {
                 EditorInspectorSection(configuration: .init(title: "Voice cleanup", content: { cleanup }))
             }
             EditorInspectorSection(configuration: .init(title: "Music", content: {
@@ -46,32 +48,50 @@ struct EditorAudioInspector<Music: View>: View {
             if let error { Text(error).font(BlitzType.caption).foregroundStyle(BlitzUI.warning) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: microphoneURL) {
+            suggestedLevel = nil
+            guard let microphoneURL else { return }
+            let level = await Task.detached(priority: .userInitiated) {
+                Result { try RoomNoise.suggestedLevel(for: microphoneURL) }.noted(as: "Measuring the room noise")
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestedLevel = level
+        }
     }
 
     private var cleanup: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("Clean up microphone", isOn: Binding(get: { settings.isEnabled }, set: { value in
                 var updated = settings
-                if value && updated == .disabled { updated.enhancesVoice = true }
+                if value && updated == .disabled {
+                    updated = (suggestedLevel ?? .medium).applied(to: updated)
+                    updated.enhancesVoice = true
+                }
                 updated.isEnabled = value
                 save(updated)
             }))
             .toggleStyle(.blitzSwitch)
-            Text("Removes background noise from your voice. Your video isn't changed.")
+            Text("Makes your voice clear and loud. Your video isn't changed.")
                 .font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if settings.isEnabled {
-                VStack(alignment: .leading, spacing: 8) {
-                    BlitzSegmentedPicker(configuration: .init(
-                        title: "Noise reduction", options: VoiceCleanupLevel.available,
-                        selection: Binding(get: { VoiceCleanupLevel(settings: settings) }, set: { level in
-                            save(level.applied(to: settings))
-                        }),
-                        label: \.title
-                    ))
-                    Text(VoiceCleanupLevel(settings: settings).detail)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) {
+                        Text("Noise reduction").font(BlitzType.label)
+                        Spacer(minLength: 0)
+                        BlitzDropdown(configuration: .init(
+                            title: "Noise reduction",
+                            selection: Binding(get: { VoiceCleanupLevel(settings: settings) }, set: { level in
+                                save(level.applied(to: settings))
+                            }),
+                            options: VoiceCleanupLevel.available.map {
+                                .init(value: $0, title: $0.title, detail: $0.detail)
+                            },
+                            width: .content
+                        ))
+                    }
+                    Text(suggestedLevel.map { "Suggested for this recording: \($0.title)" } ?? " ")
                         .font(BlitzType.caption).foregroundStyle(BlitzUI.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle(isOn: Binding(get: { settings.enhancesVoice }, set: { value in
                     var settings = settings; settings.enhancesVoice = value; save(settings)

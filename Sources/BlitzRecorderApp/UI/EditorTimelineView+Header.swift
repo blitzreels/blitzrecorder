@@ -66,7 +66,7 @@ extension EditorTimelineView {
                 .blitzButton(.secondary)
                 .disabled(!isInteractive || deleteAction == nil)
                 .help(deleteAction.map(EditorDeleteRouting.help) ?? "Drag to select a range, then press Return or Delete.")
-            BlitzGlassMenu(entries: selectionEntries, menuWidth: 280) {
+            BlitzGlassMenu(trigger: .field, entries: selectionEntries, menuWidth: 280) {
                 HStack(spacing: 6) {
                     Image(systemName: "selection.pin.in.out").font(BlitzType.glyph(12))
                     if !compact { Text("Range").font(BlitzType.label) }

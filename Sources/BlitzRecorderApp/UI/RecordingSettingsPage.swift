@@ -262,7 +262,7 @@ struct RecordingSettingsPage: View {
             HStack(spacing: 14) {
                 EditorMotionPreview(configuration: .init(
                     effect: .smoothing(vm.settings.includeCursor),
-                    source: .init(screen: nil, camera: nil, background: vm.settings.canvasBackgroundStyle),
+                    source: .init(screen: nil, camera: nil, background: vm.settings.canvasBackgroundStyle, offSources: []),
                     cursorStyle: .standard, isAnimating: hoverCursor && animatePreviews
                 ))
                 .frame(width: 100, height: 58)

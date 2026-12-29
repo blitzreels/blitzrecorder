@@ -3,6 +3,8 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var compactStudioToolbar = false
+    /// Wide enough for every setting to say its state in words and still leave the output capsule centred.
+    @Entry var studioToolbarShowsStates = false
 }
 
 struct CaptureCommandBar: View {
@@ -10,6 +12,7 @@ struct CaptureCommandBar: View {
     let compactInputs: Bool
     @State private var showsInputs = false
     @State private var compact = true
+    @State private var showsStates = false
 
     var body: some View {
         StudioToolbarLayout(spacing: 12) {
@@ -63,10 +66,12 @@ struct CaptureCommandBar: View {
             }
         }
         .environment(\.compactStudioToolbar, compact)
+        .environment(\.studioToolbarShowsStates, showsStates)
         .onChange(of: compactInputs && vm.isStudioOnScreen) { _, available in
             if !available { showsInputs = false }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < 1180 } action: { compact = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 1040 } action: { compact = $0 }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 1320 } action: { showsStates = $0 }
     }
 }
 
@@ -112,10 +117,13 @@ struct StudioToolbarIcon: View {
 /// "Live stream · off". Opens its choices; never a bare switch or a coloured icon to decode.
 struct StudioStateChip: View {
     @Environment(\.compactStudioToolbar) private var compact
+    @Environment(\.studioToolbarShowsStates) private var showsStates
     struct Configuration {
         let symbol: String
         let name: String
         let state: String
+        /// The one word that stands for the setting while there is no room for name and state.
+        let short: String
         let tone: Tone
         let isPresented: Bool
         let action: () -> Void
@@ -144,7 +152,12 @@ struct StudioStateChip: View {
                     .font(BlitzType.symbol(12))
                     .foregroundStyle(symbolColor)
                     .accessibilityHidden(true)
-                if !compact {
+                if !compact && !showsStates {
+                    Text(configuration.short)
+                        .font(BlitzType.label)
+                        .foregroundStyle(BlitzUI.primaryText)
+                }
+                if showsStates {
                     Text(configuration.name)
                         .font(BlitzType.label)
                         .foregroundStyle(BlitzUI.primaryText)
@@ -190,6 +203,7 @@ private struct GuidesChip: View {
             symbol: "squareshape.split.3x3",
             name: "Guides",
             state: state,
+            short: "Guides",
             tone: showsFraming || showsZones ? .active : .quiet,
             isPresented: isPresented,
             action: { isPresented.toggle() }
@@ -467,6 +481,14 @@ struct StudioCaptureSummary {
         [CaptureSource.screen, .camera, .microphone, .systemAudio].filter(settings.enabledSources.contains)
     }
 
+    var isMicrophoneMuted: Bool { !settings.enabledSources.contains(.microphone) }
+
+    /// What a running take is not recording, the voice first.
+    var missingSoundNote: String? {
+        if isMicrophoneMuted { return "Mic muted" }
+        return skipsMacAudio ? "Mac audio off" : nil
+    }
+
     var title: String {
         let names = sources.map { source in
             switch source {
@@ -566,7 +588,7 @@ private struct StudioReadiness {
         summary = vm.studioCaptureSummary
         switch vm.state {
         case .recording:
-            (kind, title, detail) = (.recording, vm.formattedElapsed, summary.skipsMacAudio ? "Mac audio off" : "Recording")
+            (kind, title, detail) = (.recording, vm.formattedElapsed, summary.missingSoundNote ?? "Recording")
         case .paused:
             (kind, title, detail) = (.paused, vm.formattedElapsed, "Paused")
         case .starting:
@@ -589,7 +611,7 @@ private struct StudioReadiness {
             } else {
                 (kind, title, detail) = summary.sources.isEmpty
                     ? (.problems, "Choose an input", nil)
-                    : (.ready, summary.title, nil)
+                    : (.ready, summary.title, summary.isMicrophoneMuted ? "Mic muted" : nil)
             }
         }
     }
@@ -687,7 +709,7 @@ private struct ReadinessChecklist: View {
         let isOff = !summary.sources.contains(request.source)
         return Row(
             id: request.id,
-            symbol: request.source.symbolName,
+            symbol: isOff ? request.source.mutedSymbolName : request.source.symbolName,
             title: request.title,
             value: summary.detail(for: request.source) ?? request.value,
             notice: vm.sourceReadinessNotice(request.source),

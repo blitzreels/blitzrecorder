@@ -136,6 +136,22 @@ extension MainWindowController {
         }
     }
 
+    /// A preview that gave up comes back on its own, without a click on the app or a new source.
+    private func retryScreenPreviewLater() {
+        screenPreviewWatchdogTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, !Task.isCancelled,
+                  self.coordinator.state == .idle,
+                  self.idlePreviewIsAllowed,
+                  self.coordinator.settings.visibleSources.contains(.screen),
+                  !self.previewStage.screenPreview.hasPreviewContent else { return }
+            await self.coordinator.stopScreenPreview()
+            guard !Task.isCancelled, self.coordinator.state == .idle, self.idlePreviewIsAllowed else { return }
+            self.screenPreviewRecoveryAttempts = 0
+            self.startScreenPreview()
+        }
+    }
+
     private func scheduleScreenPreviewWatchdog(_ request: ScreenPreviewWatchdogRequest) {
         screenPreviewWatchdogTask?.cancel()
         screenPreviewWatchdogTask = Task { @MainActor [weak self] in
@@ -153,9 +169,9 @@ extension MainWindowController {
             if self.screenPreviewRecoveryAttempts >= 2 {
                 self.previewStage.screenPreview.setMessage("Screen preview unavailable")
                 self.viewModel.applyMessage(
-                    "Screen preview stopped responding. Re-select the screen source to reconnect."
+                    "Screen preview stopped responding. Trying again."
                 )
-                self.screenPreviewWatchdogTask = nil
+                self.retryScreenPreviewLater()
                 return
             }
 

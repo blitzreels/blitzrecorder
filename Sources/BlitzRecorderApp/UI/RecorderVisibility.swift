@@ -25,6 +25,7 @@ struct RecorderVisibilityMenu: View {
             symbol: RecorderVisibility.symbol(hidden: hidden),
             name: "App",
             state: hidden ? "Hidden" : "Visible",
+            short: hidden ? "Hidden" : "Visible",
             tone: hidden ? .quiet : .warning,
             isPresented: isPresented,
             action: { isPresented.toggle() }
@@ -66,7 +67,7 @@ struct StudioLivePreviewControl: View {
                     .foregroundStyle(BlitzUI.supportingText)
                 Text(isLive ? "On · ⌥⌘L" : "Off · ⌥⌘L")
                     .font(BlitzType.caption)
-                    .foregroundStyle(isLive ? BlitzUI.tertiaryText : BlitzUI.warning)
+                    .foregroundStyle(isLive ? BlitzUI.secondaryText : BlitzUI.warning)
             }
             .lineLimit(1)
             .fixedSize()

@@ -30,6 +30,8 @@ struct BlitzScenePreview {
     let screen: CGImage?
     let camera: CGImage?
     let background: CanvasBackgroundStyle
+    /// Sources the scene has a place for but that are turned off: their place stays visible, crossed out.
+    let offSources: Set<CaptureSource>
 }
 
 struct BlitzScenePresetCard: View {
@@ -47,7 +49,7 @@ struct BlitzScenePresetCard: View {
                 BlitzSceneLayoutThumbnail(
                     layout: layout,
                     sceneLayout: SceneLayout.presetLayout(preset, for: layout),
-                    visibleSources: visibleSources,
+                    visibleSources: visibleSources, cornerRadius: 5,
                     preview: preview
                 )
                 .frame(height: preview == nil ? 46 : 58)
@@ -102,6 +104,7 @@ struct BlitzSceneLayoutThumbnail: View {
     let layout: CaptureLayout
     let sceneLayout: SceneLayout
     let visibleSources: Set<CaptureSource>
+    let cornerRadius: CGFloat
     var preview: BlitzScenePreview? = nil
 
     var body: some View {
@@ -114,11 +117,11 @@ struct BlitzSceneLayoutThumbnail: View {
 
             let inset: CGFloat = 2
             let contentSize = CGSize(width: max(0, canvas.width - inset * 2), height: max(0, canvas.height - inset * 2))
-            let radius: CGFloat = 5
+            let radius = cornerRadius
 
             ZStack(alignment: .topLeading) {
                 if let preview {
-                    CanvasBackgroundSwatchCache.image(preview.background)
+                    CanvasBackgroundSwatchCache.image(.init(style: preview.background, aspectRatio: layout.aspectRatio))
                         .resizable()
                         .aspectRatio(contentMode: .fill)
                         .frame(width: canvas.width, height: canvas.height)
@@ -134,10 +137,16 @@ struct BlitzSceneLayoutThumbnail: View {
                     )
                     if !frame.isNull, !frame.isEmpty {
                         let popsOut = item.kind == .camera && sceneLayout.cameraMask == .popout
-                        BlitzSceneThumbnailLayer(
-                            kind: item.kind,
-                            image: item.kind == .screen ? preview?.screen : preview?.camera
-                        )
+                        Group {
+                            if preview?.offSources.contains(item.kind.source) == true {
+                                BlitzSceneThumbnailOffLayer(kind: item.kind)
+                            } else {
+                                BlitzSceneThumbnailLayer(
+                                    kind: item.kind,
+                                    image: item.kind == .screen ? preview?.screen : preview?.camera
+                                )
+                            }
+                        }
                         .padding(0.75)
                         .frame(
                             width: frame.width * contentSize.width,
@@ -229,6 +238,27 @@ struct BlitzSceneThumbnailLayer: View {
                         }
                     }
             }
+        }
+        .clipShape(.rect(cornerRadius: 2))
+        .accessibilityHidden(true)
+    }
+}
+
+/// The place a turned-off source keeps in its scene.
+private struct BlitzSceneThumbnailOffLayer: View {
+    let kind: SceneLayerKind
+
+    var body: some View {
+        GeometryReader { proxy in
+            let glyphSize = min(proxy.size.width, proxy.size.height) * 0.5
+            BlitzUI.scenePreviewFill
+                .overlay {
+                    if glyphSize >= 6 {
+                        Image(systemName: kind == .camera ? "video.slash" : "rectangle.slash")
+                            .font(BlitzType.symbol(min(glyphSize, 14)))
+                            .foregroundStyle(BlitzUI.secondaryText)
+                    }
+                }
         }
         .clipShape(.rect(cornerRadius: 2))
         .accessibilityHidden(true)

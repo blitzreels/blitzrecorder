@@ -41,7 +41,7 @@ struct SourcesSidebar: View {
 
 // MARK: - Building blocks
 
-/// The label above an input's dropdown, with its text actions (Add, Mute) on the right.
+/// The label above an input's dropdown, with its actions (Add, Hide) on the right.
 struct InputBlockHeader<Trailing: View>: View {
     let title: String
     /// Live, starting or needing a fix. No dot while the input is off.
@@ -66,7 +66,7 @@ struct InputBlockHeader<Trailing: View>: View {
     }
 }
 
-/// A small text action in an input header, such as Add or Mute.
+/// A small text action in an input header, such as Hide.
 struct InputHeaderAction: View {
     struct Configuration {
         let title: String
@@ -264,7 +264,7 @@ private struct InputNote: View {
     var body: some View {
         Text(text)
             .font(BlitzType.caption)
-            .foregroundStyle(BlitzUI.tertiaryText)
+            .foregroundStyle(BlitzUI.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -783,9 +783,16 @@ private struct CameraPickerRow<Accessory: View>: View {
 
 // MARK: - Audio
 
-/// The live level inside a volume slider, with the volume in percent next to it.
-private struct VolumeRow: View {
+/// Mute, the live level inside a volume slider, and the volume in percent. Muting fills the same row with one
+/// Unmute button, so nothing below it moves.
+struct AudioLevelRow: View {
+    static let muteWidth: CGFloat = 28
+    static let spacing: CGFloat = 8
+
     struct Configuration {
+        let source: CaptureSource
+        let isMuted: Bool
+        let toggleMute: () -> Void
         let title: String
         let levels: TrackLevels
         let active: Bool
@@ -796,7 +803,24 @@ private struct VolumeRow: View {
     let configuration: Configuration
 
     var body: some View {
-        HStack(spacing: 8) {
+        if configuration.isMuted {
+            MutedAudioButton(configuration: .init(
+                source: configuration.source,
+                isEnabled: configuration.isEnabled,
+                unmute: configuration.toggleMute
+            ))
+        } else {
+            live
+        }
+    }
+
+    private var live: some View {
+        HStack(spacing: Self.spacing) {
+            MuteButton(configuration: .init(
+                source: configuration.source,
+                isEnabled: configuration.isEnabled,
+                mute: configuration.toggleMute
+            ))
             BlitzMeterFader(configuration: .init(
                 title: configuration.title,
                 levels: configuration.levels,
@@ -812,6 +836,89 @@ private struct VolumeRow: View {
     }
 }
 
+private struct MuteButton: View {
+    struct Configuration {
+        let source: CaptureSource
+        let isEnabled: Bool
+        let mute: () -> Void
+    }
+
+    let configuration: Configuration
+    @State private var isHovering = false
+
+    private var help: String {
+        guard configuration.isEnabled else { return "Mute is locked while recording" }
+        return configuration.source == .microphone ? "Mute your microphone" : "Mute Mac audio"
+    }
+
+    var body: some View {
+        Button(action: configuration.mute) {
+            Image(systemName: configuration.source.symbolName)
+                .font(BlitzType.symbol(12))
+                .foregroundStyle(BlitzUI.primaryText)
+                .frame(width: AudioLevelRow.muteWidth, height: BlitzMeterFader.height)
+                .background(isHovering && configuration.isEnabled ? BlitzUI.selectedFill : BlitzUI.quietFill,
+                            in: .rect(cornerRadius: InputFieldSlot.radius, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(BlitzPressButtonStyle())
+        .disabled(!configuration.isEnabled)
+        .onHover { isHovering = $0 }
+        .help(help)
+        .accessibilityLabel(configuration.source == .microphone ? "Mute microphone" : "Mute Mac audio")
+    }
+}
+
+/// A muted source: the crossed-out symbol sits where Mute was, and the whole row unmutes. A muted microphone is
+/// amber because the voice can't be recovered later; Mac audio is often off on purpose, so it stays neutral.
+private struct MutedAudioButton: View {
+    struct Configuration {
+        let source: CaptureSource
+        let isEnabled: Bool
+        let unmute: () -> Void
+    }
+
+    let configuration: Configuration
+    @State private var isHovering = false
+
+    private var isMicrophone: Bool { configuration.source == .microphone }
+    private var tint: Color { isMicrophone ? BlitzUI.warning : BlitzUI.secondaryText }
+    private var fill: Color { isMicrophone ? BlitzUI.warning.opacity(0.14) : BlitzUI.quietFill }
+
+    var body: some View {
+        Button(action: configuration.unmute) {
+            HStack(spacing: AudioLevelRow.spacing) {
+                Image(systemName: configuration.source.mutedSymbolName)
+                    .symbolVariant(.fill)
+                    .font(BlitzType.symbol(12))
+                    .frame(width: AudioLevelRow.muteWidth)
+                Text("Muted")
+                    .font(BlitzType.captionEmphasis)
+                Spacer(minLength: 4)
+                if configuration.isEnabled {
+                    Text("Unmute")
+                        .font(BlitzType.captionEmphasis)
+                        .foregroundStyle(BlitzUI.primaryText)
+                }
+            }
+            .lineLimit(1)
+            .foregroundStyle(tint)
+            .padding(.trailing, 10)
+            .frame(height: BlitzMeterFader.height)
+            .background(isHovering && configuration.isEnabled ? BlitzUI.hoverFill : .clear)
+            .background(fill)
+            .clipShape(.rect(cornerRadius: InputFieldSlot.radius, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(configuration.isEnabled)
+        .onHover { isHovering = $0 }
+        .help(isMicrophone ? "Your voice isn't recorded. Click to unmute." : "App sound isn't recorded. Click to unmute.")
+        .accessibilityLabel(isMicrophone ? "Unmute microphone" : "Unmute Mac audio")
+        .accessibilityValue("Muted")
+    }
+}
+
 private struct MicrophoneInputBlock: View {
     @Bindable var vm: RecorderViewModel
     @State private var showsPicker = false
@@ -824,12 +931,6 @@ private struct MicrophoneInputBlock: View {
         VStack(alignment: .leading, spacing: 6) {
             InputBlockHeader(title: hasTracks ? "Microphones" : "Microphone", status: vm.inputStatus(.microphone)) {
                 MicrophoneTrackAddButton(vm: vm)
-                InputHeaderAction(configuration: .init(
-                    title: isOn ? "Mute" : "Unmute",
-                    help: isOn ? "Don't record your microphone" : "Record your microphone",
-                    isEnabled: vm.state == .idle,
-                    action: { vm.toggleSource(.microphone) }
-                ))
             }
             InputField(configuration: .init(
                 value: vm.selectedMicrophoneDisplayName,
@@ -840,26 +941,25 @@ private struct MicrophoneInputBlock: View {
                 open: { showsPicker = true },
                 isPresented: showsPicker
             )) {
-                InputFieldSymbol(name: BlitzSymbols.microphone)
+                InputFieldSymbol(name: isOn ? BlitzSymbols.microphone : BlitzSymbols.microphoneMuted)
             }
             .accessibilityLabel(vm.mainMicrophoneTitle)
             .popover(isPresented: $showsPicker, arrowEdge: .trailing) {
                 BlitzSourcePickerPopover(model: picker) { showsPicker = false }
             }
 
-            if isOn {
-                VolumeRow(configuration: .init(
-                    title: "\(vm.mainMicrophoneTitle) volume",
-                    levels: vm.micLevels,
-                    active: vm.sourceReadinessNotice(.microphone) == nil,
-                    gain: Binding(get: { vm.settings.microphoneGain }, set: { vm.setMicrophoneGain($0) }),
-                    isEnabled: vm.state == .idle
-                ))
-                if let notice = vm.sourceReadinessNotice(.microphone) {
-                    InputProblem(notice: notice, vm: vm)
-                }
-            } else {
-                InputNote(text: "Muted · your voice isn't recorded")
+            AudioLevelRow(configuration: .init(
+                source: .microphone,
+                isMuted: !isOn,
+                toggleMute: { vm.toggleSource(.microphone) },
+                title: "\(vm.mainMicrophoneTitle) volume",
+                levels: vm.micLevels,
+                active: vm.sourceReadinessNotice(.microphone) == nil,
+                gain: Binding(get: { vm.settings.microphoneGain }, set: { vm.setMicrophoneGain($0) }),
+                isEnabled: vm.state == .idle
+            ))
+            if let notice = vm.sourceReadinessNotice(.microphone) {
+                InputProblem(notice: notice, vm: vm)
             }
             MicrophoneTracksSection(vm: vm)
         }
@@ -873,35 +973,21 @@ private struct SystemAudioInputBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            InputBlockHeader(title: "Mac audio", status: vm.inputStatus(.systemAudio)) {
-                InputHeaderAction(configuration: .init(
-                    title: isOn ? "Mute" : "Unmute",
-                    help: isOn ? "Don't record sound from your apps" : "Record sound from your apps",
-                    isEnabled: vm.state == .idle,
-                    action: { vm.toggleSource(.systemAudio) }
-                ))
-            }
-            if isOn {
-                if !vm.studioCaptureSummary.skipsMacAudio {
-                    volume
-                }
-                if let notice = vm.sourceReadinessNotice(.systemAudio) {
-                    InputProblem(notice: notice, vm: vm)
-                }
-            } else {
-                InputNote(text: "Muted · app sound isn't recorded")
+            InputBlockHeader(title: "Mac audio", status: vm.inputStatus(.systemAudio)) {}
+            AudioLevelRow(configuration: .init(
+                source: .systemAudio,
+                isMuted: !isOn,
+                toggleMute: { vm.toggleSource(.systemAudio) },
+                title: "Mac audio volume",
+                levels: vm.sysLevels,
+                active: vm.sourceReadinessNotice(.systemAudio) == nil,
+                gain: Binding(get: { vm.settings.systemAudioGain }, set: { vm.setSystemAudioGain($0) }),
+                isEnabled: vm.state == .idle
+            ))
+            if let notice = vm.sourceReadinessNotice(.systemAudio) {
+                InputProblem(notice: notice, vm: vm)
             }
         }
-    }
-
-    private var volume: some View {
-        VolumeRow(configuration: .init(
-            title: "Mac audio volume",
-            levels: vm.sysLevels,
-            active: vm.sourceReadinessNotice(.systemAudio) == nil,
-            gain: Binding(get: { vm.settings.systemAudioGain }, set: { vm.setSystemAudioGain($0) }),
-            isEnabled: vm.state == .idle
-        ))
     }
 }
 
@@ -917,7 +1003,7 @@ struct BlitzMeterFader: View {
     }
 
     private static let range = 0.0...2.0
-    private static let height: CGFloat = 24
+    static let height: CGFloat = 24
 
     let configuration: Configuration
     @State private var isHovering = false
@@ -942,10 +1028,10 @@ struct BlitzMeterFader: View {
                     .offset(x: handleX)
                 Capsule()
                     .fill(BlitzUI.primaryText)
-                    .frame(width: 3, height: Self.height - 6)
+                    .frame(width: 4, height: Self.height - 6)
                     .shadow(color: BlitzUI.elevationShadow, radius: 2, y: 1)
-                    .offset(x: min(max(1, handleX - 1.5), width - 4))
-                    .opacity(configuration.isEnabled ? (isHovering ? 1 : 0.85) : 0.35)
+                    .offset(x: min(max(1, handleX - 2), width - 5))
+                    .opacity(configuration.isEnabled ? 1 : 0.35)
             }
             .clipShape(shape)
             .contentShape(shape)
@@ -1056,6 +1142,12 @@ private struct IPhoneCameraSuggestion: View {
         .padding()
 }
 
+#Preview("Sources - Muted") {
+    SourcesSidebar(vm: SourcesSidebarPreviewFactory.muted())
+        .frame(width: 232, height: 780)
+        .padding()
+}
+
 #Preview("Sources - Mic") {
     SourcesSidebar(vm: SourcesSidebarPreviewFactory.micSelected())
         .frame(height: 780)
@@ -1106,6 +1198,13 @@ private enum SourcesSidebarPreviewFactory {
         let vm = makeViewModel(settings: settings)
         vm.selectSource(.microphone)
         return vm
+    }
+
+    static func muted() -> RecorderViewModel {
+        var settings = previewSettings
+        settings.enabledSources = [.screen, .camera]
+        settings.selectedMicrophoneID = "preview-mic"
+        return makeViewModel(settings: settings)
     }
 
     static func preferredMicMissing() -> RecorderViewModel {

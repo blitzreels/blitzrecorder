@@ -47,6 +47,7 @@ enum BlitzMenuEntry {
 }
 
 struct BlitzGlassMenu<Label: View>: View {
+    let trigger: BlitzMenuTriggerStyle.Variant
     let entries: [BlitzMenuEntry]
     var menuWidth: CGFloat = 240
     @ViewBuilder var label: () -> Label
@@ -61,7 +62,7 @@ struct BlitzGlassMenu<Label: View>: View {
             label()
                 .contentShape(.rect)
         }
-        .buttonStyle(BlitzMenuTriggerStyle(isPresented: isPresented))
+        .buttonStyle(BlitzMenuTriggerStyle(isPresented: isPresented, variant: trigger))
         .onChange(of: isEnabled) {
             if !isEnabled { isPresented = false }
         }

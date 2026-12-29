@@ -81,6 +81,7 @@ private struct MicrophoneTrackRow: View {
                 .padding(.vertical, 5)
                 .frame(height: 24)
                 .background(BlitzUI.insetWell, in: .rect(cornerRadius: InputFieldSlot.radius, style: .continuous))
+                .padding(.leading, AudioLevelRow.muteWidth + AudioLevelRow.spacing)
                 .padding(.trailing, 44)
         }
     }

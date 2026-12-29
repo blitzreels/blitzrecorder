@@ -49,23 +49,33 @@ private extension BottomDock {
     }
 
     func dockRow(_ style: RowStyle) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 8) {
             RecorderSceneStrip(vm: vm, density: style.density)
-                .frame(minWidth: BlitzControlMetrics.prominentDockHeight * 1.5)
+                .frame(minWidth: RecorderSceneStrip.height * 1.5)
+                .dockSurface()
             RecordingActionRow(vm: vm)
                 .environment(\.blitzDockIsCompact, style.isCompact)
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
         }
-        .dockGlass()
-        .shadow(color: BlitzUI.elevationShadow, radius: 16, y: 6)
+    }
+}
+
+extension View {
+    /// One floating piece of the dock: the scene strip, a key or a status.
+    func dockSurface() -> some View {
+        blitzGlass(cornerRadius: RecorderSceneStrip.radius)
+            .shadow(color: BlitzUI.elevationShadow, radius: 16, y: 6)
     }
 }
 
 private extension View {
-    func dockGlass() -> some View {
-        padding(8)
-            .blitzGlass(cornerRadius: BlitzUI.surfaceRadius + 4)
+
+    /// Progress or a blocker shown in place of keys, at their height.
+    func dockStatus() -> some View {
+        padding(.horizontal, 14)
+            .frame(height: RecorderSceneStrip.height)
+            .dockSurface()
     }
 
     func floatingRecordingNotice() -> some View {
@@ -97,34 +107,21 @@ private struct RecordingActionRow: View {
                             .frame(maxWidth: 150, alignment: .leading)
                     }
                     .buttonStyle(.plain)
+                    .dockStatus()
                     .help(vm.recordingBlockerDetail ?? blocker)
                 }
             case .starting:
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: 40, height: 40)
-                SessionStatusText(title: vm.sessionProgressTitle, detail: vm.sessionProgressDetail)
-            case .recording, .paused:
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        transportStatus
-                        screenSwitchButton
-                        LiveOutputButton(vm: vm)
-                        RecordButton(vm: vm)
-                    }
-                    .fixedSize(horizontal: true, vertical: false)
-
-                    VStack(spacing: 8) {
-                        HStack(spacing: 8) {
-                            transportStatus
-                            RecordButton(vm: vm)
-                        }
-                        HStack(spacing: 8) {
-                            screenSwitchButton
-                            LiveOutputButton(vm: vm)
-                        }
-                    }
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    SessionStatusText(title: vm.sessionProgressTitle, detail: vm.sessionProgressDetail)
                 }
+                .dockStatus()
+            case .recording, .paused:
+                PauseButton(vm: vm)
+                screenSwitchButton
+                LiveOutputButton(vm: vm)
+                RecordButton(vm: vm)
             case .finishing:
                 FinishingProgressStatus(
                     title: vm.sessionProgressTitle,
@@ -133,29 +130,21 @@ private struct RecordingActionRow: View {
                     percent: vm.sessionProgressLabel,
                     startedAt: vm.session.finishingStartedAt
                 )
+                .dockStatus()
             }
-        }
-        .frame(minHeight: BlitzControlMetrics.prominentDockHeight)
-    }
-
-    private var transportStatus: some View {
-        HStack(spacing: 8) {
-            PauseButton(vm: vm)
-            TransportDivider()
-            ElapsedTimeText(isPaused: vm.state == .paused, elapsed: vm.formattedElapsed)
         }
     }
 
     @ViewBuilder
     private var screenSwitchButton: some View {
         if vm.settings.enabledSources.contains(.screen) {
-            DockActionButton(
+            DockKey(configuration: .init(
                 title: "Screen",
-                systemImage: BlitzSymbols.screen,
-                help: "Change the recorded display or window without stopping"
-            ) {
-                showsScreenPicker = true
-            }
+                symbol: BlitzSymbols.screen,
+                isOn: false,
+                help: "Change the recorded display or window without stopping",
+                action: { showsScreenPicker = true }
+            ))
             .popover(isPresented: $showsScreenPicker, arrowEdge: .bottom) {
                 BlitzSourcePickerPopover(
                     model: ScreenCaptureSourcePickerModel(vm: vm, enabled: vm.canAdjustScreenCapture).model,
@@ -168,48 +157,69 @@ private struct RecordingActionRow: View {
 }
 
 /// Publishes the scene as BlitzRecorder Camera for LIVE Studio, OBS or Zoom, with or without recording.
-/// Styled like a scene tile in its own well, so it reads as part of the dock rather than a loose button.
 private struct LiveOutputButton: View {
     @Bindable var vm: RecorderViewModel
-    @Environment(\.blitzDockIsCompact) private var isCompact
 
     private var isSending: Bool { vm.isLiveOutputOn && vm.liveOutputNotice == nil }
 
     var body: some View {
         if vm.canGoLive {
-            Button {
-                vm.setLiveOutputOn(!vm.isLiveOutputOn)
-            } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(BlitzType.glyph(isCompact ? 17 : 15))
-                        .frame(height: isCompact ? 34 : 26)
-                        .overlay(alignment: .topTrailing) {
-                            if isSending {
-                                BlitzStatusDot(tone: .live, diameter: 6)
-                                    .offset(x: 5, y: 2)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                    if !isCompact {
-                        Text("Live")
-                            .font(BlitzType.control(11))
-                            .lineLimit(1)
-                            .fixedSize()
-                    }
+            DockKey(configuration: .init(
+                title: "Live",
+                symbol: "dot.radiowaves.left.and.right",
+                isOn: vm.isLiveOutputOn,
+                help: vm.isLiveOutputOn
+                    ? "Stop sending this scene to BlitzRecorder Camera"
+                    : "Send this scene to BlitzRecorder Camera for LIVE Studio, OBS or Zoom, without recording",
+                action: { vm.setLiveOutputOn(!vm.isLiveOutputOn) }
+            ))
+            .overlay(alignment: .top) {
+                if isSending {
+                    BlitzStatusDot(tone: .live, diameter: 6)
+                        .offset(x: 14, y: 14)
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 10)
-                .frame(width: 50, height: 50)
             }
-            .buttonStyle(BlitzSelectionButtonStyle(isSelected: vm.isLiveOutputOn, variant: .tile))
-            .padding(RecorderSceneStrip.wellPadding)
-            .background(BlitzUI.insetWell, in: .rect(cornerRadius: BlitzControlMetrics.dockRadius, style: .continuous))
             .accessibilityLabel(vm.isLiveOutputOn ? "Live, on" : "Live")
             .accessibilityAddTraits(vm.isLiveOutputOn ? [.isSelected] : [])
-            .help(vm.isLiveOutputOn
-                  ? "Stop sending this scene to BlitzRecorder Camera"
-                  : "Send this scene to BlitzRecorder Camera for LIVE Studio, OBS or Zoom, without recording")
         }
+    }
+}
+
+/// One key of the dock: an icon over its name on glass, as tall as the scene strip.
+struct DockKey: View {
+    struct Configuration {
+        let title: String
+        let symbol: String
+        let isOn: Bool
+        let help: String
+        let action: () -> Void
+    }
+
+    let configuration: Configuration
+    @Environment(\.blitzDockIsCompact) private var isCompact
+
+    var body: some View {
+        Button(action: configuration.action) {
+            VStack(spacing: 6) {
+                Image(systemName: configuration.symbol)
+                    .font(BlitzType.glyph(16))
+                    .frame(height: 20)
+                if !isCompact {
+                    Text(configuration.title)
+                        .font(BlitzType.label)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(configuration.isOn ? BlitzUI.accent : BlitzUI.supportingText)
+            .frame(width: isCompact ? 52 : 66, height: RecorderSceneStrip.height)
+            .contentShape(.rect(cornerRadius: RecorderSceneStrip.radius))
+        }
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .key(cornerRadius: RecorderSceneStrip.radius)))
+        .dockSurface()
+        .accessibilityLabel(configuration.title)
+        .help(configuration.help)
     }
 }
 
@@ -249,15 +259,6 @@ private struct SceneResetNotice: View {
                 .blitzButton(.quiet)
                 .controlSize(.small)
         }
-    }
-}
-
-private struct TransportDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(BlitzUI.selectedFill)
-            .frame(width: 1, height: 26)
-            .padding(.horizontal, 2)
     }
 }
 

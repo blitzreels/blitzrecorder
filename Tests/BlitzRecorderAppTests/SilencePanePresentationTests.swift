@@ -40,11 +40,15 @@ final class SilencePanePresentationTests: XCTestCase {
             ("scanning", make(.init(loading: true, scanProgress: 0.42))),
             ("speech", make(.init(waitingForTranscript: true, transcriptStatus: .transcribing, hasAudio: false))),
             ("proposed", make(.init(hasChanges: true, pauseCount: 128, cuts: cuts, canApply: true))),
+            ("proposed-mistakes", make(.init(hasChanges: true, pauseCount: 128, cuts: cuts, canApply: true,
+                                             mistakeCount: 9))),
             ("applied", make(.init(hasRemovedSilence: true, pauseCount: 128, cuts: cuts))),
+            ("applied-mistakes", make(.init(hasRemovedSilence: true, pauseCount: 128, cuts: cuts, mistakeCount: 9))),
             ("none", make(.init())),
             ("unavailable", make(.init(hasAudio: false)))
         ]
-        let actions = SilencePaneActions(apply: {}, restore: {}, keepCurrent: {}, setPreview: { _ in }, selectStrength: { _ in })
+        let actions = SilencePaneActions(apply: {}, applyWithMistakes: {}, removeMistakes: {}, restore: {}, keepCurrent: {},
+                                         setPreview: { _ in }, selectStrength: { _ in })
         for (name, presentation) in states {
             let view = VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 20) {
@@ -53,7 +57,7 @@ final class SilencePanePresentationTests: XCTestCase {
                 }
                 .padding(20)
                 Spacer(minLength: 0)
-                if presentation.phase.showsFooter {
+                if presentation.showsFooter {
                     SilenceFooterActions(presentation: presentation, actions: actions)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 14)
@@ -90,6 +94,7 @@ final class SilencePanePresentationTests: XCTestCase {
         var suggestsPauses = true
         var customized = false
         var intensity = 1.0
+        var mistakeCount = 0
     }
 
     private func make(_ state: State) -> SilencePanePresentation {
@@ -105,7 +110,8 @@ final class SilencePanePresentationTests: XCTestCase {
                                                   saved: state.hasRemovedSilence ? timelineCuts : [])),
             cuts: timelineCuts, windows: speechWindows(duration), previewEnabled: false, suggestsPauses: state.suggestsPauses,
             customized: state.customized, intensity: state.intensity, canApply: state.canApply,
-            sourceName: "Microphone"
+            sourceName: "Microphone", mistakeCount: state.mistakeCount, cleanedDuration: removed + 80,
+            canRemoveMistakes: state.mistakeCount > 0, canRemoveSilenceAndMistakes: state.mistakeCount > 0
         ))
         .withPauseCount(state.cuts.isEmpty ? state.pauseCount : state.cuts.count, removed: removed)
     }
@@ -126,6 +132,7 @@ private extension SilencePanePresentation {
               cutRanges: cutRanges, hasAppliedCuts: hasAppliedCuts,
               isUpdating: isUpdating, isAnalyzingSpeechInBackground: isAnalyzingSpeechInBackground,
               previewEnabled: previewEnabled, strength: strength, canApply: canApply,
-              warning: warning, sourceName: sourceName)
+              warning: warning, sourceName: sourceName, mistakeCount: mistakeCount, cleanedDuration: cleanedDuration,
+              canRemoveMistakes: canRemoveMistakes, canRemoveSilenceAndMistakes: canRemoveSilenceAndMistakes)
     }
 }

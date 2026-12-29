@@ -471,7 +471,7 @@ public enum StudioBridge: Sendable {
             }
         }
         let mistakes = transcript.map {
-            MistakeDetection.find(.init(transcript: $0)).mistakes.map(StudioMistakeSummary.init)
+            MistakeDetection.find(.init(transcript: $0, levels: nil)).mistakes.map(StudioMistakeSummary.init)
         } ?? []
         let timeMap: StudioTimeMapSummary? = transcript.map {
             StudioTimeMapSummary(

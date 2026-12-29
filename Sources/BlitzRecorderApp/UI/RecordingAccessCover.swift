@@ -185,7 +185,7 @@ struct RecordingAccessCover: View {
                             BlitzSceneLayoutThumbnail(
                                 layout: layout,
                                 sceneLayout: .presetLayout(choice.preset(for: layout), for: layout),
-                                visibleSources: choice.video
+                                visibleSources: choice.video, cornerRadius: 5
                             )
                             .frame(height: 60)
                             .accessibilityHidden(true)

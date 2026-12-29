@@ -628,7 +628,7 @@ final class SilenceCutProposalTests: XCTestCase {
         let transcriptCuts = [TimelineCut(start: 6, end: 8, kind: .silence, source: .automatic)]
         let proposal = SilenceCutProposal(.init(
             duration: 10, baseCuts: saved.cuts, transcriptCuts: transcriptCuts, saved: saved,
-            suggestsPauses: true
+            suggestsPauses: true, levels: nil
         ))
         let metrics = SilenceTimelineMetrics(.init(duration: 10, proposed: proposal.cuts, saved: saved.cuts))
         XCTAssertTrue(metrics.hasChanges)
@@ -642,10 +642,10 @@ final class SilenceCutProposalTests: XCTestCase {
         saved.cuts = [.init(start: 2, end: 4, kind: .silence, source: .automatic)]
         let transcriptCuts = [TimelineCut(start: 6, end: 8, kind: .silence, source: .automatic)]
         saved.cuts = SilenceCutProposal(.init(
-            duration: 10, baseCuts: saved.cuts, transcriptCuts: transcriptCuts, saved: saved, suggestsPauses: true
+            duration: 10, baseCuts: saved.cuts, transcriptCuts: transcriptCuts, saved: saved, suggestsPauses: true, levels: nil
         )).cuts
         let reopened = SilenceCutProposal(.init(
-            duration: 10, baseCuts: saved.cuts, transcriptCuts: transcriptCuts, saved: saved, suggestsPauses: true
+            duration: 10, baseCuts: saved.cuts, transcriptCuts: transcriptCuts, saved: saved, suggestsPauses: true, levels: nil
         ))
         XCTAssertEqual(reopened.cuts, saved.cuts)
         XCTAssertTrue(reopened.nonDialogueRanges.isEmpty)
@@ -663,7 +663,7 @@ final class SilenceCutProposalTests: XCTestCase {
         let proposal = SilenceCutProposal(.init(
             duration: 10, baseCuts: saved.cuts,
             transcriptCuts: [.init(start: 2, end: 9, kind: .silence, source: .automatic)],
-            saved: saved, suggestsPauses: true
+            saved: saved, suggestsPauses: true, levels: nil
         ))
         let map = TimelineTimeMap(takeDuration: TimelineTimeMap.time(10), cuts: proposal.cuts)
         XCTAssertFalse(map.isRemoved(takeTime: 3.5))
@@ -679,7 +679,7 @@ final class SilenceCutProposalTests: XCTestCase {
         let proposal = SilenceCutProposal(.init(
             duration: 10, baseCuts: base,
             transcriptCuts: [.init(start: 3, end: 7, kind: .silence, source: .automatic)],
-            saved: .empty, suggestsPauses: true
+            saved: .empty, suggestsPauses: true, levels: nil
         ))
         XCTAssertEqual(proposal.cuts, base)
     }
@@ -690,7 +690,7 @@ final class SilenceCutProposalTests: XCTestCase {
         let proposal = SilenceCutProposal(.init(
             duration: 10, baseCuts: saved.cuts,
             transcriptCuts: [.init(start: 6, end: 8, kind: .silence, source: .automatic)],
-            saved: saved, suggestsPauses: false
+            saved: saved, suggestsPauses: false, levels: nil
         ))
         XCTAssertEqual(proposal.cuts, saved.cuts)
         XCTAssertFalse(SilenceTimelineMetrics(.init(duration: 10, proposed: proposal.cuts, saved: saved.cuts)).hasChanges)

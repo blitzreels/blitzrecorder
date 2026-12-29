@@ -118,6 +118,7 @@ extension ProjectLibraryView {
         return HStack(spacing: 0) {
             Spacer(minLength: 0)
             ProjectLibraryPlayerSurface(configuration: .init(
+                title: displayTitle(project),
                 controller: projectPlayback,
                 isCurrentProject: playbackProjectID == project.id,
                 fallbackThumbnail: metadata.thumbnail,

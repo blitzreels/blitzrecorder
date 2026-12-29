@@ -9,6 +9,7 @@ const voiceDefaults = {
   enhancesVoice: false,
 };
 const voiceStrengths = [
+  { id: 0, label: "Off", detail: "Leaves the background as it is. Right for quiet rooms." },
   { id: 0.35, label: "Light", detail: "Takes the edge off hum and hiss. Your voice stays fully natural." },
   { id: 0.65, label: "Medium", detail: "Removes most steady background noise. Right for most rooms." },
   { id: 0.9, label: "Strong", detail: "For loud fans or air conditioning. Speech can sound a little thin." },

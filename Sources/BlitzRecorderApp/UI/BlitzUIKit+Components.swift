@@ -98,7 +98,7 @@ struct BlitzUIKitMenus: View {
         BlitzUIKitSection(title: "Menus, tabs & pickers", detail: "Glass menus, tabs, visual choices, scene presets.") {
             BlitzUIKitGroup("Menus") {
                 BlitzUIKitSpecimen(label: "BlitzGlassMenu · click") {
-                    BlitzGlassMenu(entries: menuEntries) {
+                    BlitzGlassMenu(trigger: .field, entries: menuEntries) {
                         HStack(spacing: 6) {
                             BlitzDropdownValueLabel(value: "Formation IA")
                             BlitzMenuChevron()
@@ -239,7 +239,7 @@ struct BlitzUIKitEditor: View {
                 }
                 BlitzUIKitSpecimen(label: "ProjectPlaybackWaveform · drag") {
                     ProjectPlaybackWaveform(samples: (0..<160).map { Float(0.2 + 0.7 * abs(sin(Double($0) / 7))) },
-                                            currentTime: time, duration: 317, onScrub: { time = $0 }, onScrubEnd: {})
+                                            currentTime: time, liveTime: nil, duration: 317, onScrub: { time = $0 }, onScrubEnd: {})
                         .frame(width: 420, height: 44)
                 }
             }
@@ -318,7 +318,7 @@ struct BlitzUIKitEditor: View {
                 BlitzUIKitSpecimen(label: "BlitzIllustratedLabel") {
                     BlitzIllustratedLabel(configuration: .init(title: "Smooth cursor", detail: "Glide between clicks") { animating in
                         EditorMotionPreview(configuration: .init(effect: .smoothing(true),
-                                                                 source: .init(screen: nil, camera: nil, background: .graphite),
+                                                                 source: .init(screen: nil, camera: nil, background: .graphite, offSources: []),
                                                                  cursorStyle: .standard, isAnimating: animating))
                     })
                     .frame(width: 300)
@@ -328,7 +328,8 @@ struct BlitzUIKitEditor: View {
     }
 
     private var silenceActions: SilencePaneActions {
-        .init(apply: {}, restore: {}, keepCurrent: {}, setPreview: { _ in }, selectStrength: { _ in })
+        .init(apply: {}, applyWithMistakes: {}, removeMistakes: {}, restore: {}, keepCurrent: {},
+              setPreview: { _ in }, selectStrength: { _ in })
     }
 }
 

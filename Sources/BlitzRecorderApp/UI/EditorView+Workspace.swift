@@ -19,7 +19,7 @@ extension EditorView {
                     toggleFocusMode()
                 } label: {
                     Label(focusMode ? "Exit Focus" : "Focus",
-                          systemImage: focusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                          systemImage: focusMode ? BlitzSymbols.exitFullScreen : BlitzSymbols.fullScreen)
                         .fixedSize()
                 }
                 .blitzButton(focusMode ? .secondary : .quiet)

@@ -4,7 +4,9 @@ public enum BlitzSymbols {
     public static let screen = "display"
     public static let camera = "video"
     public static let microphone = "mic"
+    public static let microphoneMuted = "mic.slash"
     public static let systemAudio = "speaker.wave.2"
+    public static let systemAudioMuted = "speaker.slash"
     public static let scenes = "rectangle.stack"
     public static let layout = "rectangle.split.2x1"
     public static let split = "rectangle.split.1x2"
@@ -24,6 +26,8 @@ public enum BlitzSymbols {
     public static let delete = "trash"
     public static let folder = "folder"
     public static let library = "film.stack"
+    public static let fullScreen = "arrow.up.left.and.arrow.down.right"
+    public static let exitFullScreen = "arrow.down.right.and.arrow.up.left"
     public static let recorderHidden = "eye.slash"
     public static let recorderShown = "eye"
 }

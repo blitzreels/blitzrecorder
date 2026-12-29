@@ -63,7 +63,7 @@ struct BlitzDropdown<Value: Hashable>: View {
     }
 
     var body: some View {
-        BlitzGlassMenu(entries: entries, menuWidth: configuration.menuWidth) {
+        BlitzGlassMenu(trigger: .field, entries: entries, menuWidth: configuration.menuWidth) {
             HStack(spacing: BlitzDropdownMetrics.spacing) {
                 BlitzDropdownValueLabel(value: selectedTitle)
                     .frame(maxWidth: .infinity, alignment: .leading)

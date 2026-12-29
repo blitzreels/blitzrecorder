@@ -213,6 +213,7 @@ extension RecorderViewModel {
             continuityEffectsSummary = nil
         }
         settings = next
+        if !isMicrophoneMuted { MutedMicrophonePreference(defaults: .standard).setSkipsQuestion(false) }
         let sceneID = coordinator.selectedSceneIDForCurrentLayout()
         if previewStage.sceneID != sceneID || previewStage.captureLayout != settings.layout {
             canvas.isCameraCropModeEnabled = false

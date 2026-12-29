@@ -123,6 +123,25 @@ struct MainView: View {
                 ? "Connect it, then press Record."
                 : "Connect it and press Record again, or record this take with another mic. Your preferred mic stays saved.")
         }
+        .confirmationDialog(
+            vm.session.pendingMutedMicrophone?.title ?? "",
+            isPresented: Binding(
+                get: { vm.session.pendingMutedMicrophone != nil },
+                set: { if !$0 { vm.session.pendingMutedMicrophone = nil } }
+            ),
+            presenting: vm.session.pendingMutedMicrophone
+        ) { muted in
+            Button("Unmute and record") { vm.unmuteMicrophoneAndRecord() }
+            Button(muted.recordAnywayTitle) { vm.recordWithMutedMicrophone() }
+            Button("Cancel", role: .cancel) {}
+        } message: { muted in
+            Text(muted.message)
+        }
+        .dialogIcon(Image(systemName: BlitzSymbols.microphoneMuted))
+        .dialogSuppressionToggle("Don't ask again until I unmute", isSuppressed: Binding(
+            get: { MutedMicrophonePreference(defaults: .standard).skipsQuestion },
+            set: { vm.setSkipsMutedMicrophoneQuestion($0) }
+        ))
     }
 
     private func recordContent(showSources: Bool) -> some View {

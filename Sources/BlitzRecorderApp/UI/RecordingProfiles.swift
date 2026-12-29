@@ -137,6 +137,7 @@ extension RecorderViewModel {
 struct RecordingProfiles: View {
     @Bindable var vm: RecorderViewModel
     let compact: Bool
+    @Environment(\.compactStudioToolbar) private var toolbarIsCompact
     @AppStorage("recording.profiles.v1") private var stored = Data()
     @AppStorage(AfterRecordingPreference.key) private var destination = AfterRecordingDestination.editor
     @State private var naming = false
@@ -200,8 +201,17 @@ struct RecordingProfiles: View {
     var body: some View {
         Group {
             if compact {
-                BlitzGlassMenu(entries: menu, menuWidth: 318) {
-                    StudioToolbarIcon(name: BlitzSymbols.scenes, color: BlitzUI.secondaryText)
+                BlitzGlassMenu(trigger: .borderless, entries: menu, menuWidth: 318) {
+                    HStack(spacing: 0) {
+                        StudioToolbarIcon(name: BlitzSymbols.scenes, color: BlitzUI.secondaryText)
+                        if !toolbarIsCompact {
+                            Text("Profiles")
+                                .font(BlitzType.label)
+                                .foregroundStyle(BlitzUI.primaryText)
+                                .fixedSize()
+                                .padding(.trailing, 10)
+                        }
+                    }
                 }
                 .accessibilityLabel("Recording profiles")
                 .help("Switch or save a recording profile")

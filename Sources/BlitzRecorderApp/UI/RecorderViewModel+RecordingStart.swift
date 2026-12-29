@@ -25,11 +25,49 @@ extension RecorderViewModel {
             resolveStartBlockers(readiness)
             return
         }
+        checkMicrophoneThenBegin()
+    }
+
+    /// The last stop before the countdown: a muted or missing microphone is easy to overlook and can't be
+    /// fixed after the take, so it is settled first.
+    private func checkMicrophoneThenBegin() {
+        guard state == .idle, session.countdownRemaining == nil, studioMode == .record else { return }
+        if isMicrophoneMuted, !MutedMicrophonePreference(defaults: .standard).skipsQuestion {
+            session.pendingMutedMicrophone = .init(
+                recordsMacAudio: studioCaptureSummary.sources.contains(.systemAudio)
+            )
+            return
+        }
         if let missing = missingPreferredMicrophone {
             session.pendingMicrophoneFallback = missing
             return
         }
         beginCountdown()
+    }
+
+    var isMicrophoneMuted: Bool { !isSourceConfigured(.microphone) }
+
+    /// Whether Record is waiting for an answer about the microphone.
+    var isAskingAboutMicrophone: Bool {
+        session.pendingMutedMicrophone != nil || session.pendingMicrophoneFallback != nil
+    }
+
+    /// Goes through the start checks again, since the microphone may still need permission or be unplugged.
+    func unmuteMicrophoneAndRecord() {
+        session.pendingMutedMicrophone = nil
+        turnOnSource(.microphone)
+        requestRecordingStart()
+    }
+
+    func recordWithMutedMicrophone() {
+        session.pendingMutedMicrophone = nil
+        beginCountdown()
+    }
+
+    /// Ignored once the microphone is on, so unmuting from the question never silences the next one.
+    func setSkipsMutedMicrophoneQuestion(_ skips: Bool) {
+        guard isMicrophoneMuted else { return }
+        MutedMicrophonePreference(defaults: .standard).setSkipsQuestion(skips)
     }
 
     /// Records this take with the current mic; the preferred one stays saved for the next take.
@@ -88,7 +126,7 @@ extension RecorderViewModel {
 
             let updatedReadiness = coordinator.recordingReadiness()
             if updatedReadiness.isReady {
-                beginCountdown()
+                checkMicrophoneThenBegin()
             } else {
                 detailMessage = updatedReadiness.blockers.first?.sentence ?? updatedReadiness.detail
             }

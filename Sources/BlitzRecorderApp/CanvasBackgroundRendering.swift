@@ -312,20 +312,32 @@ extension CanvasBackgroundStyle {
 }
 
 /// Main-thread cache of rendered background images for SwiftUI swatches and
-/// scene thumbnails. Square renders; consumers clip to circle / rounded rect.
+/// scene thumbnails, rendered at the shape they are shown in so artwork is never cropped.
 @MainActor
 enum CanvasBackgroundSwatchCache {
-    private static var cache: [CanvasBackgroundStyle: Image] = [:]
+    struct Swatch: Hashable {
+        let style: CanvasBackgroundStyle
+        let aspectRatio: CGFloat
+    }
 
-    static func image(_ style: CanvasBackgroundStyle, size: Int = 320) -> Image {
-        if let cached = cache[style] { return cached }
+    private static let longSide: CGFloat = 320
+    private static var cache: [Swatch: Image] = [:]
+
+    static func image(_ style: CanvasBackgroundStyle) -> Image {
+        image(Swatch(style: style, aspectRatio: 1))
+    }
+
+    static func image(_ swatch: Swatch) -> Image {
+        if let cached = cache[swatch] { return cached }
+        let width = Int((longSide * min(1, swatch.aspectRatio)).rounded())
+        let height = Int((longSide / max(1, swatch.aspectRatio)).rounded())
         let image: Image
-        if let cgImage = style.appearance.renderCGImage(pixelWidth: size, pixelHeight: size) {
+        if let cgImage = swatch.style.appearance.renderCGImage(pixelWidth: width, pixelHeight: height) {
             image = Image(decorative: cgImage, scale: 1, orientation: .up)
         } else {
             image = Image(systemName: "square.fill")
         }
-        cache[style] = image
+        cache[swatch] = image
         return image
     }
 }

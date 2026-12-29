@@ -133,7 +133,8 @@ enum BlitzUIKitSilence {
             pauseCount: none ? 0 : 12, newPauseCount: none ? 0 : 12, newRemovedDuration: none ? 0 : 36,
             cutRanges: [12...14, 80...83.5, 190...192], hasAppliedCuts: phase == .applied,
             isUpdating: false, previewEnabled: true, strength: .balanced, canApply: phase == .proposed,
-            warning: nil, sourceName: "Microphone"
+            warning: nil, sourceName: "Microphone", mistakeCount: phase == .proposed ? 9 : 0,
+            cleanedDuration: 58, canRemoveMistakes: true, canRemoveSilenceAndMistakes: phase == .proposed
         )
     }
 }
@@ -218,7 +219,7 @@ struct BlitzUIKitAnimations: View {
                     BlitzUIKitSpecimen(label: effect.0) {
                         EditorMotionPreview(configuration: .init(
                             effect: effect.1,
-                            source: .init(screen: nil, camera: nil, background: .graphite),
+                            source: .init(screen: nil, camera: nil, background: .graphite, offSources: []),
                             cursorStyle: .standard, isAnimating: true
                         ))
                         .frame(width: 150, height: 90)

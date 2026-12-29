@@ -492,7 +492,8 @@ extension EditorView {
         BlitzScenePreview(
             screen: asset(for: .screen).flatMap { library.filmstrips[$0.id]?.first },
             camera: asset(for: .camera).flatMap { library.filmstrips[$0.id]?.first },
-            background: (canvasSceneDraft ?? currentEventScene)?.canvasBackgroundStyle ?? .black
+            background: (canvasSceneDraft ?? currentEventScene)?.canvasBackgroundStyle ?? .black,
+            offSources: []
         )
     }
 

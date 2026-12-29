@@ -15,13 +15,15 @@ struct SilenceInspectorPane: View {
         let presentation = session.presentation
         let actions = SilencePaneActions(
             apply: { _ = session.apply() },
+            applyWithMistakes: { session.removeSilenceAndMistakes() },
+            removeMistakes: { session.remove(session.mistakes) },
             restore: session.restoreSilence,
             keepCurrent: session.keepCurrentCuts,
             setPreview: session.setPreviewEnabled,
             selectStrength: session.selectStrength
         )
         EditorInspectorPane(configuration: .init(
-            showsFooter: presentation.phase.showsFooter,
+            showsFooter: presentation.showsFooter,
             content: {
                 VStack(alignment: .leading, spacing: EditorInspectorMetrics.sectionSpacing) {
                     SilenceSummaryCard(presentation: presentation, phaseStartedAt: phaseStartedAt)

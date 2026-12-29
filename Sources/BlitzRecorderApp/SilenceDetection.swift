@@ -13,6 +13,8 @@ struct SilenceDetectionRequest: Sendable {
     var minimumAudio: Double = 0
     var overrides: [SilenceOverride] = []
     var speechRanges: [RecordingTranscript.SpeechRange] = []
+    /// Tells a breath from a word. Nil when several people talk, where a quiet voice is not a breath.
+    var levels: SpeechLevels? = nil
     var onProgress: (@Sendable (Double) -> Void)? = nil
 }
 
@@ -501,7 +503,8 @@ enum SilenceDetection {
                 coveredUntil = max(coveredUntil, window.end)
                 index += 1
             }
-            if !containsSpeech, !containsKeptRange, isQuiet, coveredUntil >= range.0 - tick {
+            let isWordless = config.levels.map { !$0.hasVoice(.init(start: last.1, end: range.0)) } ?? false
+            if !containsKeptRange, isWordless || (!containsSpeech && isQuiet), coveredUntil >= range.0 - tick {
                 merged[merged.count - 1] = (last.0, range.1)
             } else {
                 merged.append(range)

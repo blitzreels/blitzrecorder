@@ -8,11 +8,17 @@ struct RecorderSceneStrip: View {
         var showsTitle: Bool { self == .labeled }
     }
 
-    static let wellPadding: CGFloat = 3
-    static let tileHeight: CGFloat = 72
+    static let tileHeight: CGFloat = 76
+    static let padding: CGFloat = 5
+    static let tileRadius = BlitzUI.surfaceRadius
+    static let radius = tileRadius + padding
+    static let height = tileHeight + padding * 2
+    private static let thumbnailRadius = tileRadius - 6
 
     @Bindable var vm: RecorderViewModel
     let density: Density
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isLive: Bool { vm.state == .recording || vm.state == .paused }
 
@@ -35,8 +41,8 @@ struct RecorderSceneStrip: View {
                 }
             }
         }
-        .padding(Self.wellPadding)
-        .background(BlitzUI.insetWell, in: .rect(cornerRadius: BlitzControlMetrics.dockRadius, style: .continuous))
+        .padding(Self.padding)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: vm.selectedSceneID)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Scenes")
     }
@@ -59,8 +65,8 @@ struct RecorderSceneStrip: View {
         }
 
         func thumbnailSize(showsTitle: Bool) -> CGSize {
-            let height: CGFloat = showsTitle ? 44 : 52
-            return CGSize(width: min(height * scene.layout.aspectRatio, showsTitle ? 80 : 68), height: height)
+            let height: CGFloat = showsTitle ? 46 : 56
+            return CGSize(width: min(height * scene.layout.aspectRatio, showsTitle ? 82 : 72), height: height)
         }
     }
 
@@ -72,17 +78,19 @@ struct RecorderSceneStrip: View {
         return Button {
             vm.selectScene(scene.id)
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: 5) {
                 BlitzSceneLayoutThumbnail(
                     layout: scene.layout,
                     sceneLayout: vm.sceneLayout(scene),
-                    visibleSources: vm.sceneVisibleSources(scene),
+                    visibleSources: vm.sceneSources(scene),
+                    cornerRadius: Self.thumbnailRadius,
                     preview: BlitzScenePreview(
                         screen: vm.scenePictures.screen,
                         camera: scene.snapshot.cameraFeeds.camera == vm.settings.cameraFeeds.camera
                             ? vm.scenePictures.camera : nil,
                         background: scene.id == vm.selectedSceneID
-                            ? vm.settings.canvasBackgroundStyle : scene.snapshot.canvasBackgroundStyle
+                            ? vm.settings.canvasBackgroundStyle : scene.snapshot.canvasBackgroundStyle,
+                        offSources: offSources(scene)
                     )
                 )
                 .frame(width: thumbnailSize.width, height: thumbnailSize.height)
@@ -90,7 +98,7 @@ struct RecorderSceneStrip: View {
                     if scene.snapshot.isLaunchScene {
                         LaunchMark()
                             .accessibilityHidden(true)
-                    } else if scene.snapshot.selectedScenePreset == .pause {
+                    } else if scene.snapshot.selectedScenePreset == .pause, !hasFinishedPauseCard(scene) {
                         Image(systemName: "pause.fill")
                             .font(BlitzType.symbol(9))
                             .foregroundStyle(BlitzUI.secondaryText)
@@ -124,19 +132,27 @@ struct RecorderSceneStrip: View {
                                 .accessibilityHidden(true)
                         }
                         Text(vm.sceneLabel(scene))
-                            .font(BlitzType.control(11))
+                            .font(BlitzType.label)
                             .lineLimit(1)
                             .fixedSize()
                     }
                 }
             }
-            .padding(.horizontal, density.showsTitle ? 9 : 6)
-            .frame(minWidth: Self.tileHeight, minHeight: Self.tileHeight, maxHeight: Self.tileHeight)
+            .foregroundStyle(isSelected ? BlitzUI.accent : BlitzUI.secondaryText)
+            .padding(.horizontal, density.showsTitle ? 8 : 6)
+            .frame(minWidth: density.showsTitle ? 92 : Self.tileHeight, minHeight: Self.tileHeight, maxHeight: Self.tileHeight)
+            .background {
+                if isSelected {
+                    BlitzSelectedBackground(cornerRadius: Self.tileRadius)
+                        .matchedGeometryEffect(id: "selected", in: selection)
+                }
+            }
+            .contentShape(.rect(cornerRadius: Self.tileRadius))
         }
-        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .tile))
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: isSelected, variant: .key(cornerRadius: Self.tileRadius)))
         .disabled(!vm.canSwitchScene && !isSelected)
         .accessibilityLabel("Scene \(tile.index + 1), \(vm.sceneLabel(scene))\(showsLiveDot ? ", live" : "")"
-                            + (status(scene).map { ", \($0.detail)" } ?? ""))
+                            + details(scene).map { ", \($0)" }.joined())
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         .keyboardShortcut(tile.shortcutDigit.map { KeyboardShortcut(KeyEquivalent($0), modifiers: .command) })
         .help(helpText(tile))
@@ -200,7 +216,24 @@ struct RecorderSceneStrip: View {
     }
 
     private func details(_ scene: RecordingSceneDefinition) -> [String] {
-        [missingSourceDetail(scene), hiddenLayersDetail(scene)].compactMap { $0 }
+        [offSourcesDetail(scene), missingSourceDetail(scene), hiddenLayersDetail(scene)].compactMap { $0 }
+    }
+
+    private func offSources(_ scene: RecordingSceneDefinition) -> Set<CaptureSource> {
+        vm.sceneSources(scene).subtracting(vm.settings.enabledSources)
+    }
+
+    private func offSourcesDetail(_ scene: RecordingSceneDefinition) -> String? {
+        let off = offSources(scene)
+        guard !off.isEmpty else { return nil }
+        let names = [CaptureSource.screen, .camera].filter(off.contains).map(\.rawValue)
+        return "\(names.joined(separator: " and ")) \(names.count == 1 ? "is" : "are") off"
+    }
+
+    /// Artwork that already carries its own message needs no pause mark over it.
+    private func hasFinishedPauseCard(_ scene: RecordingSceneDefinition) -> Bool {
+        let artwork = scene.id == vm.selectedSceneID ? vm.settings.sceneArtwork : scene.snapshot.sceneArtwork
+        return artwork?.includesPauseTitle == true
     }
 
     /// The same problems the status capsule lists, for the sources this scene shows. A device still starting is

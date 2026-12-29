@@ -86,6 +86,20 @@ struct SilencePanePresentation: Equatable {
     let canApply: Bool
     let warning: String?
     let sourceName: String
+    /// Mistakes still in the recording.
+    let mistakeCount: Int
+    /// What cutting the pauses and the mistakes together saves.
+    let cleanedDuration: Double
+    let canRemoveMistakes: Bool
+    let canRemoveSilenceAndMistakes: Bool
+
+    /// With no pause to cut, the mistakes still have their button.
+    var showsFooter: Bool { phase.showsFooter || (phase == .noPauses && mistakeCount > 0) }
+
+    /// It is there while the transcript is on its way, so the buttons do not move when the mistakes arrive.
+    var offersSilenceAndMistakes: Bool {
+        phase == .proposed && pauseCount > 0 && (mistakeCount > 0 || isAnalyzingSpeechInBackground)
+    }
 
     var isWorking: Bool {
         switch phase {
@@ -152,6 +166,10 @@ struct SilencePanePresentation: Equatable {
         let intensity: Double
         let canApply: Bool
         let sourceName: String
+        let mistakeCount: Int
+        let cleanedDuration: Double
+        let canRemoveMistakes: Bool
+        let canRemoveSilenceAndMistakes: Bool
     }
 
     static func make(_ request: Request) -> SilencePanePresentation {
@@ -200,7 +218,11 @@ struct SilencePanePresentation: Equatable {
             strength: strength,
             canApply: request.canApply,
             warning: warning,
-            sourceName: request.sourceName
+            sourceName: request.sourceName,
+            mistakeCount: request.mistakeCount,
+            cleanedDuration: request.cleanedDuration,
+            canRemoveMistakes: request.canRemoveMistakes,
+            canRemoveSilenceAndMistakes: request.canRemoveSilenceAndMistakes
         )
     }
 
@@ -222,7 +244,9 @@ extension SilenceEditingSession {
             hasChanges: hasChanges, hasRemovedSilence: hasRemovedSilence,
             isUpdating: calculating || preparingPreview, duration: duration, metrics: metrics, cuts: cuts, windows: windows,
             previewEnabled: skipSilence, suggestsPauses: suggestsPauses, customized: customized,
-            intensity: intensity, canApply: canApply, sourceName: sourceName
+            intensity: intensity, canApply: canApply, sourceName: sourceName,
+            mistakeCount: mistakes.count, cleanedDuration: cleanedDuration, canRemoveMistakes: canRemoveMistakes,
+            canRemoveSilenceAndMistakes: canRemoveSilenceAndMistakes
         ))
     }
 

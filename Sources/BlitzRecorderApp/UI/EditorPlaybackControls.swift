@@ -87,7 +87,7 @@ struct EditorPlaybackControls: View {
             .padding(3)
             .background(BlitzUI.quietFill, in: Capsule())
             position
-            speed
+            BlitzPlaybackRateMenu(configuration: .init(rate: configuration.rate, onRateChange: configuration.onRateChange))
         }
         .disabled(!configuration.isEnabled)
         .accessibilityElement(children: .contain)
@@ -190,9 +190,18 @@ struct EditorPlaybackControls: View {
         configuration.onSeek(time)
         showsPosition = false
     }
+}
 
-    private var speed: some View {
-        BlitzGlassMenu(entries: EditorPlaybackRate.allCases.map { rate in
+struct BlitzPlaybackRateMenu: View {
+    struct Configuration {
+        let rate: EditorPlaybackRate
+        let onRateChange: (EditorPlaybackRate) -> Void
+    }
+
+    let configuration: Configuration
+
+    var body: some View {
+        BlitzGlassMenu(trigger: .field, entries: EditorPlaybackRate.allCases.map { rate in
             .item(.init(title: rate.displayName, systemImage: nil, isSelected: rate == configuration.rate,
                         action: { configuration.onRateChange(rate) }))
         }, menuWidth: 120) {

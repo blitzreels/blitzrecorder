@@ -7,6 +7,8 @@ struct SilenceCutProposal {
         let transcriptCuts: [TimelineCut]
         let saved: TimelineEdits
         let suggestsPauses: Bool
+        /// Nil while the audio is not read, or when several people talk.
+        let levels: SpeechLevels?
     }
 
     let cuts: [TimelineCut]
@@ -25,9 +27,13 @@ struct SilenceCutProposal {
         let proposedProjection = EditorTimelineProjection(.init(duration: request.duration, cuts: request.baseCuts))
         let additions = EditorTranscriptTimeline.remainingSilence(.init(cuts: suggestions, projection: proposedProjection))
         let proposed = request.baseCuts + (request.suggestsPauses ? additions : [])
-        cuts = request.suggestsPauses && request.baseCuts != request.saved.cuts
-            ? Self.stacked(.init(proposed: proposed, saved: request.saved.cuts))
-            : proposed
+        guard request.suggestsPauses, request.baseCuts != request.saved.cuts else {
+            cuts = proposed
+            return
+        }
+        var edits = request.saved
+        edits.cuts = Self.stacked(.init(proposed: proposed, saved: request.saved.cuts))
+        cuts = CleanupEdits.closingPauses(.init(edits: edits, levels: request.levels, duration: request.duration))
     }
 
     private struct StackRequest {

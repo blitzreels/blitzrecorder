@@ -24,12 +24,21 @@ final class SilenceEditingSession {
     private(set) var cuts: [TimelineCut] = []
     private var baseCuts: [TimelineCut] = []
     private var transcript: RecordingTranscript?
+    /// The transcript with its words moved onto the sound, once the audio is read.
+    @ObservationIgnored private var timedTranscript: RecordingTranscript?
+    @ObservationIgnored private var levels: SpeechLevels?
+    @ObservationIgnored private var isConversation = false
     private(set) var loadingTranscript = false
     private var transcriptCuts: [TimelineCut] = []
     private var detectedTranscriptItems: [EditorTranscriptItem] = []
     private(set) var transcriptItems: [EditorTranscriptItem] = []
     private(set) var nonDialogueRanges: [EditorTimeRange] = []
     private var detectedMistakes: [Mistake] = []
+    @ObservationIgnored private var deepRetakes: [Mistake] = []
+    /// The proposed pauses and every mistake cut together. Nil when there is no mistake to cut.
+    private var cleanedCuts: [TimelineCut]?
+    /// How much shorter the recording gets with both cut.
+    private(set) var cleanedDuration = 0.0
     /// Slips that are still in the recording.
     private(set) var mistakes: [Mistake] = []
     /// Several people talk in this recording, so no mistakes were looked for.
@@ -129,6 +138,8 @@ final class SilenceEditingSession {
         duration = request.playback.duration
         baseCuts = request.project.edits.cuts
         windows = []
+        levels = nil
+        timeTranscript()
         transcriptCuts = []
         detectedTranscriptItems = []
         transcriptItems = []
@@ -173,12 +184,15 @@ final class SilenceEditingSession {
                     for config in configs { tracks.append(try await SilenceDetection.cachedWindows(config)) }
                     let combined = SilenceDetection.combinedWindows(tracks)
                     let suggested = shouldSuggestThreshold ? SilenceDetection.suggestedThreshold(combined) : nil
-                    return (windows: combined, suggested: suggested)
+                    return (windows: combined, levels: SpeechLevels(windows: combined), suggested: suggested)
                 }
                 let result = try await withTaskCancellationHandler(
                     operation: { try await task.value }, onCancel: { task.cancel() })
                 guard !Task.isCancelled, currentGeneration == generation else { return }
                 windows = result.windows
+                levels = result.levels
+                timeTranscript()
+                findMistakes()
                 loading = false
                 scanProgress = nil
                 if automaticThreshold, let suggested = result.suggested { threshold = suggested }
@@ -216,15 +230,36 @@ final class SilenceEditingSession {
     }
 
     func apply() -> Bool {
-        guard canApply, let request else { return false }
+        canApply && save(.init(cuts: cuts, actionName: "Remove Silence"))
+    }
+
+    var canRemoveSilenceAndMistakes: Bool {
+        canRemoveMistakes && !loading && !calculating && !preparingPreview && error == nil && !windows.isEmpty
+            && cleanedCuts != nil
+    }
+
+    /// Both in one step, so one undo brings both back.
+    @discardableResult
+    func removeSilenceAndMistakes() -> Bool {
+        guard canRemoveSilenceAndMistakes, let cleanedCuts else { return false }
+        return save(.init(cuts: cleanedCuts, actionName: "Remove Silence and Mistakes"))
+    }
+
+    private struct SaveRequest {
+        let cuts: [TimelineCut]
+        let actionName: String
+    }
+
+    private func save(_ change: SaveRequest) -> Bool {
+        guard let request else { return false }
         var edits = request.vm.lastExportedProject?.edits ?? request.project.edits
-        edits.cuts = cuts
+        edits.cuts = change.cuts
         edits.silenceRemovalApplied = true
         edits.silenceSettings = settingsSnapshot
         rememberSettings()
         previewTask?.cancel()
         request.playback.pauseForEditing()
-        guard request.vm.applyTimelineEdits(.init(edits: edits, actionName: "Remove Silence")) else {
+        guard request.vm.applyTimelineEdits(.init(edits: edits, actionName: change.actionName)) else {
             error = request.vm.detailMessage
             return false
         }
@@ -336,7 +371,8 @@ final class SilenceEditingSession {
             minimumSilence: minimumDuration, thresholdDB: threshold, previousCuts: cuts,
             paddingBefore: paddingBefore, paddingAfter: paddingAfter, minimumAudio: minimumAudio,
             overrides: request?.vm.lastExportedProject?.edits.silenceOverrides ?? [],
-            speechRanges: transcript?.silenceProtectedRanges ?? [])
+            speechRanges: timedTranscript?.silenceProtectedRanges ?? [],
+            levels: soloLevels)
     }
 
     func recalculate() {
@@ -436,7 +472,14 @@ final class SilenceEditingSession {
     func setTranscript(_ transcript: RecordingTranscript?) {
         guard self.transcript != transcript else { return }
         self.transcript = transcript
-        findMistakes(transcript)
+        deepScanTask?.cancel()
+        isDeepScanningMistakes = false
+        deepScanMessage = nil
+        deepRetakes = []
+        detectedMistakes = []
+        mistakesAreForConversation = false
+        timeTranscript()
+        findMistakes()
         refreshTranscriptCuts()
         updateMetrics()
         if minimumAudio > 0, !usesSavedSilenceCuts || baseCuts != request?.vm.lastExportedProject?.edits.cuts {
@@ -444,12 +487,19 @@ final class SilenceEditingSession {
         }
     }
 
+    private func timeTranscript() {
+        isConversation = transcript.map(MistakeDetection.isConversation) ?? false
+        timedTranscript = levels.flatMap { transcript?.aligned(to: $0) } ?? transcript
+    }
+
+    private var soloLevels: SpeechLevels? { isConversation ? nil : levels }
+
     private func refreshTranscriptCuts() {
         applyTranscriptItems(transcriptItemsRequest().map(EditorTranscriptTimeline.items) ?? [])
     }
 
     private func transcriptItemsRequest() -> EditorTranscriptTimeline.Request? {
-        transcript.map {
+        timedTranscript.map {
             .init(transcript: $0, windows: windows, threshold: threshold, duration: duration,
                   paddingBefore: paddingBefore, paddingAfter: paddingAfter, minimumSilence: minimumDuration)
         }
@@ -483,20 +533,18 @@ final class SilenceEditingSession {
     }
 
     /// Read off the main thread: a long transcript takes tens of milliseconds to compare.
-    private func findMistakes(_ transcript: RecordingTranscript?) {
+    private func findMistakes() {
         mistakeTask?.cancel()
-        deepScanTask?.cancel()
-        isDeepScanningMistakes = false
-        deepScanMessage = nil
-        detectedMistakes = []
-        mistakesAreForConversation = false
         guard let transcript else { return }
+        let levels = levels
         mistakeTask = Task {
             let found = await Task.detached(priority: .userInitiated) {
-                MistakeDetection.find(.init(transcript: transcript))
+                MistakeDetection.find(.init(transcript: transcript, levels: levels))
             }.value
             guard !Task.isCancelled, self.transcript?.id == transcript.id else { return }
-            detectedMistakes = found.mistakes
+            detectedMistakes = deepRetakes.isEmpty ? found.mistakes : ChunkedRetakeDetector.merge(
+                transcriptMistakes: found.mistakes, chunkedRetakes: deepRetakes
+            )
             mistakesAreForConversation = found.isConversation
             updateMetrics()
         }
@@ -525,6 +573,7 @@ final class SilenceEditingSession {
                 ))
                 guard !Task.isCancelled,
                       self.request?.vm.lastExportedProject?.id == projectID else { return }
+                deepRetakes = scan.retakes
                 let beforeCount = detectedMistakes.filter { $0.kind == .retake }.count
                 detectedMistakes = ChunkedRetakeDetector.merge(
                     transcriptMistakes: detectedMistakes,
@@ -550,7 +599,7 @@ final class SilenceEditingSession {
 
     var hasTranscript: Bool { transcript != nil }
 
-    /// A sound without words only counts once the audio is read and at least 0.3 seconds of it are louder than
+    /// A sound without words only counts once the audio is read and at least 0.1 seconds of it are louder than
     /// the quiet level. A stretch the transcript heard as a voice but that is quiet is a pause, not a mistake.
     private func isAudible(_ mistake: Mistake) -> Bool {
         var lower = 0
@@ -563,7 +612,7 @@ final class SilenceEditingSession {
         for window in windows[lower...] {
             guard window.start < mistake.end else { break }
             if window.decibels > threshold { loud += min(window.end, mistake.end) - max(window.start, mistake.start) }
-            if loud >= 0.3 { return true }
+            if loud >= 0.1 { return true }
         }
         return false
     }
@@ -587,8 +636,8 @@ final class SilenceEditingSession {
         guard canRemoveMistakes, !mistakes.isEmpty, let request, let project = request.vm.lastExportedProject else {
             return false
         }
-        guard let edits = EditorTimeRange.removingTogether(.init(
-            ranges: ranges(of: mistakes), kind: .manual, edits: project.edits, takeDuration: duration)) else {
+        guard let edits = CleanupEdits.removing(.init(
+            mistakes: mistakes, edits: project.edits, levels: soloLevels, duration: duration)) else {
             error = "Keep at least 0.1 seconds of the recording."
             return false
         }
@@ -611,7 +660,7 @@ final class SilenceEditingSession {
         }
         let proposal = SilenceCutProposal(.init(
             duration: duration, baseCuts: baseCuts, transcriptCuts: transcriptCuts, saved: saved,
-            suggestsPauses: suggestsPauses
+            suggestsPauses: suggestsPauses, levels: soloLevels
         ))
         nonDialogueRanges = proposal.nonDialogueRanges
         cuts = proposal.cuts
@@ -621,6 +670,25 @@ final class SilenceEditingSession {
                 duration: duration, proposed: cuts,
                 saved: request?.vm.lastExportedProject?.edits.cuts ?? []
             ))
+        updateCleanedCuts(saved)
+    }
+
+    private func updateCleanedCuts(_ saved: TimelineEdits) {
+        cleanedCuts = nil
+        cleanedDuration = 0
+        guard !mistakes.isEmpty else { return }
+        var edits = saved
+        edits.cuts = cuts
+        let proposed = EditorTimelineProjection(.init(duration: duration, cuts: cuts))
+        let remaining = mistakes.filter { proposed.displayTime($0.end) - proposed.displayTime($0.start) > 0.02 }
+        let cleaned = remaining.isEmpty ? edits : CleanupEdits.removing(.init(
+            mistakes: remaining, edits: edits, levels: soloLevels, duration: duration
+        ))
+        guard let cleaned else { return }
+        cleanedCuts = cleaned.cuts
+        cleanedDuration = SilenceTimelineMetrics(.init(
+            duration: duration, proposed: cleaned.cuts, saved: saved.cuts
+        )).newRemovedDuration
     }
 
     private func restoreSettings(_ saved: SilenceRemovalSettings?) {

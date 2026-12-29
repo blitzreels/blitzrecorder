@@ -198,8 +198,8 @@ public enum BlitzColors {
 
     public static let primaryText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.86), dark: BlitzPlatformColor(white: 1, alpha: 0.92))
     public static let supportingText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.68), dark: BlitzPlatformColor(white: 1, alpha: 0.72))
-    public static let secondaryText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.52), dark: BlitzPlatformColor(white: 1, alpha: 0.56))
-    public static let tertiaryText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.36), dark: BlitzPlatformColor(white: 1, alpha: 0.38))
+    public static let secondaryText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.58), dark: BlitzPlatformColor(white: 1, alpha: 0.62))
+    public static let tertiaryText = BlitzColorPair(light: BlitzPlatformColor(white: 0, alpha: 0.5), dark: BlitzPlatformColor(white: 1, alpha: 0.5))
     public static let quietFill = ink(0.045)
     public static let cardFill = ink(0.035)
     public static let controlFill = ink(0.055)

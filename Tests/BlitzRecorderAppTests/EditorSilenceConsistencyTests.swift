@@ -43,7 +43,7 @@ final class EditorSilenceConsistencyTests: XCTestCase {
         let proposal = SilenceCutProposal(.init(duration: duration, baseCuts: project.edits.cuts,
             transcriptCuts: detected.filter { $0.kind == .nonDialogue }.map {
                 .init(start: $0.range.start, end: $0.range.end, kind: .silence, source: .automatic)
-            }, saved: project.edits, suggestsPauses: true))
+            }, saved: project.edits, suggestsPauses: true, levels: nil))
         let savedProjection = EditorTimelineProjection(.init(duration: duration, cuts: project.edits.cuts))
         let legacyReds = legacy.filter { $0.kind == .nonDialogue
             && savedProjection.displayTime($0.range.end) > savedProjection.displayTime($0.range.start) }

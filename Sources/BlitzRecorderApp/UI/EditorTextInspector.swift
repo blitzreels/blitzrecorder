@@ -285,7 +285,7 @@ struct EditorTextStylePreview: View {
         ZStack {
             BlitzSceneLayoutThumbnail(
                 layout: configuration.layout, sceneLayout: configuration.scene.sceneLayout,
-                visibleSources: configuration.scene.enabledSources, preview: configuration.source
+                visibleSources: configuration.scene.enabledSources, cornerRadius: 5, preview: configuration.source
             )
             if let image = overlayImage {
                 Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)

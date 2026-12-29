@@ -5,18 +5,14 @@ struct ProjectLibraryPlaybackControls: View {
     struct Configuration {
         let controller: EditorPlaybackController
         let waveformSamples: [Float]
+        let isFullScreen: Bool
+        let onToggleFullScreen: () -> Void
     }
 
     let configuration: Configuration
 
-    private var displayedDuration: Double {
-        let output = configuration.controller.outputDuration
-        return output > 0 ? output : configuration.controller.duration
-    }
-
     var body: some View {
         let isPlaying = configuration.controller.isPlaying
-        let pausedTime = isPlaying ? 0 : configuration.controller.nowPlayingTime
         HStack(spacing: 10) {
             Button {
                 configuration.controller.togglePlayback()
@@ -34,45 +30,84 @@ struct ProjectLibraryPlaybackControls: View {
             .accessibilityLabel(isPlaying ? "Pause" : "Play")
             .help(isPlaying ? "Pause" : "Play")
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { _ in
-                let displayedTime = isPlaying ? configuration.controller.displayOutputTime() : pausedTime
-                HStack(spacing: 10) {
-                    timecode(displayedTime)
+            ProjectPlaybackProgress(configuration: configuration)
 
-                    ProjectPlaybackWaveform(
-                        samples: configuration.waveformSamples,
-                        currentTime: displayedTime,
-                        duration: displayedDuration,
-                        onScrub: { time in
-                            configuration.controller.scrubToOutput(time)
-                        },
-                        onScrubEnd: configuration.controller.endScrub
-                    )
-                    .frame(height: 30)
-                }
+            HStack(spacing: 4) {
+                BlitzPlaybackRateMenu(configuration: .init(
+                    rate: configuration.controller.playbackRate,
+                    onRateChange: configuration.controller.setPlaybackRate
+                ))
+                .fixedSize()
+                .padding(.trailing, 2)
+                BlitzPlaybackMuteButton(configuration: .init(
+                    volume: configuration.controller.playbackVolume,
+                    onToggleMute: configuration.controller.togglePlaybackMute
+                ))
+                fullScreenButton
             }
-
-            timecode(displayedDuration)
-
-            BlitzSegmentedPicker(configuration: .init(
-                title: "Playback speed",
-                options: EditorPlaybackRate.allCases,
-                selection: Binding(
-                    get: { configuration.controller.playbackRate },
-                    set: { configuration.controller.setPlaybackRate($0) }
-                ),
-                label: { $0.displayName }
-            ))
-            .controlSize(.mini)
-            .fixedSize()
         }
     }
 
+    private var fullScreenButton: some View {
+        BlitzToolbarButton(configuration: .init(
+            title: configuration.isFullScreen ? "Exit full screen" : "Watch full screen",
+            symbolName: configuration.isFullScreen ? BlitzSymbols.exitFullScreen : BlitzSymbols.fullScreen,
+            showsTitle: false,
+            action: configuration.onToggleFullScreen
+        ))
+        .keyboardShortcut("f", modifiers: [.command, .shift])
+        .help(configuration.isFullScreen ? "Exit full screen (Esc)" : "Watch full screen (⇧⌘F, or double-click the video)")
+    }
+}
+
+/// Current time, waveform and length. The time is read again four times a second; the playhead moves on its own, so
+/// playing does not lay out the window on every frame.
+private struct ProjectPlaybackProgress: View {
+    let configuration: ProjectLibraryPlaybackControls.Configuration
+    @State private var reading = 0
+
+    private var controller: EditorPlaybackController { configuration.controller }
+
+    private var duration: Double {
+        controller.outputDuration > 0 ? controller.outputDuration : controller.duration
+    }
+
+    var body: some View {
+        let _ = reading
+        let time = controller.displayOutputTime()
+        HStack(spacing: 10) {
+            timecode(time)
+                .foregroundStyle(BlitzUI.primaryText)
+            waveform(at: time)
+                .frame(height: 30)
+            timecode(duration)
+                .foregroundStyle(BlitzUI.secondaryText)
+        }
+        .task(id: controller.isPlaying) {
+            while controller.isPlaying, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                reading &+= 1
+            }
+        }
+    }
+
+    private func waveform(at time: Double) -> ProjectPlaybackWaveform {
+        let controller = controller
+        let clock: () -> Double = { controller.displayOutputTime() }
+        return ProjectPlaybackWaveform(
+            samples: configuration.waveformSamples,
+            currentTime: time,
+            liveTime: controller.isPlaying ? clock : nil,
+            duration: duration,
+            onScrub: { controller.scrubToOutput($0) },
+            onScrubEnd: controller.endScrub
+        )
+    }
+
     private func timecode(_ time: Double) -> some View {
-        BlitzTimecode(configuration: .init(time: time, duration: displayedDuration))
+        BlitzTimecode(configuration: .init(time: time, duration: duration))
             .font(BlitzType.caption.monospaced())
             .monospacedDigit()
-            .foregroundStyle(BlitzUI.supportingText)
             .fixedSize()
     }
 }
@@ -88,56 +123,27 @@ struct ProjectPlaybackWaveform: View {
 
     let samples: [Float]
     let currentTime: Double
+    /// The moving time while playing; nil while paused.
+    let liveTime: (() -> Double)?
     let duration: Double
     let onScrub: (Double) -> Void
     let onScrubEnd: () -> Void
 
-    private var progress: Double {
-        guard duration > 0 else { return 0 }
-        return min(1, max(0, currentTime / duration))
-    }
-
     var body: some View {
         GeometryReader { proxy in
-            Canvas { context, size in
-                let playedWidth = size.width * progress
-                let midY = size.height / 2
-                if samples.isEmpty {
-                    let track = CGRect(x: 0, y: midY - 2, width: size.width, height: 4)
-                    context.fill(Path(roundedRect: track, cornerRadius: 2), with: .color(BlitzUI.strongFill))
-                    let played = CGRect(x: 0, y: midY - 2, width: playedWidth, height: 4)
-                    context.fill(Path(roundedRect: played, cornerRadius: 2), with: .color(BlitzUI.accent))
-                } else {
-                    let slot = size.width / CGFloat(samples.count)
-                    let barWidth = max(1, min(2.5, slot * 0.58))
-                    let maxHeight = max(1, size.height - 4)
-                    for (index, value) in samples.enumerated() {
-                        let height = max(2, CGFloat(min(1, max(0, value))) * maxHeight)
-                        let x = CGFloat(index) * slot + (slot - barWidth) / 2
-                        let bar = CGRect(x: x, y: midY - height / 2, width: barWidth, height: height)
-                        let color = bar.midX <= playedWidth ? BlitzUI.accent : BlitzUI.tertiaryText
-                        context.fill(Path(roundedRect: bar, cornerRadius: barWidth / 2), with: .color(color))
-                    }
-                }
-
+            ZStack(alignment: .leading) {
+                PlaybackWaveformLayers(configuration: .init(
+                    samples: samples, time: currentTime, liveTime: liveTime, duration: duration,
+                    isActive: hoverX != nil || isDragging, accent: BlitzThemeStore.shared.accent.nsAccent
+                ))
                 if let hoverX, !isDragging {
-                    let guide = CGRect(x: hoverX - 0.5, y: 2, width: 1, height: max(0, size.height - 4))
-                    context.fill(Path(guide), with: .color(BlitzUI.tertiaryText))
-                }
-
-                if samples.isEmpty {
-                    let diameter: CGFloat = hoverX != nil || isDragging ? 14 : 12
-                    let headX = 7 + (size.width - 14) * progress
-                    let knob = CGRect(x: headX - diameter / 2, y: midY - diameter / 2, width: diameter, height: diameter)
-                    context.fill(Path(ellipseIn: knob.insetBy(dx: -1, dy: -1)), with: .color(BlitzUI.panelBackground))
-                    context.fill(Path(ellipseIn: knob), with: .color(BlitzUI.primaryText))
-                } else {
-                    let headX = min(max(playedWidth, 1), size.width - 1)
-                    let head = CGRect(x: headX - 1, y: 0, width: 2, height: size.height)
-                    context.fill(Path(roundedRect: head.insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(BlitzUI.panelBackground))
-                    context.fill(Path(roundedRect: head, cornerRadius: 1), with: .color(BlitzUI.primaryText))
+                    Rectangle()
+                        .fill(BlitzUI.secondaryText)
+                        .frame(width: 1)
+                        .offset(x: hoverX - 0.5)
                 }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             .contentShape(.rect)
             .onContinuousHover { phase in
                 switch phase {

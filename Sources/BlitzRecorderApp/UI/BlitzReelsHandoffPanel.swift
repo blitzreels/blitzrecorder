@@ -218,7 +218,7 @@ struct BlitzReelsHandoffPanel: View {
             } else {
                 Text(account.workspaces.first?.name ?? "No workspace").font(BlitzType.label).lineLimit(1)
             }
-            BlitzGlassMenu(entries: connectionActions, menuWidth: 240) {
+            BlitzGlassMenu(trigger: .field, entries: connectionActions, menuWidth: 240) {
                 Image(systemName: "person.crop.circle").frame(width: 24, height: 24)
             }
             .accessibilityLabel("BlitzReels account")

@@ -111,7 +111,7 @@ struct VoiceDiscoverySection: View {
             .blitzButton(.secondary).controlSize(.small)
             .disabled(discovery.preparingIDs.contains(candidate.id))
             .accessibilityLabel("\(player.playingID == candidate.id ? "Stop" : "Listen to") \(candidate.title)")
-            BlitzGlassMenu(entries: assignmentActions(candidate), menuWidth: 240) {
+            BlitzGlassMenu(trigger: .field, entries: assignmentActions(candidate), menuWidth: 240) {
                 HStack(spacing: 6) {
                     Text("Assign speaker")
                     BlitzMenuChevron()

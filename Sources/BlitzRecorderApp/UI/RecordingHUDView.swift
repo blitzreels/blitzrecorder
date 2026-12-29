@@ -76,6 +76,13 @@ struct RecordingHUDView: View {
                 if vm.settings.enabledSources.contains(.microphone) {
                     RecordingHUDMeter(levels: vm.micLevels, isActive: vm.state == .recording)
                         .help(vm.selectedMicrophoneDisplayName)
+                } else {
+                    Image(systemName: BlitzSymbols.microphoneMuted)
+                        .symbolVariant(.fill)
+                        .font(BlitzType.glyph(11))
+                        .foregroundStyle(BlitzUI.warning)
+                        .accessibilityLabel("Microphone is muted")
+                        .help("Your microphone is muted. Your voice isn't in this recording.")
                 }
                 if vm.studioCaptureSummary.skipsMacAudio {
                     Image(systemName: "speaker.slash.fill")

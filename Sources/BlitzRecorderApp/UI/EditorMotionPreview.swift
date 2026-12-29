@@ -96,7 +96,7 @@ struct EditorMotionPreview: View {
             BlitzSceneLayoutThumbnail(
                 layout: .horizontal,
                 sceneLayout: cameraLayout(.init(progress: frame.pulse, enabled: enabled)),
-                visibleSources: [.screen, .camera],
+                visibleSources: [.screen, .camera], cornerRadius: 5,
                 preview: configuration.source
             )
         }

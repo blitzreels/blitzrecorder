@@ -86,18 +86,22 @@ extension RecorderViewModel {
         scene.id == selectedSceneID ? settings.sceneLayout : scene.snapshot.sceneLayout
     }
 
-    func sceneVisibleSources(_ scene: RecordingSceneDefinition) -> Set<CaptureSource> {
+    /// What the scene is made of, whether or not those sources are on right now.
+    func sceneSources(_ scene: RecordingSceneDefinition) -> Set<CaptureSource> {
         let hidden = scene.id == selectedSceneID ? settings.hiddenSources : scene.snapshot.hiddenVideoSources
-        return settings.enabledSources
-            .intersection([.screen, .camera])
-            .subtracting(hidden)
+        return Set([.screen, .camera]).subtracting(hidden)
     }
 
+    func sceneVisibleSources(_ scene: RecordingSceneDefinition) -> Set<CaptureSource> {
+        sceneSources(scene).intersection(settings.enabledSources)
+    }
+
+    /// Names the scene by what it is made of, so turning a source off never renames it.
     /// Names the camera by number once a second camera exists: "Screen + Camera 2".
     func sceneLabel(_ scene: RecordingSceneDefinition) -> String {
         if scene.snapshot.isLaunchScene { return scene.name }
         if scene.snapshot.selectedScenePreset == .pause { return ScenePreset.pause.rawValue }
-        let name = sceneLayout(scene).arrangementName(visibleSources: sceneVisibleSources(scene))
+        let name = sceneLayout(scene).arrangementName(visibleSources: sceneSources(scene))
         guard !settings.extraCameraAngleIDs.isEmpty,
               sceneLayout(scene).secondCameraFrame == nil,
               let number = CameraFeeds.angleNumber(role: scene.snapshot.cameraFeeds.camera) else { return name }

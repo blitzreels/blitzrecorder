@@ -356,6 +356,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
             let info = try await Self.exportedAssetInfo(asset)
             guard isCurrentLoad(generation) else { return }
             let player = Self.makePlayer(AVPlayerItem(asset: asset))
+            player.volume = Float(playbackVolume)
             exportedPlayer = player
             guard try await waitForPlayersReady((players: [player], generation: generation)) else { return }
             guard isCurrentLoad(generation) else { return }
@@ -889,6 +890,7 @@ final class EditorPlaybackController: NowPlayingPlayback {
             lastAudiblePlaybackVolume = playbackVolume
         }
         audioPlayer?.volume = Float(playbackVolume)
+        exportedPlayer?.volume = Float(playbackVolume)
     }
 
     func setTrackVolume(_ change: EditorTrackVolumeChange) {

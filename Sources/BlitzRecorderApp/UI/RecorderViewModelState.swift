@@ -93,6 +93,8 @@ final class RecordingSessionUIState {
     var countdownSeconds = RecordingCountdownPreference().seconds
     var countdownTask: Task<Void, Never>?
     var pendingMicrophoneFallback: MissingPreferredMicrophone?
+    /// Record was pressed with the microphone muted: what the take would sound like, until the user decides.
+    var pendingMutedMicrophone: MutedMicrophoneStart?
     private(set) var diskSpaceNotice: RecordingDiskSpace.Notice?
     @ObservationIgnored private var isLowDiskNoticeDismissed = false
 

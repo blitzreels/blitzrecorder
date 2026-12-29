@@ -10,6 +10,15 @@ extension CaptureSource {
         }
     }
 
+    /// The crossed-out symbol of an audio source that is muted. Video sources have no muted state.
+    var mutedSymbolName: String {
+        switch self {
+        case .microphone: return BlitzSymbols.microphoneMuted
+        case .systemAudio: return BlitzSymbols.systemAudioMuted
+        case .screen, .camera: return symbolName
+        }
+    }
+
     var shortLabel: String {
         switch self {
         case .screen: return "Screen"

@@ -61,7 +61,7 @@ private struct SceneLayoutChoiceCard: View {
                 BlitzSceneLayoutThumbnail(
                     layout: configuration.layout,
                     sceneLayout: configuration.sceneLayout,
-                    visibleSources: [.screen, .camera],
+                    visibleSources: [.screen, .camera], cornerRadius: 5,
                     preview: configuration.preview
                 )
                 .aspectRatio(configuration.layout.aspectRatio, contentMode: .fit)

@@ -51,7 +51,7 @@ final class MistakeDetectionTests: XCTestCase {
             ("BlitzReels", 7.15, 7.6),
         ])
 
-        let result = MistakeDetection.find(.init(transcript: transcript))
+        let result = MistakeDetection.find(.init(transcript: transcript, levels: nil))
         let retakes = result.mistakes.filter { $0.kind == .retake }
         XCTAssertEqual(retakes.count, 1)
         // Must start cutting at "et" (2.2s), NOT at "Alors" (0.0s), so the clean opening stays intact!
@@ -74,7 +74,7 @@ final class MistakeDetectionTests: XCTestCase {
             ("bénéficier", 3.35, 4.0),
         ])
 
-        let result = MistakeDetection.find(.init(transcript: transcript))
+        let result = MistakeDetection.find(.init(transcript: transcript, levels: nil))
         let retakes = result.mistakes.filter { $0.kind == .retake }
         XCTAssertEqual(retakes.count, 1)
         XCTAssertEqual(retakes[0].start, 0.2, accuracy: 0.01)
@@ -94,7 +94,7 @@ final class MistakeDetectionTests: XCTestCase {
             ("marche", 3.75, 4.2),
         ])
 
-        let result = MistakeDetection.find(.init(transcript: transcript))
+        let result = MistakeDetection.find(.init(transcript: transcript, levels: nil))
         let retakes = result.mistakes.filter { $0.kind == .retake }
         XCTAssertEqual(retakes.count, 1)
         XCTAssertEqual(retakes[0].start, 0.1, accuracy: 0.01)
@@ -115,7 +115,7 @@ final class MistakeDetectionTests: XCTestCase {
             ("bien.", 3.95, 4.3),
         ])
 
-        let result = MistakeDetection.find(.init(transcript: transcript))
+        let result = MistakeDetection.find(.init(transcript: transcript, levels: nil))
         XCTAssertTrue(result.mistakes.filter { $0.kind == .retake }.isEmpty)
     }
 }

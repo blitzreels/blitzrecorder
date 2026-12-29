@@ -116,7 +116,8 @@ extension DesktopProject {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(transcript).write(to: transcriptURL, options: .atomic)
-        let mistakes = MistakeDetection.find(.init(transcript: transcript)).mistakes.map(StudioMistakeSummary.init)
+        let mistakes = MistakeDetection.find(.init(transcript: transcript, levels: nil)).mistakes
+            .map(StudioMistakeSummary.init)
         return ["transcript": try DesktopBridge.object(transcript), "mistakes": try DesktopBridge.object(mistakes),
                 "cues": try DesktopBridge.object(cues)]
     }

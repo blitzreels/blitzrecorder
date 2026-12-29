@@ -336,6 +336,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     func requestRecordingStart() {
         viewModel.requestRecordingStart()
+        if viewModel.isAskingAboutMicrophone { bringWindowForward() }
     }
 
     func update(for state: RecordingState) {
@@ -431,6 +432,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private func showEditorAfterOpeningProject() {
         viewModel.dismissSettings()
+        bringWindowForward()
+    }
+
+    private func bringWindowForward() {
         NSApp.activate()
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }

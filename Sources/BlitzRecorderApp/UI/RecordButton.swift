@@ -4,18 +4,14 @@ struct PauseButton: View {
     @Bindable var vm: RecorderViewModel
 
     var body: some View {
-        Button {
-            vm.togglePause()
-        } label: {
-            Image(systemName: symbol)
-                .font(BlitzType.glyph(13))
-                .foregroundStyle(BlitzUI.primaryText)
-                .frame(width: BlitzControlMetrics.dockHeight - 36)
-        }
-        .blitzButton(.dock)
+        DockKey(configuration: .init(
+            title: helpText,
+            symbol: symbol,
+            isOn: false,
+            help: helpText,
+            action: vm.togglePause
+        ))
         .disabled(!isEnabled)
-        .accessibilityLabel(helpText)
-        .help(helpText)
     }
 
     private var symbol: String {
@@ -44,21 +40,39 @@ struct RecordButton: View {
         Button {
             vm.primaryAction()
         } label: {
-            HStack(spacing: 10) {
+            VStack(spacing: 5) {
                 recordGlyph
-                if !isCompact {
+                    .frame(height: 20)
+                if !isCompact || !showsElapsed {
                     Text(actionTitle)
-                        .foregroundStyle(.white)
+                        .font(BlitzType.strong)
+                }
+                if showsElapsed {
+                    Text(vm.formattedElapsed)
+                        .font(BlitzType.label.monospacedDigit())
+                        .opacity(vm.state == .paused ? 0.6 : 0.9)
                 }
             }
-            .frame(minWidth: isCompact ? 20 : 132)
+            .foregroundStyle(.white)
+            .frame(width: isCompact ? 64 : 88, height: RecorderSceneStrip.height)
+            .background(fill, in: .rect(cornerRadius: RecorderSceneStrip.radius, style: .continuous))
+            .contentShape(.rect(cornerRadius: RecorderSceneStrip.radius))
         }
-        .blitzButton(.record)
-        .controlSize(.extraLarge)
+        .buttonStyle(BlitzSelectionButtonStyle(isSelected: false, variant: .key(cornerRadius: RecorderSceneStrip.radius)))
+        .shadow(color: BlitzUI.recordGlow, radius: 14, y: 5)
+        .shadow(color: BlitzUI.elevationShadow, radius: 16, y: 6)
         .opacity(dimmed ? 0.5 : 1)
         .disabled(!enabled)
         .accessibilityLabel(actionTitle)
         .help(vm.recordingBlockerDetail ?? helpText)
+    }
+
+    private var showsElapsed: Bool { vm.state == .recording || vm.state == .paused }
+
+    private var fill: AnyShapeStyle {
+        guard BlitzUI.finish == .glow else { return AnyShapeStyle(BlitzUI.recordRed) }
+        return AnyShapeStyle(LinearGradient(colors: [BlitzUI.recordRedHighlight, BlitzUI.recordRed],
+                                            startPoint: .top, endPoint: .bottom))
     }
 
     @ViewBuilder
@@ -71,7 +85,7 @@ struct RecordButton: View {
         case .idle:
             Circle()
                 .fill(.white)
-                .frame(width: 15, height: 15)
+                .frame(width: 18, height: 18)
         case .recording, .paused:
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(.white)

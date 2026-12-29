@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SilencePaneActions {
     let apply: () -> Void
+    let applyWithMistakes: () -> Void
+    let removeMistakes: () -> Void
     let restore: () -> Void
     let keepCurrent: () -> Void
     let setPreview: (Bool) -> Void
@@ -190,44 +192,102 @@ struct SilenceFooterActions: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if presentation.phase == .applied {
-                Button(action: actions.restore) {
-                    Label("Restore pauses", systemImage: "arrow.uturn.backward")
-                        .frame(maxWidth: .infinity)
+            if presentation.phase == .noPauses {
+                removeMistakes
+                caption("⌘Z to undo")
+            } else if presentation.phase == .applied {
+                if presentation.mistakeCount > 0 {
+                    removeMistakes
+                    HStack(spacing: 8) {
+                        sideCaption("⌘Z to undo")
+                        restoreButton.blitzButton(.quiet)
+                    }
+                } else {
+                    restoreButton
+                        .blitzButton(.secondary)
+                        .controlSize(.large)
+                    caption("Changes apply right away · ⌘Z to undo")
                 }
-                .blitzButton(.secondary)
-                .controlSize(.large)
-                .help("Put every cut pause back on the timeline")
-                caption("Changes apply right away · ⌘Z to undo")
-            } else {
-                Button(action: actions.apply) {
-                    Label(applyTitle, systemImage: BlitzSymbols.edit)
+            } else if presentation.offersSilenceAndMistakes {
+                Button(action: actions.applyWithMistakes) {
+                    Label("Remove silence + mistakes", systemImage: BlitzSymbols.edit)
                         .frame(maxWidth: .infinity)
-                        .contentTransition(.numericText())
                 }
                 .blitzButton(.accent)
                 .controlSize(.large)
-                .disabled(!presentation.canApply)
-                .help("Cut these pauses from the timeline and every export")
-                if presentation.hasAppliedCuts {
-                    Button(action: actions.keepCurrent) {
-                        Text("Keep current cuts").frame(maxWidth: .infinity)
-                    }
-                    .blitzButton(.secondary)
-                    .controlSize(.large)
-                    .help("Go back to the pauses you already cut")
+                .disabled(!presentation.canRemoveSilenceAndMistakes)
+                .help("Cut the pauses, repeated takes, fillers and sounds without words together (⌘Z to undo)")
+                HStack(spacing: 8) {
+                    sideCaption(bothCaption)
+                    applyButton.blitzButton(.quiet)
                 }
+                if presentation.hasAppliedCuts { keepCurrentButton }
+            } else {
+                applyButton
+                    .blitzButton(.accent)
+                    .controlSize(.large)
+                if presentation.hasAppliedCuts { keepCurrentButton }
                 caption(applyCaption)
             }
         }
         .animation(.easeOut(duration: 0.15), value: presentation)
     }
 
+    private var applyButton: some View {
+        Button(action: actions.apply) {
+            Label(applyTitle, systemImage: BlitzSymbols.edit)
+                .frame(maxWidth: presentation.offersSilenceAndMistakes ? nil : .infinity)
+                .contentTransition(.numericText())
+        }
+        .disabled(!presentation.canApply)
+        .help("Cut these pauses from the timeline and every export")
+    }
+
+    private var restoreButton: some View {
+        Button(action: actions.restore) {
+            Label("Restore pauses", systemImage: "arrow.uturn.backward")
+                .frame(maxWidth: presentation.mistakeCount > 0 ? nil : .infinity)
+        }
+        .help("Put every cut pause back on the timeline")
+    }
+
+    private var keepCurrentButton: some View {
+        Button(action: actions.keepCurrent) {
+            Text("Keep current cuts").frame(maxWidth: .infinity)
+        }
+        .blitzButton(.secondary)
+        .controlSize(.large)
+        .help("Go back to the pauses you already cut")
+    }
+
+    private var removeMistakes: some View {
+        Button(action: actions.removeMistakes) {
+            Label(Self.count(.init(value: presentation.mistakeCount, name: "mistake", verb: "Remove")),
+                  systemImage: BlitzSymbols.delete)
+                .frame(maxWidth: .infinity)
+                .contentTransition(.numericText())
+        }
+        .blitzButton(.accent)
+        .controlSize(.large)
+        .disabled(!presentation.canRemoveMistakes)
+        .help("Cut every part listed in Mistakes from every track")
+    }
+
+    private struct Count {
+        let value: Int
+        let name: String
+        let verb: String
+    }
+
+    private static func count(_ count: Count) -> String {
+        "\(count.verb) \(count.value) \(count.name)\(count.value == 1 ? "" : "s")"
+    }
+
     private var applyTitle: String {
         guard presentation.hasResult, presentation.newPauseCount > 0 else {
             return presentation.hasAppliedCuts ? "Apply new settings" : "Cut pauses"
         }
-        return presentation.newPauseCount == 1 ? "Cut 1 pause" : "Cut \(presentation.newPauseCount) pauses"
+        return Self.count(.init(value: presentation.newPauseCount, name: "pause", verb: "Cut"))
     }
 
     private var applyCaption: String {
@@ -236,11 +296,25 @@ struct SilenceFooterActions: View {
         return "Saves \(ClockDuration.label(presentation.newRemovedDuration)) · ⌘Z to undo"
     }
 
-    private func caption(_ text: String) -> some View {
+    private var bothCaption: String {
+        guard presentation.mistakeCount > 0 else { return "Finding mistakes" }
+        let mistakes = presentation.mistakeCount == 1 ? "1 mistake" : "\(presentation.mistakeCount) mistakes"
+        return "\(mistakes) · −\(ClockDuration.label(presentation.cleanedDuration))"
+    }
+
+    private func captionText(_ text: String) -> some View {
         Text(text)
             .font(BlitzType.caption)
             .foregroundStyle(BlitzUI.secondaryText)
             .monospacedDigit()
-            .frame(maxWidth: .infinity)
+            .lineLimit(1)
+    }
+
+    private func caption(_ text: String) -> some View {
+        captionText(text).frame(maxWidth: .infinity)
+    }
+
+    private func sideCaption(_ text: String) -> some View {
+        captionText(text).frame(maxWidth: .infinity, alignment: .leading)
     }
 }

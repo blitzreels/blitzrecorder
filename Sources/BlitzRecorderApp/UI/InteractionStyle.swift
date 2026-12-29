@@ -29,6 +29,8 @@ struct BlitzSelectionButtonStyle: ButtonStyle {
         /// A segment of a segmented control: white text when chosen. The picker draws the lit plate behind it,
         /// so the plate can slide from one segment to the next.
         case segment
+        /// A key of the studio dock: the dock draws the lit plate and the colors, the style answers the pointer.
+        case key(cornerRadius: CGFloat)
     }
 
     let isSelected: Bool
@@ -39,19 +41,30 @@ struct BlitzSelectionButtonStyle: ButtonStyle {
 
     private var foreground: Color {
         switch variant {
-        case .tile, .sidebar: isSelected ? BlitzUI.accent : BlitzUI.secondaryText
+        case .tile, .sidebar, .key: isSelected ? BlitzUI.accent : BlitzUI.secondaryText
         case .segment: isSelected ? BlitzUI.primaryText : (isHovering && isEnabled ? BlitzUI.supportingText : BlitzUI.secondaryText)
+        }
+    }
+
+    private var cornerRadius: CGFloat {
+        if case let .key(radius) = variant { radius } else { BlitzUI.controlRadius }
+    }
+
+    private var drawsSelection: Bool {
+        switch variant {
+        case .tile, .sidebar: true
+        case .segment, .key: false
         }
     }
 
     @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: BlitzUI.controlRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let hovered = if case let .sidebar(active) = variant { active } else { isHovering }
         let button = configuration.label
             .foregroundStyle(foreground)
             .background {
-                if isSelected && variant != .segment {
+                if isSelected && drawsSelection {
                     shape.fill(LinearGradient(colors: [BlitzUI.accent.opacity(0.17), BlitzUI.accent.opacity(0.065)],
                                               startPoint: .topLeading, endPoint: .bottomTrailing))
                     shape.strokeBorder(BlitzUI.accent.opacity(0.3), lineWidth: 1)
@@ -59,8 +72,8 @@ struct BlitzSelectionButtonStyle: ButtonStyle {
                     shape.fill(isEnabled && hovered ? BlitzUI.quietFill : Color.clear)
                 }
             }
-            .contentShape(.rect(cornerRadius: BlitzUI.controlRadius))
-            .blitzFocusRing(cornerRadius: BlitzUI.controlRadius)
+            .contentShape(.rect(cornerRadius: cornerRadius))
+            .blitzFocusRing(cornerRadius: cornerRadius)
             .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1)
             .opacity(isEnabled ? (configuration.isPressed ? 0.86 : 1) : 0.38)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)

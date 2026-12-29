@@ -40,7 +40,7 @@ final class BlitzIllustratedLabelTests: XCTestCase {
             let renderer = ImageRenderer(content:
                 EditorMotionPreview(configuration: .init(
                     effect: effect,
-                    source: .init(screen: nil, camera: nil, background: .black),
+                    source: .init(screen: nil, camera: nil, background: .black, offSources: []),
                     cursorStyle: .standard, isAnimating: false
                 ))
                 .frame(width: 80, height: 50)

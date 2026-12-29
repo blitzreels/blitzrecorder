@@ -219,7 +219,7 @@ final class MCPProjectService {
         deepAudioScan: Bool,
         language: TranscriptionLanguage,
         vocabularyTerms: [String]
-    ) async throws -> (mistakes: [Mistake], isConversation: Bool, deepAudioPiecesScanned: Int?) {
+    ) async throws -> DetectedMistakes {
         let transcriptURL = transcriptStore.locations(for: project).jsonURL
         let transcriptExistsOnDisk = FileManager.default.fileExists(atPath: transcriptURL.path)
         if !transcriptExistsOnDisk && !deepAudioScan {
@@ -227,12 +227,14 @@ final class MCPProjectService {
         }
 
         let transcript = transcriptExistsOnDisk ? try transcriptStore.load(from: transcriptURL) : nil
-        let transcriptDetection = transcript.map { MistakeDetection.find(.init(transcript: $0)) }
+        let heard = transcript == nil ? nil : await hear(project)
+        let transcriptDetection = transcript.map { MistakeDetection.find(.init(transcript: $0, levels: heard?.levels)) }
         let baseMistakes = transcriptDetection?.mistakes ?? []
         let isConversation = transcriptDetection?.isConversation ?? false
 
         guard deepAudioScan, !isConversation else {
-            return (baseMistakes, isConversation, nil)
+            return .init(mistakes: baseMistakes, isConversation: isConversation, deepAudioPiecesScanned: nil,
+                         heard: heard)
         }
 
         let scanRequest = LocalTranscriptionEngine.CollapsedRetakeScanRequest(
@@ -251,7 +253,36 @@ final class MCPProjectService {
             transcriptMistakes: baseMistakes,
             chunkedRetakes: scanResult.retakes
         )
-        return (merged, false, scanResult.piecesScanned)
+        return .init(mistakes: merged, isConversation: false, deepAudioPiecesScanned: scanResult.piecesScanned,
+                     heard: heard)
+    }
+
+    private struct DetectedMistakes {
+        let mistakes: [Mistake]
+        let isConversation: Bool
+        let deepAudioPiecesScanned: Int?
+        let heard: HeardAudio?
+    }
+
+    private struct HeardAudio {
+        let levels: SpeechLevels
+        let duration: Double
+    }
+
+    /// The loudness of the recording. Without it mistakes are still found, on the rougher times of the transcript.
+    private func hear(_ project: RecordingProject) async -> HeardAudio? {
+        guard let source = project.silenceAudioSources.first else { return nil }
+        do {
+            let duration = try await Self.audioDuration(url: source.url)
+            let windows = try await SilenceDetection.cachedWindows(.init(
+                audioURL: source.url, takeDuration: duration, sourceOffset: source.offset, minimumSilence: 0.5,
+                thresholdDB: SilenceEditingSession.defaultThreshold, previousCuts: []
+            ))
+            return SpeechLevels(windows: windows).map { .init(levels: $0, duration: duration) }
+        } catch {
+            CaptureLog.failure(.init(what: "Reading the audio to place mistakes", error: error))
+            return nil
+        }
     }
 
     func editProject(_ request: MCPProjectEditRequest) async throws -> MCPProjectEditResponse {
@@ -305,10 +336,14 @@ final class MCPProjectService {
                             cut.start <= mistake.start + 0.05 && cut.end >= mistake.end - 0.05
                         }
                 }
-                for mistake in candidates where mistake.end - mistake.start > 0.02 {
+                let ranges = CleanupEdits.ranges(.init(
+                    mistakes: candidates, edits: edits, levels: detection.heard?.levels,
+                    duration: detection.heard?.duration ?? 0
+                ))
+                for range in ranges where range.end - range.start > 0.02 {
                     edits.cuts.append(TimelineCut(
-                        start: mistake.start,
-                        end: mistake.end,
+                        start: range.start,
+                        end: range.end,
                         kind: .manual,
                         source: .automatic,
                         isEnabled: true
@@ -327,9 +362,9 @@ final class MCPProjectService {
                 }
                 let takeDuration = try await Self.audioDuration(url: audioSource.url)
                 let transcriptURL = transcriptStore.locations(for: project).jsonURL
-                let speechRanges = FileManager.default.fileExists(atPath: transcriptURL.path)
-                    ? ((try? transcriptStore.load(from: transcriptURL))?.silenceProtectedRanges ?? [])
-                    : []
+                let transcript = FileManager.default.fileExists(atPath: transcriptURL.path)
+                    ? try? transcriptStore.load(from: transcriptURL) : nil
+                let isConversation = transcript.map(MistakeDetection.isConversation) ?? false
                 let detectedCuts = try await SilenceDetection.detect(.init(
                     audioURL: audioSource.url,
                     takeDuration: takeDuration,
@@ -339,11 +374,14 @@ final class MCPProjectService {
                     previousCuts: edits.cuts,
                     paddingBefore: max(0, paddingBefore ?? 0.18),
                     paddingAfter: max(0, paddingAfter ?? 0.18),
-                    speechRanges: speechRanges
+                    speechRanges: transcript?.silenceProtectedRanges ?? []
                 ))
                 edits.cuts.removeAll { $0.kind == .silence }
                 edits.cuts.append(contentsOf: detectedCuts)
                 edits.cuts.sort { $0.start < $1.start }
+                edits.cuts = CleanupEdits.closingPauses(.init(
+                    edits: edits, levels: isConversation ? nil : await hear(project)?.levels, duration: takeDuration
+                ))
                 appliedDescriptions.append("remove_pauses(\(detectedCuts.count))")
             }
         }

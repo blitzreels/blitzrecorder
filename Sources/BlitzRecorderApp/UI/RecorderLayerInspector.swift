@@ -76,8 +76,10 @@ struct RecorderLayerInspector: View {
     /// inputs list is the same selection.
     private var layerList: some View {
         VStack(alignment: .leading, spacing: 2) {
-            BlitzUI.sectionLabel("Layers in \(vm.selectedSceneName)")
-                .padding(.horizontal, 8)
+            Text("Layers in \(vm.selectedSceneName)")
+                .font(BlitzType.section)
+                .foregroundStyle(BlitzUI.primaryText)
+                .lineLimit(1)
                 .padding(.bottom, 4)
             ForEach(RecorderInspectorTab.allCases, id: \.self) { item in
                 if isEnabled(item) {
@@ -316,16 +318,11 @@ struct RecorderLayerInspector: View {
                 .toggleStyle(.blitzSwitch)
                 .help("Lift the screen off the background. Shows when the canvas has padding.")
             })
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Button(action: vm.resetSceneLayout) {
-                    Label("Reset layout", systemImage: "arrow.counterclockwise")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .blitzButton(.quiet)
-                .help("Put the screen and camera back where this layout starts")
-                layoutCaption("Puts the screen and camera back where this layout starts.")
+            Button(action: vm.resetSceneLayout) {
+                Label("Reset layout", systemImage: "arrow.counterclockwise")
             }
+            .blitzButton(.secondary)
+            .help("Put the screen and camera back where this layout starts")
         }
         .disabled(!vm.canEditScene)
     }
@@ -452,7 +449,8 @@ struct RecorderLayerInspector: View {
         BlitzScenePreview(
             screen: vm.scenePictures.screen,
             camera: vm.scenePictures.camera,
-            background: vm.settings.canvasBackgroundStyle
+            background: vm.settings.canvasBackgroundStyle,
+            offSources: []
         )
     }
 
@@ -635,14 +633,13 @@ private struct LayerListRow: View {
             if let visibility = configuration.visibility {
                 Button(action: visibility.toggle) {
                     Image(systemName: visibility.isVisible ? "eye" : "eye.slash")
-                        .font(BlitzType.symbol(11))
-                        .foregroundStyle(visibility.isVisible ? BlitzUI.secondaryText : BlitzUI.tertiaryText)
+                        .font(BlitzType.symbol(12))
+                        .foregroundStyle(visibility.isVisible ? BlitzUI.supportingText : BlitzUI.secondaryText)
                         .frame(width: 24, height: 24)
                         .contentShape(.rect)
                 }
                 .buttonStyle(BlitzPressButtonStyle())
                 .disabled(!visibility.isEnabled)
-                .opacity(visibility.isVisible && !isHovering && !configuration.isSelected ? 0.55 : 1)
                 .help(visibility.isVisible
                       ? "Hide \(configuration.title.lowercased()) in this scene. It still records on its own track."
                       : "Show \(configuration.title.lowercased()) in this scene")
