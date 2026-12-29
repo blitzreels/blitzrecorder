@@ -96,9 +96,9 @@ public enum MistakeDetection {
         let transcript = levels.map { request.transcript.aligned(to: $0) } ?? request.transcript
         let own = (transcript.words ?? []).filter { $0.source != .systemAudio }
         let retakes = retakes(.init(transcript: transcript, words: own, levels: levels))
-        let sounds = levels.map { sounds(.init(transcript: transcript, written: request.transcript, levels: $0)) }
+        let wordlessSounds = levels.map { sounds(.init(transcript: transcript, written: request.transcript, levels: $0)) }
             ?? sounds(transcript)
-        let others = (sounds + fillers(.init(words: own, levels: levels))).filter { mistake in
+        let others = (wordlessSounds + fillers(.init(words: own, levels: levels))).filter { mistake in
             !retakes.contains { $0.start <= mistake.start && $0.end >= mistake.end }
         }
         return .init(mistakes: (retakes + others).sorted { $0.start < $1.start }, isConversation: false)
